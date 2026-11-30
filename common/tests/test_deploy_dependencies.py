@@ -425,3 +425,16 @@ def test_alerting_dockerfile_copies_common_and_tools():
     assert base_pip_idx < copy_lock_idx, (
         "base PyPI dependencies must be installed before COPY uv.lock so lockfile bumps reuse the layer cache (#967)"
     )
+
+
+def test_explain_fanout_ignores_own_dir_markdown_files():
+    """Markdown documentation edits inside a service directory do not trigger deploy fan-out."""
+    from common.deploy.dependencies import explain_fanout
+
+    selected = explain_fanout(
+        ["platform/12.alerting/README.md", "docs/ssot/core.harness.md"], manifest={}
+    )
+    assert selected.selected == {}
+    assert explain_fanout(
+        ["platform/12.alerting/compose.yaml"], manifest={}
+    ).selected == {"platform/alerting": "own-dir (platform/12.alerting/compose.yaml)"}

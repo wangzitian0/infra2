@@ -146,13 +146,13 @@ class SyncPipeline:
         if preflight_res is not None:
             return preflight_res
 
-        vault_res = self.step_vault_preflight()
-        if vault_res is not None:
-            return vault_res
-
         drift_res = self.step_identities_and_drift()
         if drift_res is not None:
             return drift_res
+
+        vault_res = self.step_vault_preflight()
+        if vault_res is not None:
+            return vault_res
 
         compose_id = ""
         try:

@@ -6470,3 +6470,31 @@ def test_promote_prod_defers_production_marker_until_after_observability(
     assert rc_finalize == 0
     assert marker_calls == ["v1.0.1"]
     assert json.loads(rec_file.read_text(encoding="utf-8"))["verdict"] == "pass"
+
+
+def test_run_deploy_commands_runs_independent_apps_in_parallel() -> None:
+    """Contiguous non-platform app commands run concurrently while preserving result order."""
+    import threading
+    from common.deploy.reconcile_iac_inputs import DeployCommand
+
+    commands = [
+        DeployCommand(
+            service="finance_report/app",
+            deploy_type="staging",
+            argv=("deploy", "fr"),
+        ),
+        DeployCommand(
+            service="truealpha/app",
+            deploy_type="staging",
+            argv=("deploy", "ta"),
+        ),
+    ]
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    def parallel_runner(argv, **_kwargs):
+        barrier.wait()
+        return subprocess.CompletedProcess(argv, 0, '{"ok": true}', "")
+
+    results = run_deploy_commands(commands, runner=parallel_runner)
+    assert [r["service"] for r in results] == ["finance_report/app", "truealpha/app"]
+    assert all(r["returncode"] == 0 for r in results)

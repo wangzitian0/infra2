@@ -15,6 +15,7 @@ import argparse
 import ast
 import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -2564,6 +2565,53 @@ def _is_platform_unit(command: DeployCommand) -> bool:
         return False
 
 
+def _run_one_command(
+    command: DeployCommand,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess],
+    sleep: Callable[[float], None],
+    clock: Callable[[], str],
+) -> dict:
+    """Execute one deploy command with platform-only bounded backoff retries."""
+    attempts: list[dict] = []
+    began = time.monotonic()
+    while True:
+        attempt = {"n": len(attempts) + 1, "cause": None, "at": clock()}
+        attempts.append(attempt)
+        completed = runner(command.argv, capture_output=True, text=True)
+        if completed.returncode == 0:
+            break
+        transient, attempt["cause"] = classify_failure(completed.stderr)
+        if not (transient and _is_platform_unit(command)):
+            break
+        if attempt["n"] > MAX_UNIT_RETRIES:
+            break
+        pause = UNIT_RETRY_BACKOFF_SECONDS[attempt["n"] - 1]
+        print(
+            f"reconcile retry: {command.deploy_type} {command.service}: attempt "
+            f"{attempt['n'] + 1} of {MAX_UNIT_RETRIES + 1} after {attempt['cause']} "
+            f"(same command, same tag; waiting {pause:g}s)",
+            file=sys.stderr,
+            flush=True,
+        )
+        sleep(pause)
+    record = {
+        "service": command.service,
+        "type": command.deploy_type,
+        "returncode": completed.returncode,
+        "stdout": completed.stdout,
+        "stderr": completed.stderr,
+        "attempts": attempts,
+        "seconds": round(time.monotonic() - began, 3),
+    }
+    if completed.returncode == 0 and completed.stdout.strip():
+        try:
+            record["deploy_v2"] = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            record["deploy_v2_parse_error"] = "stdout was not JSON"
+    return record
+
+
 def run_deploy_commands(
     commands: Sequence[DeployCommand],
     *,
@@ -2573,56 +2621,47 @@ def run_deploy_commands(
         "%Y-%m-%dT%H:%M:%SZ"
     ),
 ) -> list[dict]:
-    """Run each deploy command; retry a failed platform unit on a transient fault.
+    """Run deploy commands sequentially for platform units and concurrently across independent apps.
 
-    At most MAX_UNIT_RETRIES retries, only when ``classify_failure`` calls the failure
-    transient. Every attempt is recorded as ``attempts: [{n, cause, at}]`` (``cause`` is
-    why it failed, None when it succeeded). Idempotency: the retry is the same signed
-    ``/deploy`` request (same ``deployment_id``), and the config-hash gate skips a service
-    that already matches. An app unit is never retried: its failure triggers promote's
-    rollback, which a re-run repeats until the circuit breaker trips.
+    Platform units retain dependency order and at most MAX_UNIT_RETRIES backoff retries on
+    transient faults. Contiguous non-platform app batches run concurrently while stopping before
+    any subsequent batch when a command exits non-zero.
     """
     results: list[dict] = []
-    for command in commands:
-        attempts: list[dict] = []
-        began = time.monotonic()
-        while True:
-            attempt = {"n": len(attempts) + 1, "cause": None, "at": clock()}
-            attempts.append(attempt)
-            completed = runner(command.argv, capture_output=True, text=True)
-            if completed.returncode == 0:
+    for (_deploy_type, is_platform), group in itertools.groupby(
+        commands, key=lambda command: (command.deploy_type, _is_platform_unit(command))
+    ):
+        batch = list(group)
+        if is_platform or len(batch) <= 1:
+            failed = False
+            for command in batch:
+                record = _run_one_command(
+                    command, runner=runner, sleep=sleep, clock=clock
+                )
+                results.append(record)
+                if record["returncode"] != 0:
+                    failed = True
+                    break
+            if failed:
                 break
-            transient, attempt["cause"] = classify_failure(completed.stderr)
-            if not (transient and _is_platform_unit(command)):
+        else:
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=len(batch)
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        _run_one_command,
+                        command,
+                        runner=runner,
+                        sleep=sleep,
+                        clock=clock,
+                    )
+                    for command in batch
+                ]
+                batch_records = [future.result() for future in futures]
+            results.extend(batch_records)
+            if any(record["returncode"] != 0 for record in batch_records):
                 break
-            if attempt["n"] > MAX_UNIT_RETRIES:
-                break
-            pause = UNIT_RETRY_BACKOFF_SECONDS[attempt["n"] - 1]
-            print(
-                f"reconcile retry: {command.deploy_type} {command.service}: attempt "
-                f"{attempt['n'] + 1} of {MAX_UNIT_RETRIES + 1} after {attempt['cause']} "
-                f"(same command, same tag; waiting {pause:g}s)",
-                file=sys.stderr,
-                flush=True,
-            )
-            sleep(pause)
-        record = {
-            "service": command.service,
-            "type": command.deploy_type,
-            "returncode": completed.returncode,
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-            "attempts": attempts,
-            "seconds": round(time.monotonic() - began, 3),
-        }
-        if completed.returncode == 0 and completed.stdout.strip():
-            try:
-                record["deploy_v2"] = json.loads(completed.stdout)
-            except json.JSONDecodeError:
-                record["deploy_v2_parse_error"] = "stdout was not JSON"
-        results.append(record)
-        if completed.returncode != 0:
-            break
     return results
 
 

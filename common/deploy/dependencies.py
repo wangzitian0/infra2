@@ -175,6 +175,8 @@ def explain_fanout(
     selected: dict[str, str] = {}
     matched: set[str] = set()
     for file_path in files:
+        if file_path.lower().endswith(".md"):
+            continue
         key = service_key_from_path(file_path)
         if key:
             selected.setdefault(key, f"own-dir ({file_path})")

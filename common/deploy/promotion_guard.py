@@ -12,6 +12,7 @@ import os
 import subprocess
 import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -207,8 +208,14 @@ def require_upstream_post(
     required = dict(required) if before else {}
     window: list[dict] = []
     if required:
-        for tag in releases(before, after, repo_root):
-            reading = readings["staging soak"] if tag == after else staging(tag)
+        window_tags = releases(before, after, repo_root)
+        pending_tags = [tag for tag in window_tags if tag != after]
+        fetched: dict[str, Any] = {}
+        if pending_tags:
+            with ThreadPoolExecutor(max_workers=min(8, len(pending_tags))) as executor:
+                fetched = dict(zip(pending_tags, executor.map(staging, pending_tags)))
+        for tag in window_tags:
+            reading = readings["staging soak"] if tag == after else fetched[tag]
             if reading.exit_code == EXIT_UNREADABLE:
                 readings[f"staging soak {tag}"] = reading
             elif reading.ok and reading.record:
