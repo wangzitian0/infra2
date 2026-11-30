@@ -1318,6 +1318,7 @@ def test_g1_reads_the_compiled_x_infra2_stack(repo_scan):
     port = [o for o in writes if o.key == "PORT"]
     assert [source[o.line - 1].strip() for o in port] == [
         "PORT: '8000'",
+        "PORT: '8000'",
     ]
 
 

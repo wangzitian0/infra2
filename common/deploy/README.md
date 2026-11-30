@@ -7,7 +7,7 @@
 `common/deploy` contains the centralized deployment engines behind the `deploy_v2` interface (`tools.deploy_v2`):
 1. **`Deployer` Base Abstraction**: The core engine driving service deploy tasks (`pre_compose`, `compose`, `post_compose`, `restart_dependents`), wired to Dokploy REST endpoints.
 2. **Unified `SyncPipeline` v2 (`sync_pipeline.py` & `steps/`)**: Authoritative orchestrator for `iac_pinned`, fixed-environment (`steps/app_rollout.py`), and dynamic preview (`steps/preview_slot.py`) rollouts with provenance guards and RL-DATA-1 gates.
-3. **Pre-Deploy Schema Gate (`schema_gate.py`)**: Runs `python -m infra2_sdk.storage check-schema` in the app image against the live database before a deploy replaces containers. Exit 1 (blocked) and exit 3 (not evaluated) stop the deploy.
+3. **Pre-Deploy Schema Gate (`schema_gate.py`)**: Runs `python -m infra2_sdk.delivery check-schema` (`v4.15+`) or `infra2_sdk.storage check-schema` (`v4.10–v4.14`) in the app image against live DB before container replacement. Exit 1 and exit 3 stop the deploy.
 
 ## Module Map
 

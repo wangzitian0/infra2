@@ -34,6 +34,68 @@ services:
       REDIS_KEY_PREFIX: 'canary:v4-14:probe:'
       CANARY_SERVICE_ID: platform/todo
       CANARY_SERVICE_NAME: platform-todo-v4-14
+      CANARY_DOMAIN: todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
+      SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
+      OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
+      AUTHENTIK_ENDPOINT: http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/
+      GIT_COMMIT_SHA: ${INFRA_IAC_REF:-unknown}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_SMALL_MODEL: ${LLM_SMALL_MODEL:-}
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=8).read()"
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 45s
+    x-routes:
+      service: platform-todo-v4-14
+      port: 8000
+      routes:
+      - name: platform-todo-v4-14-public
+        rule: Host(`todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && Path(`/api/health`)
+        tls: true
+        priority: 100
+      - name: platform-todo-v4-14
+        rule: Host(`todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+        tls: true
+        priority: 10
+        sso: todo-v4-14-auth
+  todo-v4-15:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.0@sha256:093fd57167a41abb792fe4b6e33fcac883097a6b947cd5c87adb6a6a22e1c207
+    container_name: platform-todo-v4-15${ENV_SUFFIX}
+    user: 65532:65532
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 256m
+    cpu_shares: 512
+    command:
+    - sh
+    - -c
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.0" && exec python /app/app.py
+    x-vault: {}
+    x-capabilities:
+      s3: {}
+      otel:
+        service_name: platform-todo-v4-15
+        service_name_var: OTEL_SERVICE_NAME_V4_15
+      openpanel:
+        script: true
+      browser_otel: {}
+    environment:
+      PORT: '8000'
+      PYTHONDONTWRITEBYTECODE: '1'
+      ENVIRONMENT: ${ENV}
+      S3_BUCKET: platform-canary
+      S3_KEY_PREFIX: canary/v4-15/
+      REDIS_KEY_PREFIX: 'canary:v4-15:probe:'
+      CANARY_SERVICE_ID: platform/todo
+      CANARY_SERVICE_NAME: platform-todo-v4-15
       CANARY_DOMAIN: todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
       OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
@@ -56,11 +118,11 @@ services:
       port: 8000
       routes:
       - name: platform-todo-public
-        rule: (Host(`todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) || Host(`todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)) && Path(`/api/health`)
+        rule: (Host(`todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) || Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)) && Path(`/api/health`)
         tls: true
         priority: 100
       - name: platform-todo
-        rule: Host(`todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) || Host(`todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+        rule: Host(`todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) || Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
         tls: true
         priority: 10
         sso: todo-auth

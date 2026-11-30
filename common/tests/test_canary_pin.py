@@ -124,9 +124,9 @@ def test_canary_slots_and_retirement_guard() -> None:
     from common.deploy.canary_pin import can_retire_canary_slot, load_canary_slots
 
     slots = load_canary_slots(REPO_ROOT)
-    assert [s.slot for s in slots] == ["v4-14"]
-    assert [s.version for s in slots] == ["4.14.4"]
-    assert [s.primary for s in slots] == [True]
+    assert [s.slot for s in slots] == ["v4-14", "v4-15"]
+    assert [s.version for s in slots] == ["4.14.4", "4.15.0"]
+    assert [s.primary for s in slots] == [False, True]
 
     pkg = "infra2" + "-sdk"
     whl_pkg = "infra2" + "_sdk"
@@ -159,10 +159,10 @@ def test_load_canary_slots_rejects_service_version_drift(tmp_path) -> None:
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
     compose = (todo_dir / "compose.yaml").read_text(encoding="utf-8")
     (todo_dir / "compose.yaml").write_text(
-        compose.replace('SERVICE_VERSION="v4.14.4"', 'SERVICE_VERSION="v4.12.9"'),
+        compose.replace('SERVICE_VERSION="v4.15.0"', 'SERVICE_VERSION="v4.12.9"'),
         encoding="utf-8",
     )
-    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.14.4"'):
+    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.15.0"'):
         load_canary_slots(tmp_path)
 
 
@@ -180,32 +180,32 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
 
     patch_digest = "sha256:" + "b" * 64
-    updated_patch = sync_canary_pin_files(tmp_path, "4.14.5", patch_digest)
+    updated_patch = sync_canary_pin_files(tmp_path, "4.15.1", patch_digest)
     assert set(updated_patch) == {
         "platform/30.todo/slots.yaml",
         "platform/30.todo/compose.yaml",
         "platform/30.todo/preview.compose.yaml",
     }
-    assert primary_canary_slot(tmp_path).version == "4.14.5"
+    assert primary_canary_slot(tmp_path).version == "4.15.1"
     assert primary_canary_slot(tmp_path).digest == patch_digest
-    assert 'SERVICE_VERSION="v4.14.5"' in (todo_dir / "compose.yaml").read_text(
+    assert 'SERVICE_VERSION="v4.15.1"' in (todo_dir / "compose.yaml").read_text(
         encoding="utf-8"
     )
 
     minor_digest = "sha256:" + "d" * 64
-    updated_minor = sync_canary_pin_files(tmp_path, "4.15.0", minor_digest)
+    updated_minor = sync_canary_pin_files(tmp_path, "4.16.0", minor_digest)
     assert set(updated_minor) == {
         "platform/30.todo/slots.yaml",
         "platform/30.todo/compose.yaml",
         "platform/30.todo/preview.compose.yaml",
     }
     slots = load_canary_slots(tmp_path)
-    assert [s.slot for s in slots] == ["v4-14", "v4-15"]
-    assert [s.primary for s in slots] == [False, True]
+    assert [s.slot for s in slots] == ["v4-14", "v4-15", "v4-16"]
+    assert [s.primary for s in slots] == [False, False, True]
     promoted = primary_canary_slot(tmp_path)
-    assert promoted.version == "4.15.0"
-    assert promoted.database == "todo_v4_15"
-    assert promoted.pg_role == "todo_v4_15_app"
+    assert promoted.version == "4.16.0"
+    assert promoted.database == "todo_v4_16"
+    assert promoted.pg_role == "todo_v4_16_app"
     from common.tests.conftest import load_repo_module
 
     deploy_mod = load_repo_module(
@@ -213,13 +213,16 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
     )
     probe_names = {p.name: p.target for p in deploy_mod.TodoDeployer.probes}
     assert probe_names["todo-canary-status"] == (
+        "http://platform-todo-v4-16${ENV_SUFFIX}:8000/api/canary/status"
+    )
+    assert probe_names["todo-v4-15-canary-status"] == (
         "http://platform-todo-v4-15${ENV_SUFFIX}:8000/api/canary/status"
     )
     assert probe_names["todo-v4-14-canary-status"] == (
         "http://platform-todo-v4-14${ENV_SUFFIX}:8000/api/canary/status"
     )
     assert (
-        "platform-todo-v4-15${ENV_SUFFIX}"
+        "platform-todo-v4-16${ENV_SUFFIX}"
         in deploy_mod.TodoDeployer.secrets[0].app_containers
     )
 
@@ -231,7 +234,6 @@ def test_retire_canary_slot_removes_non_primary_slot_and_guards_primary(
     from common.deploy.canary_pin import (
         load_canary_slots,
         retire_canary_slot,
-        sync_canary_pin_files,
     )
 
     todo_dir = tmp_path / "platform/30.todo"
@@ -239,7 +241,6 @@ def test_retire_canary_slot_removes_non_primary_slot_and_guards_primary(
     for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml"):
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
 
-    sync_canary_pin_files(tmp_path, "4.15.0", "sha256:" + "d" * 64)
     primary = next(s for s in load_canary_slots(tmp_path) if s.primary)
     secondary = next(s for s in load_canary_slots(tmp_path) if not s.primary)
 
@@ -269,7 +270,6 @@ def test_retire_unused_canary_slots_only_removes_unreferenced_non_primary(
     from common.deploy.canary_pin import (
         load_canary_slots,
         retire_unused_canary_slots,
-        sync_canary_pin_files,
     )
 
     todo_dir = tmp_path / "platform/30.todo"
@@ -277,7 +277,6 @@ def test_retire_unused_canary_slots_only_removes_unreferenced_non_primary(
     for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml"):
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
 
-    sync_canary_pin_files(tmp_path, "4.15.0", "sha256:" + "d" * 64)
     pkg = "infra2" + "-sdk"
     in_use = retire_unused_canary_slots(
         tmp_path, {"finance_report": f'name = "{pkg}"\nversion = "4.14.4"\n'}
@@ -363,8 +362,8 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
         "platform/30.todo/probe_health.py", "probe_health_pin_format"
     )
     real = (REPO_ROOT / "platform/30.todo/compose.yaml").read_text(encoding="utf-8")
-    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.14.4"}
-    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.14.4"
+    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.14.4", "4.15.0"}
+    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.15.0"
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",

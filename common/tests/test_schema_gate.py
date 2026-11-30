@@ -665,6 +665,27 @@ def test_launcher_falls_back_to_storage_runpy_and_runtime_schema_check(tmp_path)
     assert "ROLLBACK_CLASS: A" in res_rt.stdout
 
 
+def test_launcher_dispatches_to_delivery_module_on_sdk_4_15(tmp_path):
+    """SDK 4.15+ moves check-schema CLI from storage.py into infra2_sdk.delivery."""
+    stub = tmp_path / "v415_stub" / "infra2_sdk"
+    stub.mkdir(parents=True)
+    (stub / "__init__.py").write_text("")
+    (stub / "storage.py").write_text("")
+    (stub / "delivery.py").write_text(
+        "import json, sys\n"
+        "if __name__ == '__main__':\n"
+        "    print(json.dumps({'rollback_class': 'A', 'migrations_pending': False, 'label': 'finance_report/app', 'argv': sys.argv[1:]}))\n"
+    )
+    res = _run_launcher(
+        tmp_path,
+        ["--metadata", "m:x", "--label", "finance_report/app"],
+        "postgresql://h/db\n",
+        tmp_path / "v415_stub",
+    )
+    assert res.returncode == 0, res.stderr
+    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in res.stdout
+
+
 def test_launcher_retries_without_timeout_on_pre_4143_argparse_cli(tmp_path):
     """Older SDK storage CLIs reject --timeout; _LAUNCHER retries without it."""
     stub = _stub_sdk(

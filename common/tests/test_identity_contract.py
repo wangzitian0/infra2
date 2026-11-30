@@ -27,6 +27,7 @@ import pytest
 
 from common.core import registry as reg
 from common.core.service_identity import ServiceIdentity
+from common.deploy.canary_pin import load_canary_slots
 from common.deploy.env_config import preview_service_config
 from common.tests.compose_env import compose_services, raw_environment, resolve
 from common.tests.test_sdk_contract_adoption import _tracked_sources
@@ -126,13 +127,13 @@ def commit_env_violations(
     *,
     service_class: str,
     issued: dict[str, str],
-    must_set: str | None = None,
+    must_set: str | tuple[str, ...] | None = None,
 ) -> list[str]:
     """Violations of the contract in the compose `services` of one registered service.
 
     Every compose service that sets `GIT_COMMIT_SHA` must receive the value of its class
     when the deploy issues `issued`. It must receive `unknown` when the deploy issues
-    nothing. The service `must_set` has to set the key.
+    nothing. Each service in `must_set` has to set the key.
     """
     expected = EXPECTED_VALUE[service_class]
     setters = {
@@ -143,8 +144,10 @@ def commit_env_violations(
     violations = []
     if not setters:
         violations.append(f"no compose service sets {ENV_KEY}")
-    if must_set and must_set not in setters:
-        violations.append(f"{must_set} does not set {ENV_KEY}")
+    required = (must_set,) if isinstance(must_set, str) else (must_set or ())
+    for req in required:
+        if req not in setters:
+            violations.append(f"{req} does not set {ENV_KEY}")
     for name, raw in setters.items():
         got = resolve(raw, issued)
         if got != expected:
@@ -158,13 +161,21 @@ def commit_env_violations(
 
 def violations_of(meta: reg.ServiceMeta, services: dict[str, dict]) -> list[str]:
     service_class = class_of(meta)
+    must_set: str | tuple[str, ...] | None = None
+    if service_class == "platform":
+        must_set = (
+            tuple(s.compose_service for s in load_canary_slots())
+            if meta.service_id == "platform/todo"
+            else meta.service_name
+        )
     return commit_env_violations(
         services,
         service_class=service_class,
         issued=issued_env(meta),
         # The telemetry service of a platform compose is the compose service of the
-        # Deployer. An app Deployer names its Traefik service, which can differ.
-        must_set=meta.service_name if service_class == "platform" else None,
+        # Deployer (or every active Canary slot in slots.yaml). An app Deployer names its
+        # Traefik service, which can differ.
+        must_set=must_set,
     )
 
 
@@ -222,6 +233,8 @@ def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> 
         ("platform/todo", "todo-v4-14", "${GIT_COMMIT_SHA:-unknown}"),
         ("platform/todo", "todo-v4-14", "${INFRA_IAC_REF}"),
         ("platform/todo", "todo-v4-14", SHA40),
+        ("platform/todo", "todo-v4-15", "unknown"),
+        ("platform/todo", "todo-v4-15", None),
         ("platform/alerting", "feishu-alert-bridge", "unknown"),
         ("platform/alerting", "feishu-alert-bridge", None),
         ("finance_report/app", "backend", "unknown"),
@@ -252,6 +265,7 @@ def test_guard_rejects_a_platform_compose_that_drops_the_key_everywhere() -> Non
     assert violations_of(meta, services) == [
         f"no compose service sets {ENV_KEY}",
         f"todo-v4-14 does not set {ENV_KEY}",
+        f"todo-v4-15 does not set {ENV_KEY}",
     ]
 
 
@@ -594,6 +608,7 @@ def test_the_container_values_exist_for_both_classes() -> None:
     assert {(service_id, name) for service_id, name, _ in PLATFORM_VALUES} == {
         ("platform/alerting", "feishu-alert-bridge"),
         ("platform/todo", "todo-v4-14"),
+        ("platform/todo", "todo-v4-15"),
     }
     assert {service_id for service_id, _, _ in APP_VALUES} == {
         "finance_report/app",
