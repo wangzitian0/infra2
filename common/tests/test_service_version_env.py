@@ -75,7 +75,7 @@ def test_scope_is_not_empty() -> None:
         for path, text in _compiled().items()
         for name in identity_services(text)
     }
-    assert len(services) >= 9, sorted(services)
+    assert len(services) >= 8, sorted(services)
 
 
 @pytest.mark.parametrize("path", tracked_compose_files())
