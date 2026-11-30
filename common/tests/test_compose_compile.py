@@ -446,7 +446,7 @@ def _todo_without(source: str, name: str) -> str:
 
 def test_the_compiled_todo_sets_each_canary_host() -> None:
     """The Canary image has no default hosts (#1822 Slice 2)."""
-    env = yaml.safe_load(_todo_compiled())["services"]["todo-v4-13"]["environment"]
+    env = yaml.safe_load(_todo_compiled())["services"]["todo-v4-14"]["environment"]
     assert {name: env.get(name) for name in CANARY_HOSTS} == CANARY_HOSTS
     assert "REDIS_URL=" in _todo_template()
 
@@ -454,7 +454,7 @@ def test_the_compiled_todo_sets_each_canary_host() -> None:
 @pytest.mark.parametrize("name", sorted(CANARY_HOSTS))
 def test_a_todo_source_that_drops_a_canary_host_compiles_without_it(name: str) -> None:
     source = _todo_without(_todo_source(), name)
-    env = yaml.safe_load(_todo_compiled(source))["services"]["todo-v4-13"][
+    env = yaml.safe_load(_todo_compiled(source))["services"]["todo-v4-14"][
         "environment"
     ]
     assert name not in env

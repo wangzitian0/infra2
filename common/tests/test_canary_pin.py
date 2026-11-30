@@ -124,9 +124,9 @@ def test_canary_slots_and_retirement_guard() -> None:
     from common.deploy.canary_pin import can_retire_canary_slot, load_canary_slots
 
     slots = load_canary_slots(REPO_ROOT)
-    assert [s.slot for s in slots] == ["v4-13", "v4-14"]
-    assert [s.version for s in slots] == ["4.13.2", "4.14.2"]
-    assert [s.primary for s in slots] == [False, True]
+    assert [s.slot for s in slots] == ["v4-14"]
+    assert [s.version for s in slots] == ["4.14.3"]
+    assert [s.primary for s in slots] == [True]
 
     pkg = "infra2" + "-sdk"
     whl_pkg = "infra2" + "_sdk"
@@ -159,10 +159,10 @@ def test_load_canary_slots_rejects_service_version_drift(tmp_path) -> None:
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
     compose = (todo_dir / "compose.yaml").read_text(encoding="utf-8")
     (todo_dir / "compose.yaml").write_text(
-        compose.replace('SERVICE_VERSION="v4.14.2"', 'SERVICE_VERSION="v4.12.9"'),
+        compose.replace('SERVICE_VERSION="v4.14.3"', 'SERVICE_VERSION="v4.12.9"'),
         encoding="utf-8",
     )
-    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.14.2"'):
+    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.14.3"'):
         load_canary_slots(tmp_path)
 
 
@@ -180,15 +180,15 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
 
     patch_digest = "sha256:" + "b" * 64
-    updated_patch = sync_canary_pin_files(tmp_path, "4.14.3", patch_digest)
+    updated_patch = sync_canary_pin_files(tmp_path, "4.14.4", patch_digest)
     assert set(updated_patch) == {
         "platform/30.todo/slots.yaml",
         "platform/30.todo/compose.yaml",
         "platform/30.todo/preview.compose.yaml",
     }
-    assert primary_canary_slot(tmp_path).version == "4.14.3"
+    assert primary_canary_slot(tmp_path).version == "4.14.4"
     assert primary_canary_slot(tmp_path).digest == patch_digest
-    assert 'SERVICE_VERSION="v4.14.3"' in (todo_dir / "compose.yaml").read_text(
+    assert 'SERVICE_VERSION="v4.14.4"' in (todo_dir / "compose.yaml").read_text(
         encoding="utf-8"
     )
 
@@ -200,8 +200,8 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
         "platform/30.todo/preview.compose.yaml",
     }
     slots = load_canary_slots(tmp_path)
-    assert [s.slot for s in slots] == ["v4-13", "v4-14", "v4-15"]
-    assert [s.primary for s in slots] == [False, False, True]
+    assert [s.slot for s in slots] == ["v4-14", "v4-15"]
+    assert [s.primary for s in slots] == [False, True]
     assert primary_canary_slot(tmp_path).version == "4.15.0"
     from common.tests.conftest import load_repo_module
 
@@ -219,6 +219,44 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
         "platform-todo-v4-15${ENV_SUFFIX}"
         in deploy_mod.TodoDeployer.secrets[0].app_containers
     )
+
+
+def test_retire_canary_slot_removes_non_primary_slot_and_guards_primary(
+    tmp_path,
+) -> None:
+    import shutil
+    from common.deploy.canary_pin import (
+        load_canary_slots,
+        retire_canary_slot,
+        sync_canary_pin_files,
+    )
+
+    todo_dir = tmp_path / "platform/30.todo"
+    todo_dir.mkdir(parents=True)
+    for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml"):
+        shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
+
+    sync_canary_pin_files(tmp_path, "4.15.0", "sha256:" + "d" * 64)
+    primary = next(s for s in load_canary_slots(tmp_path) if s.primary)
+    secondary = next(s for s in load_canary_slots(tmp_path) if not s.primary)
+
+    with pytest.raises(CanaryPinError, match="primary"):
+        retire_canary_slot(tmp_path, primary.slot)
+    with pytest.raises(CanaryPinError, match="no slot"):
+        retire_canary_slot(tmp_path, "v9-99")
+
+    updated = retire_canary_slot(tmp_path, secondary.slot)
+    assert set(updated) == {
+        "platform/30.todo/slots.yaml",
+        "platform/30.todo/compose.yaml",
+    }
+    remaining = load_canary_slots(tmp_path)
+    assert [s.slot for s in remaining] == [primary.slot]
+    assert secondary.compose_service not in (todo_dir / "compose.yaml").read_text(
+        encoding="utf-8"
+    )
+    with pytest.raises(CanaryPinError, match="primary|only"):
+        retire_canary_slot(tmp_path, primary.slot)
 
 
 def test_a_verified_sdk_outside_the_range_is_still_held(monkeypatch) -> None:
@@ -289,8 +327,8 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
         "platform/30.todo/probe_health.py", "probe_health_pin_format"
     )
     real = (REPO_ROOT / "platform/30.todo/compose.yaml").read_text(encoding="utf-8")
-    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.13.2", "4.14.2"}
-    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.14.2"
+    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.14.3"}
+    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.14.3"
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",

@@ -1884,7 +1884,44 @@ def test_fast_gate_default_omits_llm_queries_and_deep_enables_them() -> None:
     assert "=== GEN_AI_METRICS ===" not in fast_commands[0]
 
 
-def test_slot_v4_13_targets_isolated_service_db_and_probe() -> None:
+def _synthetic_two_slots():
+    from common.deploy.canary_pin import CanarySlot
+
+    return (
+        CanarySlot(
+            slot="v4-13",
+            version="4.13.2",
+            digest="sha256:" + "a" * 64,
+            compose_service="todo-v4-13",
+            container_prefix="platform-todo-v4-13",
+            otel_service_name="platform-todo-v4-13",
+            database="todo_v4_13",
+            pg_role="todo_v4_13_app",
+            redis_key_prefix="canary:v4-13:probe:",
+            s3_key_prefix="canary/v4-13/",
+            primary=False,
+        ),
+        CanarySlot(
+            slot="v4-14",
+            version="4.14.3",
+            digest="sha256:" + "b" * 64,
+            compose_service="todo-v4-14",
+            container_prefix="platform-todo-v4-14",
+            otel_service_name="platform-todo-v4-14",
+            database="todo_4_14",
+            pg_role="todo_4_14_app",
+            redis_key_prefix="canary:v4-14:probe:",
+            s3_key_prefix="canary/v4-14/",
+            primary=True,
+        ),
+    )
+
+
+def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "common.deploy.canary_pin.load_canary_slots",
+        lambda root=None: _synthetic_two_slots(),
+    )
     fresh = _relative_ts(30, now=FIXED_NOW)
     stdout = _canned_stdout(
         traces=f"500\t{fresh}",
@@ -1925,7 +1962,11 @@ def test_restart_grace_seconds_is_45() -> None:
     assert fail_report.monitoring.ok is False
 
 
-def test_all_slots_cli_verifies_primary_and_secondary_slots() -> None:
+def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "common.deploy.canary_pin.load_canary_slots",
+        lambda root=None: _synthetic_two_slots(),
+    )
     pass_report = CanaryRealityReport(
         environment="staging",
         all_ok=True,
