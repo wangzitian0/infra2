@@ -537,8 +537,6 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
         "x_mod",
         "--label",
         "finance_report/app",
-        "--timeout",
-        "30",
     ]
     url = "postgresql+asyncpg://u:p@h:5432/db"
     result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
@@ -614,8 +612,6 @@ def test_launcher_prefers_storage_check_schema_on_v410_sdk(tmp_path):
         "y_mod",
         "--label",
         "finance_report/app",
-        "--timeout",
-        "30",
     ]
     url = "postgresql+asyncpg://u:p@h:5432/db"
     result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
