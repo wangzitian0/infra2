@@ -10,6 +10,6 @@ def status(c):
     """Check local todo canary status"""
     return check_service(
         c,
-        primary_canary_slot().compose_service,
+        primary_canary_slot().container_prefix,
         "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\"",
     )

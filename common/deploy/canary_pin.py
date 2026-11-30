@@ -630,7 +630,9 @@ def retire_unused_canary_slots(
             continue
         safe, _refs = can_retire_canary_slot(slot.version, dict(lock_texts))
         if safe:
-            changed = retire_canary_slot(repo_root, slot.slot)
+            for path in retire_canary_slot(repo_root, slot.slot):
+                if path not in changed:
+                    changed.append(path)
     return changed
 
 
