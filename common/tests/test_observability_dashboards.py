@@ -282,7 +282,20 @@ def _rendered_rules(environment: str = "production") -> dict[str, dict]:
 
 def test_the_catalog_holds_exactly_the_reviewed_rules() -> None:
     """#906: adding, dropping or renaming a rule has to update the reviewed table."""
-    assert set(_rendered_rules()) == set(_EXPECTED_RULES)
+    rendered = _rendered_rules()
+    assert set(rendered) == set(_EXPECTED_RULES)
+    todo_rule = rendered["PlatformTodoErrorLogs"]
+    todo_expr = todo_rule["condition"]["compositeQuery"]["queries"][0]["spec"][
+        "filter"
+    ]["expression"]
+    assert (
+        "resource.service.name REGEXP '^platform-todo(-v[0-9]+-[0-9]+)?$'" in todo_expr
+    )
+    assert todo_rule["labels"]["service"] == "platform-todo"
+    assert (
+        todo_rule["annotations"]["next_step"]
+        == "python -m tools.diagnose platform-todo --env production --since 30m"
+    )
 
 
 def test_staging_catalog_is_derived_with_report_delivery() -> None:

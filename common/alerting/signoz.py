@@ -141,6 +141,7 @@ def build_signoz_log_alert_rule_payload(
     service_id: str = "",
     environment: str = "production",
     runbook_url: str = "",
+    service_name_regex: str = "",
 ) -> dict[str, Any]:
     """Build a SigNoz v5 threshold rule counting a service's error-level OTEL logs.
 
@@ -167,9 +168,14 @@ def build_signoz_log_alert_rule_payload(
     }
     if is_report_only_environment(identity.environment):
         labels["delivery"] = "report"
+    service_expr = (
+        f"resource.service.name REGEXP {_signoz_filter_literal(service_name_regex)}"
+        if service_name_regex
+        else f"resource.service.name = {_signoz_filter_literal(service_name)}"
+    )
     log_filter = " AND ".join(
         (
-            f"resource.service.name = {_signoz_filter_literal(service_name)}",
+            service_expr,
             "resource.deployment.environment.name = "
             f"{_signoz_filter_literal(identity.environment)}",
             "severity_text IN ["

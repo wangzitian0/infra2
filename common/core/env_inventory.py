@@ -2894,7 +2894,6 @@ FAILOPEN_ID = {
 #: Env names the SDK reads outside the runtime contract: name -> (kind, SDK file that reads it).
 SDK_EXTRA_KEYS: dict[str, tuple[str, str]] = {
     "GITHUB_ACTIONS": ("helper", "_core.py"),
-    "GITHUB_TOKEN": ("tool-token", "delivery.py"),
 }
 SDK_IDENTITY_ONLY = {
     "CONFIGURATION_SHA256",
@@ -2902,7 +2901,6 @@ SDK_IDENTITY_ONLY = {
     "IMAGE_DIGEST",
     "RELEASE_ID",
 }
-SDK_READ_VAULT = {"VAULT_ADDR", "VAULT_TOKEN", "VAULT_ROLE_ID", "VAULT_SECRET_ID"}
 
 
 def _shared_env_contract() -> dict:
@@ -3303,7 +3301,7 @@ def analyze(inv, groups=None, vocab=None):
             flags.append("UNDOCUMENTED")
 
         in_vocab = k.key in vocab
-        sdk_called = k.key in sdk_read_otel or k.key in SDK_READ_VAULT
+        sdk_called = k.key in sdk_read_otel
         consumer_reads = [
             o for o in prod if o.role == "read" and o.repo != "infra2-sdk"
         ]

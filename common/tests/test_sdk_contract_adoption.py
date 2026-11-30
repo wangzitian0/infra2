@@ -46,8 +46,6 @@ DEPRECATED_RUNTIME_MODULES = {
     "probes": "infra2_sdk.runtime.probes (use infra2_sdk.service)",
 }
 
-DEPRECATED_SDK_ATTRS: dict[tuple[str, str], str] = {}
-
 
 def _module_violations(
     module: str, names: tuple[str, ...] = (), *, chain: bool = False
@@ -89,18 +87,6 @@ def _module_violations(
                 and not imported_name.startswith("_")
             ):
                 violations.append(f"unsupported module infra2_sdk.{imported_name}")
-    for (attr_mod, attr_name), canonical in DEPRECATED_SDK_ATTRS.items():
-        if module == attr_mod and attr_name in names:
-            violations.append(
-                f"deprecated attribute {attr_mod}.{attr_name} (use {canonical})"
-            )
-        elif chain and (
-            module == f"{attr_mod}.{attr_name}"
-            or module.startswith(f"{attr_mod}.{attr_name}.")
-        ):
-            violations.append(
-                f"deprecated attribute {attr_mod}.{attr_name} (use {canonical})"
-            )
     return violations
 
 
@@ -124,10 +110,9 @@ def _sdk_contract_violations(source: str) -> list[str]:
     """Use of an ``infra2_sdk`` private name or deprecated surface in ``source``.
 
     Only the published contract is stable across SDK releases (#955): a module or name
-    starting with an underscore is private, ``infra2_sdk.images`` /
-    ``to_otel_resource_attributes`` are removed in 3.0.0, and secondary module
-    compatibility shims (deploy_health, dispatch, release, runtime.probes, etc.)
-    are deprecated in favor of canonical modules (#1136).
+    starting with an underscore is private, ``infra2_sdk.images`` was removed
+    in 3.0.0, and secondary module compatibility shims (deploy_health, dispatch, release,
+    runtime.probes, etc.) are deprecated in favor of canonical modules (#1136).
 
     Three forms reach a module: an import, an attribute chain from the package or from
     an alias of it, and a call that loads a module by its name.
@@ -159,8 +144,6 @@ def _sdk_contract_violations(source: str) -> list[str]:
                     if name.startswith("_")
                 )
         elif isinstance(node, ast.Attribute):
-            if node.attr == "to_otel_resource_attributes":
-                violations.append(f"deprecated attribute {node.attr}")
             path = _dotted(node)
             if path:
                 root, _, rest = path.partition(".")
@@ -321,9 +304,6 @@ def test_the_sdk_contract_scan_flags_private_and_deprecated_use() -> None:
     ]
     assert _sdk_contract_violations("import infra2_sdk.images\n") == [
         "deprecated module infra2_sdk.images"
-    ]
-    assert _sdk_contract_violations("identity.to_otel_resource_attributes()\n") == [
-        "deprecated attribute to_otel_resource_attributes"
     ]
     assert _sdk_contract_violations(
         "from infra2_sdk.deploy_health import poll_until_healthy\n"

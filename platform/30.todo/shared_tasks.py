@@ -2,6 +2,7 @@
 
 from invoke import task
 from common.common import check_service
+from common.deploy.canary_pin import primary_canary_slot
 
 
 @task
@@ -9,6 +10,6 @@ def status(c):
     """Check local todo canary status"""
     return check_service(
         c,
-        "todo",
+        primary_canary_slot().compose_service,
         "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\"",
     )

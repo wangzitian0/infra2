@@ -9,6 +9,7 @@ This module is the single reader for both ``slots.yaml`` and ``compose.yaml`` im
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -379,8 +380,8 @@ def _rewrite_slot_manifest(
             "slot": slot_id,
             "version": version,
             "digest": digest,
-            "database": f"todo_{major}_{minor}",
-            "pg_role": f"todo_{major}_{minor}_app",
+            "database": f"todo_v{major}_{minor}",
+            "pg_role": f"todo_v{major}_{minor}_app",
             "primary": True,
         }
     )
@@ -400,8 +401,8 @@ def _promote_minor_compose_slot(
     major, minor, _ = version.split(".")
     new_slot = f"v{major}-{minor}"
     new_service_name = f"todo-{new_slot}"
-    new_pg_role = f"todo_{major}_{minor}_app"
-    new_db = f"todo_{major}_{minor}"
+    new_pg_role = f"todo_v{major}_{minor}_app"
+    new_db = f"todo_v{major}_{minor}"
     new_otel_var = f"OTEL_SERVICE_NAME_V{major}_{minor}"
     old_otel_var = f"OTEL_SERVICE_NAME_{old_primary.slot.upper().replace('-', '_')}"
 
@@ -617,6 +618,20 @@ def retire_canary_slot(repo_root: Path, slot_id: str) -> list[str]:
 
     load_canary_slots(repo_root)
     return [CANARY_SLOTS_REL, CANARY_COMPOSE_REL]
+
+
+def retire_unused_canary_slots(
+    repo_root: Path, lock_texts: Mapping[str, str]
+) -> list[str]:
+    """Retire every non-primary slot with zero referencing consumers in ``lock_texts``."""
+    changed: list[str] = []
+    for slot in load_canary_slots(repo_root):
+        if slot.primary:
+            continue
+        safe, _refs = can_retire_canary_slot(slot.version, dict(lock_texts))
+        if safe:
+            changed = retire_canary_slot(repo_root, slot.slot)
+    return changed
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:
