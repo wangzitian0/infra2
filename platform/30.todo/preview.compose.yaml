@@ -159,7 +159,7 @@ services:
       interval: 10s
       timeout: 10s
       retries: 6
-      start_period: 10s
+      start_period: 45s
     networks:
       - slot
       - dokploy-network

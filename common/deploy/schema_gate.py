@@ -137,6 +137,20 @@ if not _use_storage:
         )
         sys.exit({EXIT_NOT_EVALUATED})
 db_url = sys.stdin.readline().strip()
+
+def _strip_flag(args, flag):
+    out, i = [], 0
+    while i < len(args):
+        if args[i] == flag:
+            i += 2
+        elif args[i].startswith(flag + "="):
+            i += 1
+        else:
+            out.append(args[i])
+            i += 1
+    return out
+
+
 try:
     if _use_storage:
         rest = []
@@ -166,46 +180,69 @@ try:
                 )
                 sys.exit({EXIT_NOT_EVALUATED})
         entry = getattr(storage, "check_schema_cli", None) or getattr(storage, "main", None)
-        buf = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(buf):
-                if callable(entry):
-                    code = entry(["check-schema", *rest, "--db-url", db_url, "--json"])
-                else:
-                    import runpy
 
-                    old_argv = sys.argv
-                    sys.argv = [
-                        "infra2_sdk.storage",
-                        "check-schema",
-                        *rest,
-                        "--db-url",
-                        db_url,
-                        "--json",
-                    ]
-                    sys.modules.pop("infra2_sdk.storage", None)
-                    try:
+        def _invoke_storage(call_args):
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    if callable(entry):
                         try:
-                            runpy.run_module(
-                                "infra2_sdk.storage",
-                                run_name="__main__",
-                                alter_sys=True,
-                            )
-                            code = 0
+                            rc = entry(call_args)
                         except SystemExit as exc:
-                            code = (
+                            rc = (
                                 int(exc.code)
                                 if isinstance(exc.code, int)
                                 else (1 if exc.code else 0)
                             )
-                    finally:
-                        sys.argv = old_argv
-        except BaseException:
-            raw_out = buf.getvalue()
-            if raw_out:
-                sys.stdout.write(raw_out)
-            raise
-        raw_out = buf.getvalue()
+                    else:
+                        import runpy
+
+                        old_argv = sys.argv
+                        sys.argv = ["infra2_sdk.storage", *call_args]
+                        sys.modules.pop("infra2_sdk.storage", None)
+                        try:
+                            try:
+                                runpy.run_module(
+                                    "infra2_sdk.storage",
+                                    run_name="__main__",
+                                    alter_sys=True,
+                                )
+                                rc = 0
+                            except SystemExit as exc:
+                                rc = (
+                                    int(exc.code)
+                                    if isinstance(exc.code, int)
+                                    else (1 if exc.code else 0)
+                                )
+                        finally:
+                            sys.argv = old_argv
+            except BaseException:
+                if out_buf.getvalue():
+                    sys.stdout.write(out_buf.getvalue())
+                if err_buf.getvalue():
+                    sys.stderr.write(err_buf.getvalue())
+                raise
+            return rc, out_buf.getvalue(), err_buf.getvalue()
+
+        call_args = ["check-schema", *rest, "--db-url", db_url, "--json"]
+        code, raw_out, raw_err = _invoke_storage(call_args)
+        if (
+            code != 0
+            and "--timeout" in rest
+            and "unrecognized arguments" in raw_err
+            and "--timeout" in raw_err
+        ):
+            call_args = [
+                "check-schema",
+                *_strip_flag(rest, "--timeout"),
+                "--db-url",
+                db_url,
+                "--json",
+            ]
+            code, raw_out, raw_err = _invoke_storage(call_args)
+        if raw_err:
+            sys.stderr.write(raw_err)
         stripped = raw_out.strip()
         payload = None
         if stripped.startswith("{{"):
@@ -242,7 +279,7 @@ try:
         elif raw_out:
             sys.stdout.write(raw_out)
     else:
-        code = schema_check.main([*sys.argv[1:], "--db-url", db_url])
+        code = schema_check.main([*_strip_flag(sys.argv[1:], "--timeout"), "--db-url", db_url])
 except SystemExit:
     raise
 except Exception as exc:
@@ -290,12 +327,15 @@ def gate_applies(service: str) -> bool:
     return service in _SCHEMA_CHECK_SPECS
 
 
+_SCHEMA_CHECK_TIMEOUT_SECONDS = "30"
+
+
 def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
     """The SDK ``schema_check`` options for ``spec``; ``_LAUNCHER`` adds ``--db-url``."""
     argv = ["--metadata", spec.metadata]
     for module in spec.imports:
         argv += ["--import", module]
-    return [*argv, "--label", service]
+    return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]
 
 
 def _ssh_args(host: str) -> list[str]:

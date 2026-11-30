@@ -47,10 +47,10 @@ services:
       test:
       - CMD-SHELL
       - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=8).read()"
-      interval: 15s
+      interval: 10s
       timeout: 10s
-      retries: 3
-      start_period: 10s
+      retries: 6
+      start_period: 45s
     x-routes:
       service: platform-todo
       port: 8000

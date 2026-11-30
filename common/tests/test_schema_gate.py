@@ -249,6 +249,8 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "src.platform.extension.sql",
         "--label",
         "finance_report/app",
+        "--timeout",
+        "30",
     ]
     # The database URL travels on stdin only; the launcher adds it as --db-url.
     assert docker_call["input"] == f"{url}\n"
@@ -651,16 +653,46 @@ def test_launcher_falls_back_to_storage_runpy_and_runtime_schema_check(tmp_path)
     (tmp_path / "rt_stub" / "infra2_sdk" / "__init__.py").write_text("")
     (rt / "__init__.py").write_text("")
     (rt / "schema_check.py").write_text(
-        "def main(argv):\n    print('ROLLBACK_CLASS: A')\n    return 0\n"
+        "def main(argv):\n    assert '--timeout' not in argv\n    print('ROLLBACK_CLASS: A')\n    return 0\n"
     )
     res_rt = _run_launcher(
         tmp_path,
-        ["--metadata", "m:x"],
+        ["--metadata", "m:x", "--timeout", "30"],
         "postgresql://h/db\n",
         tmp_path / "rt_stub",
     )
     assert res_rt.returncode == 0, res_rt.stderr
     assert "ROLLBACK_CLASS: A" in res_rt.stdout
+
+
+def test_launcher_retries_without_timeout_on_pre_4143_argparse_cli(tmp_path):
+    """Older SDK storage CLIs reject --timeout; _LAUNCHER retries without it."""
+    stub = _stub_sdk(
+        tmp_path,
+        storage_source=(
+            "import argparse, json\n"
+            "def check_schema_cli(argv):\n"
+            "    p = argparse.ArgumentParser()\n"
+            "    sub = p.add_subparsers(dest='cmd', required=True)\n"
+            "    cs = sub.add_parser('check-schema')\n"
+            "    cs.add_argument('--metadata')\n"
+            "    cs.add_argument('--label')\n"
+            "    cs.add_argument('--db-url')\n"
+            "    cs.add_argument('--json', action='store_true')\n"
+            "    args = p.parse_args(argv)\n"
+            "    print(json.dumps({'rollback_class': 'A', 'migrations_pending': False, 'label': args.label}))\n"
+            "    return 0\n"
+        ),
+    )
+    res = _run_launcher(
+        tmp_path,
+        ["--metadata", "m:x", "--label", "finance_report/app", "--timeout", "30"],
+        "postgresql://h/db\n",
+        stub,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in res.stdout
+    assert "unrecognized arguments" not in res.stderr
 
 
 def test_launcher_storage_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
@@ -770,6 +802,8 @@ def test_launcher_imports_modules_against_real_storage_cli(tmp_path):
             "mod_a",
             "--label",
             "finance_report/app",
+            "--timeout",
+            "30",
         ],
         input="\n",
         text=True,
@@ -795,6 +829,8 @@ def test_launcher_fails_closed_when_storage_import_module_fails(tmp_path):
             "nonexistent_schema_mod",
             "--label",
             "finance_report/app",
+            "--timeout",
+            "30",
         ],
         input="postgresql://h/db\n",
         text=True,
@@ -884,6 +920,8 @@ def test_schema_check_argv_lists_each_import_in_order():
         "y",
         "--label",
         "s/app",
+        "--timeout",
+        "30",
     ]
 
 
