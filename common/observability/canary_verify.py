@@ -56,8 +56,8 @@ SSO_PROTECTED_STATUSES = frozenset({301, 302, 303, 307, 308, 401, 403})
 # A timestamp may run ahead of the local clock by this much before it counts as skew.
 CLOCK_SKEW_TOLERANCE_SECONDS = 60
 # Startup grace after container State.StartedAt to absorb deploy restart probe ticks (#1720;
-# covers compose.yaml start_period plus initial 45s slot stabilization window).
-RESTART_GRACE_SECONDS = 45
+# covers compose.yaml start_period: 45s from #2149 plus one 60s availability probe interval).
+RESTART_GRACE_SECONDS = 105
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
