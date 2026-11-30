@@ -87,7 +87,6 @@ def test_todo_declares_a_probe_on_the_internal_canary_status(deploy) -> None:
     by_name = {probe.name: probe for probe in attrs.probes}
     assert set(by_name) == {
         "todo-canary-status",
-        "todo-v4-13-canary-status",
     }
     probe = by_name["todo-canary-status"]
     assert probe.kind == "http"
@@ -103,17 +102,10 @@ def test_probe_renders_into_the_probe_runner_specs() -> None:
     lines = [
         line
         for line in render_probe_spec_text().splitlines()
-        if line.startswith(
-            (
-                "todo-canary-status|",
-                "todo-v4-13-canary-status|",
-            )
-        )
+        if line.startswith(("todo-canary-status|",))
     ]
     assert lines == [
         "todo-canary-status|http|http://platform-todo-v4-14${ENV_SUFFIX}:8000/api/canary/status"
-        "|200|error|15||platform/todo",
-        "todo-v4-13-canary-status|http|http://platform-todo-v4-13${ENV_SUFFIX}:8000/api/canary/status"
         "|200|error|15||platform/todo",
     ]
 
@@ -139,7 +131,7 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
 def test_public_router_does_not_name_the_canary_status() -> None:
     """A second guard on the label itself: the public rule must not mention the path."""
     services = compose_services(COMPOSE)
-    for slot_service in ("todo-v4-13", "todo-v4-14"):
+    for slot_service in ("todo-v4-14",):
         labels = services[slot_service]["labels"]
         public_rules = [
             label
@@ -235,8 +227,8 @@ def test_todo_policy_never_reads_the_superuser_secrets() -> None:
 
 def test_compose_runs_a_vault_agent_and_mounts_its_secrets_read_only() -> None:
     services = compose_services(COMPOSE)
-    assert set(services) == {"vault-agent", "todo-v4-13", "todo-v4-14"}
-    for slot_service in ("todo-v4-13", "todo-v4-14"):
+    assert set(services) == {"vault-agent", "todo-v4-14"}
+    for slot_service in ("todo-v4-14",):
         todo = services[slot_service]
         assert "secrets:/secrets:ro" in todo["volumes"]
         assert "vault-agent" in todo["depends_on"]
@@ -260,10 +252,7 @@ def test_secrets_facet_names_the_compose_containers() -> None:
     services = compose_services(COMPOSE)
     assert facet.auth_method == "approle"
     assert facet.vault_agent_container == services["vault-agent"]["container_name"]
-    assert facet.app_containers == (
-        services["todo-v4-13"]["container_name"],
-        services["todo-v4-14"]["container_name"],
-    )
+    assert facet.app_containers == (services["todo-v4-14"]["container_name"],)
 
 
 def test_todo_role_name_is_one_fact_across_deployer_and_database_url(deploy) -> None:
@@ -288,7 +277,7 @@ def test_the_canary_ro_login_is_gone_and_the_prune_removes_its_vault_key(
         "_ensure_canary_" + "postgres_role",
     ):
         assert not hasattr(deployer, name), name
-    env = compose_services(COMPOSE)["todo-v4-13"]["environment"]
+    env = compose_services(COMPOSE)["todo-v4-14"]["environment"]
     assert [name for name in env if "POSTGRES" in name] == []
     template = _todo_template()
     assert "CANARY_POSTGRES_PASSWORD" not in template
@@ -615,16 +604,13 @@ def test_todos_storage_sql_provisions_todo_app_role_and_table(deploy) -> None:
             f"ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS '{label}'"
             in normalized
         )
-    for role in ("todo_v4_13_app", "todo_4_14_app"):
+    for role in ("todo_4_14_app",):
         assert f"CREATE ROLE {role} LOGIN NOSUPERUSER" in normalized
         assert (
             f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO {role}"
             in normalized
         )
-    for db, role in (
-        ("todo_v4_13", "todo_v4_13_app"),
-        ("todo_4_14", "todo_4_14_app"),
-    ):
+    for db, role in (("todo_4_14", "todo_4_14_app"),):
         assert f"CREATE DATABASE {db} OWNER {role}" in normalized
         assert f"\\connect {db}" in sql
     assert "SUPERUSER" not in normalized.replace("NOSUPERUSER", "")
@@ -650,7 +636,7 @@ def test_todo_compose_enables_all_four_app_peer_capabilities() -> None:
     from common.deploy.compose_compile import load_stack
 
     doc = yaml.safe_load(load_stack("platform/30.todo/compose.yaml").compiled)
-    for slot_service in ("todo-v4-13", "todo-v4-14"):
+    for slot_service in ("todo-v4-14",):
         env = doc["services"][slot_service]["environment"]
         for key in (
             "S3_ENDPOINT",
@@ -951,10 +937,7 @@ def test_probe_target_matches_the_compose_container_port_and_app_route() -> None
         probe.name: probe for probe in reg.service_attrs()["platform/todo"].probes
     }
     services = compose_services(COMPOSE)
-    for probe_name, svc_key in (
-        ("todo-canary-status", "todo-v4-14"),
-        ("todo-v4-13-canary-status", "todo-v4-13"),
-    ):
+    for probe_name, svc_key in (("todo-canary-status", "todo-v4-14"),):
         probe = by_name[probe_name]
         target = urlsplit(probe.target.replace("${ENV_SUFFIX}", "-staging"))
         service = services[svc_key]

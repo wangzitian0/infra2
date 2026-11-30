@@ -584,6 +584,41 @@ def can_retire_canary_slot(
     return (len(users) == 0, tuple(users))
 
 
+def retire_canary_slot(repo_root: Path, slot_id: str) -> list[str]:
+    """Remove a retired non-primary Canary slot from ``slots.yaml`` and ``compose.yaml``."""
+    slots_path = repo_root / CANARY_SLOTS_REL
+    compose_path = repo_root / CANARY_COMPOSE_REL
+    slots = load_canary_slots(repo_root)
+    target = next((s for s in slots if s.slot == slot_id), None)
+    if target is None:
+        raise CanaryPinError(f"{CANARY_SLOTS_REL} has no slot {slot_id!r}")
+    if target.primary:
+        raise CanaryPinError(f"cannot retire primary Canary slot {slot_id!r}")
+    if len(slots) <= 1:
+        raise CanaryPinError(f"cannot retire the only Canary slot {slot_id!r}")
+
+    slots_doc = safe_load_text(yaml, slots_path.read_text(encoding="utf-8")) or {}
+    slots_doc["slots"] = [
+        entry
+        for entry in (slots_doc.get("slots") or [])
+        if not (isinstance(entry, dict) and entry.get("slot") == slot_id)
+    ]
+    slots_path.write_text(
+        yaml.safe_dump(slots_doc, sort_keys=False, width=10**6), encoding="utf-8"
+    )
+
+    compose_doc = safe_load_text(yaml, compose_path.read_text(encoding="utf-8")) or {}
+    services = compose_doc.get("services")
+    if isinstance(services, dict):
+        services.pop(target.compose_service, None)
+    compose_path.write_text(
+        yaml.safe_dump(compose_doc, sort_keys=False, width=10**6), encoding="utf-8"
+    )
+
+    load_canary_slots(repo_root)
+    return [CANARY_SLOTS_REL, CANARY_COMPOSE_REL]
+
+
 def _version_tuple(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 

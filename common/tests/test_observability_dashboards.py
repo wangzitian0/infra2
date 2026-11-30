@@ -889,7 +889,6 @@ SERVICE_METRICS = {
     "truealpha-data-engine": set(),
     "platform-alerting": _NEW_HTTP | {"http.server.active_requests"},
     "platform-todo": _TODO_METRICS,
-    "platform-todo-v4-13": _TODO_METRICS,
     "platform-todo-v4-14": _TODO_METRICS,
 }
 KNOWN_SERVICES = SERVICE_METRICS.keys() | _FINANCE_REPORT_SERVICES

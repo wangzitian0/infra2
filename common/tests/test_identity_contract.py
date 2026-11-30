@@ -593,7 +593,6 @@ def test_the_container_values_exist_for_both_classes() -> None:
     """Control: the container values exist for every service of both classes."""
     assert {(service_id, name) for service_id, name, _ in PLATFORM_VALUES} == {
         ("platform/alerting", "feishu-alert-bridge"),
-        ("platform/todo", "todo-v4-13"),
         ("platform/todo", "todo-v4-14"),
     }
     assert {service_id for service_id, _, _ in APP_VALUES} == {
