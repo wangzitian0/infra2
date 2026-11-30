@@ -378,8 +378,8 @@ class DataEngineDeployer(Deployer):
             try:
                 return c.run(
                     "ssh -o BatchMode=yes -o ConnectTimeout=10 "
-                    "-o ControlMaster=auto -o ControlPersist=60 "
-                    "-o ControlPath=/tmp/ssh-cm-%r@%h:%p "
+                    "-o ControlMaster=auto -o ControlPersist=60s "
+                    "-o ControlPath=/tmp/infra2-data-engine-%r@%h:%p "
                     f'{ssh_user}@{host} "{command}"',
                     warn=True,
                     hide=True,

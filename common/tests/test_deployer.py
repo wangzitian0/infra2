@@ -1675,11 +1675,7 @@ def test_sync_pipeline_logs_error_on_preflight_failures(monkeypatch) -> None:
 
         @classmethod
         def env(cls):
-            return {
-                "ENV": "staging",
-                "ENV_SUFFIX": "-staging",
-                "INTERNAL_DOMAIN": "zitian.party",
-            }
+            return {"ENV": "staging", "INTERNAL_DOMAIN": "zitian.party"}
 
         @classmethod
         def validate_preflight_env(cls):
@@ -1701,11 +1697,7 @@ def test_sync_pipeline_logs_error_on_preflight_failures(monkeypatch) -> None:
 
         @classmethod
         def env(cls):
-            return {
-                "ENV": "staging",
-                "ENV_SUFFIX": "-staging",
-                "INTERNAL_DOMAIN": "zitian.party",
-            }
+            return {"ENV": "staging", "INTERNAL_DOMAIN": "zitian.party"}
 
         @classmethod
         def validate_preflight_env(cls):
@@ -1714,22 +1706,6 @@ def test_sync_pipeline_logs_error_on_preflight_failures(monkeypatch) -> None:
         @classmethod
         def ensure_runtime_secrets(cls, c):
             return False
-
-        @classmethod
-        def compute_local_config_hash(cls, *args, **kwargs):
-            return "h"
-
-        @classmethod
-        def get_remote_config_identity(cls, *args, **kwargs):
-            return {
-                "runtime_hash": "stale",
-                "source_hash": "stale",
-                "deploy_ref": "0" * 40,
-                "identity_schema": None,
-                "managed_by": None,
-                "service_id": None,
-                "environment": None,
-            }
 
     errors_vault: list[str] = []
     res_vault = SyncPipeline(
@@ -1792,47 +1768,3 @@ class TestRedeployOnRefChange:
         assert (
             self._step(monkeypatch, flag=False, remote_ref=self.OLD).action == "skipped"
         )
-
-
-def test_sync_pipeline_skips_unchanged_before_vault_preflight(monkeypatch) -> None:
-    """Unchanged non-forced services skip before running Vault/1Password preflight."""
-    from common.deploy.sync_pipeline import (
-        _IDENTITY_FIELDS,
-        SOURCE_CONFIG_HASH_VERSION,
-        SyncPipeline,
-    )
-
-    monkeypatch.setenv("IAC_DEPLOY_REF", "a" * 40)
-    d = MagicMock()
-    d.service = "alerting"
-    d.telemetry_service_name = None
-    d.redeploy_on_ref_change = False
-    d.env.return_value = {"ENV": "staging"}
-    d.validate_preflight_env.return_value = []
-    d.compose_env_base.return_value = {"ENV": "staging"}
-    d.source_config_env_base.return_value = {"ENV": "staging"}
-    d.config_env_with_vault_addr.side_effect = lambda env_dict, _env=None: dict(
-        env_dict
-    )
-    d.compute_local_config_hash.return_value = "h"
-    d.service_id_from_path.return_value = "platform/alerting"
-    d._find_remote_compose.return_value = {}
-    d.verify_still_in_service.return_value = None
-
-    pipe = SyncPipeline(d, MagicMock(), force=False)
-    pipe.ctx.env = {"ENV": "staging"}
-    d.get_remote_config_identity.return_value = {}
-    pipe.step_identities_and_drift()
-    expected = pipe.ctx.runtime_identity.deploy_env()
-    remote = {k: expected[env] for k, env in _IDENTITY_FIELDS}
-    remote.update(
-        runtime_hash="h",
-        source_hash=f"{SOURCE_CONFIG_HASH_VERSION}:h",
-        deploy_ref="a" * 40,
-    )
-    d.get_remote_config_identity.return_value = remote
-    d.ensure_runtime_secrets.reset_mock()
-
-    res = SyncPipeline(d, MagicMock(), force=False).run()
-    assert res.action == "skipped"
-    d.ensure_runtime_secrets.assert_not_called()

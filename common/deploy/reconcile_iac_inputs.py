@@ -2612,6 +2612,28 @@ def _run_one_command(
     return record
 
 
+def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
+    """True when contiguous staging non-platform commands share no companion dependency."""
+    if len(batch) <= 1:
+        return False
+    if any(
+        command.deploy_type != "staging" or _is_platform_unit(command)
+        for command in batch
+    ):
+        return False
+    batch_services = {
+        name for command in batch for name in command.service.split(",") if name
+    }
+    for name in batch_services:
+        try:
+            companions = service_spec(name).companions
+        except Exception:  # noqa: BLE001 - unknown services remain sequential
+            return False
+        if any(companion in batch_services for companion in companions):
+            return False
+    return True
+
+
 def run_deploy_commands(
     commands: Sequence[DeployCommand],
     *,
@@ -2621,18 +2643,18 @@ def run_deploy_commands(
         "%Y-%m-%dT%H:%M:%SZ"
     ),
 ) -> list[dict]:
-    """Run deploy commands sequentially for platform units and concurrently across independent apps.
+    """Run deploy commands sequentially for platform/prod units and concurrently across independent staging apps.
 
-    Platform units retain dependency order and at most MAX_UNIT_RETRIES backoff retries on
-    transient faults. Contiguous non-platform app batches run concurrently while stopping before
-    any subsequent batch when a command exits non-zero.
+    Platform and prod units retain dependency order and immediate fail-fast on non-zero exit
+    (with bounded retry backoff for transient platform faults). Independent staging app batches run
+    concurrently while halting before any subsequent batch if any command exits non-zero.
     """
     results: list[dict] = []
-    for (_deploy_type, is_platform), group in itertools.groupby(
+    for _key, group in itertools.groupby(
         commands, key=lambda command: (command.deploy_type, _is_platform_unit(command))
     ):
         batch = list(group)
-        if is_platform or len(batch) <= 1:
+        if not _can_parallelize_batch(batch):
             failed = False
             for command in batch:
                 record = _run_one_command(

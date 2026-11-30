@@ -174,3 +174,23 @@ def test_a_pull_that_times_out_fails_closed_with_the_same_message(deployer) -> N
     error = deployer.verify_runtime_applied(context, {"IMAGE_DIGEST": DIGEST})
     assert error and "could not be pulled" in error
     assert f"timed out after {deployer.PULL_DEADLINE_SECONDS}s" in error
+
+
+def test_verify_runtime_applied_uses_namespaced_control_master_and_local_digest_check(
+    deployer,
+) -> None:
+    """SSH ControlMaster uses a repo-namespaced ControlPath and skips remote pull when digest exists locally."""
+    context = _Context(
+        pull=_Result(DIGEST),
+        images=[[IMAGE, IMAGE]],
+        health=[["healthy", "healthy"]],
+    )
+    assert deployer.verify_runtime_applied(context, {"IMAGE_DIGEST": DIGEST}) is None
+    pull_cmd = context.calls[0][0]
+    assert "-o ControlMaster=auto" in pull_cmd
+    assert "-o ControlPersist=60s" in pull_cmd
+    assert "-o ControlPath=/tmp/infra2-data-engine-" in pull_cmd
+    assert (
+        f"docker image inspect {IMAGE} >/dev/null 2>&1 || docker pull -q {IMAGE}"
+        in pull_cmd
+    )

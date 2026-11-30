@@ -6498,3 +6498,31 @@ def test_run_deploy_commands_runs_independent_apps_in_parallel() -> None:
     results = run_deploy_commands(commands, runner=parallel_runner)
     assert [r["service"] for r in results] == ["finance_report/app", "truealpha/app"]
     assert all(r["returncode"] == 0 for r in results)
+
+
+def test_run_deploy_commands_keeps_prod_apps_sequential_on_failure() -> None:
+    """Prod app deployments remain strictly sequential and fail fast on first error."""
+    from common.deploy.reconcile_iac_inputs import DeployCommand
+
+    commands = [
+        DeployCommand(
+            service="finance_report/app",
+            deploy_type="prod",
+            argv=("deploy", "fr-prod"),
+        ),
+        DeployCommand(
+            service="truealpha/app",
+            deploy_type="prod",
+            argv=("deploy", "ta-prod"),
+        ),
+    ]
+    calls: list[tuple[str, ...]] = []
+
+    def fail_first_runner(argv, **_kwargs):
+        calls.append(tuple(argv))
+        return subprocess.CompletedProcess(argv, 1, "", "boom")
+
+    results = run_deploy_commands(commands, runner=fail_first_runner)
+    assert len(calls) == 1
+    assert [r["service"] for r in results] == ["finance_report/app"]
+    assert results[0]["returncode"] == 1

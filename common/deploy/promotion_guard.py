@@ -212,7 +212,7 @@ def require_upstream_post(
         pending_tags = [tag for tag in window_tags if tag != after]
         fetched: dict[str, Any] = {}
         if pending_tags:
-            with ThreadPoolExecutor(max_workers=min(8, len(pending_tags))) as executor:
+            with ThreadPoolExecutor(max_workers=min(4, len(pending_tags))) as executor:
                 fetched = dict(zip(pending_tags, executor.map(staging, pending_tags)))
         for tag in window_tags:
             reading = readings["staging soak"] if tag == after else fetched[tag]
