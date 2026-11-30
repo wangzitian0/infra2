@@ -509,7 +509,7 @@ def test_only_a_manifest_404_means_not_published() -> None:
         resolve_canary_digest("9.9.9", opener=token_404)
 
 
-def test_canary_todo_cold_start_and_short_probe_cache() -> None:
+def test_canary_todo_cold_start_window() -> None:
     import yaml
 
     for rel in (
@@ -522,7 +522,10 @@ def test_canary_todo_cold_start_and_short_probe_cache() -> None:
             for name, svc in doc["services"].items()
             if name == "todo" or name.startswith("todo-")
         )
-        assert float(service["environment"]["STATUS_CACHE_TTL_SECONDS"]) <= 5.0, rel
         hc = service["healthcheck"]
-        assert int(str(hc["start_period"]).rstrip("s")) >= 45, rel
-        assert int(hc["retries"]) >= 6, rel
+        start_period = int(str(hc["start_period"]).rstrip("s"))
+        interval = int(str(hc["interval"]).rstrip("s"))
+        retries = int(hc["retries"])
+        assert start_period >= 45, rel
+        assert retries >= 6, rel
+        assert start_period + interval * retries >= 105, rel

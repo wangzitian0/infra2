@@ -28,7 +28,6 @@ services:
     environment:
       PORT: '8000'
       PYTHONDONTWRITEBYTECODE: '1'
-      STATUS_CACHE_TTL_SECONDS: '5'
       ENVIRONMENT: ${ENV}
       S3_BUCKET: platform-canary
       S3_KEY_PREFIX: canary/v4-14/
