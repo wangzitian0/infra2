@@ -666,7 +666,7 @@ def test_launcher_falls_back_to_storage_runpy_and_runtime_schema_check(tmp_path)
 
 
 def test_launcher_retries_without_timeout_on_pre_4143_argparse_cli(tmp_path):
-    """Images with infra2-sdk <= 4.14.2 reject --timeout; _LAUNCHER retries without it."""
+    """Older SDK storage CLIs reject --timeout; _LAUNCHER retries without it."""
     stub = _stub_sdk(
         tmp_path,
         storage_source=(
