@@ -28,6 +28,7 @@ services:
     environment:
       PORT: '8000'
       PYTHONDONTWRITEBYTECODE: '1'
+      STATUS_CACHE_TTL_SECONDS: '5'
       ENVIRONMENT: ${ENV}
       S3_BUCKET: platform-canary
       S3_KEY_PREFIX: canary/v4-14/
@@ -47,10 +48,10 @@ services:
       test:
       - CMD-SHELL
       - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=8).read()"
-      interval: 15s
+      interval: 10s
       timeout: 10s
-      retries: 3
-      start_period: 10s
+      retries: 6
+      start_period: 45s
     x-routes:
       service: platform-todo
       port: 8000

@@ -127,6 +127,7 @@ services:
         condition: service_completed_successfully
     environment:
       PORT: "8000"
+      STATUS_CACHE_TTL_SECONDS: "5"
       ENVIRONMENT: ${ENV}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       DATABASE_URL: postgresql://todo_app:${TODO_POSTGRES_PASSWORD}@platform-postgres${ENV_SUFFIX}:5432/postgres
@@ -159,7 +160,7 @@ services:
       interval: 10s
       timeout: 10s
       retries: 6
-      start_period: 10s
+      start_period: 45s
     networks:
       - slot
       - dokploy-network

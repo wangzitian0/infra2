@@ -290,12 +290,15 @@ def gate_applies(service: str) -> bool:
     return service in _SCHEMA_CHECK_SPECS
 
 
+_SCHEMA_CHECK_TIMEOUT_SECONDS = "30"
+
+
 def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
     """The SDK ``schema_check`` options for ``spec``; ``_LAUNCHER`` adds ``--db-url``."""
     argv = ["--metadata", spec.metadata]
     for module in spec.imports:
         argv += ["--import", module]
-    return [*argv, "--label", service]
+    return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]
 
 
 def _ssh_args(host: str) -> list[str]:

@@ -249,6 +249,8 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "src.platform.extension.sql",
         "--label",
         "finance_report/app",
+        "--timeout",
+        "30",
     ]
     # The database URL travels on stdin only; the launcher adds it as --db-url.
     assert docker_call["input"] == f"{url}\n"
@@ -535,6 +537,8 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
         "x_mod",
         "--label",
         "finance_report/app",
+        "--timeout",
+        "30",
     ]
     url = "postgresql+asyncpg://u:p@h:5432/db"
     result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
@@ -610,6 +614,8 @@ def test_launcher_prefers_storage_check_schema_on_v410_sdk(tmp_path):
         "y_mod",
         "--label",
         "finance_report/app",
+        "--timeout",
+        "30",
     ]
     url = "postgresql+asyncpg://u:p@h:5432/db"
     result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
@@ -884,6 +890,8 @@ def test_schema_check_argv_lists_each_import_in_order():
         "y",
         "--label",
         "s/app",
+        "--timeout",
+        "30",
     ]
 
 
