@@ -13,7 +13,9 @@ COMPOSE_REL = "finance_report/finance_report/10.app/compose.yaml"
 
 
 def _assert_livez_healthcheck(doc: dict) -> None:
-    healthcheck = (doc.get("services") or {}).get("backend", {}).get("healthcheck") or {}
+    healthcheck = (doc.get("services") or {}).get("backend", {}).get(
+        "healthcheck"
+    ) or {}
     joined = " ".join(str(part) for part in (healthcheck.get("test") or []))
     assert "http://127.0.0.1:8000/livez" in joined
     assert "/health" not in joined
