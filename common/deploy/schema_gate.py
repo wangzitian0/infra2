@@ -196,15 +196,22 @@ try:
                                 else (1 if exc.code else 0)
                             )
                     else:
+                        import importlib.util
                         import runpy
 
                         old_argv = sys.argv
-                        sys.argv = ["infra2_sdk.storage", *call_args]
-                        sys.modules.pop("infra2_sdk.storage", None)
+                        target_mod = "infra2_sdk.storage"
+                        if (
+                            getattr(getattr(storage, "__spec__", None), "submodule_search_locations", None) is None
+                            and importlib.util.find_spec("infra2_sdk.delivery") is not None
+                        ):
+                            target_mod = "infra2_sdk.delivery"
+                        sys.argv = [target_mod, *call_args]
+                        sys.modules.pop(target_mod, None)
                         try:
                             try:
                                 runpy.run_module(
-                                    "infra2_sdk.storage",
+                                    target_mod,
                                     run_name="__main__",
                                     alter_sys=True,
                                 )

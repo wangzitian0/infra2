@@ -181,8 +181,12 @@ def _services(path: str) -> dict:
 
 
 def test_preview_todo_service_repeats_the_staging_compose_fields():
+    from common.deploy.canary_pin import primary_canary_slot
+
     # The preview compose is a single-slot copy synced with primary compose slot fields.
-    prod = _services("platform/30.todo/compose.yaml")["todo-v4-14"]
+    prod = _services("platform/30.todo/compose.yaml")[
+        primary_canary_slot().compose_service
+    ]
     slot = _services("platform/30.todo/preview.compose.yaml")["todo"]
     assert "build" not in prod and "build" not in slot
     for field in (

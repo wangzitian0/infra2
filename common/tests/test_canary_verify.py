@@ -382,8 +382,8 @@ def test_remote_queries_filter_on_environment_and_window(environment: str) -> No
 
     assert predicate in traces_sql
     assert predicate in logs_sql
-    assert "'platform-todo-v4-14'" in traces_sql
-    assert "'platform-todo-v4-14'" in logs_sql
+    assert "'platform-todo-v4-15'" in traces_sql
+    assert "'platform-todo-v4-15'" in logs_sql
     assert "INTERVAL 3600 SECOND" in traces_sql
     assert "INTERVAL 3600 SECOND" in logs_sql
     assert traces_sql.startswith("SELECT count(), ")
@@ -485,8 +485,8 @@ def test_alert_bridge_summary_reports_the_real_status() -> None:
 @pytest.mark.parametrize(
     ("environment", "bridge", "todo"),
     [
-        ("production", "platform-alerting", "platform-todo-v4-14"),
-        ("staging", "platform-alerting-staging", "platform-todo-v4-14-staging"),
+        ("production", "platform-alerting", "platform-todo-v4-15"),
+        ("staging", "platform-alerting-staging", "platform-todo-v4-15-staging"),
     ],
 )
 def test_the_ssh_command_asks_the_bridge_of_the_same_environment(
@@ -1513,6 +1513,42 @@ def test_schema_check_command_uses_storage_check_schema(tmp_path: Path) -> None:
         "--label",
         "platform/todo",
     ]
+
+    # v4.15+: infra2_sdk.delivery owns check-schema; storage exits 0 with no output.
+    (sdk_stub / "infra2_sdk" / "storage.py").write_text("")
+    (sdk_stub / "infra2_sdk" / "delivery.py").write_text(
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        "if args == ['--help']:\n"
+        "    print('usage: check-schema poll check-hooks')\n"
+        "    raise SystemExit(0)\n"
+        "assert args[0] == 'check-schema', args\n"
+        "import canary_schema  # noqa: F401 - verifies PYTHONPATH includes app dir\n"
+        "print(json.dumps({'entry': 'delivery', 'args': args}))\n"
+    )
+    res_v415 = subprocess.run(
+        ["sh", "-c", rewritten_sh],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "PYTHONPATH": str(sdk_stub),
+        },
+        timeout=30,
+    )
+    assert res_v415.returncode == 0, res_v415.stderr
+    assert json.loads(res_v415.stdout) == {
+        "entry": "delivery",
+        "args": [
+            "check-schema",
+            "--metadata",
+            "canary_schema:METADATA",
+            "--db-url",
+            "postgresql://u:p@h:5432/db",
+            "--label",
+            "platform/todo",
+        ],
+    }
 
 
 def test_app_peer_pillar_rejects_unsupported_and_accepts_platform_todo_service() -> (
