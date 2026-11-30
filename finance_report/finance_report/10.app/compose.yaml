@@ -128,10 +128,12 @@ services:
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-finance-report-backend}
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      # Probe ASGI process liveness (/livez), not 8-dependency /health, so external latency cannot trigger Traefik 503 (#2054).
+      test: [ "CMD", "curl", "-f", "http://127.0.0.1:8000/livez" ]
       # Keep the fixed stack aligned with preview. A live staging cold start on
       # 2026-08-18 needed 177s before the first successful /health response.
       start_period: 450s
+      start_interval: 5s
       interval: 30s
       retries: 3
       timeout: 5s
