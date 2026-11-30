@@ -377,7 +377,10 @@ class DataEngineDeployer(Deployer):
         def remote(command: str, timeout: int | None = None):
             try:
                 return c.run(
-                    f'ssh -o BatchMode=yes -o ConnectTimeout=10 {ssh_user}@{host} "{command}"',
+                    "ssh -o BatchMode=yes -o ConnectTimeout=10 "
+                    "-o ControlMaster=auto -o ControlPersist=60s "
+                    "-o ControlPath=/tmp/infra2-data-engine-%r@%h:%p "
+                    f'{ssh_user}@{host} "{command}"',
                     warn=True,
                     hide=True,
                     timeout=timeout,
@@ -394,7 +397,8 @@ class DataEngineDeployer(Deployer):
         # failed Result (review on #645); both shapes become the same fail-closed string.
         try:
             pulled = remote(
-                f"docker pull -q {expected_image}", timeout=cls.PULL_DEADLINE_SECONDS
+                f"docker image inspect {expected_image} >/dev/null 2>&1 || docker pull -q {expected_image}",
+                timeout=cls.PULL_DEADLINE_SECONDS,
             )
         except CommandTimedOut as timed_out:
             pulled = None
