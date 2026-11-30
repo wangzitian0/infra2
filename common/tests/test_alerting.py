@@ -374,6 +374,20 @@ def test_log_error_alert_rule_carries_its_query_in_the_v5_queries_envelope() -> 
     ]
     assert payload["condition"]["alertOnAbsent"] is False
 
+    regex_payload = build_signoz_log_alert_rule_payload(
+        alert_name="PlatformTodoErrorLogs",
+        service_name="platform-todo",
+        service_id="platform/todo",
+        service_name_regex="^platform-todo(-v[0-9]+-[0-9]+)?$",
+        channel_names=["channel-1"],
+        summary="todo emitted error logs",
+    )
+    expr = regex_payload["condition"]["compositeQuery"]["queries"][0]["spec"]["filter"][
+        "expression"
+    ]
+    assert "resource.service.name REGEXP '^platform-todo(-v[0-9]+-[0-9]+)?$'" in expr
+    assert regex_payload["labels"]["service"] == "platform-todo"
+
 
 def test_signoz_filter_literals_escape_quotes_and_backslashes() -> None:
     """#906: a value cannot close the filter literal early and inject a condition."""

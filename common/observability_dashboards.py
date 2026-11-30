@@ -126,6 +126,7 @@ class LogErrorAlertDefinition:
     eval_window: str = "5m0s"
     frequency: str = "1m"
     runbook_url: str = ""
+    service_name_regex: str = ""
 
     def to_signoz_payload(self, channel_names: list[str]) -> dict[str, Any]:
         """Render this definition into a SigNoz threshold-rule payload.
@@ -145,6 +146,7 @@ class LogErrorAlertDefinition:
             service_id=self.service_id,
             environment=self.environment,
             runbook_url=self.runbook_url,
+            service_name_regex=self.service_name_regex,
         )
 
 
@@ -349,6 +351,7 @@ def load_alert_definitions(
                     eval_window=str(raw.get("eval_window") or "5m0s"),
                     frequency=str(raw.get("frequency") or "1m"),
                     runbook_url=str(raw.get("runbook_url") or catalog_runbook_url),
+                    service_name_regex=str(raw.get("service_name_regex") or ""),
                 )
             )
     return definitions

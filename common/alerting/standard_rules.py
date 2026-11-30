@@ -25,9 +25,14 @@ STANDARD_RUNBOOK_URL = (
 
 
 def _error_logs(
-    alert_name: str, service_id: str, service_name: str, threshold: int
+    alert_name: str,
+    service_id: str,
+    service_name: str,
+    threshold: int,
+    *,
+    service_name_regex: str = "",
 ) -> dict[str, Any]:
-    return {
+    rule: dict[str, Any] = {
         "signal": "logs",
         "alert_name": alert_name,
         "service_id": service_id,
@@ -42,6 +47,9 @@ def _error_logs(
             f"{threshold} {'/'.join(ERROR_LOG_LEVELS)} log lines in 15 minutes."
         ),
     }
+    if service_name_regex:
+        rule["service_name_regex"] = service_name_regex
+    return rule
 
 
 STANDARD_RULES: tuple[dict[str, Any], ...] = (
@@ -61,7 +69,13 @@ STANDARD_RULES: tuple[dict[str, Any], ...] = (
     _error_logs(
         "PlatformAlertingErrorLogs", "platform/alerting", "platform-alerting", 5
     ),
-    _error_logs("PlatformTodoErrorLogs", "platform/todo", "platform-todo", 10),
+    _error_logs(
+        "PlatformTodoErrorLogs",
+        "platform/todo",
+        "platform-todo",
+        10,
+        service_name_regex="^platform-todo(-v[0-9]+-[0-9]+)?$",
+    ),
 )
 
 
