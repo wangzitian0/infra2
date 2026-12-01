@@ -337,10 +337,20 @@ def test_a_variable_that_the_application_cannot_default_needs_a_supply() -> None
     for facts, rule in (
         ({"source": "release"}, "B: release value must be injected by the deployment"),
         ({"source": "human"}, "B: human value must be required, injected or empty_ok"),
-        ({"composed_from": "x://{MISSING}"}, "B: composed_from references undeclared"),
     ):
         with pytest.raises(BindingGap, match=head + rule):
             bind_application_manifest(raw(), {"B": facts})
+
+    # Another manifest of the stack can declare a composed name: the join of one
+    # manifest does not apply that rule. The check of the merged copy applies it.
+    composed = bind_application_manifest(raw(), {"B": {"composed_from": "x://{OTHER}"}})
+    assert composed.supply_errors(composed_names=False) == []
+    assert composed.supply_errors() == ["B: composed_from references undeclared OTHER"]
+
+    # The join does not apply the shared variable rules of ``validate_offline``.
+    retired = bind_application_manifest(_one(field="app_env", env="app_env"), {})
+    assert retired.supply_errors() == []
+    assert "app_env: retired environment variable name" in retired.validate_offline()
 
     # The problems of one manifest are in one error.
     with pytest.raises(BindingGap, match=head + no_entry + "; " + no_source + tail):

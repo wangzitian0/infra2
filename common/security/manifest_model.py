@@ -222,8 +222,13 @@ class EnvironmentManifest(_ContractModel):
         """The contract violations of this manifest. It reads no external system."""
         return [*_check_shared_env(self), *self.supply_errors()]
 
-    def supply_errors(self) -> list[str]:
-        """The supply facts that break a supply rule. It reads this manifest only."""
+    def supply_errors(self, *, composed_names: bool = True) -> list[str]:
+        """The supply facts that break a supply rule. It reads this manifest only.
+
+        ``composed_names=False`` omits the rule that each ``composed_from`` key is a
+        declared variable. One manifest of a stack can compose a variable that another
+        manifest of the stack declares, so that rule is for the merged manifest.
+        """
         errors: list[str] = []
         declared = {f.env for f in self.fields}
         for f in self.fields:
@@ -251,7 +256,7 @@ class EnvironmentManifest(_ContractModel):
             own_key = (
                 f.store_key if f.store_key and f.store_backed and not f.empty_ok else ""
             )
-            for key in f.composed_keys:
+            for key in f.composed_keys if composed_names else ():
                 if key not in declared and key not in (provider_key, own_key):
                     errors.append(f"{f.env}: composed_from references undeclared {key}")
             for env_ref in f.composed_env:
@@ -424,8 +429,9 @@ def bind_application_manifest(
     states how infra2 supplies each one. The result is the infra2 model. A variable
     with no entry gets the default of the application. ``BindingGap`` is raised when a
     variable that is required or has no default has no entry, and when the joined
-    manifest breaks a supply rule (``supply_errors``): for example, a secret whose only
-    source is a code default.
+    manifest breaks a supply rule of one variable (``supply_errors``): for example, a
+    secret whose only source is a code default. The shared variable rules of
+    ``validate_offline`` are not applied here.
     """
     if not isinstance(raw, Mapping):
         raise ValueError("environment manifest must be a JSON object")
@@ -462,7 +468,8 @@ def bind_application_manifest(
         for entry in manifest.fields
         if _needs_supply(entry) and entry.env not in binding
     ]
-    problems += manifest.supply_errors()
+    # The stack check (``secrets_render``) applies the composed names rule to the merge.
+    problems += manifest.supply_errors(composed_names=False)
     if problems:
         raise BindingGap(
             f"the version 3 manifest and the binding do not agree: {'; '.join(problems)}. "
