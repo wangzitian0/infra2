@@ -49,10 +49,11 @@ from common.deploy.git_refs import next_patch_tag
 from common.security.manifest_merge import merge_manifests
 from common.security.manifest_model import (
     BINDING_FILE_NAME,
+    BindingGap,
     EnvironmentField,
     EnvironmentManifest,
     is_application_manifest,
-    parse_binding,
+    load_binding,
 )
 from common.security.backends import render_agent_policy, render_agent_template
 
@@ -226,13 +227,17 @@ def parse_manifest(
 
     A manifest of contract version 3 holds no supply fact: ``binding`` gives them
     (``env.binding.json`` of the stack). Raises ``ValueError`` when ``body`` is not valid
-    manifest JSON, declares no fields, or is version 3 with no binding.
+    manifest JSON, declares no fields, or is version 3 with no binding. Raises
+    ``BindingGap`` when a version 3 variable needs a supply that the binding does not
+    state.
     """
     try:
         raw = json.loads(body)
         if not strict:
             raw = _strip_legacy_prod_manifest_fields(raw)
         manifest = parse_env_manifest_dict(raw, binding=binding)
+    except BindingGap as exc:
+        raise BindingGap(f"{label}: {exc}") from None
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ValueError(f"{label} is not an App env manifest: {exc!r}") from None
     if not manifest.fields:
@@ -616,7 +621,9 @@ def verify_app_manifests(
             return None
         if service_id not in bindings:
             path = service_binding_path(service_id)
-            bindings[service_id] = parse_binding(json.loads(read(iac_ref, path)))
+            bindings[service_id] = load_binding(
+                read(iac_ref, path), label=f"{path} at infra2 {iac_ref}"
+            )
         return bindings[service_id]
 
     for service_id, upstream in upstreams:
@@ -628,9 +635,15 @@ def verify_app_manifests(
                 f"failed to fetch manifest {upstream} from {url}: {exc}"
             ) from None
         label = f"{upstream} at {url}"
-        compose_release[(service_id, upstream)] = parse_compose_contract(
-            body, label=label, binding=binding_for(service_id, body)
-        )
+        try:
+            compose_release[(service_id, upstream)] = parse_compose_contract(
+                body, label=label, binding=binding_for(service_id, body)
+            )
+        except BindingGap as exc:
+            raise ValueError(
+                f"{exc} (the binding is {service_binding_path(service_id)} "
+                f"at infra2 {iac_ref})"
+            ) from None
         bodies_by_service.setdefault(service_id, []).append((label, body))
 
     gaps = _contract_gaps(read, iac_ref, compose_release)

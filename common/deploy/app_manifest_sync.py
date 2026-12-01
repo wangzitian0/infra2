@@ -12,10 +12,12 @@ the result in the ``EnvironmentManifest.to_dict`` form.
 ``--write`` rewrites each copy and the Vault files that ``secrets_render`` derives from it.
 
 Each stack also holds ``env.binding.json``: the supply facts of each variable (#2167).
-An App manifest of contract version 2 states these facts itself, so the binding is a
-projection too and ``--write`` rewrites it. An App manifest of contract version 3 states
-the application facts only: the binding is then the source that infra2 owns, the
-projection joins the two, and ``--write`` leaves the binding as it is.
+It is the second output of the projection (``binding_of`` the merged manifest), and
+``--check`` and ``--write`` treat it as they treat the copy. An App manifest of contract
+version 2 states the supply facts itself: its entries follow the App. An App manifest
+of contract version 3 states the application facts only: the projection joins it with
+the binding file, so its entries stay as infra2 wrote them. ``--write`` removes an entry
+that no manifest at the release declares.
 ``sync_app_releases`` calls ``write_copies`` when it advances a tag, so the train PR
 carries the regenerated copy.
 """
@@ -35,7 +37,7 @@ from common.security.manifest_model import (
     EnvironmentManifest,
     binding_of,
     is_application_manifest,
-    parse_binding,
+    load_binding,
     render_binding,
 )
 
@@ -94,50 +96,6 @@ def binding_path(service: Service) -> str:
     return f"{service.directory}/{BINDING_FILE_NAME}"
 
 
-def _projection(
-    service: Service,
-    ref: str,
-    *,
-    root: Path,
-    repo_slug: str | None,
-    fetcher: Fetcher | None,
-) -> tuple[EnvironmentManifest, bool, list[str]]:
-    """The projection, whether infra2 owns the binding, and the binding names not in use.
-
-    infra2 owns the binding when an App manifest at ``ref`` is contract version 3.
-    """
-    slug = repo_slug or APP_SOURCES.get(app_service_for(service.id), "")
-    if not slug:
-        raise ValueError(f"no source repository registered for {service.id!r}")
-    fetch = fetcher or http_get
-    bodies: list[tuple[str, bytes]] = []
-    for path in upstream_paths(service.id):
-        url = manifest_url(slug, ref, path)
-        try:
-            bodies.append((f"{path} at {url}", fetch(url)))
-        except SystemExit as exc:
-            raise ValueError(
-                f"failed to fetch manifest {path} from {url}: {exc}"
-            ) from None
-    owned = any(is_application_manifest(body) for _, body in bodies)
-    binding = None
-    if owned:
-        target = root / binding_path(service)
-        if not target.is_file():
-            raise ValueError(
-                f"{binding_path(service)} is missing: an App manifest of contract "
-                f"version 3 at {ref} needs the binding of the stack"
-            )
-        binding = parse_binding(json.loads(target.read_text(encoding="utf-8")))
-    parsed = [
-        (label, parse_manifest(body, label=label, strict=True, binding=binding))
-        for label, body in bodies
-    ]
-    manifest = merge_manifests(parsed, source=f"infra2/{service.id}")
-    unused = sorted(set(binding or ()) - {entry.env for entry in manifest.fields})
-    return manifest, owned, unused
-
-
 def project(
     service: Service,
     ref: str,
@@ -146,8 +104,38 @@ def project(
     fetcher: Fetcher | None = None,
     root: Path = ROOT,
 ) -> EnvironmentManifest:
-    """The projection of the App manifests of ``service`` at App release ``ref``."""
-    return _projection(service, ref, root=root, repo_slug=repo_slug, fetcher=fetcher)[0]
+    """The projection of the App manifests of ``service`` at App release ``ref``.
+
+    A manifest of contract version 3 is joined with the binding file of the stack
+    under ``root``.
+    """
+    slug = repo_slug or APP_SOURCES.get(app_service_for(service.id), "")
+    if not slug:
+        raise ValueError(f"no source repository registered for {service.id!r}")
+    fetch = fetcher or http_get
+    parsed: list[tuple[str, EnvironmentManifest]] = []
+    for path in upstream_paths(service.id):
+        url = manifest_url(slug, ref, path)
+        try:
+            body = fetch(url)
+        except SystemExit as exc:
+            raise ValueError(
+                f"failed to fetch manifest {path} from {url}: {exc}"
+            ) from None
+        label = f"{path} at {url}"
+        binding = None
+        if is_application_manifest(body):
+            rel = binding_path(service)
+            if not (root / rel).is_file():
+                raise ValueError(
+                    f"{rel} is missing: {label} is contract version 3 and needs "
+                    "the binding of the stack"
+                )
+            binding = load_binding((root / rel).read_text(encoding="utf-8"), label=rel)
+        parsed.append(
+            (label, parse_manifest(body, label=label, strict=True, binding=binding))
+        )
+    return merge_manifests(parsed, source=f"infra2/{service.id}")
 
 
 def render(manifest: EnvironmentManifest) -> str:
@@ -173,18 +161,11 @@ def check(
         if not tag:
             problems.append(f"{service.id}: harness/repos.yaml pins no release tag")
             continue
-        manifest, owned, unused = _projection(
-            service, tag, root=root, repo_slug=None, fetcher=fetcher
+        manifest = project(service, tag, fetcher=fetcher, root=root)
+        pairs = (
+            (_copy_path(service), render(manifest)),
+            (binding_path(service), render_binding(binding_of(manifest))),
         )
-        pairs = [(_copy_path(service), render(manifest))]
-        if owned:
-            if unused:
-                problems.append(
-                    f"{binding_path(service)} names variables that the App release "
-                    f"{tag} does not declare: {', '.join(unused)}"
-                )
-        else:
-            pairs.append((binding_path(service), render_binding(binding_of(manifest))))
         for rel, expected in pairs:
             target = root / rel
             current = target.read_text(encoding="utf-8") if target.is_file() else ""
@@ -223,15 +204,11 @@ def write_copies(
         if not ref:
             continue
         rel = _copy_path(service)
-        manifest, owned, _unused = _projection(
-            service, ref, root=root, repo_slug=None, fetcher=fetcher
+        manifest = project(service, ref, fetcher=fetcher, root=root)
+        outputs = (
+            (rel, render(manifest)),
+            (binding_path(service), render_binding(binding_of(manifest))),
         )
-        outputs = [(rel, render(manifest))]
-        if not owned:
-            # A version 2 App manifest states the supply facts: the binding follows it.
-            outputs.append(
-                (binding_path(service), render_binding(binding_of(manifest)))
-            )
         for out_rel, text in outputs:
             target = root / out_rel
             if not target.is_file() or target.read_text(encoding="utf-8") != text:

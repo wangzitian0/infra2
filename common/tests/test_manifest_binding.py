@@ -9,6 +9,7 @@ Vault files.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -26,16 +27,49 @@ from common.security.backends import render_agent_policy, render_agent_template
 from common.security.manifest_model import (
     APPLICATION_KEYS,
     BINDING_KEYS,
+    BindingGap,
     EnvironmentManifest,
     bind_application_manifest,
     binding_of,
     is_application_manifest,
+    load_binding,
     parse_binding,
     render_binding,
 )
 
 PROJECTED = sync.projected_services()
 SHA = "a" * 40
+#: An infra2 release that is not ``main``: a read at another ref is then visible.
+IAC_REF = "v9.9.9"
+
+#: The text that the SDK of the 4.15 line writes for a model of two fields:
+#: ``EnvironmentManifest.from_model(Settings, source="apps/backend").to_json()``.
+_SDK_MANIFEST = """{
+  "contract_version": 3,
+  "fields": [
+    {
+      "description": "PostgreSQL URL.",
+      "empty_ok": false,
+      "env": "DATABASE_URL",
+      "field": "database_url",
+      "group": "postgres",
+      "has_default": false,
+      "required": true,
+      "sensitive": true
+    },
+    {
+      "description": "Log level.",
+      "empty_ok": false,
+      "env": "LOG_LEVEL",
+      "field": "log_level",
+      "group": "Application",
+      "has_default": true,
+      "required": false,
+      "sensitive": false
+    }
+  ],
+  "source": "apps/backend"
+}"""
 
 
 def _version_3(copy: dict[str, object]) -> dict[str, object]:
@@ -70,11 +104,10 @@ def test_the_two_key_sets_are_the_16_fields_of_an_entry() -> None:
 
 @pytest.mark.parametrize("service", PROJECTED, ids=lambda s: s.id)
 def test_the_committed_binding_is_the_projection_of_the_copy(service) -> None:
-    """The Apps publish version 2 today, so each binding file follows its copy."""
     manifest = EnvironmentManifest.from_dict(_copy(service))
     committed = (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8")
     assert committed == render_binding(binding_of(manifest))
-    assert parse_binding(json.loads(committed)) == binding_of(manifest)
+    assert load_binding(committed, label=service.id) == binding_of(manifest)
     assert binding_of(manifest), f"{service.id} binds no variable"
 
 
@@ -84,8 +117,9 @@ def test_version_3_with_the_binding_gives_the_same_model_and_vault_files(
 ) -> None:
     copy = _copy(service)
     from_version_2 = parse_env_manifest_dict(copy)
-    binding = parse_binding(
-        json.loads((REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8"))
+    binding = load_binding(
+        (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8"),
+        label=service.id,
     )
     from_version_3 = parse_env_manifest_dict(_version_3(copy), binding=binding)
 
@@ -98,6 +132,25 @@ def test_version_3_with_the_binding_gives_the_same_model_and_vault_files(
     assert render_agent_policy(from_version_3, **names) == render_agent_policy(
         from_version_2, **names
     )
+
+
+def test_a_manifest_that_the_sdk_writes_joins_with_the_binding() -> None:
+    raw = json.loads(_SDK_MANIFEST)
+    assert is_application_manifest(_SDK_MANIFEST)
+    assert sorted(raw) == ["contract_version", "fields", "source"]
+    assert all(sorted(entry) == sorted(APPLICATION_KEYS) for entry in raw["fields"])
+
+    binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
+    joined = parse_env_manifest_dict(raw, binding=binding)
+    assert joined.source == "apps/backend"
+    assert [
+        (f.env, f.source, f.store_key, f.required, f.sensitive, f.group)
+        for f in joined.fields
+    ] == [
+        ("DATABASE_URL", "runtime", "database_url", True, True, "postgres"),
+        ("LOG_LEVEL", "code", "", False, False, "Application"),
+    ]
+    assert binding_of(joined) == binding
 
 
 def test_a_version_3_manifest_needs_the_binding() -> None:
@@ -123,17 +176,22 @@ def test_a_version_3_manifest_needs_the_binding() -> None:
     assert is_application_manifest(json.dumps(raw))
     assert not is_application_manifest(json.dumps({**raw, "contract_version": 2}))
     assert not is_application_manifest("not json")
+    assert not is_application_manifest(None)  # type: ignore[arg-type]
+
+
+def _one(**entry: object) -> dict[str, object]:
+    return {
+        "contract_version": 3,
+        "source": "app",
+        "fields": [{"field": "a", "env": "A", **entry}],
+    }
 
 
 @pytest.mark.parametrize(
     ("raw", "binding", "message"),
     [
         (
-            {
-                "contract_version": 3,
-                "source": "app",
-                "fields": [{"field": "a", "env": "A", "source": "human"}],
-            },
+            _one(source="human"),
             {},
             "key\\(s\\) that infra2 owns or does not know: \\['source'\\]",
         ),
@@ -152,22 +210,22 @@ def test_a_version_3_manifest_needs_the_binding() -> None:
             {},
             "unsupported application environment manifest version 4",
         ),
+        (_one(), {"A": {"scope": "zzz"}}, "binding of A: .*scope must be one of"),
+        # A binding entry cannot change an application fact.
         (
-            {
-                "contract_version": 3,
-                "source": "app",
-                "fields": [{"field": "a", "env": "A"}],
-            },
-            {"A": {"scope": "zzz"}},
-            "scope must be one of",
+            _one(required=True, has_default=False),
+            {"A": {"required": False, "has_default": True}},
+            "binding of A has unknown key\\(s\\): \\['has_default', 'required'\\]",
         ),
+        (_one(), {"A": {"injected": "yes"}}, "binding of A: 'injected' has the wrong"),
+        (_one(), {"A": []}, "binding of A must be an object"),
     ],
 )
 def test_an_invalid_version_3_manifest_or_binding_value_is_rejected(
-    raw: dict[str, object], binding: dict[str, dict[str, object]], message: str
+    raw: dict[str, object], binding: dict[str, object], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        bind_application_manifest(raw, binding)
+        bind_application_manifest(raw, binding)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -175,24 +233,40 @@ def test_an_invalid_version_3_manifest_or_binding_value_is_rejected(
     [
         ([], "must be a JSON object"),
         (
-            {"binding_version": 2, "fields": {}},
-            "unsupported environment binding version 2",
+            {"binding_version": 1, "fields": {}, "other": 1},
+            "unknown environment binding key\\(s\\): \\['other'\\]",
         ),
         (
-            {"binding_version": True, "fields": {}},
-            "unsupported environment binding version",
+            {"binding_version": 2, "fields": {}},
+            "unsupported environment binding version 2",
         ),
         ({"fields": {}}, "unsupported environment binding version None"),
         ({"binding_version": 1, "fields": []}, "'fields' must be an object"),
         (
-            {"binding_version": 1, "fields": {}, "x": 1},
-            "unknown environment binding key",
+            {"binding_version": True, "fields": {}},
+            "unsupported environment binding version True",
         ),
         ({"binding_version": 1, "fields": {"a b": {}}}, "invalid variable 'a b'"),
         ({"binding_version": 1, "fields": {"A": []}}, "binding of A must be an object"),
         (
             {"binding_version": 1, "fields": {"A": {"required": True}}},
             "binding of A has unknown key\\(s\\): \\['required'\\]",
+        ),
+        (
+            {"binding_version": 1, "fields": {"A": {"scope": "zzz"}}},
+            "binding of A: .*scope must be one of",
+        ),
+        (
+            {"binding_version": 1, "fields": {"A": {"injected": "yes"}}},
+            "binding of A: 'injected' has the wrong type",
+        ),
+        (
+            {"binding_version": 1, "fields": {"A": {"aliases": "B"}}},
+            "binding of A: 'aliases' has the wrong type",
+        ),
+        (
+            {"binding_version": 1, "fields": {"A": {"store_key": 1}}},
+            "binding of A: 'store_key' has the wrong type",
         ),
     ],
 )
@@ -203,8 +277,19 @@ def test_an_invalid_binding_document_is_rejected(
         parse_binding(document)
 
 
-def test_a_variable_that_the_application_cannot_default_needs_an_entry() -> None:
-    """Without an entry, no source supplies the value: the join fails before a deploy."""
+def test_load_binding_names_the_file_in_an_error() -> None:
+    label = "stack/env.binding.json at infra2 v1"
+    for text in ("not json", "[]", '{"binding_version": 1, "fields": {"A": []}}'):
+        with pytest.raises(
+            ValueError, match=f"{label} is not an environment binding: "
+        ):
+            load_binding(text, label=label)
+    binding = {"A": {"source": "human"}, "lower_name": {"injected": True}}
+    assert load_binding(render_binding(binding), label=label) == binding
+
+
+def test_a_variable_that_the_application_cannot_default_needs_a_supply() -> None:
+    """Without the supply, the join fails before a deploy and names the variable."""
 
     def raw(**facts: object) -> dict[str, object]:
         return {
@@ -216,14 +301,15 @@ def test_a_variable_that_the_application_cannot_default_needs_an_entry() -> None
             ],
         }
 
-    message = (
-        r"version 3 variable\(s\) \['B'\] are required or have no default: "
-        "add an entry for each to env.binding.json of the stack"
+    remedy = ": add the supply of each to env.binding.json of the stack"
+    no_entry = (
+        r"version 3 variable\(s\) \['B'\] are required or have no default "
+        "and have no entry" + remedy
     )
     for facts in ({"required": True}, {"has_default": False}):
-        with pytest.raises(ValueError, match=message):
+        with pytest.raises(BindingGap, match=no_entry):
             bind_application_manifest(raw(**facts), {})
-        with pytest.raises(ValueError, match=message):
+        with pytest.raises(BindingGap, match=no_entry):
             bind_application_manifest(raw(**facts), {"A": {"source": "human"}})
         # An empty entry states that the compose file supplies the value.
         joined = bind_application_manifest(raw(**facts), {"B": {}})
@@ -234,6 +320,24 @@ def test_a_variable_that_the_application_cannot_default_needs_an_entry() -> None
         assert binding_of(joined) == {"B": {}}
         assert bind_application_manifest(raw(**facts), binding_of(joined)) == joined
 
+    # A secret must have a source. The default of the application is not a source.
+    no_source = r"version 3 variable\(s\) \['B'\] are secrets and have no source"
+    for binding in ({}, {"B": {}}, {"B": {"injected": True}}):
+        with pytest.raises(BindingGap, match=no_source + remedy):
+            bind_application_manifest(raw(sensitive=True), binding)
+    for facts in (
+        {"source": "runtime"},
+        {"provided_by": "platform/postgres:PASSWORD"},
+        {"composed_from": "postgres://{A}@db/x"},
+    ):
+        joined = bind_application_manifest(raw(sensitive=True), {"B": facts})
+        assert binding_of(joined) == {"B": facts}
+
+    # The two problems of one manifest are in one error.
+    with pytest.raises(BindingGap, match=r"\['B'\] are required .*; \['B'\] are secr"):
+        bind_application_manifest(raw(sensitive=True, required=True), {})
+
+    # An optional variable that is not a secret gets the default of the application.
     optional = bind_application_manifest(raw(), {})
     assert binding_of(optional) == {}
 
@@ -267,6 +371,7 @@ _FRONTEND_V2 = {
         }
     ],
 }
+_GIT_SHA_ENTRY = {"injected": True, "source": "release"}
 
 
 def _to_version_3(manifest: dict[str, object]) -> dict[str, object]:
@@ -312,6 +417,13 @@ def test_the_projection_of_a_version_3_release_joins_the_binding(
         sync.project(service, SHA, fetcher=version_3, root=tmp_path)
 
     binding_file = tmp_path / sync.binding_path(service)
+    binding_file.write_text("not json", encoding="utf-8")
+    with pytest.raises(
+        ValueError,
+        match=f"{sync.binding_path(service)} is not an environment binding",
+    ):
+        sync.project(service, SHA, fetcher=version_3, root=tmp_path)
+
     binding_file.write_text(render_binding(binding_of(expected)), encoding="utf-8")
     assert sync.project(service, SHA, fetcher=version_3, root=tmp_path) == expected
 
@@ -320,40 +432,93 @@ def test_the_projection_of_a_version_3_release_joins_the_binding(
     assert sync.project(service, SHA, fetcher=mixed, root=tmp_path) == expected
 
 
-def test_write_and_check_leave_a_binding_that_infra2_owns(tmp_path: Path) -> None:
+def test_write_keeps_the_entries_of_a_version_3_app(tmp_path: Path) -> None:
+    """The projection reads the entries that infra2 wrote, and writes them again."""
     service = _finance_report()
     version_3 = _app_fetcher(_to_version_3(_APP_V2), _to_version_3(_FRONTEND_V2))
     (tmp_path / service.directory).mkdir(parents=True)
     binding_file = tmp_path / sync.binding_path(service)
-    owned = {
-        "binding_version": 1,
-        "fields": {
-            "NEXT_PUBLIC_GIT_SHA": {"injected": True, "source": "release"},
-            "OLD_NAME": {"source": "human"},
-            "SECRET_KEY": {"source": "runtime"},
-        },
+    copy_file = tmp_path / service.manifests[0]
+    # The App of version 2 said ``runtime``. infra2 now states another supply.
+    kept = {
+        "NEXT_PUBLIC_GIT_SHA": _GIT_SHA_ENTRY,
+        "SECRET_KEY": {"source": "human", "store_key": "secret_key"},
     }
-    text = json.dumps(owned, indent=2) + "\n"
-    binding_file.write_text(text, encoding="utf-8")
+    stale = {**kept, "OLD_NAME": {"source": "human"}}
+    binding_file.write_text(render_binding(stale), encoding="utf-8")
     refs = {"finance_report/app": SHA}
+
+    def check() -> list[str]:
+        return sync.check(refs, root=tmp_path, services=(service,), fetcher=version_3)
+
+    # No copy yet, and the binding names a variable that no manifest declares.
+    no_copy, unused_entry = check()
+    assert service.manifests[0] in no_copy
+    assert sync.binding_path(service) in unused_entry
+    assert '-    "OLD_NAME": {' in unused_entry
 
     changed = sync.write_copies(
         refs, root=tmp_path, services=(service,), fetcher=version_3
     )
-    assert sync.binding_path(service) not in changed
-    assert binding_file.read_text(encoding="utf-8") == text
+    assert {service.manifests[0], sync.binding_path(service)} <= set(changed)
+    assert binding_file.read_text(encoding="utf-8") == render_binding(kept)
+    copy = EnvironmentManifest.from_file(copy_file)
+    assert {f.env: (f.source, f.store_key) for f in copy.fields} == {
+        "SECRET_KEY": ("human", "secret_key"),
+        "LLM_SMALL_MODEL": ("code", ""),
+        "NEXT_PUBLIC_GIT_SHA": ("release", ""),
+    }
+    assert check() == []
 
-    problems = sync.check(refs, root=tmp_path, services=(service,), fetcher=version_3)
-    assert problems == [
-        f"{sync.binding_path(service)} names variables that the App release {SHA} "
-        "does not declare: OLD_NAME"
-    ]
+    # A copy that differs from the projection is a problem in this state also.
+    copy_file.write_text(
+        copy_file.read_text(encoding="utf-8").replace('"small"', '"other"'),
+        encoding="utf-8",
+    )
+    (stale_copy,) = check()
+    assert service.manifests[0] in stale_copy
+
+
+def test_a_version_2_manifest_of_a_mixed_stack_sets_its_own_entries(
+    tmp_path: Path,
+) -> None:
+    """The frontend stays on version 2: a different entry for its variable is replaced."""
+    service = _finance_report()
+    mixed = _app_fetcher(_to_version_3(_APP_V2), _FRONTEND_V2)
+    (tmp_path / service.directory).mkdir(parents=True)
+    binding_file = tmp_path / sync.binding_path(service)
+    secret = {"SECRET_KEY": {"source": "runtime"}}
+    binding_file.write_text(
+        render_binding({"NEXT_PUBLIC_GIT_SHA": {"source": "decision"}, **secret}),
+        encoding="utf-8",
+    )
+    refs = {"finance_report/app": SHA}
+
+    problems = sync.check(refs, root=tmp_path, services=(service,), fetcher=mixed)
+    assert any(sync.binding_path(service) in problem for problem in problems)
+
+    sync.write_copies(refs, root=tmp_path, services=(service,), fetcher=mixed)
+    assert binding_file.read_text(encoding="utf-8") == render_binding(
+        {"NEXT_PUBLIC_GIT_SHA": _GIT_SHA_ENTRY, **secret}
+    )
+    assert sync.check(refs, root=tmp_path, services=(service,), fetcher=mixed) == []
 
 
 # --- verify_app_manifests: the release path -------------------------------------------
 
+_NEW_FLAG = {
+    "field": "new_flag",
+    "env": "NEW_FLAG",
+    "required": True,
+    "has_default": False,
+    "sensitive": False,
+    "empty_ok": False,
+    "group": "Application",
+    "description": "",
+}
 
-def _release_fetcher(*, version: int):
+
+def _release_fetcher(*, version: int, extra: dict[str, object] | None = None):
     def fetch(url: str) -> bytes:
         for entries in APP_UPSTREAM_MANIFESTS.values():
             for service_id, path in entries:
@@ -363,19 +528,35 @@ def _release_fetcher(*, version: int):
                             encoding="utf-8"
                         )
                     )
-                    return json.dumps(
-                        copy if version == 2 else _version_3(copy)
-                    ).encode()
+                    body = copy if version == 2 else _version_3(copy)
+                    if extra is not None:
+                        body = {**body, "fields": [*body["fields"], extra]}
+                    return json.dumps(body).encode()
         raise SystemExit(f"404 {url}")
 
     return fetch
 
 
-def _reader(*, without_binding: bool = False):
+def _reader(
+    reads: list[tuple[str, str]] | None = None,
+    *,
+    without_binding: bool = False,
+    binding_entries: dict[str, dict[str, object]] | None = None,
+) -> Callable[[str, str], str]:
+    """Read the working tree as the infra2 release. Record each ``(ref, path)``."""
+
     def read(ref: str, path: str) -> str:
-        if without_binding and path.endswith("env.binding.json"):
-            raise ValueError(f"infra2 release {ref} has no {path}")
-        return (REPO_ROOT / path).read_text(encoding="utf-8")
+        if reads is not None:
+            reads.append((ref, path))
+        text = (REPO_ROOT / path).read_text(encoding="utf-8")
+        if path.endswith("env.binding.json"):
+            if without_binding:
+                raise ValueError(f"infra2 release {ref} has no {path}")
+            if binding_entries is not None:
+                document = json.loads(text)
+                document["fields"].update(binding_entries)
+                return json.dumps(document)
+        return text
 
     return read
 
@@ -384,21 +565,78 @@ def _reader(*, without_binding: bool = False):
 def test_the_release_check_renders_the_same_templates_for_both_versions(
     service_id: str,
 ) -> None:
-    def verify(version: int, **reader_options: bool) -> dict[str, str]:
+    def verify(version: int, reads=None, **reader_options: bool) -> dict[str, str]:
         return verify_app_manifests(
             service_id,
             source_sha=SHA,
             deploy_type="staging",
-            iac_ref="main",
+            iac_ref=IAC_REF,
             manifest_fetcher=_release_fetcher(version=version),
-            contract_reader=_reader(**reader_options),
+            contract_reader=_reader(reads, **reader_options),
         )
 
-    from_version_2 = verify(2, without_binding=True)
+    reads_2: list[tuple[str, str]] = []
+    from_version_2 = verify(2, reads_2, without_binding=True)
     assert from_version_2, "the release check rendered no template"
     assert all("{{" in template for template in from_version_2.values())
-    assert verify(3) == from_version_2
 
-    binding_path = service_binding_path(next(iter(from_version_2)))
-    with pytest.raises(ValueError, match=binding_path):
+    reads_3: list[tuple[str, str]] = []
+    assert verify(3, reads_3) == from_version_2
+    # A version 3 release adds one read for each stack: the binding at ``iac_ref``.
+    bindings = {service_binding_path(stack) for stack in from_version_2}
+    assert set(reads_3) - set(reads_2) == {(IAC_REF, path) for path in bindings}
+    assert {ref for ref, _ in reads_3} == {IAC_REF}
+
+    with pytest.raises(ValueError, match=sorted(bindings)[0]):
         verify(3, without_binding=True)
+
+
+def test_the_release_check_reads_the_compose_contract_through_the_binding() -> None:
+    """The binding of ``iac_ref`` decides if a new version 3 variable is a contract field."""
+    service_id = "finance_report/app"
+    binding_path = service_binding_path(service_id)
+
+    def verify(**reader_options: object) -> dict[str, str]:
+        return verify_app_manifests(
+            service_id,
+            source_sha=SHA,
+            deploy_type="staging",
+            iac_ref=IAC_REF,
+            manifest_fetcher=_release_fetcher(version=3, extra=_NEW_FLAG),
+            contract_reader=_reader(**reader_options),  # type: ignore[arg-type]
+        )
+
+    # No entry: the error names the variable, the binding file and the infra2 release.
+    with pytest.raises(ValueError) as no_entry:
+        verify()
+    message = str(no_entry.value)
+    assert "['NEW_FLAG'] are required or have no default and have no entry" in message
+    assert f"(the binding is {binding_path} at infra2 {IAC_REF})" in message
+    assert "is not an App env manifest" not in message
+
+    # The binding gives the variable to the deployer: the copy at ``iac_ref`` lacks it.
+    with pytest.raises(ValueError, match=r"NEW_FLAG: missing \(source release\)"):
+        verify(binding_entries={"NEW_FLAG": {"source": "release", "injected": True}})
+
+    # An empty entry: the compose file must supply it, and the copy lacks it also.
+    with pytest.raises(ValueError, match=r"NEW_FLAG: missing \(source code\)"):
+        verify(binding_entries={"NEW_FLAG": {}})
+
+    # A binding that is not JSON: the error names the file and the infra2 release.
+    def broken(ref: str, path: str) -> str:
+        if path.endswith("env.binding.json"):
+            return "not json"
+        return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+    with pytest.raises(
+        ValueError,
+        match=f"{binding_path} at infra2 {IAC_REF} is not an environment binding",
+    ):
+        verify_app_manifests(
+            service_id,
+            source_sha=SHA,
+            deploy_type="staging",
+            iac_ref=IAC_REF,
+            manifest_fetcher=_release_fetcher(version=3),
+            contract_reader=broken,
+        )
