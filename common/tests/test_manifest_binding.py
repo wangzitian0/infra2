@@ -301,16 +301,14 @@ def test_a_variable_that_the_application_cannot_default_needs_a_supply() -> None
             ],
         }
 
-    remedy = ": add the supply of each to env.binding.json of the stack"
-    no_entry = (
-        r"version 3 variable\(s\) \['B'\] are required or have no default "
-        "and have no entry" + remedy
-    )
+    head = "the version 3 manifest and the binding do not agree: "
+    tail = r"\. Edit env\.binding\.json of the stack"
+    no_entry = "B: is required or has no default, and has no entry"
     for facts in ({"required": True}, {"has_default": False}):
-        with pytest.raises(BindingGap, match=no_entry):
+        with pytest.raises(BindingGap, match=head + no_entry + tail):
             bind_application_manifest(raw(**facts), {})
-        with pytest.raises(BindingGap, match=no_entry):
-            bind_application_manifest(raw(**facts), {"A": {"source": "human"}})
+        with pytest.raises(BindingGap, match=head + no_entry + tail):
+            bind_application_manifest(raw(**facts), {"A": {"ci": "allowed"}})
         # An empty entry states that the compose file supplies the value.
         joined = bind_application_manifest(raw(**facts), {"B": {}})
         assert [(f.env, f.source) for f in joined.fields] == [
@@ -320,26 +318,42 @@ def test_a_variable_that_the_application_cannot_default_needs_a_supply() -> None
         assert binding_of(joined) == {"B": {}}
         assert bind_application_manifest(raw(**facts), binding_of(joined)) == joined
 
-    # A secret must have a source. The default of the application is not a source.
-    no_source = r"version 3 variable\(s\) \['B'\] are secrets and have no source"
+    # The join applies the supply rules of the model. A secret must have a source:
+    # the default of the application is not a source.
+    no_source = "B: a sensitive value cannot be a code default"
     for binding in ({}, {"B": {}}, {"B": {"injected": True}}):
-        with pytest.raises(BindingGap, match=no_source + remedy):
+        with pytest.raises(BindingGap, match=head + no_source + tail):
             bind_application_manifest(raw(sensitive=True), binding)
     for facts in (
-        {"source": "runtime"},
+        {"injected": True, "source": "runtime"},
         {"provided_by": "platform/postgres:PASSWORD"},
         {"composed_from": "postgres://{A}@db/x"},
     ):
         joined = bind_application_manifest(raw(sensitive=True), {"B": facts})
         assert binding_of(joined) == {"B": facts}
+        assert joined.supply_errors() == []
 
-    # The two problems of one manifest are in one error.
-    with pytest.raises(BindingGap, match=r"\['B'\] are required .*; \['B'\] are secr"):
+    # Other supply rules: the entry must agree with the application facts.
+    for facts, rule in (
+        ({"source": "release"}, "B: release value must be injected by the deployment"),
+        ({"source": "human"}, "B: human value must be required, injected or empty_ok"),
+        ({"composed_from": "x://{MISSING}"}, "B: composed_from references undeclared"),
+    ):
+        with pytest.raises(BindingGap, match=head + rule):
+            bind_application_manifest(raw(), {"B": facts})
+
+    # The problems of one manifest are in one error.
+    with pytest.raises(BindingGap, match=head + no_entry + "; " + no_source + tail):
         bind_application_manifest(raw(sensitive=True, required=True), {})
 
     # An optional variable that is not a secret gets the default of the application.
     optional = bind_application_manifest(raw(), {})
     assert binding_of(optional) == {}
+
+    # An invalid application entry is an error of the manifest, not of the binding.
+    with pytest.raises(ValueError, match="field and env must be non-empty") as invalid:
+        bind_application_manifest(_one(env=""), {})
+    assert "binding" not in str(invalid.value)
 
 
 # --- app_manifest_sync: the projection of a version 3 App release ----------------------
@@ -610,7 +624,7 @@ def test_the_release_check_reads_the_compose_contract_through_the_binding() -> N
     with pytest.raises(ValueError) as no_entry:
         verify()
     message = str(no_entry.value)
-    assert "['NEW_FLAG'] are required or have no default and have no entry" in message
+    assert "NEW_FLAG: is required or has no default, and has no entry" in message
     assert f"(the binding is {binding_path} at infra2 {IAC_REF})" in message
     assert "is not an App env manifest" not in message
 

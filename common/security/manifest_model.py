@@ -220,7 +220,11 @@ class EnvironmentManifest(_ContractModel):
 
     def validate_offline(self) -> list[str]:
         """The contract violations of this manifest. It reads no external system."""
-        errors: list[str] = _check_shared_env(self)
+        return [*_check_shared_env(self), *self.supply_errors()]
+
+    def supply_errors(self) -> list[str]:
+        """The supply facts that break a supply rule. It reads this manifest only."""
+        errors: list[str] = []
         declared = {f.env for f in self.fields}
         for f in self.fields:
             settled = f.empty_ok or f.required or f.injected
@@ -331,11 +335,6 @@ def _needs_supply(entry: EnvironmentField) -> bool:
     return entry.required or not entry.has_default
 
 
-def _code_default(entry: EnvironmentField) -> bool:
-    """True when only the default of the application gives the value of ``entry``."""
-    return entry.source == "code" and not entry.provided_by and not entry.composed_from
-
-
 def binding_of(manifest: EnvironmentManifest) -> dict[str, dict[str, Any]]:
     """The supply facts of ``manifest`` that differ from the defaults, by variable name.
 
@@ -423,9 +422,10 @@ def bind_application_manifest(
 
     The application manifest states which variables the application reads. The binding
     states how infra2 supplies each one. The result is the infra2 model. A variable
-    with no entry gets the default of the application. That is an error
-    (``BindingGap``) for a variable that is required or has no default, and for a
-    secret: a secret must have a source that is not a code default.
+    with no entry gets the default of the application. ``BindingGap`` is raised when a
+    variable that is required or has no default has no entry, and when the joined
+    manifest breaks a supply rule (``supply_errors``): for example, a secret whose only
+    source is a code default.
     """
     if not isinstance(raw, Mapping):
         raise ValueError("environment manifest must be a JSON object")
@@ -449,31 +449,24 @@ def bind_application_manifest(
                 f"or does not know: {unknown}"
             )
         env = str(entry.get("env"))
-        facts = binding.get(env, {})
-        _check_binding_entry(env, facts)
+        facts: Mapping[str, Any] = {}
+        if env in binding:
+            facts = binding[env]
+            _check_binding_entry(env, facts)
         joined.append({**entry, **facts})
     manifest = EnvironmentManifest.from_dict(
         {"source": raw.get("source", ""), "fields": joined}
     )
-    unbound = sorted(
-        entry.env
+    problems = [
+        f"{entry.env}: is required or has no default, and has no entry"
         for entry in manifest.fields
         if _needs_supply(entry) and entry.env not in binding
-    )
-    secrets = sorted(
-        entry.env
-        for entry in manifest.fields
-        if entry.sensitive and _code_default(entry)
-    )
-    problems = []
-    if unbound:
-        problems.append(f"{unbound} are required or have no default and have no entry")
-    if secrets:
-        problems.append(f"{secrets} are secrets and have no source")
+    ]
+    problems += manifest.supply_errors()
     if problems:
         raise BindingGap(
-            f"version 3 variable(s) {'; '.join(problems)}: "
-            f"add the supply of each to {BINDING_FILE_NAME} of the stack"
+            f"the version 3 manifest and the binding do not agree: {'; '.join(problems)}. "
+            f"Edit {BINDING_FILE_NAME} of the stack"
         )
     return manifest
 
