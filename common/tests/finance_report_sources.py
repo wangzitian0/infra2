@@ -43,6 +43,10 @@ CI_STEP = "Check out the pinned finance_report contract files"
 OTEL_HTTP_SERVER_METRICS = frozenset(
     {"http.server.request.duration.bucket", "http.server.request.duration.count"}
 )
+# Emitted by infra2_sdk.runtime.llm in backend and worker via src/llm/extension/agent.py.
+SDK_LLM_METRICS = frozenset(
+    {"gen_ai.client.token.usage.sum", "gen_ai.client.operation.duration.bucket"}
+)
 # SigNoz stores one OTel histogram as these three series.
 _HISTOGRAM_SERIES = (".bucket", ".count", ".sum")
 # A counter whose name ends in one of these words counts a failure.
@@ -190,7 +194,7 @@ def exported_metric_names(source: str) -> set[str]:
 
 def service_metrics(source: str) -> dict[str, set[str]]:
     """The metrics each finance-report service exports. Only the backend serves HTTP."""
-    app = exported_metric_names(source)
+    app = exported_metric_names(source) | SDK_LLM_METRICS
     return {
         "finance-report-backend": app | OTEL_HTTP_SERVER_METRICS,
         "finance-report-worker": app,

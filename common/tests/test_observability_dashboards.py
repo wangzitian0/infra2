@@ -846,7 +846,7 @@ def test_dashboard_has_full_backend_red_and_fe_page_load() -> None:
         return aggregation
 
     assert _metric_agg("ai-provider-latency-p95") == {
-        "metricName": "finance.ai_provider.latency.bucket",
+        "metricName": "gen_ai.client.operation.duration.bucket",
         "spaceAggregation": "p95",
     }
     assert _metric_agg("statement-parse-outcomes") == {

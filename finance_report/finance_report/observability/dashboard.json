@@ -383,9 +383,9 @@
     {
       "id": "ai-provider-latency-p95",
       "title": "AI provider call latency p95 by model",
-      "description": "p95 of finance.ai_provider.latency (ms) grouped by model and endpoint.",
+      "description": "p95 of gen_ai.client.operation.duration.bucket (s) grouped by infra.llm.call_site and gen_ai.request.model.",
       "panelTypes": "graph",
-      "yAxisUnit": "ms",
+      "yAxisUnit": "s",
       "query": {
         "builder": {
           "queryData": [
@@ -394,7 +394,7 @@
               "dataSource": "metrics",
               "aggregations": [
                 {
-                  "metricName": "finance.ai_provider.latency.bucket",
+                  "metricName": "gen_ai.client.operation.duration.bucket",
                   "spaceAggregation": "p95"
                 }
               ],
@@ -404,12 +404,12 @@
               "groupBy": [
                 {
                   "dataType": "string",
-                  "key": "model",
+                  "key": "infra.llm.call_site",
                   "type": "tag"
                 },
                 {
                   "dataType": "string",
-                  "key": "endpoint",
+                  "key": "gen_ai.request.model",
                   "type": "tag"
                 }
               ],
@@ -419,7 +419,7 @@
               "expression": "A",
               "disabled": false,
               "stepInterval": 60,
-              "legend": "{{model}} ({{endpoint}})"
+              "legend": "{{gen_ai.request.model}} ({{infra.llm.call_site}})"
             }
           ]
         },
