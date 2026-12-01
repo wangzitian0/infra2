@@ -170,9 +170,7 @@ def test_preview_backend_disables_storage_sweep_and_raises_rate_limit() -> None:
     )["services"]
     assert "prefect-worker" not in preview_services
     preview_backend = _environment(preview_services["backend"])
-    assert (
-        preview_backend.get("ENABLE_STORAGE_SWEEP") == "${ENABLE_STORAGE_SWEEP:-true}"
-    )
+    assert "ENABLE_STORAGE_SWEEP" not in preview_backend
     assert (
         preview_backend.get("API_RATE_LIMIT_REQUESTS")
         == "${API_RATE_LIMIT_REQUESTS:-300}"
@@ -184,7 +182,7 @@ def test_preview_backend_disables_storage_sweep_and_raises_rate_limit() -> None:
         sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
         domain="zitian.party",
     )
-    assert preview_env["ENABLE_STORAGE_SWEEP"] == "false"
+    assert "ENABLE_STORAGE_SWEEP" not in preview_env
     assert preview_env["API_RATE_LIMIT_REQUESTS"] == "2000"
     assert preview_env["S3_BUCKET"] == "finance-report-staging"
     assert preview_env["S3_PUBLIC_BUCKET"] == "finance-report-staging"

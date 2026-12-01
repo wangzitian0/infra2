@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 DEFAULT_VPS_HOST = "103.214.23.41"
 DEFAULT_SSH_KEY = Path.home() / ".ssh" / "id_ed25519_infra"
+_SSH_TRANSPORT_BACKOFF_SECONDS = (2.0, 4.0)
 
 
 def ssh_cmd(
-    command: str, host: str, user: str, key_path: str, port: int = 22
+    command: str,
+    host: str,
+    user: str,
+    key_path: str,
+    port: int = 22,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[int, str, str]:
+    """Run one SSH command with bounded retries on SSH exit 255 transport drops."""
     ssh_args = [
         "ssh",
         "-o",
@@ -30,8 +40,12 @@ def ssh_cmd(
         ssh_args.extend(["-i", key_path])
     ssh_args.append(f"{user}@{host}")
     ssh_args.append(command)
-    res = subprocess.run(ssh_args, capture_output=True, text=True)
-    return res.returncode, res.stdout, res.stderr
+    for attempt in range(len(_SSH_TRANSPORT_BACKOFF_SECONDS) + 1):
+        res = subprocess.run(ssh_args, capture_output=True, text=True)
+        if res.returncode != 255 or attempt >= len(_SSH_TRANSPORT_BACKOFF_SECONDS):
+            return res.returncode, res.stdout, res.stderr
+        sleep(_SSH_TRANSPORT_BACKOFF_SECONDS[attempt])
+    raise AssertionError("unreachable")
 
 
 def resolve_ssh_credentials() -> tuple[str, str, str, int]:

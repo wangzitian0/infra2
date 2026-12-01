@@ -122,7 +122,6 @@ services:
       <<: *app_runtime_env
       CORS_ORIGINS: https://report${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://report${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}}
-      ENABLE_STORAGE_SWEEP: ${ENABLE_STORAGE_SWEEP:-true}
       API_RATE_LIMIT_REQUESTS: ${API_RATE_LIMIT_REQUESTS:-300}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://platform-signoz-otel-collector:4318
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-finance-report-backend}
