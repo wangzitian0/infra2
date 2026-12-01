@@ -1,14 +1,17 @@
-"""Each explicit uv install in CI makes at most 3 attempts (#2166).
+"""Each CI install of the locked dependencies makes at most 3 attempts (#2166).
 
-The release-asset CDN sometimes answers with an error page in place of the
-infra2-sdk wheel. uv then stops with "Encountered an unexpected header". With one
-attempt, that answer fails the job; a red job on `main` then stops a promotion.
+The release-asset CDN sometimes answers a download of the infra2-sdk wheel with an
+error page and a success status. uv then stops with "Encountered an unexpected
+header"; pip stops with a hash mismatch on a 430-byte file. With one attempt, that
+answer fails the job; a red job on `main` then stops a promotion.
 `scripts/ci_retry.sh` runs the install again.
 
-Scope: each `uv sync` and `uv pip install` line of a workflow or a composite
-action. Out of scope: a `uv run` line with no `--no-sync`, which installs
-implicitly (#2166 lists these lines), and `pip install`, which checks the HTTP
-status and retries by itself.
+Scope, for each workflow and each composite action:
+- each `uv sync` and `uv pip install` line;
+- each `pip install` line of a step that reads `tools/sdk_requirement.py`.
+
+Out of scope: a `uv run` line with no `--no-sync`, which installs implicitly.
+#2166 lists these lines.
 """
 
 from __future__ import annotations
@@ -22,8 +25,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 GITHUB = ROOT / ".github"
 SCRIPT = ROOT / "scripts/ci_retry.sh"
-RETRIED = "scripts/ci_retry.sh uv "
+RETRIED = "scripts/ci_retry.sh "
+SDK_REQUIREMENT = "tools/sdk_requirement.py"
 _UV_INSTALL = re.compile(r"\buv\s+(?:sync|pip\s+install)\b")
+_PIP_INSTALL = re.compile(r"\bpip\s+install\b")
 
 
 def _steps(document: dict) -> list[dict]:
@@ -35,8 +40,8 @@ def _steps(document: dict) -> list[dict]:
     return steps
 
 
-def _uv_install_lines(github_dir: Path) -> list[tuple[str, str]]:
-    """Return `(file, line)` for each `uv sync` or `uv pip install` command line."""
+def _install_lines(github_dir: Path) -> list[tuple[str, str]]:
+    """Return `(file, line)` for each install command line in scope (see the module text)."""
     files = sorted(github_dir.glob("workflows/*.y*ml")) + sorted(
         github_dir.glob("actions/*/action.y*ml")
     )
@@ -45,9 +50,14 @@ def _uv_install_lines(github_dir: Path) -> list[tuple[str, str]]:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for step in _steps(document):
             run = str(step.get("run") or "").replace("\\\n", " ")
+            reads_sdk_pin = SDK_REQUIREMENT in run
             for raw in run.splitlines():
                 line = raw.strip()
-                if line and not line.startswith("#") and _UV_INSTALL.search(line):
+                if not line or line.startswith("#"):
+                    continue
+                if _UV_INSTALL.search(line) or (
+                    reads_sdk_pin and _PIP_INSTALL.search(line)
+                ):
                     found.append((path.relative_to(github_dir).as_posix(), line))
     return found
 
@@ -55,23 +65,33 @@ def _uv_install_lines(github_dir: Path) -> list[tuple[str, str]]:
 def _single_attempt_installs(github_dir: Path) -> list[str]:
     return [
         f"{name}: {line}"
-        for name, line in _uv_install_lines(github_dir)
+        for name, line in _install_lines(github_dir)
         if not line.startswith(RETRIED)
     ]
 
 
-def test_each_uv_install_line_runs_through_the_retry_script(tmp_path: Path) -> None:
-    lines = _uv_install_lines(GITHUB)
+def test_each_install_line_runs_through_the_retry_script(tmp_path: Path) -> None:
+    lines = _install_lines(GITHUB)
 
     # A collection defect that finds no line makes the check below pass on nothing.
-    assert len(lines) >= 17, lines
+    assert len([line for _, line in lines if _UV_INSTALL.search(line)]) >= 17, lines
+    assert len([line for _, line in lines if not _UV_INSTALL.search(line)]) >= 10, lines
     assert _single_attempt_installs(GITHUB) == []
 
     # Mutation proof: one attempt in a workflow and in a composite action is found.
     (tmp_path / "workflows").mkdir()
     (tmp_path / "actions/setup").mkdir(parents=True)
     (tmp_path / "workflows/bad.yml").write_text(
-        "jobs:\n  test:\n    steps:\n      - run: |\n          cd repo\n          uv sync --locked\n",
+        "jobs:\n"
+        "  test:\n"
+        "    steps:\n"
+        "      - run: |\n"
+        "          cd repo\n"
+        "          uv sync --locked\n"
+        "      - run: |\n"
+        '          sdk="$(python tools/sdk_requirement.py)"\n'
+        '          python -m pip install --no-deps "$sdk"\n'
+        "      - run: pip install ruff\n",
         encoding="utf-8",
     )
     (tmp_path / "actions/setup/action.yml").write_text(
@@ -80,6 +100,7 @@ def test_each_uv_install_line_runs_through_the_retry_script(tmp_path: Path) -> N
     )
     assert _single_attempt_installs(tmp_path) == [
         "workflows/bad.yml: uv sync --locked",
+        'workflows/bad.yml: python -m pip install --no-deps "$sdk"',
         "actions/setup/action.yml: uv pip install --system httpx",
     ]
 

@@ -647,7 +647,7 @@ jobs:
       - name: Install Vault gate dependencies
         run: |
           cd ${{ github.workspace }}
-          python3 -m pip install --quiet pyyaml python-hcl2 "$(python3 tools/sdk_requirement.py)"
+          scripts/ci_retry.sh python3 -m pip install --quiet pyyaml python-hcl2 "$(python3 tools/sdk_requirement.py)"
 
       - name: Run Vault agent, compose healthcheck, and policy checks
         run: |
@@ -746,8 +746,8 @@ jobs:
 
       - name: Install the SDK that uv.lock pins
         run: |
-          pip install "pydantic>=2.7,<3" pyyaml httpx
-          pip install --no-deps "$(python tools/sdk_requirement.py)"
+          scripts/ci_retry.sh pip install "pydantic>=2.7,<3" pyyaml httpx
+          scripts/ci_retry.sh pip install --no-deps "$(python tools/sdk_requirement.py)"
 
       # --report-only: the inventory gives this job blocks_merge: false; a refusal of the
       # current candidate is an open production decision, not a defect of the pull request.
@@ -782,8 +782,8 @@ jobs:
 
       - name: Install the SDK that uv.lock pins
         run: |
-          pip install "pydantic>=2.7,<3" pyyaml
-          pip install --no-deps "$(python tools/sdk_requirement.py)"
+          scripts/ci_retry.sh pip install "pydantic>=2.7,<3" pyyaml
+          scripts/ci_retry.sh pip install --no-deps "$(python tools/sdk_requirement.py)"
 
       - name: Write the post record of this commit
         env:
@@ -822,8 +822,8 @@ jobs:
 
       - name: Install the SDK that uv.lock pins
         run: |
-          pip install "pydantic>=2.7,<3" pyyaml rich invoke
-          pip install --no-deps "$(python tools/sdk_requirement.py)"
+          scripts/ci_retry.sh pip install "pydantic>=2.7,<3" pyyaml rich invoke
+          scripts/ci_retry.sh pip install --no-deps "$(python tools/sdk_requirement.py)"
 
       - name: Replay last 20 merged PRs against origin/main
         id: replay
