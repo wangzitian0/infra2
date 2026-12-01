@@ -82,6 +82,7 @@ def wait_for_deployment(
     raise_on_error: bool = True,
     raise_on_timeout: bool = False,
     is_filtered_fn: Callable[[dict[str, Any]], bool] | None = None,
+    window_from_first_record: bool = False,
     _sleep: Callable[[float], None] = time.sleep,
     _now: Callable[[], float] = time.monotonic,
 ) -> RolloutResult:
@@ -90,8 +91,14 @@ def wait_for_deployment(
     ``get_deployments`` returns the compose's current deployment records each call
     (the caller injects how to fetch them, so this stays client-agnostic). See the
     module docstring for how the three flags reproduce each existing poller.
+
+    With ``window_from_first_record``, a new record gets the full ``timeout_seconds`` from the
+    poll that first reads it. The time that Dokploy holds the request before it creates the
+    record is then not part of the record's window. The total wait stays below twice the
+    timeout plus one interval.
     """
     deadline = _now() + max(0, timeout_seconds)
+    record_seen = False
     attempts = 0
     terminal_statuses = (
         set(terminal_success_statuses)
@@ -142,6 +149,10 @@ def wait_for_deployment(
             if terminal_records:
                 latest = _newest(terminal_records, new_ids)
                 return RolloutResult("done", latest, tuple(sorted(new_ids)), attempts)
+
+            if window_from_first_record and not record_seen:
+                record_seen = True
+                deadline = _now() + max(0, timeout_seconds)
 
             if not require_terminal:
                 progressing_records = [

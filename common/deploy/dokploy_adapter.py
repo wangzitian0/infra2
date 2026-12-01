@@ -230,6 +230,9 @@ def wait_for_new_deployment_record(
             raise_on_error=True,
             raise_on_timeout=False,
             is_filtered_fn=filter_fn,
+            # A record that Dokploy creates late is not a stuck record: openpanel started
+            # minutes after its request, ran 190 s, and failed a 420 s wait (v3.2.72).
+            window_from_first_record=True,
             _sleep=sleep_fn,
             _now=time_fn,
         )
@@ -252,7 +255,8 @@ def wait_for_new_deployment_record(
             dep_status = str(result.deployment.get("status") or "unknown")
             raise RuntimeError(
                 f"Dokploy deployment {dep_id} is still "
-                f"'{dep_status}' after {timeout_seconds}s; not re-triggering. "
+                f"'{dep_status}' after {timeout_seconds}s since its record appeared; "
+                "not re-triggering. "
                 "Raise DOKPLOY_DEPLOYMENT_RECORD_TIMEOUT_SECONDS if this Dokploy "
                 "is slow (#629)."
             )

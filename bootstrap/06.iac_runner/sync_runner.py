@@ -161,6 +161,19 @@ def diagnose_failure(stderr: str, stdout: str = "") -> dict[str, str]:
             ),
         }
 
+    # A record that did not end in time. It must be checked before the 1Password rule:
+    # the output of a deploy can name a service account in a normal line, and that rule
+    # then reported an invalid token for a slow Dokploy deployment (v3.2.72).
+    if re.search(r"Dokploy deployment \S+ is still '[^']*' after \d+s", combined):
+        return {
+            "error_kind": "dokploy_record_timeout",
+            "summary": _first_matching_line(combined, ("Dokploy deployment",)),
+            "next_action": (
+                "Read the deployment record in Dokploy. If it ended 'done', the service "
+                "runs the new release: run the release again. If it still runs, read its log."
+            ),
+        }
+
     # Dokploy auth must be checked BEFORE the generic Vault rule below: a failed
     # Dokploy API call surfaces as "No GitHub provider found" (the provider lookup
     # silently swallows the 401), while unrelated "permission denied"/"vault"

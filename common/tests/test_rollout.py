@@ -286,3 +286,81 @@ def test_ssh_args_for_log_tail_uses_runtime_ssh_key_and_accept_new(
     assert "-i" in args
     assert args[args.index("-i") + 1] == str(runtime_key)
     assert args[-1] == "root@10.0.0.1"
+
+
+# --- the window of a record that Dokploy creates late (v3.2.72, openpanel) ----
+
+
+def _late_record_run(frames, *, window_from_first_record: bool):
+    """Poll `frames` with one 100 s step between polls and a 420 s timeout."""
+    seconds = [0.0]
+
+    def _sleep(_interval):
+        seconds[0] += 100.0
+
+    return wait_for_deployment(
+        _Deployments(frames),
+        before_ids=set(),
+        timeout_seconds=420,
+        interval_seconds=1,
+        require_terminal=True,
+        window_from_first_record=window_from_first_record,
+        _sleep=_sleep,
+        _now=lambda: seconds[0],
+    )
+
+
+def _frames(waiting: int, running: int, last: str):
+    record = [{"id": "d1", "status": "running"}]
+    return [[]] * waiting + [record] * running + [[{"id": "d1", "status": last}]]
+
+
+def test_a_record_that_starts_late_gets_its_own_window():
+    """The record appears at 400 s and ends at 600 s; it ran 200 s of a 420 s window."""
+    frames = _frames(waiting=4, running=2, last="done")
+
+    assert _late_record_run(frames, window_from_first_record=True).status == "done"
+    assert _late_record_run(frames, window_from_first_record=False).status == "timeout"
+
+
+def test_a_record_that_runs_past_its_window_still_times_out():
+    result = _late_record_run(
+        _frames(waiting=4, running=6, last="done"), window_from_first_record=True
+    )
+
+    assert result.status == "timeout"
+    assert result.deployment == {"id": "d1", "status": "running"}
+    # The record appeared at 400 s; its window ends at 820 s: the poll at 900 s stops.
+    assert result.attempts == 10
+
+
+def test_no_record_still_times_out_at_the_first_window():
+    result = _late_record_run([[]], window_from_first_record=True)
+
+    assert (result.status, result.deployment, result.attempts) == ("timeout", {}, 6)
+
+
+def test_the_deploy_wait_gives_a_late_record_its_own_window():
+    """The caller that failed v3.2.72: record at 400 s, done at 600 s, timeout 420 s."""
+    from common.deploy.dokploy_adapter import wait_for_new_deployment_record
+
+    seconds = [0.0]
+
+    def _sleep(_interval):
+        seconds[0] += 100.0
+
+    deployments = _Deployments(_frames(waiting=4, running=2, last="done"))
+
+    class Client:
+        def get_compose_deployments(self, _compose_id):
+            return deployments()
+
+    assert wait_for_new_deployment_record(
+        Client(),
+        "compose-1",
+        set(),
+        420,
+        1,
+        sleep_fn=_sleep,
+        time_fn=lambda: seconds[0],
+    )
