@@ -33,6 +33,8 @@ def ssh_cmd(
         "StrictHostKeyChecking=no",
         "-o",
         "UserKnownHostsFile=/dev/null",
+        "-o",
+        "LogLevel=ERROR",
         "-p",
         str(port),
     ]

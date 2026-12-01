@@ -3599,16 +3599,16 @@ def run_canary_reality_gate(
     from common.observability.canary_verify import verify_canary
 
     env_name = "production" if target_env in ("prod", "production") else "staging"
-    expected_sdk = _expected_canary_sdk_at_ref(after, repo_root)
-    expected_sha = ""
     shown = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if shown.returncode == 0:
-        expected_sha = shown.stdout.strip().lower()
+    expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
+    expected_sdk = (
+        _expected_canary_sdk_at_ref(after, repo_root) if shown.returncode == 0 else ""
+    )
 
     max_attempts = 4
     report = None
@@ -3622,6 +3622,7 @@ def run_canary_reality_gate(
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
+                release_ref=after,
             )
         except Exception as exc:  # noqa: BLE001
             return False, f"canary_verify failed closed: {exc}"
