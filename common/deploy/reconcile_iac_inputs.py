@@ -3622,6 +3622,7 @@ def run_canary_reality_gate(
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
+                release_ref=after,
             )
         except Exception as exc:  # noqa: BLE001
             return False, f"canary_verify failed closed: {exc}"

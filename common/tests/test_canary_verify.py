@@ -2106,15 +2106,19 @@ def test_ssh_cmd_retries_transient_255_transport_drop_only(monkeypatch) -> None:
     ]
     calls = 0
 
-    def _fake_run(*_args, **_kwargs):
+    def _fake_run(args, **_kwargs):
         nonlocal calls
+        seen_args.append(list(args))
         res = outcomes[calls]
         calls += 1
         return res
 
+    seen_args: list[list[str]] = []
     monkeypatch.setattr("common.deploy.vps_ssh.subprocess.run", _fake_run)
     rc, out, _err = ssh_cmd("echo hi", "1.2.3.4", "root", "", sleep=sleeps.append)
     assert (rc, out, calls, sleeps) == (0, "ok\n", 3, [2.0, 4.0])
+    assert "StrictHostKeyChecking=no" in seen_args[0]
+    assert "LogLevel=ERROR" in seen_args[0]
 
     # Non-255 remote command failures must return immediately without retrying.
     non_255_calls = 0
@@ -2130,3 +2134,136 @@ def test_ssh_cmd_retries_transient_255_transport_drop_only(monkeypatch) -> None:
         "false", "1.2.3.4", "root", "", sleep=non_255_sleeps.append
     )
     assert (rc2, err2, non_255_calls, non_255_sleeps) == (1, "remote error", 1, [])
+
+
+def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout(
+    tmp_path,
+) -> None:
+    """verify_canary inspects slots.yaml from the served/promoted release ref, not ahead HEAD."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "test@example.com"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.name", "Test"],
+        check=True,
+    )
+
+    stack = repo / "platform/30.todo"
+    stack.mkdir(parents=True, exist_ok=True)
+    digest_14 = "sha256:" + "1".ljust(64, "a")
+    digest_15 = "sha256:" + "2".ljust(64, "b")
+
+    (stack / "slots.yaml").write_text(
+        "slots:\n"
+        "- slot: v4-14\n"
+        "  version: 4.14.4\n"
+        f"  digest: {digest_14}\n"
+        "  database: todo_4_14\n"
+        "  pg_role: todo_4_14_app\n"
+        "  primary: true\n",
+        encoding="utf-8",
+    )
+    (stack / "compose.yaml").write_text(
+        "services:\n  todo-v4-14:\n"
+        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "v3.2.81"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "tag", "v3.2.81"], check=True)
+    subprocess.run(["git", "-C", str(repo), "tag", "production/v3.2.81"], check=True)
+
+    # Ahead checkout (`main`) moves primary slot to v4-15 (4.15.0).
+    (stack / "slots.yaml").write_text(
+        "slots:\n"
+        "- slot: v4-14\n"
+        "  version: 4.14.4\n"
+        f"  digest: {digest_14}\n"
+        "  database: todo_4_14\n"
+        "  pg_role: todo_4_14_app\n"
+        "  primary: false\n"
+        "- slot: v4-15\n"
+        "  version: 4.15.0\n"
+        f"  digest: {digest_15}\n"
+        "  database: todo_v4_15\n"
+        "  pg_role: todo_v4_15_app\n"
+        "  primary: true\n",
+        encoding="utf-8",
+    )
+    (stack / "compose.yaml").write_text(
+        "services:\n"
+        "  todo-v4-14:\n"
+        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n"
+        "  todo-v4-15:\n"
+        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.0@{digest_15}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "v3.2.82"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "tag", "v3.2.82"], check=True)
+
+    for extra_kwargs in (
+        {"release_ref": "v3.2.81"},
+        {},
+    ):
+        captured: list[str] = []
+
+        def fake_ssh(script, host, user, key_path, port):
+            captured.append(script)
+            return (
+                0,
+                _with_app_peer_sections(
+                    _canned_stdout(
+                        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
+                        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
+                        environment="production",
+                        sdk="4.14.4",
+                    ),
+                    worker=(
+                        '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-14"}\n'
+                        '{"ok":true,"status_code":200,"service":"platform-todo-v4-14"}\n'
+                        "__EXIT__=0"
+                    ),
+                    schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
+                ),
+                "",
+            )
+
+        with (
+            patch(
+                "common.observability.canary_verify._resolve_ssh_credentials",
+                return_value=("h", "u", "/tmp/k", 22),
+            ),
+            patch("common.observability.canary_verify._ssh_cmd", side_effect=fake_ssh),
+            patch("common.observability.canary_verify.urllib.request.urlopen") as mock_open,
+        ):
+            resp = MagicMock()
+            resp.status = 200
+            resp.read.return_value = json.dumps({"ok": True}).encode()
+            resp.__enter__.return_value = resp
+            resp.__exit__.return_value = False
+            mock_open.return_value = resp
+            report = verify_canary(
+                "production",
+                repo_root=repo,
+                now=FIXED_NOW,
+                **extra_kwargs,
+            )
+
+        assert report.expected_sdk == "4.14.4"
+        assert report.all_ok is True
+        assert "platform-todo-v4-14" in captured[0]
+        assert "platform-todo-v4-15" not in captured[0]

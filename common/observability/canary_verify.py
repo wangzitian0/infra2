@@ -447,6 +447,79 @@ def _sdk_version_at_ref(
     return (bool(version) if slot else True), version
 
 
+def _git_commit_exists(root: Path, ref: str, runner) -> bool:
+    """Return True when ``ref`` resolves to a commit in ``root``."""
+    res = runner(
+        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0
+
+
+def _slots_at_ref(
+    root: Path, ref: str, runner=subprocess.run
+) -> tuple[bool, tuple[Any, ...]]:
+    """Return ``(ref_exists, slots)`` loaded from ``platform/30.todo/slots.yaml`` at ``ref``."""
+    from common.deploy.canary_pin import CANARY_SLOTS_REL, slots_from_yaml_text
+
+    if not _git_commit_exists(root, ref, runner):
+        return False, ()
+    blob = runner(
+        ["git", "-C", str(root), "show", f"{ref}:{CANARY_SLOTS_REL}"],
+        capture_output=True,
+        text=True,
+    )
+    if blob.returncode != 0:
+        return True, ()
+    return True, slots_from_yaml_text(blob.stdout)
+
+
+def _resolve_served_release_ref(
+    *,
+    environment: str = "production",
+    repo_root: Path | None = None,
+    runner=subprocess.run,
+) -> str:
+    """Resolve the release ref currently served by ``environment``."""
+    root = repo_root or Path(__file__).resolve().parents[2]
+    try:
+        from common.deploy.release_markers import (
+            PRODUCTION_MARKER_PREFIX,
+            newest_release_tag,
+            production_marker,
+            remote_production_marker,
+        )
+
+        if environment == "production":
+            remote_ver = remote_production_marker(repo_root=root, runner=runner)
+            if remote_ver:
+                marker_ref = f"{PRODUCTION_MARKER_PREFIX}{remote_ver}"
+                if _git_commit_exists(root, marker_ref, runner):
+                    return marker_ref
+                fetched = runner(
+                    [
+                        "git",
+                        "-C",
+                        str(root),
+                        "fetch",
+                        "--no-tags",
+                        "origin",
+                        f"refs/tags/{marker_ref}:refs/tags/{marker_ref}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if fetched.returncode == 0 and _git_commit_exists(root, marker_ref, runner):
+                    return marker_ref
+                if _git_commit_exists(root, remote_ver, runner):
+                    return remote_ver
+            return production_marker(repo_root=root, runner=runner)
+        return newest_release_tag(repo_root=root, runner=runner)
+    except Exception:
+        return ""
+
+
 def _resolve_locked_sdk_version(
     *,
     environment: str = "production",
@@ -461,53 +534,13 @@ def _resolve_locked_sdk_version(
     ``platform/30.todo/slots.yaml``). Every release since #247 pins the image there.
     """
     root = repo_root or Path(__file__).resolve().parents[2]
-    try:
-        from common.deploy.release_markers import (
-            PRODUCTION_MARKER_PREFIX,
-            newest_release_tag,
-            production_marker,
-            remote_production_marker,
-        )
-
-        if environment == "production":
-            remote_ver = remote_production_marker(repo_root=root, runner=runner)
-            if remote_ver:
-                marker_ref = f"{PRODUCTION_MARKER_PREFIX}{remote_ver}"
-                found, version_str = _sdk_version_at_ref(
-                    root, marker_ref, runner, slot=slot
-                )
-                if not found:
-                    fetched = runner(
-                        [
-                            "git",
-                            "-C",
-                            str(root),
-                            "fetch",
-                            "--no-tags",
-                            "origin",
-                            f"refs/tags/{marker_ref}:refs/tags/{marker_ref}",
-                        ],
-                        capture_output=True,
-                        text=True,
-                    )
-                    if fetched.returncode == 0:
-                        found, version_str = _sdk_version_at_ref(
-                            root, marker_ref, runner, slot=slot
-                        )
-                if not found:
-                    found, version_str = _sdk_version_at_ref(
-                        root, remote_ver, runner, slot=slot
-                    )
-                if found and version_str:
-                    return version_str
-            ref = production_marker(repo_root=root, runner=runner)
-        else:
-            ref = newest_release_tag(repo_root=root, runner=runner)
+    ref = _resolve_served_release_ref(
+        environment=environment, repo_root=root, runner=runner
+    )
+    if ref:
         found, version_str = _sdk_version_at_ref(root, ref, runner, slot=slot)
         if found and version_str:
             return version_str
-    except Exception:
-        pass
     # Production never falls back to the checkout: its pin can be newer than the release
     # that production serves. An empty expected version fails the SDK check.
     if environment == "production":
@@ -920,42 +953,67 @@ def _evaluate_platform_deps(
     return True, "pass"
 
 
+def _format_slot_runtime_target(
+    selected: Any, environment: str
+) -> tuple[str, str, str, str, str, str]:
+    suffix = "" if environment == "production" else "-staging"
+    domain_suffix = "" if environment == "production" else "-staging"
+    container = f"{selected.container_prefix}{suffix}"
+    telem_service = selected.otel_service_name
+    host_label = "todo" if selected.primary else f"todo-{selected.slot}"
+    domain = f"{host_label}{domain_suffix}.zitian.party"
+    signal_id = (
+        f"{environment}:todo-canary-status"
+        if selected.primary
+        else f"{environment}:todo-{selected.slot}-canary-status"
+    )
+    return (
+        container,
+        telem_service,
+        domain,
+        signal_id,
+        selected.pg_role,
+        selected.database,
+    )
+
+
+def _select_slot(slots: tuple[Any, ...], slot: str | None) -> Any:
+    if slot:
+        selected = next((s for s in slots if s.slot == slot), None)
+    else:
+        selected = next((s for s in slots if s.primary), None)
+    if selected is None:
+        raise ValueError(f"Unknown canary slot: {slot!r}")
+    return selected
+
+
 def _slot_runtime_target(
-    environment: str, slot: str | None, repo_root: Path | None
+    environment: str,
+    slot: str | None,
+    repo_root: Path | None,
+    *,
+    release_ref: str | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     """Return ``(container, telemetry_service_name, domain, signal_id, pg_role, pg_db)``."""
     suffix = "" if environment == "production" else "-staging"
     domain_suffix = "" if environment == "production" else "-staging"
     root = repo_root or Path(__file__).resolve().parents[2]
     try:
-        from common.deploy.canary_pin import load_canary_slots, primary_canary_slot
+        from common.deploy.canary_pin import load_canary_slots
 
-        if (root / "platform/30.todo/slots.yaml").is_file():
+        if release_ref:
+            found_ref, ref_slots = _slots_at_ref(root, release_ref)
+            if found_ref:
+                if not ref_slots:
+                    if slot:
+                        raise ValueError(f"Unknown canary slot: {slot!r}")
+                else:
+                    return _format_slot_runtime_target(
+                        _select_slot(ref_slots, slot), environment
+                    )
+        if not (release_ref and found_ref) and (root / "platform/30.todo/slots.yaml").is_file():
             slots = load_canary_slots(root)
-            selected = (
-                next((s for s in slots if s.slot == slot), None)
-                if slot
-                else primary_canary_slot(root)
-            )
-            if selected is None:
-                raise ValueError(f"Unknown canary slot: {slot!r}")
-            container = f"{selected.container_prefix}{suffix}"
-            telem_service = selected.otel_service_name
-            host_label = "todo" if selected.primary else f"todo-{selected.slot}"
-            domain = f"{host_label}{domain_suffix}.zitian.party"
-            signal_id = (
-                f"{environment}:todo-canary-status"
-                if selected.primary
-                else f"{environment}:todo-{selected.slot}-canary-status"
-            )
-            return (
-                container,
-                telem_service,
-                domain,
-                signal_id,
-                selected.pg_role,
-                selected.database,
-            )
+            return _format_slot_runtime_target(_select_slot(slots, slot), environment)
     except ValueError:
         raise
     except Exception:
@@ -982,16 +1040,35 @@ def verify_canary(
     require_platform_deps: bool = False,
     expected_version: str | None = None,
     slot: str | None = None,
+    release_ref: str | None = None,
 ) -> CanaryRealityReport:
-    if expected_sdk is None:
-        expected_sdk = _resolve_locked_sdk_version(
-            environment=environment, repo_root=repo_root, slot=slot
+    root = repo_root or Path(__file__).resolve().parents[2]
+    effective_ref = (
+        release_ref.strip()
+        if isinstance(release_ref, str) and release_ref.strip()
+        else None
+    )
+    if effective_ref is None and expected_sdk is None and environment == "production":
+        effective_ref = (
+            _resolve_served_release_ref(environment=environment, repo_root=root)
+            or None
         )
+    if expected_sdk is None:
+        if effective_ref:
+            found_sdk, ref_sdk = _sdk_version_at_ref(
+                root, effective_ref, subprocess.run, slot=slot
+            )
+            if found_sdk and ref_sdk:
+                expected_sdk = ref_sdk
+        if expected_sdk is None:
+            expected_sdk = _resolve_locked_sdk_version(
+                environment=environment, repo_root=repo_root, slot=slot
+            )
 
     host, user, key_path, port = _resolve_ssh_credentials()
     suffix = "" if environment == "production" else "-staging"
     container, telem_service, domain, signal_id, pg_role, pg_db = _slot_runtime_target(
-        environment, slot, repo_root
+        environment, slot, repo_root, release_ref=effective_ref
     )
     bridge_container = f"platform-alerting{suffix}"
     ledger_path = (
@@ -1138,7 +1215,8 @@ def verify_canary(
 
     code, stdout, stderr = _ssh_cmd(remote_script, host, user, key_path, port)
     if code != 0:
-        fail = PillarResult(ok=False, summary=f"SSH execution failed: {stderr.strip()}")
+        err_detail = stderr.strip() or stdout.strip()[-200:] or f"exit {code}"
+        fail = PillarResult(ok=False, summary=f"SSH execution failed: {err_detail}")
         return CanaryRealityReport(
             environment=environment,
             all_ok=False,
@@ -1410,6 +1488,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Expected service.version emitted to SigNoz telemetry",
     )
+    parser.add_argument(
+        "--release-ref",
+        default=None,
+        help="Git ref whose platform/30.todo/slots.yaml defines expected slots",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -1450,6 +1533,7 @@ def main(argv: list[str] | None = None) -> int:
         require_platform_deps=args.require_platform_deps,
         expected_version=args.expected_version,
         slot=args.slot,
+        release_ref=args.release_ref,
     )
     all_passed = report.all_ok
     reports = [report]
@@ -1457,7 +1541,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.all_slots and args.slot is None:
         from common.deploy.canary_pin import load_canary_slots
 
-        for item in load_canary_slots():
+        root = Path(__file__).resolve().parents[2]
+        slots = ()
+        if args.release_ref or args.env == "production":
+            ref = args.release_ref or _resolve_served_release_ref(
+                environment=args.env, repo_root=root
+            )
+            if ref:
+                found_ref, ref_slots = _slots_at_ref(root, ref)
+                if found_ref and ref_slots:
+                    slots = ref_slots
+        if not slots:
+            slots = load_canary_slots()
+
+        for item in slots:
             if item.primary:
                 continue
             slot_report = verify_canary(
@@ -1470,6 +1567,7 @@ def main(argv: list[str] | None = None) -> int:
                 require_platform_deps=args.require_platform_deps,
                 expected_version=args.expected_version,
                 slot=item.slot,
+                release_ref=args.release_ref,
             )
             reports.append(slot_report)
             all_passed = all_passed and slot_report.all_ok
