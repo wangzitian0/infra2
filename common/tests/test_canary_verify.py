@@ -2309,7 +2309,12 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         "common.deploy.canary_pin.load_canary_slots",
         side_effect=AssertionError("must not fall back to checkout load_canary_slots"),
     ):
-        assert main(["--env", "staging", "--release-ref", "nonexistent-ref", "--all-slots"]) == 1
+        assert (
+            main(
+                ["--env", "staging", "--release-ref", "nonexistent-ref", "--all-slots"]
+            )
+            == 1
+        )
 
     # Malformed slots.yaml or compose image mismatch at a tag raises CanaryPinError instead
     # of falling back to legacy platform-todo.

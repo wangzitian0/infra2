@@ -454,7 +454,15 @@ def _sdk_version_at_ref(
 def _git_commit_exists(root: Path, ref: str, runner) -> bool:
     """Return True when ``ref`` resolves to a commit in ``root``."""
     res = runner(
-        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        [
+            "git",
+            "-C",
+            str(root),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{ref}^{{commit}}",
+        ],
         capture_output=True,
         text=True,
     )
@@ -566,7 +574,9 @@ def _resolve_served_release_ref(
                     capture_output=True,
                     text=True,
                 )
-                if fetched.returncode == 0 and _git_commit_exists(root, marker_ref, runner):
+                if fetched.returncode == 0 and _git_commit_exists(
+                    root, marker_ref, runner
+                ):
                     return marker_ref
                 if _git_commit_exists(root, remote_ver, runner):
                     return remote_ver
@@ -1587,7 +1597,9 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     if effective_cli_ref is None and args.env == "production":
-        effective_cli_ref = _resolve_served_release_ref(environment="production") or None
+        effective_cli_ref = (
+            _resolve_served_release_ref(environment="production") or None
+        )
         if effective_cli_ref is None:
             print(
                 "ERROR: cannot resolve served production release marker",

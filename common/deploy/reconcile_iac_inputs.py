@@ -3606,7 +3606,9 @@ def run_canary_reality_gate(
         check=False,
     )
     expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
-    expected_sdk = _expected_canary_sdk_at_ref(after, repo_root) if shown.returncode == 0 else ""
+    expected_sdk = (
+        _expected_canary_sdk_at_ref(after, repo_root) if shown.returncode == 0 else ""
+    )
 
     max_attempts = 4
     report = None
