@@ -310,7 +310,8 @@ page and a success status. uv then stops with `Encountered an unexpected header`
 `uv sync` and `uv pip install` line, and each `pip install` line of a step that reads `tools/sdk_requirement.py`, runs
 through `scripts/ci_retry.sh`, which makes at most 3 attempts. No guard test reads the workflows for this; a new install
 line without the script costs a rerun. Use the script only for an install: a second attempt of a deploy or an apply
-repeats the change.
+repeats the change. Exception: the jobs `host-hygiene-schedule` and `facet-reconcile` of `ops-checks.yml` are production
+paths (`AGENTS.md`, merge gate rule 6); their install lines make one attempt.
 
 ---
 

@@ -20,7 +20,7 @@ if [ "${1:-}" = "--delay" ]; then
   case "${2:-}" in
     "" | *[!0-9]*) usage ;;
   esac
-  delay="$2"
+  delay=$((10#$2)) # base 10: a leading zero is not an octal number
   shift 2
 fi
 [ "$#" -gt 0 ] || usage
