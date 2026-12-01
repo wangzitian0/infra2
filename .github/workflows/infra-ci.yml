@@ -89,7 +89,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Check whether every changed file is Markdown
@@ -195,7 +195,7 @@ jobs:
 
       - name: Install lint dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate all compose.yaml files
@@ -271,7 +271,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       # Read-only: validates harness/repos.yaml against the actual checked-out
@@ -326,7 +326,7 @@ jobs:
       - name: Install dependencies
         run: |
           cd ${{ github.workspace }}
-          uv sync --locked
+          scripts/ci_retry.sh uv sync --locked
 
       # Fail fast left to right: run sub-second static, SSOT and drift gates first
       # so documentation/contract drift fails in <5 seconds rather than waiting for
@@ -468,7 +468,7 @@ jobs:
       - name: Install dependencies
         run: |
           cd ${{ github.workspace }}
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
 
       - name: Download coverage data of the shards
         if: needs.detect-changes.outputs.reuse_run_id == ''
@@ -678,7 +678,7 @@ jobs:
       - name: Install dependencies
         run: |
           cd ${{ github.workspace }}
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
 
       - name: Validate Deployer classes and service facet matrix
         run: |

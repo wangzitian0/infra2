@@ -111,7 +111,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Audit deploy fan-out coverage (sufficiency)
@@ -271,7 +271,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Restore App tool caches
@@ -434,7 +434,7 @@ jobs:
 
       - name: Install runtime dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Detect leaked previews
@@ -785,7 +785,7 @@ jobs:
 
       - name: Install runtime dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure SSH key
@@ -947,7 +947,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
       - name: Install runtime dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Configure SSH key
         uses: ./.github/actions/ssh-setup
@@ -1067,7 +1067,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       # Reads the stage records (`checks[].seconds`) and warns when the p95 of a hook is
@@ -1163,7 +1163,7 @@ jobs:
       # should not also be a silent floating-dependency upgrade.
       - name: Install e2e dependency group
         run: |
-          uv sync --group e2e --locked
+          scripts/ci_retry.sh uv sync --group e2e --locked
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Restore App tool caches

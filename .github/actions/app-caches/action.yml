@@ -87,7 +87,7 @@ runs:
         (cd "$work/ta" && bun install --frozen-lockfile && bunx playwright install --only-shell chromium)
         curl -fsSL --retry 3 -o "$work/fr/requirements.txt" "$base/finance_report/${fr_ref}/tests/e2e/requirements.txt"
         uv venv "$work/fr/venv" --quiet
-        uv pip install --python "$work/fr/venv/bin/python" --quiet -r "$work/fr/requirements.txt"
+        scripts/ci_retry.sh uv pip install --python "$work/fr/venv/bin/python" --quiet -r "$work/fr/requirements.txt"
         "$work/fr/venv/bin/playwright" install chromium
 
     - name: Save Playwright browsers

@@ -50,6 +50,9 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
+      # The install has its own step with 3 attempts (#2166). The next step runs with `--no-sync`.
+      - name: Install Python dependencies
+        run: scripts/ci_retry.sh uv sync --locked
       - name: Compute the image tags from the input files
         id: matrix
         env:
@@ -69,7 +72,7 @@ jobs:
           else
             args=(--commit "$sha")
           fi
-          images="$(uv run --locked python -m common.deploy.platform_images matrix "${args[@]}")"
+          images="$(uv run --locked --no-sync python -m common.deploy.platform_images matrix "${args[@]}")"
           echo "$images"
           echo "images=$images" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"

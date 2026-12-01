@@ -305,6 +305,11 @@ time-budget failure even if health is green.
 `.github/workflows/*.yml|yaml`；未登记 Action、新 workflow 使用旧 major 或版本回退都必须在 CI
 fail-closed。升级基线前需审阅对应官方 major release notes，再修改这一处映射并让全仓统一收敛。
 
+**Install retry (#2166).** The release-asset CDN sometimes answers with an error page in place of the `infra2-sdk` wheel.
+Each `uv sync` and `uv pip install` line of a workflow or a composite action runs through `scripts/ci_retry.sh`, which
+makes at most 3 attempts. `common/tests/test_ci_retry.py` fails on a line with one attempt. Use the script only for an
+install: a second attempt of a deploy or an apply repeats the change.
+
 ---
 
 ## 3. 发布机制 (Release model) — infra2 是独立产物
