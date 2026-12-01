@@ -308,8 +308,9 @@ fail-closed。升级基线前需审阅对应官方 major release notes，再修�
 **Install retry (#2166).** The release-asset CDN sometimes answers a download of the `infra2-sdk` wheel with an error
 page and a success status. uv then stops with `Encountered an unexpected header`; pip stops with a hash mismatch. Each
 `uv sync` and `uv pip install` line, and each `pip install` line of a step that reads `tools/sdk_requirement.py`, runs
-through `scripts/ci_retry.sh`, which makes at most 3 attempts. `common/tests/test_ci_retry.py` fails on a line with one
-attempt. Use the script only for an install: a second attempt of a deploy or an apply repeats the change.
+through `scripts/ci_retry.sh`, which makes at most 3 attempts. No guard test reads the workflows for this; a new install
+line without the script costs a rerun. Use the script only for an install: a second attempt of a deploy or an apply
+repeats the change.
 
 ---
 
