@@ -11,14 +11,19 @@ set -u
 
 attempts=3
 delay=5
+usage() {
+  echo "usage: scripts/ci_retry.sh [--delay SECONDS] <command> [argument ...]" >&2
+  exit 2
+}
 if [ "${1:-}" = "--delay" ]; then
+  # SECONDS is a whole number: the script uses it in shell arithmetic.
+  case "${2:-}" in
+    "" | *[!0-9]*) usage ;;
+  esac
   delay="$2"
   shift 2
 fi
-if [ "$#" -eq 0 ]; then
-  echo "usage: scripts/ci_retry.sh [--delay SECONDS] <command> [argument ...]" >&2
-  exit 2
-fi
+[ "$#" -gt 0 ] || usage
 
 attempt=1
 while true; do
