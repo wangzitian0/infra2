@@ -30,6 +30,7 @@ from common.core._sdk_wire import (
     redact_text,
 )
 from common.deploy.yaml_text import safe_load_text
+from common.security.manifest_model import EnvironmentManifest
 
 _STAGES_DOC = (
     safe_load_text(
@@ -143,7 +144,7 @@ def stage_hook_plan(stage: str) -> StageHookPlan:
     return STAGE_HOOK_PLANS[key]
 
 
-def load(path: str | Path, *, root: Path | None = None) -> RuntimeHooksManifest:
+def load(path: str | Path, *, root: Path | None = None) -> EnvironmentManifest:
     target = Path(path) if root is None else root / path
     return parse_env_manifest_dict(json.loads(target.read_text(encoding="utf-8")))
 
