@@ -598,7 +598,8 @@ def _require_staging_first(
         return
     raise ValueError(
         f"deploy type {deploy_type.key!r} requires a prior staging deploy of "
-        f"{service.key!r} (pass staging_validated, or break_glass for an emergency)"
+        f"{service.key!r} (pass staging_validated, or break_glass or force_promote "
+        "for an emergency)"
     )
 
 

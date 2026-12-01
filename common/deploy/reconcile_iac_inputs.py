@@ -4099,7 +4099,7 @@ def run_post(
                 {
                     "service": prover,
                     "slot": smoke,
-                    "environment": "staging",
+                    "environment": "production" if target_env == "prod" else "staging",
                     "version_ref": args.after,
                     "status": "fail",
                     "ok": False,
