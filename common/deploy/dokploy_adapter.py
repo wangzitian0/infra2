@@ -23,6 +23,7 @@ from common.deploy.rollout import (
     RolloutError,
     wait_for_deployment,
 )
+from common.deploy.step_timing import timed_step
 
 logger = logging.getLogger(__name__)
 
@@ -309,14 +310,15 @@ def deploy_compose_with_record_check(
     )
 
     def _wait(before_ids: set[str], trigger_epoch: float) -> bool:
-        return waiter(
-            client,
-            compose_id,
-            before_ids,
-            timeout_seconds,
-            interval_seconds,
-            trigger_epoch,
-        )
+        with timed_step("deploy.record_wait"):
+            return waiter(
+                client,
+                compose_id,
+                before_ids,
+                timeout_seconds,
+                interval_seconds,
+                trigger_epoch,
+            )
 
     started = time_fn()
     before_ids = deployment_ids(get_compose_deployments(client, compose_id))

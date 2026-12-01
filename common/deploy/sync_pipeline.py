@@ -13,11 +13,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from common.core.service_identity import ServiceIdentity
 from common.deploy.contract import worker_telemetry_env
+from common.deploy.step_timing import format_steps, record_steps, timed_step
 
 if TYPE_CHECKING:
     from invoke import Context
@@ -141,26 +143,53 @@ class SyncPipeline:
         )
 
     def run(self) -> SyncResult:
+        """Run the steps, and report the seconds of each step.
+
+        The runner shows the ✅ lines of a service. A failed sync reports its seconds as
+        plain output, so no ✅ line comes after its error.
+        """
+        began = time.monotonic()
+        result: SyncResult | None = None
+        with record_steps() as steps:
+            try:
+                result = self._run_steps()
+                return result
+            finally:
+                ok = result is not None and result.action != SyncAction.FAILED
+                log = self.ctx.logger
+                try:
+                    (log.log_success if ok else log.log_info)(
+                        f"{self.ctx.deployer.service}: step seconds "
+                        f"{format_steps(steps, time.monotonic() - began)}"
+                    )
+                except Exception as exc:  # noqa: BLE001 - a report must not change the sync
+                    logger.warning("could not report the step seconds: %s", exc)
+
+    def _run_steps(self) -> SyncResult:
         """Execute all synchronization steps sequentially under compose write lock."""
-        preflight_res = self.step_check_preflight()
+        with timed_step("check"):
+            preflight_res = self.step_check_preflight()
         if preflight_res is not None:
             return preflight_res
 
-        vault_res = self.step_vault_preflight()
+        with timed_step("secrets"):
+            vault_res = self.step_vault_preflight()
         if vault_res is not None:
             return vault_res
 
-        drift_res = self.step_identities_and_drift()
+        with timed_step("compare"):
+            drift_res = self.step_identities_and_drift()
         if drift_res is not None:
             return drift_res
 
         compose_id = ""
-        try:
-            existing = self.ctx.deployer._find_remote_compose(self.ctx.env)
-            if isinstance(existing, dict):
-                compose_id = str(existing.get("composeId") or "")
-        except Exception:  # noqa: BLE001
-            compose_id = ""
+        with timed_step("find"):
+            try:
+                existing = self.ctx.deployer._find_remote_compose(self.ctx.env)
+                if isinstance(existing, dict):
+                    compose_id = str(existing.get("composeId") or "")
+            except Exception:  # noqa: BLE001
+                compose_id = ""
 
         if compose_id:
             from common.deploy.compose_lock import compose_write_lock
@@ -172,11 +201,13 @@ class SyncPipeline:
             lock_cm = nullcontext()
 
         with lock_cm:
-            deploy_res = self.step_prepare_and_deploy()
+            with timed_step("deploy"):
+                deploy_res = self.step_prepare_and_deploy()
             if deploy_res is not None:
                 return deploy_res
 
-            return self.step_verify_and_finalize()
+            with timed_step("verify"):
+                return self.step_verify_and_finalize()
 
     @classmethod
     def run_fixed(
