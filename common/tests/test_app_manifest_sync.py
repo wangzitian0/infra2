@@ -8,7 +8,11 @@ import re
 from pathlib import Path
 
 import pytest
-from common.security.manifest_model import EnvironmentManifest
+from common.security.manifest_model import (
+    EnvironmentManifest,
+    binding_of,
+    render_binding,
+)
 
 from common.deploy import app_manifest_sync as sync
 from common.deploy.app_contract import (
@@ -197,8 +201,17 @@ def _seed(root: Path, text: str) -> None:
 def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -> None:
     fetch = _fetcher([])
     services = (service_for_id("finance_report/app"),)
-    expected = sync.render(sync.project(services[0], "v0.2.95", fetcher=fetch))
+    projection = sync.project(services[0], "v0.2.95", fetcher=fetch)
+    expected = sync.render(projection)
     tags = {"finance_report/app": "v0.2.95"}
+    binding = tmp_path / sync.binding_path(services[0])
+
+    # The App manifests are contract version 2: the binding is a projection too.
+    _seed(tmp_path, expected)
+    problems = sync.check(tags, root=tmp_path, services=services, fetcher=fetch)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"--- {sync.binding_path(services[0])}")
+    binding.write_text(render_binding(binding_of(projection)), encoding="utf-8")
 
     _seed(tmp_path, expected.replace('"small"', '"stale"'))
     problems = sync.check(tags, root=tmp_path, services=services, fetcher=fetch)
@@ -223,12 +236,22 @@ def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     )
     assert changed == [
         "finance_report/finance_report/10.app/env.manifest.json",
+        "finance_report/finance_report/10.app/env.binding.json",
         "finance_report/finance_report/10.app/vault-policy.hcl",
     ]
     copy = tmp_path / "finance_report/finance_report/10.app/env.manifest.json"
-    assert copy.read_text(encoding="utf-8") == sync.render(
-        sync.project(service_for_id("finance_report/app"), FR_SHA, fetcher=fetch)
+    projection = sync.project(
+        service_for_id("finance_report/app"), FR_SHA, fetcher=fetch
     )
+    assert copy.read_text(encoding="utf-8") == sync.render(projection)
+    binding = tmp_path / "finance_report/finance_report/10.app/env.binding.json"
+    assert json.loads(binding.read_text(encoding="utf-8")) == {
+        "binding_version": 1,
+        "fields": {
+            "NEXT_PUBLIC_GIT_SHA": {"injected": True, "source": "release"},
+            "SECRET_KEY": {"source": "runtime"},
+        },
+    }
     # The x-infra2 stack commits neither file: the deploy compiles them.
     for name in ("secrets.ctmpl", "vault-agent.hcl"):
         assert not (tmp_path / "finance_report/finance_report/10.app" / name).exists()

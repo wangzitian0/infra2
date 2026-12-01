@@ -127,14 +127,33 @@ def _yaml() -> Any:
     return yaml
 
 
-def parse_env_manifest_dict(raw: Any) -> Any:
-    """Parse an environment manifest dict into the infra2 model (``contract_version`` 2)."""
-    from common.security.manifest_model import EnvironmentManifest
+def parse_env_manifest_dict(
+    raw: Any, *, binding: Mapping[str, Mapping[str, Any]] | None = None
+) -> Any:
+    """Parse an environment manifest dict into the infra2 model.
+
+    Contract version 2 (SDK 4.14 line) holds the supply facts itself. Contract version 3
+    (SDK 4.15 line) holds the application facts only: ``binding`` gives the supply facts
+    of the stack (``env.binding.json``), and a version 3 manifest without it is an error.
+    """
+    from common.security.manifest_model import (
+        APPLICATION_CONTRACT_VERSION,
+        EnvironmentManifest,
+        bind_application_manifest,
+    )
 
     if not isinstance(raw, Mapping):
         raise ValueError("environment manifest must be a JSON object")
     if "contract_version" not in raw:
         raise ValueError("environment manifest requires 'contract_version'")
+    if raw["contract_version"] == APPLICATION_CONTRACT_VERSION and (
+        type(raw["contract_version"]) is int
+    ):
+        if binding is None:
+            raise ValueError(
+                "a version 3 environment manifest needs the infra2 binding of its stack"
+            )
+        return bind_application_manifest(raw, binding)
     parse_contract_version(raw, 2, description="environment manifest version")
     return EnvironmentManifest.from_dict(dict(raw))
 

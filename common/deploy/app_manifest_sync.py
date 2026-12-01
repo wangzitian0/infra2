@@ -10,6 +10,14 @@ the result in the ``EnvironmentManifest.to_dict`` form.
 
 ``--check`` compares each copy with the projection at the tag in ``harness/repos.yaml``.
 ``--write`` rewrites each copy and the Vault files that ``secrets_render`` derives from it.
+
+Each stack also holds ``env.binding.json``: the supply facts of each variable (#2167).
+It is the second output of the projection (``binding_of`` the merged manifest), and
+``--check`` and ``--write`` treat it as they treat the copy. An App manifest of contract
+version 2 states the supply facts itself: its entries follow the App. An App manifest
+of contract version 3 states the application facts only: the projection joins it with
+the binding file, so its entries stay as infra2 wrote them. ``--write`` removes an entry
+that no manifest at the release declares.
 ``sync_app_releases`` calls ``write_copies`` when it advances a tag, so the train PR
 carries the regenerated copy.
 """
@@ -24,7 +32,14 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from common.security.manifest_merge import merge_manifests
-from common.security.manifest_model import EnvironmentManifest
+from common.security.manifest_model import (
+    BINDING_FILE_NAME,
+    EnvironmentManifest,
+    binding_of,
+    is_application_manifest,
+    load_binding,
+    render_binding,
+)
 
 from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.fetch_app_manifests import http_get
@@ -76,14 +91,24 @@ def manifest_url(repo_slug: str, ref: str, path: str) -> str:
     return f"https://raw.githubusercontent.com/{repo_slug}/{git_ref}/{path}"
 
 
+def binding_path(service: Service) -> str:
+    """The path of the binding file of ``service``."""
+    return f"{service.directory}/{BINDING_FILE_NAME}"
+
+
 def project(
     service: Service,
     ref: str,
     *,
     repo_slug: str | None = None,
     fetcher: Fetcher | None = None,
+    root: Path = ROOT,
 ) -> EnvironmentManifest:
-    """The projection of the App manifests of ``service`` at App release ``ref``."""
+    """The projection of the App manifests of ``service`` at App release ``ref``.
+
+    A manifest of contract version 3 is joined with the binding file of the stack
+    under ``root``.
+    """
     slug = repo_slug or APP_SOURCES.get(app_service_for(service.id), "")
     if not slug:
         raise ValueError(f"no source repository registered for {service.id!r}")
@@ -97,11 +122,18 @@ def project(
             raise ValueError(
                 f"failed to fetch manifest {path} from {url}: {exc}"
             ) from None
+        label = f"{path} at {url}"
+        binding = None
+        if is_application_manifest(body):
+            rel = binding_path(service)
+            if not (root / rel).is_file():
+                raise ValueError(
+                    f"{rel} is missing: {label} is contract version 3 and needs "
+                    "the binding of the stack"
+                )
+            binding = load_binding((root / rel).read_text(encoding="utf-8"), label=rel)
         parsed.append(
-            (
-                f"{path} at {url}",
-                parse_manifest(body, label=f"{path} at {url}", strict=True),
-            )
+            (label, parse_manifest(body, label=label, strict=True, binding=binding))
         )
     return merge_manifests(parsed, source=f"infra2/{service.id}")
 
@@ -129,18 +161,23 @@ def check(
         if not tag:
             problems.append(f"{service.id}: harness/repos.yaml pins no release tag")
             continue
-        expected = render(project(service, tag, fetcher=fetcher))
-        target = root / _copy_path(service)
-        current = target.read_text(encoding="utf-8") if target.is_file() else ""
-        if current != expected:
-            diff = difflib.unified_diff(
-                current.splitlines(),
-                expected.splitlines(),
-                _copy_path(service),
-                f"projection at {tag}",
-                lineterm="",
-            )
-            problems.append("\n".join(diff))
+        manifest = project(service, tag, fetcher=fetcher, root=root)
+        pairs = (
+            (_copy_path(service), render(manifest)),
+            (binding_path(service), render_binding(binding_of(manifest))),
+        )
+        for rel, expected in pairs:
+            target = root / rel
+            current = target.read_text(encoding="utf-8") if target.is_file() else ""
+            if current != expected:
+                diff = difflib.unified_diff(
+                    current.splitlines(),
+                    expected.splitlines(),
+                    rel,
+                    f"projection at {tag}",
+                    lineterm="",
+                )
+                problems.append("\n".join(diff))
     return problems
 
 
@@ -167,11 +204,16 @@ def write_copies(
         if not ref:
             continue
         rel = _copy_path(service)
-        text = render(project(service, ref, fetcher=fetcher))
-        target = root / rel
-        if not target.is_file() or target.read_text(encoding="utf-8") != text:
-            target.write_text(text, encoding="utf-8")
-            changed.append(rel)
+        manifest = project(service, ref, fetcher=fetcher, root=root)
+        outputs = (
+            (rel, render(manifest)),
+            (binding_path(service), render_binding(binding_of(manifest))),
+        )
+        for out_rel, text in outputs:
+            target = root / out_rel
+            if not target.is_file() or target.read_text(encoding="utf-8") != text:
+                target.write_text(text, encoding="utf-8")
+                changed.append(out_rel)
         rewritten.add(rel)
     for service in services:
         if not service.generated or not rewritten.intersection(service.manifests):

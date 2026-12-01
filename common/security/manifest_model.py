@@ -22,7 +22,13 @@ from importlib.resources import files as _resource_files
 from pathlib import Path
 from typing import Any, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from common.core._sdk_wire import canonical_sha256, require_contract_version
 
@@ -214,7 +220,16 @@ class EnvironmentManifest(_ContractModel):
 
     def validate_offline(self) -> list[str]:
         """The contract violations of this manifest. It reads no external system."""
-        errors: list[str] = _check_shared_env(self)
+        return [*_check_shared_env(self), *self.supply_errors()]
+
+    def supply_errors(self, *, composed_names: bool = True) -> list[str]:
+        """The supply facts that break a supply rule. It reads this manifest only.
+
+        ``composed_names=False`` omits the rule that each ``composed_from`` key is a
+        declared variable. One manifest of a stack can compose a variable that another
+        manifest of the stack declares, so that rule is for the merged manifest.
+        """
+        errors: list[str] = []
         declared = {f.env for f in self.fields}
         for f in self.fields:
             settled = f.empty_ok or f.required or f.injected
@@ -241,7 +256,7 @@ class EnvironmentManifest(_ContractModel):
             own_key = (
                 f.store_key if f.store_key and f.store_backed and not f.empty_ok else ""
             )
-            for key in f.composed_keys:
+            for key in f.composed_keys if composed_names else ():
                 if key not in declared and key not in (provider_key, own_key):
                     errors.append(f"{f.env}: composed_from references undeclared {key}")
             for env_ref in f.composed_env:
@@ -293,4 +308,203 @@ class EnvironmentManifest(_ContractModel):
         return cls(source=source, fields=tuple(fields.values()))
 
 
-__all__ = ["MANIFEST_CONTRACT_VERSION", "EnvironmentField", "EnvironmentManifest"]
+#: The contract version of an application manifest of the SDK 4.15 line. It holds the
+#: application facts only; infra2 joins it with the binding of the stack.
+APPLICATION_CONTRACT_VERSION: Final[int] = 3
+BINDING_VERSION: Final[int] = 1
+#: The binding file of a stack. It is next to the stack ``env.manifest.json``.
+BINDING_FILE_NAME: Final[str] = "env.binding.json"
+#: The application facts of one variable: the keys of a version 3 entry.
+APPLICATION_KEYS: Final[tuple[str, ...]] = (
+    "field",
+    "env",
+    "required",
+    "has_default",
+    "sensitive",
+    "empty_ok",
+    "group",
+    "description",
+)
+#: The supply facts of one variable. infra2 owns them for a version 3 manifest.
+BINDING_KEYS: Final[tuple[str, ...]] = tuple(
+    name for name in EnvironmentField.model_fields if name not in APPLICATION_KEYS
+)
+
+
+class BindingGap(ValueError):
+    """A version 3 variable needs a supply that the binding of the stack does not state."""
+
+
+def _needs_supply(entry: EnvironmentField) -> bool:
+    """True when the application cannot start with its own default for ``entry``."""
+    return entry.required or not entry.has_default
+
+
+def binding_of(manifest: EnvironmentManifest) -> dict[str, dict[str, Any]]:
+    """The supply facts of ``manifest`` that differ from the defaults, by variable name.
+
+    A variable that is required or has no default always gets an entry. An empty entry
+    states that the compose file of the stack supplies the value.
+    """
+    defaults = EnvironmentField(field="x", env="X").to_dict()
+    binding: dict[str, dict[str, Any]] = {}
+    for entry in manifest.fields:
+        dumped = entry.to_dict()
+        facts = {
+            key: dumped[key] for key in BINDING_KEYS if dumped[key] != defaults[key]
+        }
+        if facts or _needs_supply(entry):
+            binding[entry.env] = facts
+    return dict(sorted(binding.items()))
+
+
+def render_binding(binding: Mapping[str, Mapping[str, Any]]) -> str:
+    """The committed text of a binding file (``env.binding.json``)."""
+    document = {"binding_version": BINDING_VERSION, "fields": binding}
+    return json.dumps(document, indent=2) + "\n"
+
+
+def _check_binding_entry(env: str, facts: Any) -> None:
+    """Reject an entry that holds a key, a type or a value that is not a supply fact."""
+    if not isinstance(facts, Mapping):
+        raise ValueError(f"environment binding of {env} must be an object")
+    if unknown := sorted(set(facts) - set(BINDING_KEYS)):
+        raise ValueError(f"environment binding of {env} has unknown key(s): {unknown}")
+    for key, value in facts.items():
+        if key == "injected":
+            valid = isinstance(value, bool)
+        elif key == "aliases":
+            valid = isinstance(value, list | tuple) and all(
+                isinstance(alias, str) for alias in value
+            )
+        else:
+            valid = isinstance(value, str)
+        if not valid:
+            raise ValueError(
+                f"environment binding of {env}: {key!r} has the wrong type"
+            )
+    try:
+        EnvironmentField(field=env, env=env, **facts)
+    except ValidationError as exc:
+        raise ValueError(
+            f"environment binding of {env}: {exc.errors()[0]['msg']}"
+        ) from None
+
+
+def parse_binding(raw: Any) -> dict[str, dict[str, Any]]:
+    """Validate the binding document of one stack. Return the supply facts by variable name."""
+    if not isinstance(raw, Mapping):
+        raise ValueError("environment binding must be a JSON object")
+    if unknown := sorted(set(raw) - {"binding_version", "fields"}):
+        raise ValueError(f"unknown environment binding key(s): {unknown}")
+    version = raw.get("binding_version")
+    if type(version) is not int or version != BINDING_VERSION:
+        raise ValueError(f"unsupported environment binding version {version!r}")
+    fields = raw.get("fields")
+    if not isinstance(fields, Mapping):
+        raise ValueError("environment binding 'fields' must be an object")
+    binding: dict[str, dict[str, Any]] = {}
+    for env, facts in fields.items():
+        if not isinstance(env, str) or not _IDENT_RE.fullmatch(env):
+            raise ValueError(f"environment binding names an invalid variable {env!r}")
+        _check_binding_entry(env, facts)
+        binding[env] = dict(facts)
+    return binding
+
+
+def load_binding(text: str | bytes, *, label: str) -> dict[str, dict[str, Any]]:
+    """Parse the text of a binding file. ``label`` names the file in an error."""
+    try:
+        return parse_binding(json.loads(text))
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"{label} is not an environment binding: {exc}") from None
+
+
+def bind_application_manifest(
+    raw: Mapping[str, Any], binding: Mapping[str, Mapping[str, Any]]
+) -> EnvironmentManifest:
+    """Join a contract version 3 application manifest with the infra2 binding.
+
+    The application manifest states which variables the application reads. The binding
+    states how infra2 supplies each one. The result is the infra2 model. A variable
+    with no entry gets the default of the application. ``BindingGap`` is raised when a
+    variable that is required or has no default has no entry, and when the joined
+    manifest breaks a supply rule of one variable (``supply_errors``): for example, a
+    secret whose only source is a code default. The shared variable rules of
+    ``validate_offline`` are not applied here.
+    """
+    if not isinstance(raw, Mapping):
+        raise ValueError("environment manifest must be a JSON object")
+    if unknown := sorted(set(raw) - {"contract_version", "source", "fields"}):
+        raise ValueError(f"unknown environment manifest key(s): {unknown}")
+    require_contract_version(
+        raw.get("contract_version"),
+        APPLICATION_CONTRACT_VERSION,
+        description="application environment manifest version",
+    )
+    entries = raw.get("fields")
+    if not isinstance(entries, list | tuple):
+        raise ValueError("environment manifest 'fields' must be a list")
+    joined: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError("an environment manifest entry must be an object")
+        if unknown := sorted(set(entry) - set(APPLICATION_KEYS)):
+            raise ValueError(
+                f"version 3 entry {entry.get('env')!r} has key(s) that infra2 owns "
+                f"or does not know: {unknown}"
+            )
+        env = str(entry.get("env"))
+        facts: Mapping[str, Any] = {}
+        if env in binding:
+            facts = binding[env]
+            _check_binding_entry(env, facts)
+        joined.append({**entry, **facts})
+    manifest = EnvironmentManifest.from_dict(
+        {"source": raw.get("source", ""), "fields": joined}
+    )
+    problems = [
+        f"{entry.env}: is required or has no default, and has no entry"
+        for entry in manifest.fields
+        if _needs_supply(entry) and entry.env not in binding
+    ]
+    # The stack check (``secrets_render``) applies the composed names rule to the merge.
+    problems += manifest.supply_errors(composed_names=False)
+    if problems:
+        raise BindingGap(
+            f"the version 3 manifest and the binding do not agree: {'; '.join(problems)}. "
+            f"Edit {BINDING_FILE_NAME} of the stack"
+        )
+    return manifest
+
+
+def is_application_manifest(body: str | bytes) -> bool:
+    """True when ``body`` is JSON of an environment manifest of contract version 3."""
+    try:
+        raw = json.loads(body)
+    except (ValueError, TypeError):
+        return False
+    return (
+        isinstance(raw, Mapping)
+        and type(raw.get("contract_version")) is int
+        and raw["contract_version"] == APPLICATION_CONTRACT_VERSION
+    )
+
+
+__all__ = [
+    "APPLICATION_CONTRACT_VERSION",
+    "APPLICATION_KEYS",
+    "BINDING_FILE_NAME",
+    "BINDING_KEYS",
+    "BINDING_VERSION",
+    "MANIFEST_CONTRACT_VERSION",
+    "BindingGap",
+    "EnvironmentField",
+    "EnvironmentManifest",
+    "bind_application_manifest",
+    "binding_of",
+    "is_application_manifest",
+    "load_binding",
+    "parse_binding",
+    "render_binding",
+]
