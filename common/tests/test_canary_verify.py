@@ -2215,55 +2215,148 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     )
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.82"], check=True)
 
-    for extra_kwargs in (
-        {"release_ref": "v3.2.81"},
-        {},
-    ):
-        captured: list[str] = []
+    from common.deploy.canary_pin import CanaryPinError
 
-        def fake_ssh(script, host, user, key_path, port):
-            captured.append(script)
-            return (
-                0,
-                _with_app_peer_sections(
-                    _canned_stdout(
-                        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-                        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-                        environment="production",
-                        sdk="4.14.4",
-                    ),
-                    worker=(
-                        '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-14"}\n'
-                        '{"ok":true,"status_code":200,"service":"platform-todo-v4-14"}\n'
-                        "__EXIT__=0"
-                    ),
-                    schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
+    captured: list[str] = []
+
+    def fake_ssh(script, host, user, key_path, port):
+        captured.append(script)
+        return (
+            0,
+            _with_app_peer_sections(
+                _canned_stdout(
+                    traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
+                    logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
+                    environment="production",
+                    sdk="4.14.4",
                 ),
-                "",
-            )
-
-        with (
-            patch(
-                "common.observability.canary_verify._resolve_ssh_credentials",
-                return_value=("h", "u", "/tmp/k", 22),
+                worker=(
+                    '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-14"}\n'
+                    '{"ok":true,"status_code":200,"service":"platform-todo-v4-14"}\n'
+                    "__EXIT__=0"
+                ),
+                schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
             ),
-            patch("common.observability.canary_verify._ssh_cmd", side_effect=fake_ssh),
-            patch("common.observability.canary_verify.urllib.request.urlopen") as mock_open,
-        ):
-            resp = MagicMock()
-            resp.status = 200
-            resp.read.return_value = json.dumps({"ok": True}).encode()
-            resp.__enter__.return_value = resp
-            resp.__exit__.return_value = False
-            mock_open.return_value = resp
-            report = verify_canary(
-                "production",
-                repo_root=repo,
-                now=FIXED_NOW,
-                **extra_kwargs,
-            )
+            "",
+        )
 
-        assert report.expected_sdk == "4.14.4"
-        assert report.all_ok is True
-        assert "platform-todo-v4-14" in captured[0]
-        assert "platform-todo-v4-15" not in captured[0]
+    with (
+        patch(
+            "common.observability.canary_verify._resolve_ssh_credentials",
+            return_value=("h", "u", "/tmp/k", 22),
+        ),
+        patch("common.observability.canary_verify._ssh_cmd", side_effect=fake_ssh),
+        patch("common.observability.canary_verify.urllib.request.urlopen") as mock_open,
+    ):
+        resp = MagicMock()
+        resp.status = 200
+        resp.read.return_value = json.dumps({"ok": True}).encode()
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        mock_open.return_value = resp
+        report = verify_canary(
+            "production",
+            repo_root=repo,
+            now=FIXED_NOW,
+            release_ref="v3.2.81",
+        )
+
+    assert report.expected_sdk == "4.14.4"
+    assert report.all_ok is True
+    assert "platform-todo-v4-14" in captured[0]
+    assert "platform-todo-v4-15" not in captured[0]
+
+    # CLI `--env production` resolves served release ref even when `--expected-sdk` is passed,
+    # and fails closed when no served production marker can be resolved.
+    pass_report = CanaryRealityReport(
+        environment="production",
+        all_ok=True,
+        tracking=PillarResult(ok=True, summary="t"),
+        logs=PillarResult(ok=True, summary="l"),
+        monitoring=PillarResult(ok=True, summary="m"),
+        alerts=PillarResult(ok=True, summary="a"),
+        installed_sdk="4.14.4",
+    )
+    with (
+        patch(
+            "common.observability.canary_verify._resolve_served_release_ref",
+            return_value="production/v3.2.81",
+        ),
+        patch(
+            "common.observability.canary_verify.verify_canary",
+            return_value=pass_report,
+        ) as mock_cli_verify,
+    ):
+        assert main(["--env", "production", "--expected-sdk", "4.14.4"]) == 0
+    assert mock_cli_verify.call_args.kwargs["release_ref"] == "production/v3.2.81"
+
+    with patch(
+        "common.observability.canary_verify._resolve_served_release_ref",
+        return_value="",
+    ):
+        assert main(["--env", "production", "--expected-sdk", "4.14.4"]) == 1
+
+    # Invalid explicit release_ref fails closed in both verify_canary and CLI `--all-slots`.
+    with pytest.raises(ValueError, match="nonexistent-ref"):
+        verify_canary(
+            "staging",
+            expected_sdk="4.15.0",
+            repo_root=repo,
+            now=FIXED_NOW,
+            release_ref="nonexistent-ref",
+        )
+    with patch(
+        "common.deploy.canary_pin.load_canary_slots",
+        side_effect=AssertionError("must not fall back to checkout load_canary_slots"),
+    ):
+        assert main(["--env", "staging", "--release-ref", "nonexistent-ref", "--all-slots"]) == 1
+
+    # Malformed slots.yaml or compose image mismatch at a tag raises CanaryPinError instead
+    # of falling back to legacy platform-todo.
+    (stack / "slots.yaml").write_text("slots: [\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "bad yaml"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "tag", "v3.2.83"], check=True)
+    with pytest.raises(CanaryPinError):
+        verify_canary(
+            "staging",
+            expected_sdk="4.15.0",
+            repo_root=repo,
+            now=FIXED_NOW,
+            release_ref="v3.2.83",
+        )
+
+    (stack / "slots.yaml").write_text(
+        "slots:\n"
+        "- slot: v4-15\n"
+        "  version: 4.15.0\n"
+        f"  digest: {digest_15}\n"
+        "  database: todo_v4_15\n"
+        "  pg_role: todo_v4_15_app\n"
+        "  primary: true\n",
+        encoding="utf-8",
+    )
+    (stack / "compose.yaml").write_text(
+        "services:\n  todo-v4-15:\n"
+        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "mismatched compose"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "tag", "v3.2.84"], check=True)
+    with pytest.raises(CanaryPinError, match="image"):
+        verify_canary(
+            "staging",
+            expected_sdk="4.15.0",
+            repo_root=repo,
+            now=FIXED_NOW,
+            release_ref="v3.2.84",
+        )

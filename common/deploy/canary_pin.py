@@ -106,7 +106,12 @@ def _parse_slot_mapping(raw: object) -> CanarySlot:
 
 def slots_from_yaml_text(text: str) -> tuple[CanarySlot, ...]:
     """Parse and validate ``slots.yaml`` content without inspecting compose files."""
-    data = safe_load_text(yaml, text) or {}
+    try:
+        data = safe_load_text(yaml, text) or {}
+    except yaml.YAMLError as exc:
+        raise CanaryPinError(f"{CANARY_SLOTS_REL} invalid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise CanaryPinError(f"{CANARY_SLOTS_REL} must be a YAML mapping")
     raw_slots = data.get("slots")
     if not isinstance(raw_slots, list) or not raw_slots:
         raise CanaryPinError(f"{CANARY_SLOTS_REL} must list at least one slot")
@@ -138,9 +143,14 @@ def load_canary_slots(repo_root: Path = REPO_ROOT) -> tuple[CanarySlot, ...]:
     slots = slots_from_yaml_text(slots_path.read_text(encoding="utf-8"))
     compose_path = repo_root / CANARY_COMPOSE_REL
     if compose_path.is_file():
-        compose_data = (
-            safe_load_text(yaml, compose_path.read_text(encoding="utf-8")) or {}
-        )
+        try:
+            compose_data = (
+                safe_load_text(yaml, compose_path.read_text(encoding="utf-8")) or {}
+            )
+        except yaml.YAMLError as exc:
+            raise CanaryPinError(f"{CANARY_COMPOSE_REL} invalid YAML: {exc}") from exc
+        if not isinstance(compose_data, dict):
+            raise CanaryPinError(f"{CANARY_COMPOSE_REL} must be a YAML mapping")
         services = compose_data.get("services") or {}
         for s in slots:
             svc = services.get(s.compose_service)

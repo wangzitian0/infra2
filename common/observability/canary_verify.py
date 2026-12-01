@@ -31,6 +31,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -38,8 +39,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from common.deploy.vps_ssh import resolve_ssh_credentials as _resolve_ssh_credentials
 from common.deploy.vps_ssh import ssh_cmd as _ssh_cmd
+from common.deploy.yaml_text import safe_load_text
 from common.observability.signoz_queries import (
     DEFAULT_WINDOW_SECONDS,
     canary_metrics_query,
@@ -461,18 +465,70 @@ def _slots_at_ref(
     root: Path, ref: str, runner=subprocess.run
 ) -> tuple[bool, tuple[Any, ...]]:
     """Return ``(ref_exists, slots)`` loaded from ``platform/30.todo/slots.yaml`` at ``ref``."""
-    from common.deploy.canary_pin import CANARY_SLOTS_REL, slots_from_yaml_text
+    from common.deploy.canary_pin import (
+        CANARY_COMPOSE_REL,
+        CANARY_SLOTS_REL,
+        CanaryPinError,
+        slots_from_yaml_text,
+    )
 
     if not _git_commit_exists(root, ref, runner):
         return False, ()
+    has_slots = runner(
+        ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{CANARY_SLOTS_REL}"],
+        capture_output=True,
+        text=True,
+    )
+    if has_slots.returncode != 0:
+        return True, ()
     blob = runner(
         ["git", "-C", str(root), "show", f"{ref}:{CANARY_SLOTS_REL}"],
         capture_output=True,
         text=True,
     )
     if blob.returncode != 0:
-        return True, ()
-    return True, slots_from_yaml_text(blob.stdout)
+        raise CanaryPinError(f"failed reading {CANARY_SLOTS_REL} at {ref}")
+    slots = slots_from_yaml_text(blob.stdout)
+    has_compose = runner(
+        ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{CANARY_COMPOSE_REL}"],
+        capture_output=True,
+        text=True,
+    )
+    if has_compose.returncode == 0:
+        cblob = runner(
+            ["git", "-C", str(root), "show", f"{ref}:{CANARY_COMPOSE_REL}"],
+            capture_output=True,
+            text=True,
+        )
+        if cblob.returncode != 0:
+            raise CanaryPinError(f"failed reading {CANARY_COMPOSE_REL} at {ref}")
+        try:
+            compose_data = safe_load_text(yaml, cblob.stdout) or {}
+        except yaml.YAMLError as exc:
+            raise CanaryPinError(
+                f"{CANARY_COMPOSE_REL} at {ref} invalid YAML: {exc}"
+            ) from exc
+        if not isinstance(compose_data, dict):
+            raise CanaryPinError(
+                f"{CANARY_COMPOSE_REL} at {ref} must be a YAML mapping"
+            )
+        services = compose_data.get("services") or {}
+        if not isinstance(services, dict):
+            raise CanaryPinError(
+                f"{CANARY_COMPOSE_REL} at {ref} invalid services mapping"
+            )
+        for item in slots:
+            svc = services.get(item.compose_service)
+            if not isinstance(svc, dict):
+                raise CanaryPinError(
+                    f"{CANARY_COMPOSE_REL} at {ref} missing slot service {item.compose_service!r}"
+                )
+            if str(svc.get("image") or "") != item.image:
+                raise CanaryPinError(
+                    f"{CANARY_COMPOSE_REL} at {ref} service {item.compose_service!r} "
+                    f"image {svc.get('image')!r} != {item.image!r} from {CANARY_SLOTS_REL}"
+                )
+    return True, slots
 
 
 def _resolve_served_release_ref(
@@ -998,26 +1054,30 @@ def _slot_runtime_target(
     suffix = "" if environment == "production" else "-staging"
     domain_suffix = "" if environment == "production" else "-staging"
     root = repo_root or Path(__file__).resolve().parents[2]
-    try:
-        from common.deploy.canary_pin import load_canary_slots
+    from common.deploy.canary_pin import load_canary_slots
 
-        if release_ref:
-            found_ref, ref_slots = _slots_at_ref(root, release_ref)
-            if found_ref:
-                if not ref_slots:
-                    if slot:
-                        raise ValueError(f"Unknown canary slot: {slot!r}")
-                else:
-                    return _format_slot_runtime_target(
-                        _select_slot(ref_slots, slot), environment
-                    )
-        if not (release_ref and found_ref) and (root / "platform/30.todo/slots.yaml").is_file():
-            slots = load_canary_slots(root)
-            return _format_slot_runtime_target(_select_slot(slots, slot), environment)
-    except ValueError:
-        raise
-    except Exception:
-        pass
+    if release_ref:
+        found_ref, ref_slots = _slots_at_ref(root, release_ref)
+        if not found_ref:
+            raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
+        if not ref_slots:
+            if slot:
+                raise ValueError(f"Unknown canary slot: {slot!r}")
+            return (
+                f"platform-todo{suffix}",
+                TELEMETRY_SERVICE_NAME,
+                f"todo{domain_suffix}.zitian.party",
+                f"{environment}:todo-canary-status",
+                "",
+                "",
+            )
+        return _format_slot_runtime_target(_select_slot(ref_slots, slot), environment)
+
+    if (root / "platform/30.todo/slots.yaml").is_file():
+        slots = load_canary_slots(root)
+        return _format_slot_runtime_target(_select_slot(slots, slot), environment)
+    if slot:
+        raise ValueError(f"Unknown canary slot: {slot!r}")
     return (
         f"platform-todo{suffix}",
         TELEMETRY_SERVICE_NAME,
@@ -1048,19 +1108,17 @@ def verify_canary(
         if isinstance(release_ref, str) and release_ref.strip()
         else None
     )
-    if effective_ref is None and expected_sdk is None and environment == "production":
-        effective_ref = (
-            _resolve_served_release_ref(environment=environment, repo_root=root)
-            or None
-        )
     if expected_sdk is None:
-        if effective_ref:
+        if effective_ref is not None:
             found_sdk, ref_sdk = _sdk_version_at_ref(
                 root, effective_ref, subprocess.run, slot=slot
             )
-            if found_sdk and ref_sdk:
-                expected_sdk = ref_sdk
-        if expected_sdk is None:
+            if not found_sdk or not ref_sdk:
+                raise ValueError(
+                    f"Cannot resolve Canary SDK version at release_ref {effective_ref!r}"
+                )
+            expected_sdk = ref_sdk
+        else:
             expected_sdk = _resolve_locked_sdk_version(
                 environment=environment, repo_root=repo_root, slot=slot
             )
@@ -1523,54 +1581,71 @@ def main(argv: list[str] | None = None) -> int:
             f"7. App-Peer:    {'[OK]' if rep.app_peer.ok else '[FAIL]'} {rep.app_peer.summary}"
         )
 
-    report = verify_canary(
-        args.env,
-        expected_sdk=args.expected_sdk,
-        check_sdk=not args.skip_sdk_check,
-        max_age_seconds=args.max_age_seconds,
-        require_llm=args.require_llm,
-        require_app_peer=args.require_app_peer,
-        require_platform_deps=args.require_platform_deps,
-        expected_version=args.expected_version,
-        slot=args.slot,
-        release_ref=args.release_ref,
+    effective_cli_ref = (
+        args.release_ref.strip()
+        if isinstance(args.release_ref, str) and args.release_ref.strip()
+        else None
     )
-    all_passed = report.all_ok
-    reports = [report]
-
-    if args.all_slots and args.slot is None:
-        from common.deploy.canary_pin import load_canary_slots
-
-        root = Path(__file__).resolve().parents[2]
-        slots = ()
-        if args.release_ref or args.env == "production":
-            ref = args.release_ref or _resolve_served_release_ref(
-                environment=args.env, repo_root=root
+    if effective_cli_ref is None and args.env == "production":
+        effective_cli_ref = _resolve_served_release_ref(environment="production") or None
+        if effective_cli_ref is None:
+            print(
+                "ERROR: cannot resolve served production release marker",
+                file=sys.stderr,
             )
-            if ref:
-                found_ref, ref_slots = _slots_at_ref(root, ref)
-                if found_ref and ref_slots:
-                    slots = ref_slots
-        if not slots:
-            slots = load_canary_slots()
+            return 1
 
-        for item in slots:
-            if item.primary:
-                continue
-            slot_report = verify_canary(
-                args.env,
-                expected_sdk=args.expected_sdk,
-                check_sdk=not args.skip_sdk_check,
-                max_age_seconds=args.max_age_seconds,
-                require_llm=False,
-                require_app_peer=args.require_app_peer,
-                require_platform_deps=args.require_platform_deps,
-                expected_version=args.expected_version,
-                slot=item.slot,
-                release_ref=args.release_ref,
-            )
-            reports.append(slot_report)
-            all_passed = all_passed and slot_report.all_ok
+    try:
+        report = verify_canary(
+            args.env,
+            expected_sdk=args.expected_sdk,
+            check_sdk=not args.skip_sdk_check,
+            max_age_seconds=args.max_age_seconds,
+            require_llm=args.require_llm,
+            require_app_peer=args.require_app_peer,
+            require_platform_deps=args.require_platform_deps,
+            expected_version=args.expected_version,
+            slot=args.slot,
+            release_ref=effective_cli_ref,
+        )
+        all_passed = report.all_ok
+        reports = [report]
+
+        if args.all_slots and args.slot is None:
+            from common.deploy.canary_pin import load_canary_slots
+
+            root = Path(__file__).resolve().parents[2]
+            if effective_cli_ref is not None:
+                found_ref, slots = _slots_at_ref(root, effective_cli_ref)
+                if not found_ref:
+                    print(
+                        f"ERROR: cannot resolve release_ref {effective_cli_ref!r}",
+                        file=sys.stderr,
+                    )
+                    return 1
+            else:
+                slots = load_canary_slots()
+
+            for item in slots:
+                if item.primary:
+                    continue
+                slot_report = verify_canary(
+                    args.env,
+                    expected_sdk=args.expected_sdk,
+                    check_sdk=not args.skip_sdk_check,
+                    max_age_seconds=args.max_age_seconds,
+                    require_llm=False,
+                    require_app_peer=args.require_app_peer,
+                    require_platform_deps=args.require_platform_deps,
+                    expected_version=args.expected_version,
+                    slot=item.slot,
+                    release_ref=effective_cli_ref,
+                )
+                reports.append(slot_report)
+                all_passed = all_passed and slot_report.all_ok
+    except ValueError as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
 
     if args.json and len(reports) > 1:
         print(json.dumps([asdict(r) for r in reports], indent=2))
