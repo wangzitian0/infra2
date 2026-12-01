@@ -19,9 +19,13 @@ counted as a runtime import; imports inside functions counted too). Nor is it
 over-reports every optional import behind a `try/except ImportError`, which is
 exactly how it wrongly accused a job that is green in production.
 
-Scope: only jobs that run `python -m` directly. A step under `uv run` takes its
-dependencies from `pyproject.toml`, which is not a hand-written list and does not
-go stale the same way.
+Scope: jobs that run `python -m <module>` or `python <path>.py` directly. A step
+under `uv run` takes its dependencies from `pyproject.toml`, which is not a
+hand-written list and does not go stale the same way.
+
+#2165 added the path form. `ghcr-retention.yml` ran `python tools/ghcr_retention.py`
+with `pip install httpx`; the tool gained an `infra2_sdk` import, and each scheduled
+run failed at import for four days while this file stayed green.
 """
 
 from __future__ import annotations
@@ -205,14 +209,22 @@ def _subprocess_modules(module: str) -> set[str]:
     return found
 
 
+# `python tools/x.py`: a repo file that runs by path. The probe imports it as `tools.x`.
+_SCRIPT_BY_PATH = re.compile(
+    r"\bpython[0-9.]*\s+((?:" + "|".join(REPO_PACKAGES) + r")(?:/\w+)+)\.py\b"
+)
+
+
 def _entry_modules(job: dict) -> set[str]:
-    """Repo modules run as `python -m`, excluding anything under `uv run`."""
+    """Repo modules run as `python -m` or by file path, excluding anything under `uv run`."""
     found: set[str] = set()
     for step in job.get("steps") or []:
         run = str(step.get("run") or "").replace("\\\n", " ")
         for line in run.splitlines():
             if "uv run" in line:
                 continue
+            for script in _SCRIPT_BY_PATH.findall(line):
+                found.add(script.replace("/", "."))
             tokens = line.split()
             for index, token in enumerate(tokens):
                 if token == "-m" and index + 1 < len(tokens):
@@ -300,8 +312,8 @@ def test_the_case_list_is_not_empty():
     assert len(CASES) >= 8, [case.id for case in CASES]
 
 
-@pytest.mark.parametrize(("workflow", "job_id", "module", "declared"), CASES)
-def test_a_job_can_import_what_it_runs(workflow, job_id, module, declared) -> None:
+def _missing_import(declared: set[str], module: str) -> str | None:
+    """Return the first module that `module` cannot import with `declared` installed."""
     allowed = json.dumps(sorted(_import_names(declared)))
     result = subprocess.run(
         [sys.executable, "-c", _PROBE, allowed, module],
@@ -311,11 +323,31 @@ def test_a_job_can_import_what_it_runs(workflow, job_id, module, declared) -> No
         timeout=120,
     )
     assert result.returncode == 0, (
-        f"{workflow}:{job_id} probe crashed for {module}:\n{result.stderr[-2000:]}"
+        f"probe crashed for {module}:\n{result.stderr[-2000:]}"
     )
-    missing = json.loads(result.stdout.splitlines()[-1])["missing"]
+    return json.loads(result.stdout.splitlines()[-1])["missing"]
+
+
+def test_a_script_run_by_path_is_an_entry_module() -> None:
+    """#2165: the job shape that failed in `ghcr-retention.yml` must fail this check."""
+    job = {
+        "steps": [
+            {"run": "python -m pip install --quiet httpx"},
+            {"run": "python tools/ghcr_retention.py --apply || exit 1"},
+        ]
+    }
+    declared = _declared_distributions(job)
+
+    assert declared == {"httpx"}
+    assert "tools.ghcr_retention" in _entry_modules(job)
+    assert _missing_import(declared, "tools.ghcr_retention") == "infra2_sdk"
+
+
+@pytest.mark.parametrize(("workflow", "job_id", "module", "declared"), CASES)
+def test_a_job_can_import_what_it_runs(workflow, job_id, module, declared) -> None:
+    missing = _missing_import(declared, module)
     assert missing is None, (
-        f"{workflow}:{job_id} runs `python -m {module}`, which needs {missing!r} — "
+        f"{workflow}:{job_id} runs `{module}`, which needs {missing!r} — "
         f"its `pip install {' '.join(sorted(declared))}` does not install it, so the "
         f"job dies at ModuleNotFoundError. A module gained a transitive import and "
         f"the hand-written list did not move with it (#783)."
