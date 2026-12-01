@@ -4933,7 +4933,13 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     monkeypatch.setattr(
         reconcile, "audit_app_hooks", lambda *_a, **_kw: {"ok": True, "errors": []}
     )
-    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        reconcile,
+        "run_post_deploy_app_hooks",
+        lambda *_a, slot, **_kw: [
+            {"service": "finance_report/app", "slot": slot, "status": "pass"}
+        ],
+    )
     deploy_calls: list[list[object]] = []
     monkeypatch.setattr(
         reconcile,
