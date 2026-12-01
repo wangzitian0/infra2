@@ -2163,6 +2163,7 @@ def test_apply_observability_step_names_are_exact_and_in_order() -> None:
         "Set up Python",
         "Install uv",
         "Preflight — SIGNOZ_API_KEY present",
+        "Install Python dependencies",
         "Canary — SigNoz alert rule payload",
         "Apply alert rules (idempotent)",
         "Apply dashboard (idempotent)",
@@ -2180,7 +2181,7 @@ def test_apply_observability_alerts_step_prunes_only_in_prune_alerts_mode() -> N
             "PRUNE_FLAG": "${{ inputs.mode == 'prune-alerts' && '--prune' || '' }}"
         },
         "run": (
-            "uv run --locked python -m invoke fr-observability.shared.apply-alerts "
+            "uv run --locked --no-sync python -m invoke fr-observability.shared.apply-alerts "
             "$PRUNE_FLAG"
         ),
     }
@@ -2194,7 +2195,7 @@ def test_apply_observability_dashboard_step_never_runs_in_prune_alerts_mode() ->
         "name": "Apply dashboard (idempotent)",
         "if": "${{ inputs.mode == 'apply' }}",
         "run": (
-            "uv run --locked python -m invoke fr-observability.shared.apply-dashboard"
+            "uv run --locked --no-sync python -m invoke fr-observability.shared.apply-dashboard"
         ),
     }
 
