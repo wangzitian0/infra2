@@ -186,7 +186,6 @@ def build_preview_env_vars(
                 {
                     "S3_PUBLIC_ENDPOINT": f"https://s3-{config.secret_env}.{domain}",
                     "PREFECT_API_URL": "",
-                    "ENABLE_STORAGE_SWEEP": "false",
                 }
             )
     vault_template = os.environ.get("VAULT_SECRETS_TEMPLATE", "")

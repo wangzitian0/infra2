@@ -2091,3 +2091,42 @@ def test_verify_canary_matches_expected_version_against_git_sha_and_queries_obse
     )
     assert stale.monitoring.ok is False
     assert "public_health=fail" in stale.monitoring.summary
+
+
+def test_ssh_cmd_retries_transient_255_transport_drop_only(monkeypatch) -> None:
+    """ssh_cmd retries exit 255 transport drops up to 3 attempts and does not retry remote exits."""
+    import subprocess
+    from common.deploy.vps_ssh import ssh_cmd
+
+    sleeps: list[float] = []
+    outcomes = [
+        subprocess.CompletedProcess(["ssh"], 255, "", "kex_exchange_identification"),
+        subprocess.CompletedProcess(["ssh"], 255, "", "connection reset"),
+        subprocess.CompletedProcess(["ssh"], 0, "ok\n", ""),
+    ]
+    calls = 0
+
+    def _fake_run(*_args, **_kwargs):
+        nonlocal calls
+        res = outcomes[calls]
+        calls += 1
+        return res
+
+    monkeypatch.setattr("common.deploy.vps_ssh.subprocess.run", _fake_run)
+    rc, out, _err = ssh_cmd("echo hi", "1.2.3.4", "root", "", sleep=sleeps.append)
+    assert (rc, out, calls, sleeps) == (0, "ok\n", 3, [2.0, 4.0])
+
+    # Non-255 remote command failures must return immediately without retrying.
+    non_255_calls = 0
+    non_255_sleeps: list[float] = []
+
+    def _fail_remote(*_args, **_kwargs):
+        nonlocal non_255_calls
+        non_255_calls += 1
+        return subprocess.CompletedProcess(["ssh"], 1, "", "remote error")
+
+    monkeypatch.setattr("common.deploy.vps_ssh.subprocess.run", _fail_remote)
+    rc2, _out2, err2 = ssh_cmd(
+        "false", "1.2.3.4", "root", "", sleep=non_255_sleeps.append
+    )
+    assert (rc2, err2, non_255_calls, non_255_sleeps) == (1, "remote error", 1, [])
