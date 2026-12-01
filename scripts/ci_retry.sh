@@ -36,4 +36,6 @@ while true; do
   echo "::warning::attempt ${attempt} of ${attempts} failed with exit ${status}; the next attempt starts in $((attempt * delay)) s: $*" >&2
   sleep $((attempt * delay))
   attempt=$((attempt + 1))
+  # pip keeps an HTTP cache. A later attempt must not read a cached error page.
+  export PIP_NO_CACHE_DIR=1
 done

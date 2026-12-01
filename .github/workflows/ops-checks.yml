@@ -533,8 +533,8 @@ jobs:
       - name: Install runtime dependencies
         run: |
           sdk_requirement="$(python tools/sdk_requirement.py)"
-          scripts/ci_retry.sh python -m pip install --no-deps "$sdk_requirement"
-          scripts/ci_retry.sh python -m pip install -e .
+          python -m pip install --no-deps "$sdk_requirement"
+          python -m pip install -e .
 
       - name: Re-ensure the host-hygiene Dokploy schedule
         run: |
@@ -647,8 +647,8 @@ jobs:
       - name: Install runtime dependencies
         run: |
           sdk_requirement="$(python tools/sdk_requirement.py)"
-          scripts/ci_retry.sh python -m pip install --no-deps "$sdk_requirement"
-          scripts/ci_retry.sh python -m pip install -e .
+          python -m pip install --no-deps "$sdk_requirement"
+          python -m pip install -e .
 
       - name: Run facet reconcile
         run: |

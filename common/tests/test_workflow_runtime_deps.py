@@ -94,7 +94,13 @@ def _install_lines(job: dict) -> list[str]:
     out = []
     for step in job.get("steps") or []:
         run = str(step.get("run") or "").replace("\\\n", " ")
-        out += [line for line in run.splitlines() if "pip install" in line]
+        # `--python <path>` installs into another interpreter (the App e2e venv of
+        # `app-caches`): that list is not the environment of the job's own modules.
+        out += [
+            line
+            for line in run.splitlines()
+            if "pip install" in line and "--python " not in line
+        ]
     return out
 
 

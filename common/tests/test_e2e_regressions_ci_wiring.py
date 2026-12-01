@@ -93,7 +93,7 @@ def test_every_uv_invocation_in_the_job_is_locked() -> None:
         run = str(step.get("run") or "")
         for line in run.splitlines():
             line = line.strip()
-            if line.startswith("uv sync") or line.startswith("uv run"):
+            if re.search(r"\buv\s+(?:sync|run)\b", line):
                 assert "--locked" in line, (
                     f"{step.get('name', '?')!r} runs {line!r} without --locked -- "
                     "a stale/drifted uv.lock would be silently re-resolved instead "
