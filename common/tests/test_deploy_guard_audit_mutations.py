@@ -426,6 +426,40 @@ def test_app_hook_pair_surfaces_multiple_failed_checks_without_skipped() -> None
     )
 
 
+def test_recorded_check_findings_are_the_identity_of_a_page(tmp_path: Path) -> None:
+    """#2181: each red part is one finding key. A check that names no part keeps its key."""
+    import json
+    import sys
+
+    report = tmp_path / "guard.json"
+    env = {deploy_guard_audit.REPORT_ENV: str(report)}
+    key = "guard:canary-verify-staging"
+    write = (
+        "import sys; sys.path.insert(0, {root!r});"
+        "from common.deploy.deploy_guard_audit import write_findings;"
+        "write_findings({findings!r}); raise SystemExit({code})"
+    )
+
+    def run(findings: dict[str, str], code: int) -> list[tuple[str, str]]:
+        source = write.format(
+            root=str(deploy_guard_audit.ROOT), findings=findings, code=code
+        )
+        rc = deploy_guard_audit.run_recorded_check(
+            key, "canary", [sys.executable, "-c", source], env=env
+        )
+        assert rc == code
+        return deploy_guard_audit.confirmed_finding_pairs(env, include_hooks=False)
+
+    assert run({"v4-15:llm": "no provider", "v4-14:logs": ""}, 1) == [
+        (f"{key}:v4-14:logs", f"- {key}:v4-14:logs: {key}:v4-14:logs"),
+        (f"{key}:v4-15:llm", f"- {key}:v4-15:llm: no provider"),
+    ]
+    (only,) = run({}, 1)
+    assert only[0] == key
+    assert "findings" not in json.loads(report.read_text())["checks"][key]
+    assert run({"v4-15:llm": "stale"}, 0) == []
+
+
 def test_run_recorded_check_streams_and_captures_live_subprocess(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

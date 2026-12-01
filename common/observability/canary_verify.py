@@ -94,6 +94,19 @@ class CanaryRealityReport:
         )
     )
 
+    def red_pillars(self) -> dict[str, str]:
+        """The name and the summary of each pillar that is red."""
+        pillars = {
+            "sdk": self.sdk,
+            "tracking": self.tracking,
+            "logs": self.logs,
+            "monitoring": self.monitoring,
+            "alerts": self.alerts,
+            "llm": self.llm,
+            "app_peer": self.app_peer,
+        }
+        return {name: item.summary for name, item in pillars.items() if not item.ok}
+
 
 def _probe_public_summary_sso(
     domain: str, timeout: float = 5.0
@@ -1247,7 +1260,7 @@ def verify_canary(
             f'echo "=== GEN_AI_SPANS ===" && '
             f"gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}) && "
             f'case "$llm_out" in *\'"status":"pass"\'*|*\'"status": "pass"\'*) '
-            f'for _i in 1 2 3 4 5; do set -- $gen_ai_spans_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 2; gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}); done ;; esac && '
+            f'for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do set -- $gen_ai_spans_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 5; gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}); done ;; esac && '
             f'printf "%s\\n" "$gen_ai_spans_out" && '
             f'echo "=== GEN_AI_METRICS ===" && '
             f"gen_ai_metrics_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_metrics_sql}) && "
@@ -1622,6 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         all_passed = report.all_ok
         reports = [report]
+        labels = [args.slot or "primary"]
 
         if args.all_slots and args.slot is None:
             from common.deploy.canary_pin import load_canary_slots
@@ -1640,6 +1654,7 @@ def main(argv: list[str] | None = None) -> int:
 
             for item in slots:
                 if item.primary:
+                    labels[0] = item.slot
                     continue
                 slot_report = verify_canary(
                     args.env,
@@ -1654,11 +1669,21 @@ def main(argv: list[str] | None = None) -> int:
                     release_ref=effective_cli_ref,
                 )
                 reports.append(slot_report)
+                labels.append(item.slot)
                 all_passed = all_passed and slot_report.all_ok
     except ValueError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
+    from common.deploy.deploy_guard_audit import write_findings
+
+    write_findings(
+        {
+            f"{label}:{name}": summary
+            for label, rep in zip(labels, reports, strict=True)
+            for name, summary in rep.red_pillars().items()
+        }
+    )
     if args.json and len(reports) > 1:
         print(json.dumps([asdict(r) for r in reports], indent=2))
     else:

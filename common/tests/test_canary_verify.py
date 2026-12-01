@@ -1920,6 +1920,56 @@ def test_fast_gate_default_omits_llm_queries_and_deep_enables_them() -> None:
     assert "=== GEN_AI_METRICS ===" not in fast_commands[0]
 
 
+def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> None:
+    """#2181: the recorded check gets one finding for each red pillar of each slot."""
+    from common.deploy import canary_pin, deploy_guard_audit
+
+    ok = PillarResult(ok=True, summary="ok")
+
+    def report(**red: str) -> CanaryRealityReport:
+        pillars = {
+            name: PillarResult(ok=False, summary=red[name]) if name in red else ok
+            for name in ("tracking", "logs", "monitoring", "alerts", "llm")
+        }
+        return CanaryRealityReport(
+            environment="staging", all_ok=not red, installed_sdk="4.14.3", **pillars
+        )
+
+    reports = [report(llm="no provider", alerts="bridge down"), report(logs="stale")]
+    monkeypatch.setattr(
+        "common.observability.canary_verify.verify_canary",
+        lambda *_a, **_k: reports.pop(0),
+    )
+    monkeypatch.setattr(
+        canary_pin, "load_canary_slots", lambda *_a: _synthetic_two_slots()
+    )
+    path = tmp_path / "findings.json"
+    monkeypatch.setenv(deploy_guard_audit.FINDINGS_ENV, str(path))
+    assert main(["--env", "staging", "--all-slots"]) == 1
+    assert json.loads(path.read_text()) == {
+        "v4-14:alerts": "bridge down",
+        "v4-14:llm": "no provider",
+        "v4-13:logs": "stale",
+    }
+
+
+def test_the_span_wait_equals_the_metric_wait() -> None:
+    """#2181: both waits cover one export cycle; a short span wait was a false red."""
+    _, commands = _verify_with_canned_ssh(
+        "staging",
+        _canned_stdout(
+            traces=f"500\t{_relative_ts(30, now=FIXED_NOW)}",
+            logs=f"100\t{_relative_ts(30, now=FIXED_NOW)}",
+            environment="staging",
+        ),
+        require_llm=True,
+    )
+    tries = " ".join(str(number) for number in range(1, 14))
+    for name in ("gen_ai_spans_out", "gen_ai_metrics_out"):
+        assert f"for _i in {tries}; do set -- ${name};" in commands[0]
+        assert f"break; sleep 5; {name}=" in commands[0]
+
+
 def _synthetic_two_slots():
     from common.deploy.canary_pin import CanarySlot
 

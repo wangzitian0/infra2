@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import ast
 import concurrent.futures
+import functools
 import hashlib
 import itertools
 import json
@@ -28,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1893,10 +1894,31 @@ def _run_hook_slot_with_dedup(
     )
 
 
+def applied_services(applied: Sequence[DeployCommand]) -> set[str]:
+    """The services that ``applied`` deploys: one command can name several."""
+    return {
+        part.strip()
+        for cmd in applied
+        for part in cmd.service.split(",")
+        if part.strip()
+    }
+
+
+def hook_prover(service: str) -> str:
+    """The service whose ``smoke`` hook proves a deployed service with no hooks (#2181).
+
+    The App proves its companions. The Canary Todo proves each other service: its health
+    is green only when its writes to Postgres, Redis and S3 pass.
+    """
+    app = f"{service.split('/', 1)[0]}/app"
+    return app if app in APP_SOURCES else "platform/todo"
+
+
 def run_post_deploy_app_hooks(
     plan: ReconcilePlan,
     applied: Sequence[DeployCommand],
     *,
+    services: Collection[str] | None = None,
     repo_root: Path = REPO_ROOT,
     after: str = "",
     target_env: str = "staging",
@@ -1908,16 +1930,18 @@ def run_post_deploy_app_hooks(
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
 ) -> list[dict[str, object]]:
-    """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521)."""
+    """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
+
+    ``services`` replaces the deployed services: the provers of services with no hooks.
+    """
     slots = _parse_hook_slots(slot)
     local_manifests = _discover_local_service_hook_manifests(repo_root)
-    applied_services = {
-        part.strip()
-        for cmd in applied
-        for part in cmd.service.split(",")
-        if part.strip() in APP_SOURCES
-        or part.strip() in local_manifests
-        or part.strip() in LOCAL_SERVICE_HOOK_MANIFESTS
+    hooked_services = {
+        service
+        for service in (applied_services(applied) if services is None else services)
+        if service in APP_SOURCES
+        or service in local_manifests
+        or service in LOCAL_SERVICE_HOOK_MANIFESTS
     }
 
     def _run_for_service(service: str) -> list[dict[str, object]]:
@@ -1985,7 +2009,7 @@ def run_post_deploy_app_hooks(
                 tmp_checkout.cleanup()
         return svc_results
 
-    services_sorted = sorted(applied_services)
+    services_sorted = sorted(hooked_services)
     hook_results: list[dict[str, object]] = []
     if len(services_sorted) <= 1:
         for svc in services_sorted:
@@ -3430,13 +3454,21 @@ def run_pre(
     return train
 
 
+#: The slot name of the red result of a deployed service that no hook proves.
+UNPROVEN_SLOT = "unproven"
+
+
 def emit_post_record(
     stage: StageRun,
     started: str,
     hook_results: Sequence[dict[str, object]],
 ) -> None:
     """The ``post`` record: one check for each gate hook, and the units no hook covered."""
-    hooked = {str(item["service"]) for item in hook_results}
+    hooked = {
+        str(item["service"])
+        for item in hook_results
+        if item.get("slot") != UNPROVEN_SLOT
+    }
     stage.emit(
         "post",
         started,
@@ -3618,7 +3650,9 @@ def run_canary_reality_gate(
                 environment=env_name,
                 expected_sdk=expected_sdk or None,
                 repo_root=repo_root,
-                require_llm=False,
+                # Staging proves the release with a real LLM call. Production does not
+                # spend on one: the same release passed Staging (#2181).
+                require_llm=env_name == "staging",
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
@@ -3629,7 +3663,8 @@ def run_canary_reality_gate(
         if report.all_ok:
             return (
                 True,
-                f"canary_verify passed ({env_name}, sdk={report.installed_sdk})",
+                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}); "
+                f"{report.llm.summary}",
             )
         hard_fail = not (
             report.sdk.ok and report.alerts.ok and report.llm.ok and report.app_peer.ok
@@ -3639,18 +3674,7 @@ def run_canary_reality_gate(
         sleep_fn(20)
 
     assert report is not None
-    pillars = (
-        ("sdk", report.sdk),
-        ("tracking", report.tracking),
-        ("logs", report.logs),
-        ("monitoring", report.monitoring),
-        ("alerts", report.alerts),
-        ("llm", report.llm),
-        ("app_peer", report.app_peer),
-    )
-    failures = [
-        f"{name}: {pillar.summary}" for name, pillar in pillars if not pillar.ok
-    ]
+    failures = [f"{name}: {text}" for name, text in report.red_pillars().items()]
     return False, f"canary_verify failed ({env_name}): " + "; ".join(failures)
 
 
@@ -3933,10 +3957,7 @@ def run_operation(
         and not args.dry_run
         and not deploy_failed
         and not hooks_failed
-        and any(
-            "platform/todo" in {s.strip() for s in cmd.service.split(",")}
-            for cmd in train.applied
-        )
+        and "platform/todo" in applied_services(train.applied)
     ):
         cv_began = time.monotonic()
         cv_ok, cv_detail = run_canary_reality_gate(
@@ -4044,20 +4065,47 @@ def run_post(
     target_env: str,
 ) -> PhaseOutcome:
     """Phase ``post``: the gate hooks (``staging_gate`` or ``prod_gate``). It never deploys,
-    so it can run again alone on a tag. It writes only its record."""
+    so it can run again alone on a tag. It writes only its record.
+
+    A deployed service with no hooks is proved by the ``smoke`` hook of its prover. A
+    service that no hook proves gets a red result (#2181).
+    """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
     hook_results: list[dict[str, object]] = []
     if train.applied and not args.dry_run and post_slots:
-        hook_results = run_post_deploy_app_hooks(
+        run_hooks = functools.partial(
+            run_post_deploy_app_hooks,
             train.plan,
             train.applied,
             repo_root=repo_root,
             after=args.after,
             target_env=target_env,
             domain=args.domain,
-            slot=post_slots,
         )
+        hook_results = run_hooks(slot=post_slots)
+        hooked = {str(item["service"]) for item in hook_results}
+        unhooked = applied_services(train.applied) - hooked
+        provers = {hook_prover(service) for service in unhooked} - hooked
+        if provers:
+            hook_results += run_hooks(
+                slot=stage_hook_plan(target_env).operation_slot, services=provers
+            )
+            hooked = {str(item["service"]) for item in hook_results}
+        hook_results += [
+            {
+                "service": service,
+                "slot": UNPROVEN_SLOT,
+                "environment": "staging",
+                "version_ref": args.after,
+                "status": "fail",
+                "ok": False,
+                "duration_seconds": 0.0,
+                "summary": f"no hook ran for {service} or for {hook_prover(service)}",
+            }
+            for service in sorted(unhooked)
+            if hook_prover(service) not in hooked
+        ]
     if not args.dry_run:
         emit_post_record(stage, started, hook_results)
     return PhaseOutcome(

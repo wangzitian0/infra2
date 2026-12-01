@@ -822,6 +822,38 @@ def test_prod_requires_staging_first(calls):
     assert calls["fixed"] is None
 
 
+@pytest.mark.parametrize("site", ["platform", "batch"])
+def test_platform_prod_requires_staging_first(calls, monkeypatch, site):
+    """#2181: a platform service follows the same rule as an App, alone and in a batch."""
+    posted = []
+    monkeypatch.setattr(dv2, "resolve_to_sha", lambda ref, **kw: SHA_IAC)
+    monkeypatch.setattr(dv2, "assert_iac_ref_on_main", lambda *a, **k: None)
+    monkeypatch.setattr(dv2, "_wait_for_image_dependencies", lambda *a, **k: None)
+    monkeypatch.setattr(
+        dv2,
+        "trigger_platform_deploy",
+        lambda **kw: posted.append(kw["services"]) or {},
+    )
+
+    def deploy(service, **options):
+        opt = DeployOptions(code_reviewed=True, wait=False, **options)
+        if site == "platform":
+            return _deploy(
+                service=service, deploy_type="prod", version_ref="", options=opt
+            )
+        return dv2._deploy_platform_batch(
+            [service], "prod", version_ref="v0.0.0", options=opt
+        )
+
+    with pytest.raises(ValueError, match="prior staging deploy of 'platform/redis'"):
+        deploy("platform/redis")
+    assert posted == []
+    deploy("platform/redis", staging_validated=True)
+    # A service that only production runs has no Staging deploy.
+    deploy("platform/signoz")
+    assert posted == [["platform/redis"], ["platform/signoz"]]
+
+
 def test_prod_break_glass_bypasses_staging_first(calls):
     res = _deploy(
         deploy_type="prod",
@@ -1661,7 +1693,7 @@ def test_platform_prod_maps_to_env_production(monkeypatch):
         monkeypatch,
         deploy_type="prod",
         version_ref="",
-        options=DeployOptions(code_reviewed=True),
+        options=DeployOptions(staging_validated=True, code_reviewed=True),
     )
     assert sent["env"] == "production"
 
@@ -2178,7 +2210,7 @@ def _run_runner_site(site, env_type):
             service="platform/redis",
             deploy_type=env_type,
             version_ref="",
-            options=DeployOptions(code_reviewed=True),
+            options=DeployOptions(staging_validated=prod, code_reviewed=True),
         )
     if site == "fixed-app":
         return _deploy(
@@ -2199,6 +2231,7 @@ def _run_runner_site(site, env_type):
         "v0.0.0",
         options=DeployOptions(
             triggered_by="deploy_v2",
+            staging_validated=prod,
             code_reviewed=True,
             wait=True,
             timeout=120,

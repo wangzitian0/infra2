@@ -151,9 +151,9 @@ services:
       NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: ${NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT:-}
       NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT: ${ENV}
       NEXT_PUBLIC_GIT_SHA: ${GIT_COMMIT_SHA:-unknown}
-      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-zai}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_SMALL_MODEL: ${LLM_SMALL_MODEL:-}
+      LLM_SMALL_MODEL: ${LLM_SMALL_MODEL:-glm-5.3-flash}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=8).read()\""]
       interval: 10s
