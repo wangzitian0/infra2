@@ -169,8 +169,9 @@ def diagnose_failure(stderr: str, stdout: str = "") -> dict[str, str]:
             "error_kind": "dokploy_record_timeout",
             "summary": _first_matching_line(combined, ("Dokploy deployment",)),
             "next_action": (
-                "Read the deployment record in Dokploy. If it ended 'done', the service "
-                "runs the new release: run the release again. If it still runs, read its log."
+                "Read the deployment record in Dokploy and its log, then run the release "
+                "again. A record that ended 'done' does not prove that the service runs the "
+                "new release: the checks after the record did not run."
             ),
         }
 

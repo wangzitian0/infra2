@@ -291,76 +291,138 @@ def test_ssh_args_for_log_tail_uses_runtime_ssh_key_and_accept_new(
 # --- the window of a record that Dokploy creates late (v3.2.72, openpanel) ----
 
 
-def _late_record_run(frames, *, window_from_first_record: bool):
-    """Poll `frames` with one 100 s step between polls and a 420 s timeout."""
+def _frames(waiting: int, running: int, last: str):
+    record = [{"id": "d1", "status": "running"}]
+    return [[]] * waiting + [record] * running + [[{"id": "d1", "status": last}]]
+
+
+def _clocked(step: float = 100.0):
+    """A fake clock: each sleep of the poller adds `step` seconds."""
     seconds = [0.0]
 
     def _sleep(_interval):
-        seconds[0] += 100.0
+        seconds[0] += step
 
-    return wait_for_deployment(
+    return seconds, _sleep
+
+
+def _late_record_run(frames, *, latest_deadline: float | None):
+    seconds, sleep = _clocked()
+    result = wait_for_deployment(
         _Deployments(frames),
         before_ids=set(),
         timeout_seconds=420,
         interval_seconds=1,
         require_terminal=True,
-        window_from_first_record=window_from_first_record,
-        _sleep=_sleep,
+        latest_deadline=latest_deadline,
+        _sleep=sleep,
         _now=lambda: seconds[0],
     )
-
-
-def _frames(waiting: int, running: int, last: str):
-    record = [{"id": "d1", "status": "running"}]
-    return [[]] * waiting + [record] * running + [[{"id": "d1", "status": last}]]
+    return result, seconds[0]
 
 
 def test_a_record_that_starts_late_gets_its_own_window():
     """The record appears at 400 s and ends at 600 s; it ran 200 s of a 420 s window."""
     frames = _frames(waiting=4, running=2, last="done")
 
-    assert _late_record_run(frames, window_from_first_record=True).status == "done"
-    assert _late_record_run(frames, window_from_first_record=False).status == "timeout"
+    assert _late_record_run(frames, latest_deadline=840)[0].status == "done"
+    assert _late_record_run(frames, latest_deadline=None)[0].status == "timeout"
 
 
 def test_a_record_that_runs_past_its_window_still_times_out():
-    result = _late_record_run(
-        _frames(waiting=4, running=6, last="done"), window_from_first_record=True
+    result, ended_at = _late_record_run(
+        _frames(waiting=4, running=9, last="done"), latest_deadline=840
     )
 
     assert result.status == "timeout"
     assert result.deployment == {"id": "d1", "status": "running"}
-    # The record appeared at 400 s; its window ends at 820 s: the poll at 900 s stops.
-    assert result.attempts == 10
+    # The window of the record ends at 820 s: the poll at 900 s stops.
+    assert ended_at == 900
 
 
-def test_no_record_still_times_out_at_the_first_window():
-    result = _late_record_run([[]], window_from_first_record=True)
+def test_no_poll_waits_past_the_hard_end():
+    frames = _frames(waiting=4, running=9, last="done")
 
-    assert (result.status, result.deployment, result.attempts) == ("timeout", {}, 6)
+    assert _late_record_run(frames, latest_deadline=500)[1] == 500
+    assert _late_record_run([[]], latest_deadline=200)[1] == 200
 
 
-def test_the_deploy_wait_gives_a_late_record_its_own_window():
-    """The caller that failed v3.2.72: record at 400 s, done at 600 s, timeout 420 s."""
+def _deploy_with_record_check(first_trigger_frames, retry_frames, timeout=420):
+    """Run the deploy and its retry against fake records on a fake clock.
+
+    Return the triggers, the seconds that passed, and the error (or None).
+    """
+    from common.deploy.dokploy_adapter import deploy_compose_with_record_check
+
+    seconds, sleep = _clocked()
+    triggers: list[str] = []
+    frames = {"current": _Deployments([[]])}
+
+    class Client:
+        def get_compose_deployments(self, _compose_id):
+            return frames["current"]()
+
+        def deploy_compose(self, _compose_id):
+            triggers.append("deploy")
+            frames["current"] = _Deployments(first_trigger_frames)
+
+        def redeploy_compose(self, _compose_id):
+            triggers.append("redeploy")
+            frames["current"] = _Deployments(retry_frames)
+
+    error = None
+    try:
+        deploy_compose_with_record_check(
+            Client(),
+            "compose-1",
+            timeout_seconds=timeout,
+            interval_seconds=1,
+            sleep_fn=sleep,
+            time_fn=lambda: seconds[0],
+            log_warning=lambda _message: None,
+        )
+    except RuntimeError as exc:
+        error = str(exc)
+    return triggers, seconds[0], error
+
+
+def test_the_deploy_passes_a_record_that_dokploy_creates_late():
+    """The shape that failed v3.2.72: one trigger, record at 400 s, done at 600 s."""
+    frames = [[]] * 5 + [[{"id": "d1", "status": "running"}]] * 1
+    frames += [[{"id": "d1", "status": "done"}]]
+
+    assert _deploy_with_record_check(frames, [[]]) == (["deploy"], 600.0, None)
+
+
+def test_the_two_waits_of_one_deploy_end_within_two_timeouts():
+    """No record for the first trigger, then a late record that never ends."""
+    running = [[]] * 4 + [[{"id": "d2", "status": "running"}]]
+
+    triggers, seconds, error = _deploy_with_record_check([[]], running)
+
+    assert triggers == ["deploy", "redeploy"]
+    assert "is still 'running' after 420s" in error
+    # Two timeouts are 840 s; the fake clock moves in steps of 100 s.
+    assert seconds <= 900
+
+
+def test_a_wait_with_no_deploy_around_it_keeps_one_window():
     from common.deploy.dokploy_adapter import wait_for_new_deployment_record
 
-    seconds = [0.0]
-
-    def _sleep(_interval):
-        seconds[0] += 100.0
-
+    seconds, sleep = _clocked()
     deployments = _Deployments(_frames(waiting=4, running=2, last="done"))
 
     class Client:
         def get_compose_deployments(self, _compose_id):
             return deployments()
 
-    assert wait_for_new_deployment_record(
-        Client(),
-        "compose-1",
-        set(),
-        420,
-        1,
-        sleep_fn=_sleep,
-        time_fn=lambda: seconds[0],
-    )
+    with pytest.raises(RuntimeError, match="still 'running' after 420s"):
+        wait_for_new_deployment_record(
+            Client(),
+            "compose-1",
+            set(),
+            420,
+            1,
+            sleep_fn=sleep,
+            time_fn=lambda: seconds[0],
+        )

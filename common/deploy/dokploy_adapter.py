@@ -6,6 +6,7 @@ This module communicates with Dokploy API endpoints and tracks deployment record
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import re
@@ -188,6 +189,16 @@ def started_before_trigger(
     return started < floor_epoch - clock_skew_tolerance
 
 
+# The hard end of the waits of one deploy, set by `deploy_compose_with_record_check`.
+# A record that Dokploy creates late is not a stuck record: openpanel started minutes after
+# its request, ran 190 s, and failed a 420 s wait (v3.2.72). Such a record gets its own
+# window inside this end. The end is two timeouts: the most that the two waits of one deploy
+# could take before, so no caller needs a longer time limit.
+_RECORD_WAIT_END: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "dokploy_record_wait_end", default=None
+)
+
+
 def wait_for_new_deployment_record(
     client: Any,
     compose_id: str,
@@ -230,9 +241,7 @@ def wait_for_new_deployment_record(
             raise_on_error=True,
             raise_on_timeout=False,
             is_filtered_fn=filter_fn,
-            # A record that Dokploy creates late is not a stuck record: openpanel started
-            # minutes after its request, ran 190 s, and failed a 420 s wait (v3.2.72).
-            window_from_first_record=True,
+            latest_deadline=_RECORD_WAIT_END.get(),
             _sleep=sleep_fn,
             _now=time_fn,
         )
@@ -255,8 +264,7 @@ def wait_for_new_deployment_record(
             dep_status = str(result.deployment.get("status") or "unknown")
             raise RuntimeError(
                 f"Dokploy deployment {dep_id} is still "
-                f"'{dep_status}' after {timeout_seconds}s since its record appeared; "
-                "not re-triggering. "
+                f"'{dep_status}' after {timeout_seconds}s; not re-triggering. "
                 "Raise DOKPLOY_DEPLOYMENT_RECORD_TIMEOUT_SECONDS if this Dokploy "
                 "is slow (#629)."
             )
@@ -300,10 +308,35 @@ def deploy_compose_with_record_check(
         )
     )
 
-    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
-    trigger_epoch = time.time()
-    client.deploy_compose(compose_id)
+    token = _RECORD_WAIT_END.set(time_fn() + 2 * max(0, timeout_seconds))
     try:
+        before_ids = deployment_ids(get_compose_deployments(client, compose_id))
+        trigger_epoch = time.time()
+        client.deploy_compose(compose_id)
+        try:
+            if waiter(
+                client,
+                compose_id,
+                before_ids,
+                timeout_seconds,
+                interval_seconds,
+                trigger_epoch,
+            ):
+                return
+            warn(
+                "Dokploy deploy did not produce a new deployment record; retrying with compose.redeploy"
+            )
+        except RuntimeError as exc:
+            if not isinstance(exc.__cause__, RolloutError) and not str(exc).startswith(
+                "Dokploy deployment record entered error"
+            ):
+                raise
+            warn(f"Dokploy deploy failed ({exc}); retrying once with compose.redeploy")
+            sleep_fn(max(1, interval_seconds))
+
+        before_ids = deployment_ids(get_compose_deployments(client, compose_id))
+        trigger_epoch = time.time()
+        client.redeploy_compose(compose_id)
         if waiter(
             client,
             compose_id,
@@ -313,29 +346,13 @@ def deploy_compose_with_record_check(
             trigger_epoch,
         ):
             return
-        warn(
-            "Dokploy deploy did not produce a new deployment record; retrying with compose.redeploy"
+
+        raise RuntimeError(
+            "Dokploy deploy/redeploy did not produce a new deployment record; "
+            "runtime may still be running stale code"
         )
-    except RuntimeError as exc:
-        if not isinstance(exc.__cause__, RolloutError) and not str(exc).startswith(
-            "Dokploy deployment record entered error"
-        ):
-            raise
-        warn(f"Dokploy deploy failed ({exc}); retrying once with compose.redeploy")
-        sleep_fn(max(1, interval_seconds))
-
-    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
-    trigger_epoch = time.time()
-    client.redeploy_compose(compose_id)
-    if waiter(
-        client, compose_id, before_ids, timeout_seconds, interval_seconds, trigger_epoch
-    ):
-        return
-
-    raise RuntimeError(
-        "Dokploy deploy/redeploy did not produce a new deployment record; "
-        "runtime may still be running stale code"
-    )
+    finally:
+        _RECORD_WAIT_END.reset(token)
 
 
 def prune_stale_dokploy_domains(
