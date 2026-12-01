@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import ast
 import concurrent.futures
+import functools
 import hashlib
 import itertools
 import json
@@ -28,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1893,10 +1894,31 @@ def _run_hook_slot_with_dedup(
     )
 
 
+def applied_services(applied: Sequence[DeployCommand]) -> set[str]:
+    """The services that ``applied`` deploys: one command can name several."""
+    return {
+        part.strip()
+        for cmd in applied
+        for part in cmd.service.split(",")
+        if part.strip()
+    }
+
+
+def hook_prover(service: str) -> str:
+    """The service whose ``smoke`` hook runs after a deploy of a service with no hooks.
+
+    The App of a companion, else the Canary Todo: its health is green only when its writes
+    to Postgres, Redis and S3 pass. It does not test the deployed service itself (#2181).
+    """
+    app = f"{service.split('/', 1)[0]}/app"
+    return app if app in APP_SOURCES else "platform/todo"
+
+
 def run_post_deploy_app_hooks(
     plan: ReconcilePlan,
     applied: Sequence[DeployCommand],
     *,
+    services: Collection[str] | None = None,
     repo_root: Path = REPO_ROOT,
     after: str = "",
     target_env: str = "staging",
@@ -1908,16 +1930,18 @@ def run_post_deploy_app_hooks(
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
 ) -> list[dict[str, object]]:
-    """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521)."""
+    """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
+
+    ``services`` replaces the deployed services: the provers of services with no hooks.
+    """
     slots = _parse_hook_slots(slot)
     local_manifests = _discover_local_service_hook_manifests(repo_root)
-    applied_services = {
-        part.strip()
-        for cmd in applied
-        for part in cmd.service.split(",")
-        if part.strip() in APP_SOURCES
-        or part.strip() in local_manifests
-        or part.strip() in LOCAL_SERVICE_HOOK_MANIFESTS
+    hooked_services = {
+        service
+        for service in (applied_services(applied) if services is None else services)
+        if service in APP_SOURCES
+        or service in local_manifests
+        or service in LOCAL_SERVICE_HOOK_MANIFESTS
     }
 
     def _run_for_service(service: str) -> list[dict[str, object]]:
@@ -1985,7 +2009,7 @@ def run_post_deploy_app_hooks(
                 tmp_checkout.cleanup()
         return svc_results
 
-    services_sorted = sorted(applied_services)
+    services_sorted = sorted(hooked_services)
     hook_results: list[dict[str, object]] = []
     if len(services_sorted) <= 1:
         for svc in services_sorted:
@@ -3612,13 +3636,16 @@ def run_canary_reality_gate(
 
     max_attempts = 4
     report = None
+    red_llm_attempts = 0
     for attempt in range(1, max_attempts + 1):
         try:
             report = verify_canary(
                 environment=env_name,
                 expected_sdk=expected_sdk or None,
                 repo_root=repo_root,
-                require_llm=False,
+                # Staging proves the release with a real LLM call. Production does not
+                # spend on one: the same release passed Staging (#2181).
+                require_llm=env_name == "staging",
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
@@ -3629,28 +3656,20 @@ def run_canary_reality_gate(
         if report.all_ok:
             return (
                 True,
-                f"canary_verify passed ({env_name}, sdk={report.installed_sdk})",
+                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}); "
+                f"{report.llm.summary}",
             )
-        hard_fail = not (
-            report.sdk.ok and report.alerts.ok and report.llm.ok and report.app_peer.ok
+        # A provider error can pass: a red LLM result gets one more try, not each one.
+        red_llm_attempts += not report.llm.ok
+        hard_fail = red_llm_attempts > 1 or not (
+            report.sdk.ok and report.alerts.ok and report.app_peer.ok
         )
         if hard_fail or attempt == max_attempts:
             break
         sleep_fn(20)
 
     assert report is not None
-    pillars = (
-        ("sdk", report.sdk),
-        ("tracking", report.tracking),
-        ("logs", report.logs),
-        ("monitoring", report.monitoring),
-        ("alerts", report.alerts),
-        ("llm", report.llm),
-        ("app_peer", report.app_peer),
-    )
-    failures = [
-        f"{name}: {pillar.summary}" for name, pillar in pillars if not pillar.ok
-    ]
+    failures = [f"{name}: {text}" for name, text in report.red_pillars().items()]
     return False, f"canary_verify failed ({env_name}): " + "; ".join(failures)
 
 
@@ -3827,7 +3846,7 @@ def record_deferred_production_marker(args: argparse.Namespace, repo_root: Path)
         promote_prod=True,
         failed_checks=extra_checks if not ok else (),
         results=results,
-        hook_results=hook_results,
+        hook_results=hook_results + list(state.get("green_results") or ()),
     )
     if ok:
         payload["alert_text"] = None
@@ -3928,15 +3947,15 @@ def run_operation(
         )
     hooks_failed = any(item.get("status") != "pass" for item in hook_results)
     canary_verify_checks: list[CheckVerdict] = []
+    # The records hold a green gate as `canary_verify`. The result file also needs it as a
+    # hook result: a red page key stays open until a run reports it green (#2181).
+    green_results: list[dict[str, object]] = []
     if (
         train.applied
         and not args.dry_run
         and not deploy_failed
         and not hooks_failed
-        and any(
-            "platform/todo" in {s.strip() for s in cmd.service.split(",")}
-            for cmd in train.applied
-        )
+        and "platform/todo" in applied_services(train.applied)
     ):
         cv_began = time.monotonic()
         cv_ok, cv_detail = run_canary_reality_gate(
@@ -3953,20 +3972,18 @@ def run_operation(
                 seconds=cv_duration,
             )
         )
-        if not cv_ok:
-            hooks_failed = True
-            hook_results.append(
-                {
-                    "service": "platform/todo",
-                    "slot": "canary_verify",
-                    "environment": "production" if promote_prod else "staging",
-                    "version_ref": args.after,
-                    "status": "fail",
-                    "ok": False,
-                    "duration_seconds": cv_duration,
-                    "summary": cv_detail,
-                }
-            )
+        hooks_failed = not cv_ok
+        canary_result: dict[str, object] = {
+            "service": "platform/todo",
+            "slot": "canary_verify",
+            "environment": "production" if promote_prod else "staging",
+            "version_ref": args.after,
+            "status": "pass" if cv_ok else "fail",
+            "ok": cv_ok,
+            "duration_seconds": cv_duration,
+            "summary": cv_detail,
+        }
+        (green_results if cv_ok else hook_results).append(canary_result)
     facts: dict[str, object] = {
         "plan": train.plan.to_dict(),
         "commands": [command.to_dict() for command in train.commands],
@@ -4007,13 +4024,14 @@ def run_operation(
                     ],
                     "results": results,
                     "hook_results": hook_results,
+                    "green_results": green_results,
                     "facts": facts,
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
-        return PhaseOutcome(True, results, hook_results, facts)
+        return PhaseOutcome(True, results, hook_results + green_results, facts)
     _finalize_production_operation(
         args,
         repo_root,
@@ -4030,7 +4048,10 @@ def run_operation(
         canary_verify_checks=canary_verify_checks,
     )
     return PhaseOutcome(
-        not (deploy_failed or hooks_failed), results, hook_results, facts
+        not (deploy_failed or hooks_failed),
+        results,
+        hook_results + green_results,
+        facts,
     )
 
 
@@ -4044,20 +4065,51 @@ def run_post(
     target_env: str,
 ) -> PhaseOutcome:
     """Phase ``post``: the gate hooks (``staging_gate`` or ``prod_gate``). It never deploys,
-    so it can run again alone on a tag. It writes only its record."""
+    so it can run again alone on a tag. It writes only its record.
+
+    For a deployed service with no hooks, the ``smoke`` hook of its prover runs: a deploy
+    with no check is not a pass (#2181). It checks the shared paths, not that service:
+    the record lists the service as uncovered.
+    """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
     hook_results: list[dict[str, object]] = []
     if train.applied and not args.dry_run and post_slots:
-        hook_results = run_post_deploy_app_hooks(
+        run_hooks = functools.partial(
+            run_post_deploy_app_hooks,
             train.plan,
             train.applied,
             repo_root=repo_root,
             after=args.after,
             target_env=target_env,
             domain=args.domain,
-            slot=post_slots,
         )
+        hook_results = run_hooks(slot=post_slots)
+        hooked = {str(item["service"]) for item in hook_results}
+        unhooked = applied_services(train.applied) - hooked
+        provers = {hook_prover(service) for service in unhooked} - hooked
+        if provers:
+            smoke = stage_hook_plan(target_env).operation_slot
+            reason = f"no {smoke} hook"
+            try:
+                proofs = run_hooks(slot=smoke, services=provers)
+            except Exception as exc:  # noqa: BLE001 - the gate results must reach the record
+                proofs, reason = [], f"{type(exc).__name__}: {exc}"
+            hook_results += proofs + [
+                {
+                    "service": prover,
+                    "slot": smoke,
+                    "environment": "production" if target_env == "prod" else "staging",
+                    "version_ref": args.after,
+                    "status": "fail",
+                    "ok": False,
+                    "duration_seconds": 0.0,
+                    "summary": f"{prover} gave no {smoke} result: {reason}"[:300],
+                }
+                for prover in sorted(
+                    provers - {str(item["service"]) for item in proofs}
+                )
+            ]
     if not args.dry_run:
         emit_post_record(stage, started, hook_results)
     return PhaseOutcome(

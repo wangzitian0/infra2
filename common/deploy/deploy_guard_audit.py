@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -340,11 +341,37 @@ def load_report(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"checks": {}}
 
 
+#: A recorded check can write its findings to the file that this variable names.
+FINDINGS_ENV = "RECORDED_CHECK_FINDINGS"
+
+
+def write_findings(findings: Mapping[str, str]) -> None:
+    """Give the recorded check that runs this process one finding for each red part.
+
+    Each name becomes part of the identity of a page: a new red part is a new page, also
+    when the check was red before (#2181). Without a recorded check, this does nothing.
+    """
+    path = os.environ.get(FINDINGS_ENV)
+    if path:
+        Path(path).write_text(json.dumps(dict(findings)), encoding="utf-8")
+
+
+def _read_findings(path: Path) -> dict[str, str]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(name): str(summary) for name, summary in raw.items() if name}
+
+
 def record_check(
     key: str,
     status: str,
     summary: str = "",
     *,
+    findings: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> None:
     path = report_path(env)
@@ -354,13 +381,18 @@ def record_check(
         checks = {}
         report["checks"] = checks
     checks[key] = {"status": status, "summary": summary}
+    if findings:
+        checks[key]["findings"] = dict(findings)
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _tee_run(argv: Sequence[str]) -> tuple[int, str, str]:
+def _tee_run(
+    argv: Sequence[str], *, env: Mapping[str, str] | None = None
+) -> tuple[int, str, str]:
     """Stream child stdout/stderr live while capturing text for summary recording."""
     proc = subprocess.Popen(
         argv,
+        env=None if env is None else dict(env),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -402,23 +434,29 @@ def run_recorded_check(
     env: Mapping[str, str] | None = None,
     runner=subprocess.run,
 ) -> int:
-    if runner is subprocess.run:
-        returncode, stdout_text, stderr_text = _tee_run(argv)
-    else:
-        proc = runner(argv, text=True, capture_output=True, check=False)
-        returncode = int(proc.returncode)
-        stdout_text = proc.stdout or ""
-        stderr_text = proc.stderr or ""
-        if stdout_text:
-            sys.stdout.write(stdout_text)
-        if stderr_text:
-            sys.stderr.write(stderr_text)
+    with tempfile.TemporaryDirectory() as tmp:
+        findings_path = Path(tmp) / "findings.json"
+        child_env = {**os.environ, FINDINGS_ENV: str(findings_path)}
+        if runner is subprocess.run:
+            returncode, stdout_text, stderr_text = _tee_run(argv, env=child_env)
+        else:
+            proc = runner(
+                argv, text=True, capture_output=True, check=False, env=child_env
+            )
+            returncode = int(proc.returncode)
+            stdout_text = proc.stdout or ""
+            stderr_text = proc.stderr or ""
+            if stdout_text:
+                sys.stdout.write(stdout_text)
+            if stderr_text:
+                sys.stderr.write(stderr_text)
+        findings = _read_findings(findings_path)
     if returncode == 0:
         record_check(key, "pass", label, env=env)
         return 0
     combined = (stderr_text + "\n" + stdout_text).strip()
     first = combined.splitlines()[-1][:200] if combined else f"exited {returncode}"
-    record_check(key, "fail", f"{label}: {first}", env=env)
+    record_check(key, "fail", f"{label}: {first}", findings=findings, env=env)
     return returncode
 
 
@@ -499,8 +537,15 @@ def confirmed_finding_pairs(
     for key in keys:
         entry = checks.get(key)
         if isinstance(entry, Mapping) and entry.get("status") == "fail":
-            summary = str(entry.get("summary") or key).splitlines()[0][:200]
-            pairs.append((key, f"- {key}: {summary}"))
+            findings = entry.get("findings")
+            red = (
+                {f"{key}:{name}": text for name, text in findings.items()}
+                if isinstance(findings, Mapping) and findings
+                else {key: entry.get("summary")}
+            )
+            for finding, text in red.items():
+                summary = (str(text or "").splitlines() or [finding])[0][:200]
+                pairs.append((finding, f"- {finding}: {summary or finding}"))
     if not include_hooks:
         return pairs
     hook_items = _load_hook_results(env, hook_result_path=hook_result_path) or []

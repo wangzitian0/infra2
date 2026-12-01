@@ -93,6 +93,37 @@ class CanaryRealityReport:
             ok=True, summary="App-peer checks not sampled"
         )
     )
+    #: The remote script stopped in this section, so no pillar has a result of its own.
+    remote_stop: str = ""
+
+    def red_pillars(self) -> dict[str, str]:
+        """The name and the summary of each red part.
+
+        A name is stable and is part of a page identity. A red dependency of the Canary
+        has its own name. A remote script that stopped is one part, not seven (#2181).
+        """
+        if self.remote_stop:
+            detail = self.tracking.summary.splitlines()[-1]
+            return {f"remote:{self.remote_stop}": detail}
+        pillars = {
+            "sdk": self.sdk,
+            "tracking": self.tracking,
+            "logs": self.logs,
+            "monitoring": self.monitoring,
+            "alerts": self.alerts,
+            "llm": self.llm,
+            "app_peer": self.app_peer,
+        }
+        red = {name: item.summary for name, item in pillars.items() if not item.ok}
+        status = (self.monitoring.details or {}).get("canary_status") or {}
+        dependencies = {
+            *(status.get("failed") or ()),
+            *(status.get("unconfigured") or ()),
+        }
+        if "monitoring" in red and dependencies:
+            summary = red.pop("monitoring")
+            red |= {f"monitoring:{name}": summary for name in sorted(dependencies)}
+        return red
 
 
 def _probe_public_summary_sso(
@@ -339,6 +370,15 @@ def _evaluate_llm_pillar(
     )
 
 
+def _container_python(container: str, script: str) -> str:
+    """The shell command that runs a Python script in a container."""
+    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    return (
+        f"docker exec {container} python3 -c "
+        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
+    )
+
+
 def _feishu_probe_command(bridge_container: str) -> str:
     script = (
         "import json, urllib.error, urllib.request\n"
@@ -350,11 +390,7 @@ def _feishu_probe_command(bridge_container: str) -> str:
         "except Exception as err:\n"
         "    print(json.dumps({'status': 'error', 'detail': str(err)}))\n"
     )
-    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
-    return (
-        f"docker exec {bridge_container} python3 -c "
-        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
-    )
+    return _container_python(bridge_container, script)
 
 
 def _summary_probe_command(container: str, *, stream: bool) -> str:
@@ -371,11 +407,20 @@ def _summary_probe_command(container: str, *, stream: bool) -> str:
         "except Exception as err:\n"
         "    print(json.dumps({'status': 'error', 'detail': str(err)}))\n"
     )
-    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
-    return (
-        f"docker exec {container} python3 -c "
-        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
+    return _container_python(container, script)
+
+
+def _status_probe_command(container: str) -> str:
+    """Print the Canary status. A red status has HTTP 503, and its body names the cause."""
+    script = (
+        "import json, urllib.error, urllib.request\n"
+        "try:\n"
+        "    resp = urllib.request.urlopen('http://localhost:8000/api/canary/status')\n"
+        "except urllib.error.HTTPError as err:\n"
+        "    resp = err\n"
+        "print(json.dumps(json.loads(resp.read())))\n"
     )
+    return _container_python(container, script)
 
 
 def _parse_canary_sdk_version_from_compose_text(
@@ -1247,7 +1292,7 @@ def verify_canary(
             f'echo "=== GEN_AI_SPANS ===" && '
             f"gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}) && "
             f'case "$llm_out" in *\'"status":"pass"\'*|*\'"status": "pass"\'*) '
-            f'for _i in 1 2 3 4 5; do set -- $gen_ai_spans_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 2; gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}); done ;; esac && '
+            f'for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do set -- $gen_ai_spans_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 5; gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}); done ;; esac && '
             f'printf "%s\\n" "$gen_ai_spans_out" && '
             f'echo "=== GEN_AI_METRICS ===" && '
             f"gen_ai_metrics_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_metrics_sql}) && "
@@ -1257,7 +1302,7 @@ def verify_canary(
         )
     remote_script = (
         f'echo "=== STATUS ===" && '
-        f"docker exec {container} python3 -c \"import urllib.request, json; print(json.dumps(json.loads(urllib.request.urlopen('http://localhost:8000/api/canary/status').read())))\" && "
+        f"{_status_probe_command(container)} && "
         f'echo "=== SDK ===" && '
         f"docker exec {container} python3 -c \"import importlib.metadata; print(importlib.metadata.version('infra2-sdk'))\" && "
         f'echo "=== TRACES ===" && '
@@ -1284,6 +1329,7 @@ def verify_canary(
     code, stdout, stderr = _ssh_cmd(remote_script, host, user, key_path, port)
     if code != 0:
         err_detail = stderr.strip() or stdout.strip()[-200:] or f"exit {code}"
+        section = re.findall(r"^=== (\w+) ===$", stdout, re.MULTILINE)[-1:]
         fail = PillarResult(ok=False, summary=f"SSH execution failed: {err_detail}")
         return CanaryRealityReport(
             environment=environment,
@@ -1297,6 +1343,7 @@ def verify_canary(
             sdk=fail,
             llm=fail,
             app_peer=fail,
+            remote_stop=section[0] if section else "SSH",
         )
 
     sections: dict[str, str] = {}
@@ -1622,6 +1669,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         all_passed = report.all_ok
         reports = [report]
+        labels = [args.slot or "primary"]
 
         if args.all_slots and args.slot is None:
             from common.deploy.canary_pin import load_canary_slots
@@ -1640,6 +1688,7 @@ def main(argv: list[str] | None = None) -> int:
 
             for item in slots:
                 if item.primary:
+                    labels[0] = item.slot
                     continue
                 slot_report = verify_canary(
                     args.env,
@@ -1654,11 +1703,21 @@ def main(argv: list[str] | None = None) -> int:
                     release_ref=effective_cli_ref,
                 )
                 reports.append(slot_report)
+                labels.append(item.slot)
                 all_passed = all_passed and slot_report.all_ok
     except ValueError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
+    from common.deploy.deploy_guard_audit import write_findings
+
+    write_findings(
+        {
+            f"{label}:{name}": summary
+            for label, rep in zip(labels, reports, strict=True)
+            for name, summary in rep.red_pillars().items()
+        }
+    )
     if args.json and len(reports) > 1:
         print(json.dumps([asdict(r) for r in reports], indent=2))
     else:

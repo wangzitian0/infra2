@@ -960,6 +960,16 @@ def test_probe_target_matches_the_compose_container_port_and_app_route() -> None
 
 
 @pytest.mark.parametrize(
+    ("file", "name"), [("compose.yaml", "todo-v4-15"), ("preview.compose.yaml", "todo")]
+)
+def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
+    """#2181: the 4.15 line of the SDK has no default provider and no default model."""
+    env = compose_services(SERVICE_DIR / file)[name]["environment"]
+    assert resolve(env["LLM_PROVIDER"], {}) == "zai"
+    assert resolve(env["LLM_SMALL_MODEL"], {}) == "glm-5.3-flash"
+
+
+@pytest.mark.parametrize(
     ("domain_suffix", "env_suffix"), [("", ""), ("-staging", "-staging")]
 )
 def test_only_the_health_path_is_served_without_sso(domain_suffix, env_suffix) -> None:

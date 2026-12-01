@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import io
 import json
@@ -2881,6 +2882,25 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
         ),
     ]
 
+    # #2181: `services` replaces the deployed services: the Canary proves platform/redis.
+    executed.clear()
+    prover_results = reconcile.run_post_deploy_app_hooks(
+        plan,
+        [
+            reconcile.DeployCommand(
+                service="platform/redis", deploy_type="staging", argv=["true"]
+            )
+        ],
+        services={"platform/todo"},
+        repo_root=ROOT,
+        after="v3.2.0",
+        target_env="staging",
+        slot="smoke",
+    )
+    assert [(r["service"], r["slot"]) for r in prover_results] == [
+        ("platform/todo", "smoke")
+    ]
+
     executed.clear()
     audit_results = reconcile.run_scheduled_app_audits(
         ROOT,
@@ -4913,7 +4933,13 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     monkeypatch.setattr(
         reconcile, "audit_app_hooks", lambda *_a, **_kw: {"ok": True, "errors": []}
     )
-    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        reconcile,
+        "run_post_deploy_app_hooks",
+        lambda *_a, slot, **_kw: [
+            {"service": "finance_report/app", "slot": slot, "status": "pass"}
+        ],
+    )
     deploy_calls: list[list[object]] = []
     monkeypatch.setattr(
         reconcile,
@@ -5557,7 +5583,7 @@ def _hooks_by_slot(order: list[str], *, fail: str = ""):
         for one in slot.split(","):
             results.append(
                 {
-                    "service": "platform/alerting",
+                    "service": "platform/todo",
                     "slot": one,
                     "status": "fail" if one == fail else "pass",
                     "summary": "boom" if one == fail else "ok",
@@ -5684,6 +5710,114 @@ def test_post_phase_dispatch_runs_no_deploy(monkeypatch, tmp_path, capsys) -> No
             main([*argv[:3], ref, *argv[4:]])
         assert order == [], ref
     capsys.readouterr()
+
+
+def _run_post(
+    monkeypatch, tmp_path, services: str, hooks
+) -> tuple[reconcile.PhaseOutcome, dict]:
+    """Run the post phase of a Staging train that deployed ``services``."""
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", hooks)
+    stage = reconcile.StageRun(
+        env=reconcile.stage_hook_plan("staging").stage_id,
+        subject="tag:v3.1.23",
+        dry_run=False,
+        units=[f"infra:{name}" for name in services.split(",")],
+    )
+    command = reconcile.DeployCommand(
+        service=services, deploy_type="staging", argv=["true"]
+    )
+    outcome = reconcile.run_post(
+        argparse.Namespace(after="v3.1.23", domain="zitian.party", dry_run=False),
+        ROOT,
+        stage,
+        reconcile.TrainPlan(
+            plan=build_plan([]),
+            commands=[command],
+            applied=[command],
+            slots="smoke,staging_gate",
+            before="",
+        ),
+        promote_prod=False,
+        target_env="staging",
+    )
+    (record,) = (tmp_path / "records").iterdir()
+    return outcome, json.loads(record.read_text())
+
+
+def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
+    monkeypatch, tmp_path
+) -> None:
+    """#2181: the Canary proves a platform service, the App proves its companion, and a
+    service that has a hook result needs no prover."""
+    calls: list[tuple[str, list[str] | None]] = []
+
+    def hooks(_plan, _applied, *, slot, services=None, **_kw):
+        calls.append((slot, None if services is None else sorted(services)))
+        names = ["truealpha/app"] if services is None else sorted(services)
+        return [
+            {"service": name, "slot": slot, "status": "pass", "summary": "ok"}
+            for name in names
+        ]
+
+    outcome, record = _run_post(
+        monkeypatch,
+        tmp_path,
+        "platform/redis, platform/postgres,finance_report/postgres,"
+        "truealpha/data_engine,truealpha/app",
+        hooks,
+    )
+    assert calls == [
+        ("staging_gate", None),
+        ("smoke", ["finance_report/app", "platform/todo"]),
+    ]
+    assert outcome.ok is True
+    assert [(check["name"], check["ok"]) for check in record["checks"]] == [
+        ("truealpha/app:staging_gate", True),
+        ("finance_report/app:smoke", True),
+        ("platform/todo:smoke", True),
+    ]
+    assert "infra:platform/redis" in record["uncovered"]
+
+
+@pytest.mark.parametrize("prover_result", ["fail", "none", "error"])
+def test_post_phase_is_red_when_no_prover_passes(
+    monkeypatch, tmp_path, prover_result
+) -> None:
+    """#2181: a deploy with no check is not a pass, and the alert names the service."""
+
+    def hooks(_plan, _applied, *, slot, services=None, **_kw):
+        if services is None or prover_result == "none":
+            return []
+        if prover_result == "error":
+            raise RuntimeError("manifest fetch failed")
+        return [
+            {"service": name, "slot": slot, "status": "fail", "summary": "redis red"}
+            for name in services
+        ]
+
+    outcome, record = _run_post(monkeypatch, tmp_path, "platform/redis", hooks)
+    text = {
+        "fail": "redis red",
+        "none": "platform/todo gave no smoke result: no smoke hook",
+        "error": "gave no smoke result: RuntimeError: manifest fetch failed",
+    }[prover_result]
+    assert outcome.ok is False
+    # The same name in each case: a later green `smoke` of the prover clears the page.
+    assert [(check["name"], check["ok"]) for check in record["checks"]] == [
+        ("platform/todo:smoke", False)
+    ]
+    assert record["uncovered"] == ["infra:platform/redis"]
+    alert = reconcile.failure_alert_text(
+        after="v3.1.23",
+        results=[],
+        hook_results=outcome.hook_results,
+        run_url="https://x/runs/1",
+        promote_prod=False,
+        failed_job="post",
+    )
+    assert alert is not None and text in alert
 
 
 def test_post_phase_alone_refuses_a_tag_outside_main(monkeypatch, tmp_path) -> None:
@@ -6211,14 +6345,23 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         llm=ok_pillar,
         app_peer=ok_pillar,
     )
-    seen_envs: list[str] = []
+
+    # environment, require_llm: Staging calls the real LLM, Production does not (#2181).
+    production = ("production", False, True, True, "v3.2.11")
+    staging = ("staging", True, True, True, "v3.2.11")
+    seen: list[tuple[object, ...]] = []
 
     def fake_verify(environment="production", **kwargs):
-        seen_envs.append(environment)
-        assert kwargs.get("require_llm") is False
-        assert kwargs.get("require_app_peer") is True
-        assert kwargs.get("require_platform_deps") is True
-        assert kwargs.get("release_ref") == "v3.2.11"
+        # The gate catches an exception of this call: the test asserts outside it.
+        seen.append(
+            (
+                environment,
+                kwargs.get("require_llm"),
+                kwargs.get("require_app_peer"),
+                kwargs.get("require_platform_deps"),
+                kwargs.get("release_ref"),
+            )
+        )
         return fail_report if "fail" in environment or fail_mode[0] else pass_report
 
     fail_mode = [True]
@@ -6241,10 +6384,10 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_fail == 1
     assert marker_calls == []
-    assert seen_envs == ["production"]
+    assert seen == [production]
 
     # 2. Failing canary_verify in staging fails operation and exits 1.
-    seen_envs.clear()
+    seen.clear()
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "rec_stg_fail"))
     rc_stg_fail = main(
         [
@@ -6259,11 +6402,11 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         ]
     )
     assert rc_stg_fail == 1
-    assert seen_envs == ["staging"]
+    assert seen == [staging]
 
     # 3. Passing canary_verify allows prod marker and exits 0.
     fail_mode[0] = False
-    seen_envs.clear()
+    seen.clear()
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "rec_prod_ok"))
     rc_prod_ok = main(
         [
@@ -6278,12 +6421,12 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_ok == 0
     assert marker_calls == ["v3.2.11"]
-    assert seen_envs == ["production"]
+    assert seen == [production]
 
     # 4. Batched platform commands ("platform/alerting,platform/todo") still trigger canary_verify.
     fail_mode[0] = True
     marker_calls.clear()
-    seen_envs.clear()
+    seen.clear()
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "rec_batch_fail"))
     rc_batch_fail = main(
         [
@@ -6300,7 +6443,113 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_batch_fail == 1
     assert marker_calls == []
-    assert seen_envs == ["production"]
+    assert seen == [production]
+
+
+def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
+    """#2181: a provider error can pass, so a red LLM gets one more try, and not four."""
+    import common.observability.canary_verify as cv
+
+    def report(**red: bool) -> cv.CanaryRealityReport:
+        names = ("tracking", "logs", "monitoring", "alerts", "sdk", "llm", "app_peer")
+        pillars = {name: cv.PillarResult(name not in red, name) for name in names}
+        return cv.CanaryRealityReport(
+            environment="staging", all_ok=not red, installed_sdk="4.15.1", **pillars
+        )
+
+    def gate(*reports: cv.CanaryRealityReport) -> tuple[bool, str, int]:
+        queue = list(reports)
+        monkeypatch.setattr(cv, "verify_canary", lambda *_a, **_k: queue.pop(0))
+        ok, detail = reconcile.run_canary_reality_gate(
+            target_env="staging", after="HEAD", repo_root=ROOT, sleep_fn=lambda _s: None
+        )
+        return ok, detail, len(reports) - len(queue)
+
+    red, green = report(llm=True), report()
+    assert gate(red, green)[0::2] == (True, 2)
+    assert gate(red, red, green) == (
+        False,
+        "canary_verify failed (staging): llm: llm",
+        2,
+    )
+    assert gate(report(sdk=True), green)[0::2] == (False, 1)
+    assert gate(report(logs=True), report(logs=True), green)[0::2] == (True, 3)
+
+
+def test_canary_gate_result_clears_its_page_key(monkeypatch, tmp_path) -> None:
+    """#2181: the green gate is in the result file, so a red key of it can clear."""
+    _train_stubs(monkeypatch, tmp_path)
+    key = "app-hook:platform/todo:canary_verify:staging"
+    output = tmp_path / "result.json"
+    argv = ["--phase", "operation", "--before", "v3.1.22", "--after", "v3.1.23",
+            "--env", "staging", "--changed-file", "platform/30.todo/compose.yaml",
+            "--output-json", str(output)]  # fmt: skip
+    for ok in (False, True):
+        monkeypatch.setattr(
+            reconcile, "run_canary_reality_gate", lambda ok=ok, **_k: (ok, "detail")
+        )
+        assert main(argv) == (0 if ok else 1)
+        red, green = reconcile.hook_findings_from_result(output)
+        assert (key in green, key in dict(red)) == (ok, not ok)
+
+
+def test_canary_gate_result_clears_its_page_key_in_production(
+    monkeypatch, tmp_path
+) -> None:
+    """#2181: a production run writes its result file in the later marker step."""
+    _train_stubs(monkeypatch, tmp_path)
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot([]))
+    output, state = tmp_path / "result.json", tmp_path / "state.json"
+    common = ["--before", "v3.1.22", "--after", "v3.1.23", "--promote-prod",
+              "--changed-file", "platform/30.todo/compose.yaml",
+              "--operation-state-file", str(state),
+              "--output-json", str(output)]  # fmt: skip
+    assert main([*common, "--phase", "operation", "--defer-production-marker"]) == 0
+    output.unlink()
+    assert main([*common, "--record-production-marker"]) == 0
+    _, green = reconcile.hook_findings_from_result(output)
+    assert "app-hook:platform/todo:canary_verify:production" in green
+    record = next((tmp_path / "records").glob("*operation*.json"))
+    names = [check["name"] for check in json.loads(record.read_text())["checks"]]
+    assert names.count("canary_verify") == 1
+    assert "platform/todo:canary_verify" not in names
+
+
+def test_planned_platform_batch_passes_the_staging_rule(monkeypatch, capsys) -> None:
+    """#2181: the arguments that the train builds reach the production rule of a batch."""
+    from common.deploy import v2
+
+    posted: list[list[str]] = []
+    monkeypatch.setattr(v2, "resolve_to_sha", lambda ref, **_k: "a" * 40)
+    monkeypatch.setattr(v2, "assert_iac_ref_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(v2, "_wait_for_image_dependencies", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        v2,
+        "_trigger_and_poll",
+        lambda **kw: posted.append(kw["services"]) or ({}, {"status": "completed"}),
+    )
+    plan = build_plan(
+        ["platform/02.redis/compose.yaml", "platform/11.signoz/deploy.py"]
+    )
+    commands = build_deploy_commands(
+        plan, iac_ref="v0.0.0", domain="zitian.party", timeout=60
+    )
+    (batch,) = [
+        command
+        for command in commands
+        if command.deploy_type == "prod" and "," in command.service
+    ]
+    assert {"platform/redis", "platform/signoz"} <= set(batch.service.split(","))
+    argv = batch.argv[batch.argv.index("tools.deploy_v2") + 1 :]
+    assert v2.main(argv) == 0
+    without = [item for item in argv if item != "--staging-validated"]
+    assert len(without) == len(argv) - 1
+    assert v2.main(without) == 1
+    capsys.readouterr()
+    for flag in ("--break-glass", "--force-promote"):
+        assert v2.main([*without, flag]) == 0
+        assert "[AUDIT] staging-first bypassed for platform/" in capsys.readouterr().err
+    assert posted == [batch.service.split(",")] * 3
 
 
 def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(

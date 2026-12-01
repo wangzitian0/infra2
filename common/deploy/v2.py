@@ -420,6 +420,7 @@ def _deploy_platform(
     # code_reviewed signal (deny-by-default), same as the app path — a prod platform service
     # (e.g. postgres) sits on real prod data.
     data_lane = enforce_data_lane_red_lines(target, code_reviewed=opt.code_reviewed)
+    _require_staging_first(spec, type_spec, opt)
 
     env = "production" if type_spec.env == "prod" else "staging"
     # iac_runner's SERVICE_TASK_MAP keys on the FULL service key (e.g. "platform/redis"),
@@ -577,6 +578,31 @@ def _trigger_and_poll(
         return response, final
 
 
+def _require_staging_first(
+    service: ServiceSpec, deploy_type: DeployTypeSpec, options: DeployOptions
+) -> None:
+    """Refuse a production deploy without the signal of a Staging deploy.
+
+    A service that only production runs has no Staging deploy (#2181).
+    """
+    if service.prod_only or not env_config(deploy_type.env).requires_staging_first:
+        return
+    if options.staging_validated:
+        return
+    if options.break_glass or options.force_promote:
+        print(
+            f"[AUDIT] staging-first bypassed for {service.key} "
+            f"(break_glass={options.break_glass}, force_promote={options.force_promote})",
+            file=sys.stderr,
+        )
+        return
+    raise ValueError(
+        f"deploy type {deploy_type.key!r} requires a prior staging deploy of "
+        f"{service.key!r} (pass staging_validated, or break_glass or force_promote "
+        "for an emergency)"
+    )
+
+
 def _deploy_platform_batch(
     services: list[str],
     deploy_type: str,
@@ -629,6 +655,7 @@ def _deploy_platform_batch(
         data_lanes.add(
             enforce_data_lane_red_lines(target, code_reviewed=opt.code_reviewed)
         )
+        _require_staging_first(spec, type_spec, opt)
         targets.append(target)
     # Wait for every commit-tagged platform image before the runner deploys any service.
     for service in services:
@@ -1137,13 +1164,7 @@ def deploy_v2(
     validate_deploy_target(target, service_spec(service))
     data_lane = enforce_data_lane_red_lines(target, code_reviewed=opt.code_reviewed)
 
-    if env_config(spec.env).requires_staging_first and not (
-        opt.staging_validated or opt.break_glass or opt.force_promote
-    ):
-        raise ValueError(
-            f"deploy type {spec.key!r} requires a prior staging deploy "
-            "(pass staging_validated, or break_glass for an emergency)"
-        )
+    _require_staging_first(svc_spec, spec, opt)
 
     _wait_for_image_dependencies(
         svc_spec,
@@ -1392,7 +1413,10 @@ def _handle_platform_batch(args: argparse.Namespace, service_names: list[str]) -
         args.iac_ref,
         version_ref=args.version_ref,
         options=DeployOptions(
+            staging_validated=args.staging_validated,
             code_reviewed=True if args.code_reviewed else None,
+            break_glass=args.break_glass,
+            force_promote=args.force_promote,
             wait=not args.no_wait,
             timeout=args.timeout,
             image_wait_seconds=args.image_wait_seconds,

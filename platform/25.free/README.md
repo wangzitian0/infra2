@@ -43,6 +43,6 @@ When `/data/platform/free/config.json` is absent on the host, `FreeDeployer.veri
 Client connection details (VLESS URL, UUID, and path) are printed during deployment (`post_compose`).
 Set `FREE_SHOW_SECRETS=1` (and optionally `FREE_CLIENT_INFO_PATH`) in your environment during deploy:
 ```bash
-FREE_SHOW_SECRETS=1 FREE_CLIENT_INFO_PATH=/tmp/free-client.md python -m tools.deploy_v2 --service platform/free --type prod ...
+FREE_SHOW_SECRETS=1 FREE_CLIENT_INFO_PATH=/tmp/free-client.md python -m tools.deploy_v2 --service platform/free --type prod --staging-validated ...
 ```
 To inspect the running service without secret exposure, run `DEPLOY_ENV=production uv run invoke free.status`.

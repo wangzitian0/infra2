@@ -83,7 +83,7 @@ Budgets come from the SDK `stages.yaml` (`src/infra2_sdk/data/stages.yaml`, `bud
 | Blast radius | one app | every service that pins the version | every app on the host | every pipeline and every agent |
 | Own environment | exists: yes | exists: no, the Canary, then the apps | exists: yes | target: no, a replay, then the next real run |
 | Door into the train | exists: a bot PR moves the app pin in `harness/repos.yaml` | exists: the Canary image pin in `platform/30.todo/compose.yaml` (infra2-sdk publishes `infra2-canary-todo:<tag>`, infra2-sdk#247). exists: `sync_sdk_pins` (schedule branch of `reconcile-iac-inputs.yml`) opens the pin PR `chore/canary-sdk-pin`; app pin PRs open after the Canary passes | exists: merge, then a release tag | target: release code rides its own release tag. target: rules and skills use one render PR per repository |
-| Proved by | exists: its own hook checks | exists: the Canary Todo `staging_gate` | exists: the `staging_gate` of each deployed unit. target: every app's `staging_gate`; the changed units from zero first. | target: a replay on recorded inputs, then the record of the next run |
+| Proved by | exists: its own hook checks | exists: the Canary Todo `staging_gate` | exists: the `staging_gate` of each deployed unit that has hooks. After a deploy of a unit with no hooks, the `smoke` hook of its prover runs (the App of a companion, else the Canary Todo). It checks the shared paths, not the unit: the record lists the unit as `uncovered`. A prover with no result is red (#2181). target: every app's `staging_gate`; the changed units from zero first. | target: a replay on recorded inputs, then the record of the next run |
 
 **Rules**
 

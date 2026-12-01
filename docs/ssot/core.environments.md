@@ -330,7 +330,7 @@ commit `sha`（身份）+ `image_ref`（要拉的已发布镜像）——**code 
    `ServiceSpec.image_repositories[*]:image_ref` 都能通过 registry manifest API 解析。
 
 **门控（单一真相源，不在 type 上重复声明）**：
-- **staging-first**：`env_config(env).requires_staging_first`（即 prod）⇒ 需 `staging_validated`（或 `break_glass` 审计旁路）。
+- **staging-first**：`env_config(env).requires_staging_first`（即 prod）⇒ 需 `staging_validated`（或 `break_glass` / `force_promote` 审计旁路）。App、平台单服务和平台批量三条路径规则相同；`prod_only` 服务没有 staging，不受此限（#2181）。
 - **RL-DATA-1**（§5 data-lane，执行层 `deploy_v2.enforce_data_lane_red_lines`）：`env=prod ⇒ data_lane=prod`；
   未评审代码不上 prod 数据——deny-by-default：`code_reviewed` 必须显式为 `True`，缺省(`None`)与 `False` 均 fail-closed。
 

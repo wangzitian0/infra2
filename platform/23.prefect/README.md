@@ -76,7 +76,7 @@ Prefect uses a shared deployment topology:
 
 ```bash
 # 1. Deploy (requires postgres and vault to be up)
-python -m tools.deploy_v2 --service platform/prefect --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+python -m tools.deploy_v2 --service platform/prefect --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # 2. Configure SSO (manual via Web UI)
 # Visit https://sso.zitian.party
