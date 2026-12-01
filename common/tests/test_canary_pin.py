@@ -125,7 +125,7 @@ def test_canary_slots_and_retirement_guard() -> None:
 
     slots = load_canary_slots(REPO_ROOT)
     assert [s.slot for s in slots] == ["v4-14", "v4-15"]
-    assert [s.version for s in slots] == ["4.14.4", "4.15.0"]
+    assert [s.version for s in slots] == ["4.14.4", "4.15.1"]
     assert [s.primary for s in slots] == [False, True]
 
     pkg = "infra2" + "-sdk"
@@ -159,10 +159,10 @@ def test_load_canary_slots_rejects_service_version_drift(tmp_path) -> None:
         shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
     compose = (todo_dir / "compose.yaml").read_text(encoding="utf-8")
     (todo_dir / "compose.yaml").write_text(
-        compose.replace('SERVICE_VERSION="v4.15.0"', 'SERVICE_VERSION="v4.12.9"'),
+        compose.replace('SERVICE_VERSION="v4.15.1"', 'SERVICE_VERSION="v4.12.9"'),
         encoding="utf-8",
     )
-    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.15.0"'):
+    with pytest.raises(CanaryPinError, match='SERVICE_VERSION="v4.15.1"'):
         load_canary_slots(tmp_path)
 
 
@@ -362,8 +362,8 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
         "platform/30.todo/probe_health.py", "probe_health_pin_format"
     )
     real = (REPO_ROOT / "platform/30.todo/compose.yaml").read_text(encoding="utf-8")
-    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.14.4", "4.15.0"}
-    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.15.0"
+    assert set(probe.CANARY_PIN_RE.findall(real)) == {"4.14.4", "4.15.1"}
+    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.15.1"
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",

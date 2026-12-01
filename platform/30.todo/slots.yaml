@@ -6,8 +6,8 @@ slots:
   pg_role: todo_4_14_app
   primary: false
 - slot: v4-15
-  version: 4.15.0
-  digest: sha256:093fd57167a41abb792fe4b6e33fcac883097a6b947cd5c87adb6a6a22e1c207
+  version: 4.15.1
+  digest: sha256:a50dec6f3b07c40d1403a09220028ede368de9fd956f763b25008151c65a506e
   database: todo_v4_15
   pg_role: todo_v4_15_app
   primary: true

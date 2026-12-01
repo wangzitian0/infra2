@@ -12,7 +12,7 @@
 
 | Feature | Location | Role |
 |---|---|---|
-| Slot manifest | `platform/30.todo/slots.yaml` | Active SDK minor-series Canary slots (`v4-15` primary `4.15.0`, `v4-14` secondary `4.14.4`), primary flag, isolated DB/role/prefix metadata |
+| Slot manifest | `platform/30.todo/slots.yaml` | Active SDK minor-series Canary slots (`v4-15` primary `4.15.1`, `v4-14` secondary `4.14.4`), primary flag, isolated DB/role/prefix metadata |
 | Service code, probes and UI | infra2-sdk `canary/todo/app.py`, `canary/todo/ui.py`, `worker.py`, `canary_schema.py` | Probes, status document, startup `validate_startup_environment`, background worker (`worker_run`), schema enum (`canary_todo_capability`), custom OTel metrics, telemetry bootstrap, HTML UI. Their tests are in infra2-sdk `canary/todo/tests/` (infra2-sdk#247). |
 | Container topology | `platform/30.todo/compose.yaml` | `x-infra2` source (#1822 Slice 2): one `128m` `vault-agent` sidecar shared across `256m` slot containers (`todo-v4-14`, `todo-v4-15`) with `x-vault`, `x-routes` (`todo-<slot>.zitian.party` plus primary `todo.zitian.party`), and all four `x-capabilities` (`s3`, `otel`, `openpanel`, `browser_otel`). `preview.compose.yaml` validates single-slot throwaway previews. |
 | Image | `ghcr.io/wangzitian0/infra2-canary-todo:vX.Y.Z@sha256:...` | infra2-sdk `release.yml` builds it from `canary/todo` at tag `vX.Y.Z`. `common/deploy/canary_pin.py` (`load_canary_slots`, `can_retire_canary_slot`, `retire_canary_slot`, `retire_unused_canary_slots`) is the single reader/writer of `slots.yaml` and `compose.yaml` pins. |
