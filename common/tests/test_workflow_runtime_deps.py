@@ -26,6 +26,9 @@ hand-written list and does not go stale the same way.
 #2165 added the path form. `ghcr-retention.yml` ran `python tools/ghcr_retention.py`
 with `pip install httpx`; the tool gained an `infra2_sdk` import, and each scheduled
 run failed at import for four days while this file stayed green.
+
+#2166 added the local composite actions. A job that takes its install from
+`./.github/actions/train-setup` is read with the steps of that action.
 """
 
 from __future__ import annotations
@@ -211,7 +214,9 @@ def _subprocess_modules(module: str) -> set[str]:
 
 # `python tools/x.py`: a repo file that runs by path. The probe imports it as `tools.x`.
 _SCRIPT_BY_PATH = re.compile(
-    r"\bpython[0-9.]*\s+((?:" + "|".join(REPO_PACKAGES) + r")(?:/\w+)+)\.py\b"
+    r"\bpython[0-9.]*(?:\s+-[A-Za-z]+)*\s+[\"']?(?:\./)?((?:"
+    + "|".join(REPO_PACKAGES)
+    + r")(?:/\w+)+)\.py\b"
 )
 
 
@@ -288,12 +293,34 @@ def _import_names(distributions: set[str]) -> set[str]:
     return names
 
 
+_LOCAL_ACTION = "./.github/actions/"
+
+
+def _with_local_actions(job: dict) -> dict:
+    """Return `job` with each local composite action replaced by the steps of that action.
+
+    `train-setup` installs a hand-written list for the jobs of the release train. A job
+    that takes its install from an action has no `pip install` line of its own.
+    """
+    steps: list[dict] = []
+    for step in job.get("steps") or []:
+        uses = str(step.get("uses") or "")
+        if not uses.startswith(_LOCAL_ACTION):
+            steps.append(step)
+            continue
+        action = ROOT / uses.removeprefix("./") / "action.yml"
+        document = yaml.safe_load(action.read_text(encoding="utf-8")) or {}
+        steps += (document.get("runs") or {}).get("steps") or []
+    return {**job, "steps": steps}
+
+
 def _cases():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
+            job = _with_local_actions(job)
             declared = _declared_distributions(job)
             if declared is None:
                 continue
@@ -309,7 +336,7 @@ CASES = list(_cases())
 def test_the_case_list_is_not_empty():
     """A collection bug yielding nothing would make every case below vacuous --
     green because it checked nothing, the failure shape this file is about."""
-    assert len(CASES) >= 8, [case.id for case in CASES]
+    assert len(CASES) >= 20, [case.id for case in CASES]
 
 
 def _missing_import(declared: set[str], module: str) -> str | None:
@@ -341,6 +368,40 @@ def test_a_script_run_by_path_is_an_entry_module() -> None:
     assert declared == {"httpx"}
     assert "tools.ghcr_retention" in _entry_modules(job)
     assert _missing_import(declared, "tools.ghcr_retention") == "infra2_sdk"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "python tools/ghcr_retention.py",
+        "python3 tools/ghcr_retention.py --apply || exit 1",
+        "python -u tools/ghcr_retention.py",
+        "python ./tools/ghcr_retention.py",
+        'python "tools/ghcr_retention.py"',
+    ],
+)
+def test_each_form_of_a_script_path_is_an_entry_module(line: str) -> None:
+    assert _entry_modules({"steps": [{"run": line}]}) == {"tools.ghcr_retention"}
+
+
+def test_a_job_is_read_with_the_steps_of_its_local_action() -> None:
+    """The release-train jobs take their install from `train-setup`: they must be cases."""
+    job = _with_local_actions(
+        {
+            "steps": [
+                {"uses": "./.github/actions/train-setup"},
+                {"run": "python -m tools.x"},
+            ]
+        }
+    )
+
+    assert "infra2-sdk" in (_declared_distributions(job) or set())
+    assert {
+        case.values[1] for case in CASES if case.values[0] == "reconcile-iac-inputs.yml"
+    } >= {
+        "pre",
+        "operation",
+    }
 
 
 @pytest.mark.parametrize(("workflow", "job_id", "module", "declared"), CASES)

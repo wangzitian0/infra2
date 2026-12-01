@@ -47,7 +47,7 @@ jobs:
 
       # The tool imports infra2_sdk (#2165): it runs in the locked environment of uv.lock.
       - name: Install Python dependencies
-        run: uv sync --locked --no-dev
+        run: scripts/ci_retry.sh uv sync --locked --no-dev
 
       - name: Delete old versions
         env:

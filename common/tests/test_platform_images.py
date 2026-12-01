@@ -488,11 +488,12 @@ def _run_matrix_step(
         encoding="utf-8",
     )
     (bin_dir / "uv").write_text(
-        # uv run --locked python -m common.deploy.platform_images <args>
+        # uv run --locked --no-sync python -m common.deploy.platform_images <args>
+        # `--no-sync`: the install has its own step with 3 attempts (#2166).
         '#!/bin/sh\ncase "$*" in\n'
-        '  "run --locked python -m common.deploy.platform_images "*) ;;\n'
+        '  "run --locked --no-sync python -m common.deploy.platform_images "*) ;;\n'
         "  *) exit 9 ;;\nesac\n"
-        'shift 5\nprintf "%s\\n" "$@" > "$UV_ARGS"\necho "[]"\n',
+        'shift 6\nprintf "%s\\n" "$@" > "$UV_ARGS"\necho "[]"\n',
         encoding="utf-8",
     )
     for tool in ("git", "uv"):
