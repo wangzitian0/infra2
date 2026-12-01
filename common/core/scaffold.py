@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import infra2_sdk
-from infra2_sdk.config import (
+from common.security.manifest_model import (
     EnvironmentField,
     EnvironmentManifest,
 )

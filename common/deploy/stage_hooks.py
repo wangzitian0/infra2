@@ -15,7 +15,6 @@ from types import MappingProxyType
 from typing import Any
 
 import yaml
-from infra2_sdk.config import EnvironmentManifest
 from infra2_sdk.delivery import (
     CELL_POLICIES,
     CellPolicy,
@@ -144,7 +143,7 @@ def stage_hook_plan(stage: str) -> StageHookPlan:
     return STAGE_HOOK_PLANS[key]
 
 
-def load(path: str | Path, *, root: Path | None = None) -> EnvironmentManifest:
+def load(path: str | Path, *, root: Path | None = None) -> RuntimeHooksManifest:
     target = Path(path) if root is None else root / path
     return parse_env_manifest_dict(json.loads(target.read_text(encoding="utf-8")))
 

@@ -20,7 +20,7 @@ from common.core.constants import REPO_ROOT
 # vault audit installs neither the SDK nor a manifest loader); only manifest loading needs
 # infra2_sdk, so it is imported where it is used.
 if TYPE_CHECKING:
-    from infra2_sdk.config import EnvironmentManifest
+    from common.security.manifest_model import EnvironmentManifest
 
 ROOT = REPO_ROOT
 ENVIRONMENTS = ("production", "staging")

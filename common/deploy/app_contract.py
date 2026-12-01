@@ -47,7 +47,7 @@ from infra2_sdk.delivery import (
 )
 from common.deploy.git_refs import next_patch_tag
 from common.security.manifest_merge import merge_manifests
-from infra2_sdk.config import EnvironmentField, EnvironmentManifest
+from common.security.manifest_model import EnvironmentField, EnvironmentManifest
 from common.security.backends import render_agent_policy, render_agent_template
 
 from common.security.secrets_render import escape_composed_url_secrets

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from common.core.ci_contract import validate_manifest_offline
-from infra2_sdk.config import EnvironmentField, EnvironmentManifest
+from common.security.manifest_model import EnvironmentField, EnvironmentManifest
 
 from common.security import secrets_render
 

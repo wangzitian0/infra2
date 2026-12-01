@@ -200,7 +200,7 @@ def test_todo_manifest_sources_each_secret_from_the_right_class() -> None:
         assert fields[env].empty_ok and fields[env].sensitive
         assert not fields[env].store_key, "the Vault key is the canonical env name"
 
-    from infra2_sdk.config import EnvironmentField, EnvironmentManifest
+    from common.security.manifest_model import EnvironmentField, EnvironmentManifest
 
     # Every todo field name conforms to shared_env.yaml: no exemption.
     assert manifest.validate_offline() == []

@@ -128,8 +128,8 @@ def _yaml() -> Any:
 
 
 def parse_env_manifest_dict(raw: Any) -> Any:
-    """Parse a strict v4.11 EnvironmentManifest dict requiring explicit ``contract_version``."""
-    from infra2_sdk.config import EnvironmentManifest
+    """Parse an environment manifest dict into the infra2 model (``contract_version`` 2)."""
+    from common.security.manifest_model import EnvironmentManifest
 
     if not isinstance(raw, Mapping):
         raise ValueError("environment manifest must be a JSON object")
