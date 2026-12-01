@@ -47,7 +47,13 @@ from infra2_sdk.delivery import (
 )
 from common.deploy.git_refs import next_patch_tag
 from common.security.manifest_merge import merge_manifests
-from common.security.manifest_model import EnvironmentField, EnvironmentManifest
+from common.security.manifest_model import (
+    BINDING_FILE_NAME,
+    EnvironmentField,
+    EnvironmentManifest,
+    is_application_manifest,
+    parse_binding,
+)
 from common.security.backends import render_agent_policy, render_agent_template
 
 from common.security.secrets_render import escape_composed_url_secrets
@@ -157,6 +163,8 @@ APP_UPSTREAM_MANIFESTS: dict[str, tuple[tuple[str, str], ...]] = (
 
 #: Environment name -> the contract attributes of the field.
 Contract = dict[str, dict[str, object]]
+#: The supply facts of a stack by variable name: the content of ``env.binding.json``.
+Binding = Mapping[str, Mapping[str, object]]
 
 _POLICY_PATH_RE = re.compile(r'^path\s+"([^"]+)"', re.MULTILINE)
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -208,17 +216,23 @@ def _strip_legacy_prod_manifest_fields(raw: Any) -> Any:
 
 
 def parse_manifest(
-    body: str | bytes, *, label: str, strict: bool = False
+    body: str | bytes,
+    *,
+    label: str,
+    strict: bool = False,
+    binding: Binding | None = None,
 ) -> EnvironmentManifest:
     """Parse and validate one App environment manifest.
 
-    Raises ``ValueError`` when ``body`` is not valid manifest JSON or declares no fields.
+    A manifest of contract version 3 holds no supply fact: ``binding`` gives them
+    (``env.binding.json`` of the stack). Raises ``ValueError`` when ``body`` is not valid
+    manifest JSON, declares no fields, or is version 3 with no binding.
     """
     try:
         raw = json.loads(body)
         if not strict:
             raw = _strip_legacy_prod_manifest_fields(raw)
-        manifest = parse_env_manifest_dict(raw)
+        manifest = parse_env_manifest_dict(raw, binding=binding)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ValueError(f"{label} is not an App env manifest: {exc!r}") from None
     if not manifest.fields:
@@ -245,7 +259,9 @@ def parse_contract(body: str | bytes, *, label: str) -> Contract:
     }
 
 
-def parse_compose_contract(body: str | bytes, *, label: str) -> Contract:
+def parse_compose_contract(
+    body: str | bytes, *, label: str, binding: Binding | None = None
+) -> Contract:
     """The non-Vault compose contract of one manifest.
 
     Vault-rendered fields (``source`` in ``("human", "runtime")`` or ``composed_from``) are
@@ -253,7 +269,7 @@ def parse_compose_contract(body: str | bytes, *, label: str) -> Contract:
     Vault template does not render (``release``, ``decision``, or ``required``/``injected``
     ``code`` fields) must be supplied by the stack compose file and deployer at ``iac_ref``.
     """
-    manifest = parse_manifest(body, label=label)
+    manifest = parse_manifest(body, label=label, binding=binding)
     return {
         field.env: {name: _attribute(field, name) for name in CONTRACT_ATTRIBUTES}
         for field in manifest.fields
@@ -319,6 +335,11 @@ def service_stack_manifest(service_id: str, *, preview: bool = False) -> str:
     return service_for_id(service_id, preview=preview).manifests[0]
 
 
+def service_binding_path(service_id: str) -> str:
+    """Return the path of the binding file of ``service_id`` (``env.binding.json``)."""
+    return f"{service_for_id(service_id).directory}/{BINDING_FILE_NAME}"
+
+
 def service_vault_policy(service_id: str, *, preview: bool = False) -> str:
     """Return the committed Vault policy path for ``service_id``."""
     service = service_for_id(service_id, preview=preview)
@@ -338,6 +359,7 @@ def render_release_template(
     committed_policy: str | None = None,
     preview: bool = False,
     root: Path = ROOT,
+    binding: Binding | None = None,
 ) -> tuple[str, str]:
     """Render the Vault Agent template and policy for ``service_id`` from release manifests.
 
@@ -351,7 +373,8 @@ def render_release_template(
         raise ValueError(f"no release manifests provided for {service_id}")
 
     parsed_releases = [
-        (label, parse_manifest(body, label=label)) for label, body in release_bodies
+        (label, parse_manifest(body, label=label, binding=binding))
+        for label, body in release_bodies
     ]
     # merge_manifests raises when two release manifests render one variable differently.
     merge_manifests(
@@ -585,6 +608,17 @@ def verify_app_manifests(
     fetch = manifest_fetcher or http_get
     compose_release: dict[tuple[str, str], Contract] = {}
     bodies_by_service: dict[str, list[tuple[str, bytes]]] = {}
+    bindings: dict[str, Binding] = {}
+
+    def binding_for(service_id: str, body: bytes) -> Binding | None:
+        """The binding of the stack at ``iac_ref``, read only for a version 3 manifest."""
+        if not is_application_manifest(body):
+            return None
+        if service_id not in bindings:
+            path = service_binding_path(service_id)
+            bindings[service_id] = parse_binding(json.loads(read(iac_ref, path)))
+        return bindings[service_id]
+
     for service_id, upstream in upstreams:
         url = f"https://raw.githubusercontent.com/{repo_slug}/{sha}/{upstream}"
         try:
@@ -595,7 +629,7 @@ def verify_app_manifests(
             ) from None
         label = f"{upstream} at {url}"
         compose_release[(service_id, upstream)] = parse_compose_contract(
-            body, label=label
+            body, label=label, binding=binding_for(service_id, body)
         )
         bodies_by_service.setdefault(service_id, []).append((label, body))
 
@@ -627,6 +661,7 @@ def verify_app_manifests(
             stack_manifest_body=stack_body,
             committed_policy=policy_body,
             preview=is_preview,
+            binding=bindings.get(service_id),
         )
         rendered_templates[service_id] = template
     return rendered_templates

@@ -15,7 +15,7 @@
 |--------|------|-------------|
 | `store.py` | 1Password and Vault stores, token helpers | `OpSecrets`, `VaultSecrets`, `get_secrets()`, `verify_vault_token()`, `generate_secret_token()`, `resolve_vault_token()` |
 | `registry.py` | Which services take which secrets, and from which manifests. App stack baseline manifests live in each stack directory and merge with the deployed release manifest at deploy time (#1320). | `SERVICES`, `Service`, `lookup()`, `merged_manifest()`, `store_keys()` |
-| `manifest_model.py` | The environment manifest model of infra2, contract version 2: the application facts and the supply facts of each variable (#2167). infra2 reads each manifest with it; no class of the installed infra2-sdk is used. | `EnvironmentManifest`, `EnvironmentField` |
+| `manifest_model.py` | The environment manifest model of infra2, contract version 2: the application facts and the supply facts of each variable (#2167). infra2 reads each manifest with it; no class of the installed infra2-sdk is used. It also joins an App manifest of contract version 3 with the binding of the stack (`env.binding.json`). | `EnvironmentManifest`, `EnvironmentField`, `bind_application_manifest()`, `binding_of()`, `parse_binding()` |
 | `supply.py` | Manifest secret supply pipeline | `apply_secret_supply()`, `resolver_for()`, `SupplyReport` |
 | `prune.py` | Orphan KV key detection & cleanup | `prune()`, `PruneReport`, `PrunePlan` |
 

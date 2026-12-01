@@ -293,4 +293,157 @@ class EnvironmentManifest(_ContractModel):
         return cls(source=source, fields=tuple(fields.values()))
 
 
-__all__ = ["MANIFEST_CONTRACT_VERSION", "EnvironmentField", "EnvironmentManifest"]
+#: The contract version of an application manifest of the SDK 4.15 line. It holds the
+#: application facts only; infra2 joins it with the binding of the stack.
+APPLICATION_CONTRACT_VERSION: Final[int] = 3
+BINDING_VERSION: Final[int] = 1
+#: The binding file of a stack. It is next to the stack ``env.manifest.json``.
+BINDING_FILE_NAME: Final[str] = "env.binding.json"
+#: The application facts of one variable: the keys of a version 3 entry.
+APPLICATION_KEYS: Final[tuple[str, ...]] = (
+    "field",
+    "env",
+    "required",
+    "has_default",
+    "sensitive",
+    "empty_ok",
+    "group",
+    "description",
+)
+#: The supply facts of one variable. infra2 owns them for a version 3 manifest.
+BINDING_KEYS: Final[tuple[str, ...]] = tuple(
+    name for name in EnvironmentField.model_fields if name not in APPLICATION_KEYS
+)
+
+
+def _needs_supply(entry: EnvironmentField) -> bool:
+    """True when the application cannot start with its own default for ``entry``."""
+    return entry.required or not entry.has_default
+
+
+def binding_of(manifest: EnvironmentManifest) -> dict[str, dict[str, Any]]:
+    """The supply facts of ``manifest`` that differ from the defaults, by variable name.
+
+    A variable that is required or has no default always gets an entry. An empty entry
+    states that the compose file of the stack supplies the value.
+    """
+    defaults = EnvironmentField(field="x", env="X").to_dict()
+    binding: dict[str, dict[str, Any]] = {}
+    for entry in manifest.fields:
+        dumped = entry.to_dict()
+        facts = {
+            key: dumped[key] for key in BINDING_KEYS if dumped[key] != defaults[key]
+        }
+        if facts or _needs_supply(entry):
+            binding[entry.env] = facts
+    return dict(sorted(binding.items()))
+
+
+def render_binding(binding: Mapping[str, Mapping[str, Any]]) -> str:
+    """The committed text of a binding file (``env.binding.json``)."""
+    document = {"binding_version": BINDING_VERSION, "fields": binding}
+    return json.dumps(document, indent=2) + "\n"
+
+
+def parse_binding(raw: Any) -> dict[str, dict[str, Any]]:
+    """Validate the binding document of one stack. Return the supply facts by variable name."""
+    if not isinstance(raw, Mapping):
+        raise ValueError("environment binding must be a JSON object")
+    if unknown := sorted(set(raw) - {"binding_version", "fields"}):
+        raise ValueError(f"unknown environment binding key(s): {unknown}")
+    version = raw.get("binding_version")
+    if type(version) is not int or version != BINDING_VERSION:
+        raise ValueError(f"unsupported environment binding version {version!r}")
+    fields = raw.get("fields")
+    if not isinstance(fields, Mapping):
+        raise ValueError("environment binding 'fields' must be an object")
+    binding: dict[str, dict[str, Any]] = {}
+    for env, facts in fields.items():
+        if not isinstance(env, str) or not _ENV_VAR_RE.fullmatch(env):
+            raise ValueError(f"environment binding names an invalid variable {env!r}")
+        if not isinstance(facts, Mapping):
+            raise ValueError(f"environment binding of {env} must be an object")
+        if unknown := sorted(set(facts) - set(BINDING_KEYS)):
+            raise ValueError(
+                f"environment binding of {env} has unknown key(s): {unknown}"
+            )
+        binding[env] = dict(facts)
+    return binding
+
+
+def bind_application_manifest(
+    raw: Mapping[str, Any], binding: Mapping[str, Mapping[str, Any]]
+) -> EnvironmentManifest:
+    """Join a contract version 3 application manifest with the infra2 binding.
+
+    The application manifest states which variables the application reads. The binding
+    states how infra2 supplies each one. The result is the infra2 model. A variable that
+    is required or has no default must have a binding entry: without one, no source
+    supplies its value.
+    """
+    if not isinstance(raw, Mapping):
+        raise ValueError("environment manifest must be a JSON object")
+    if unknown := sorted(set(raw) - {"contract_version", "source", "fields"}):
+        raise ValueError(f"unknown environment manifest key(s): {unknown}")
+    require_contract_version(
+        raw.get("contract_version"),
+        APPLICATION_CONTRACT_VERSION,
+        description="application environment manifest version",
+    )
+    entries = raw.get("fields")
+    if not isinstance(entries, list | tuple):
+        raise ValueError("environment manifest 'fields' must be a list")
+    joined: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError("an environment manifest entry must be an object")
+        if unknown := sorted(set(entry) - set(APPLICATION_KEYS)):
+            raise ValueError(
+                f"version 3 entry {entry.get('env')!r} has key(s) that infra2 owns "
+                f"or does not know: {unknown}"
+            )
+        joined.append({**entry, **binding.get(str(entry.get("env")), {})})
+    manifest = EnvironmentManifest.from_dict(
+        {"source": raw.get("source", ""), "fields": joined}
+    )
+    unsupplied = sorted(
+        entry.env
+        for entry in manifest.fields
+        if _needs_supply(entry) and entry.env not in binding
+    )
+    if unsupplied:
+        raise ValueError(
+            f"version 3 variable(s) {unsupplied} are required or have no default: "
+            f"add an entry for each to {BINDING_FILE_NAME} of the stack"
+        )
+    return manifest
+
+
+def is_application_manifest(body: str | bytes) -> bool:
+    """True when ``body`` is JSON of an environment manifest of contract version 3."""
+    try:
+        raw = json.loads(body)
+    except ValueError:
+        return False
+    return (
+        isinstance(raw, Mapping)
+        and type(raw.get("contract_version")) is int
+        and raw["contract_version"] == APPLICATION_CONTRACT_VERSION
+    )
+
+
+__all__ = [
+    "APPLICATION_CONTRACT_VERSION",
+    "APPLICATION_KEYS",
+    "BINDING_FILE_NAME",
+    "BINDING_KEYS",
+    "BINDING_VERSION",
+    "MANIFEST_CONTRACT_VERSION",
+    "EnvironmentField",
+    "EnvironmentManifest",
+    "bind_application_manifest",
+    "binding_of",
+    "is_application_manifest",
+    "parse_binding",
+    "render_binding",
+]
