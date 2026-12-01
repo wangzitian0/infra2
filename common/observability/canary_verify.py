@@ -93,8 +93,8 @@ class CanaryRealityReport:
             ok=True, summary="App-peer checks not sampled"
         )
     )
-    #: The remote script stopped: no pillar has a result of its own.
-    remote_error: str = ""
+    #: The remote script stopped in this section, so no pillar has a result of its own.
+    remote_stop: str = ""
 
     def red_pillars(self) -> dict[str, str]:
         """The name and the summary of each red part.
@@ -102,8 +102,9 @@ class CanaryRealityReport:
         A name is stable and is part of a page identity. A red dependency of the Canary
         has its own name. A remote script that stopped is one part, not seven (#2181).
         """
-        if self.remote_error:
-            return {"remote": self.remote_error}
+        if self.remote_stop:
+            detail = self.tracking.summary.splitlines()[-1]
+            return {f"remote:{self.remote_stop}": detail}
         pillars = {
             "sdk": self.sdk,
             "tracking": self.tracking,
@@ -1342,10 +1343,7 @@ def verify_canary(
             sdk=fail,
             llm=fail,
             app_peer=fail,
-            remote_error=(
-                f"stopped in {section[0] if section else 'the SSH connection'}: "
-                f"{err_detail.splitlines()[-1]}"
-            ),
+            remote_stop=section[0] if section else "SSH",
         )
 
     sections: dict[str, str] = {}

@@ -3846,7 +3846,7 @@ def record_deferred_production_marker(args: argparse.Namespace, repo_root: Path)
         promote_prod=True,
         failed_checks=extra_checks if not ok else (),
         results=results,
-        hook_results=hook_results,
+        hook_results=hook_results + list(state.get("green_results") or ()),
     )
     if ok:
         payload["alert_text"] = None
@@ -4024,13 +4024,14 @@ def run_operation(
                     ],
                     "results": results,
                     "hook_results": hook_results,
+                    "green_results": green_results,
                     "facts": facts,
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
-        return PhaseOutcome(True, results, hook_results, facts)
+        return PhaseOutcome(True, results, hook_results + green_results, facts)
     _finalize_production_operation(
         args,
         repo_root,
@@ -4089,7 +4090,11 @@ def run_post(
         provers = {hook_prover(service) for service in unhooked} - hooked
         if provers:
             smoke = stage_hook_plan(target_env).operation_slot
-            proofs = run_hooks(slot=smoke, services=provers)
+            reason = f"no {smoke} hook"
+            try:
+                proofs = run_hooks(slot=smoke, services=provers)
+            except Exception as exc:  # noqa: BLE001 - the gate results must reach the record
+                proofs, reason = [], f"{type(exc).__name__}: {exc}"
             hook_results += proofs + [
                 {
                     "service": prover,
@@ -4099,7 +4104,7 @@ def run_post(
                     "status": "fail",
                     "ok": False,
                     "duration_seconds": 0.0,
-                    "summary": f"{prover} has no {smoke} hook, and its services have none",
+                    "summary": f"{prover} gave no {smoke} result: {reason}"[:300],
                 }
                 for prover in sorted(
                     provers - {str(item["service"]) for item in proofs}

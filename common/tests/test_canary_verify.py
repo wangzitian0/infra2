@@ -1953,16 +1953,25 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
     }
 
 
-def test_a_stopped_remote_script_is_one_finding() -> None:
+@pytest.mark.parametrize(
+    ("answer", "finding"),
+    [
+        (
+            (1, "=== STATUS ===\n{}\n=== SDK ===\n", "Traceback:\nNo module\n"),
+            {"remote:SDK": "No module"},
+        ),
+        (
+            (255, "", "Connection refused"),
+            {"remote:SSH": "SSH execution failed: Connection refused"},
+        ),
+    ],
+)
+def test_a_stopped_remote_script_is_one_finding(answer, finding) -> None:
     """#2181: all pillars are red, but only one part failed: the section that stopped."""
     with (
         patch(
             "common.observability.canary_verify._ssh_cmd",
-            return_value=(
-                1,
-                "=== STATUS ===\n{}\n=== SDK ===\n",
-                "Traceback:\nNo module named infra2_sdk\n",
-            ),
+            return_value=answer,
         ),
         patch(
             "common.observability.canary_verify._resolve_ssh_credentials",
@@ -1974,9 +1983,7 @@ def test_a_stopped_remote_script_is_one_finding() -> None:
         ),
     ):
         report = verify_canary("staging", expected_sdk="4.15.1")
-    assert report.red_pillars() == {
-        "remote": "stopped in SDK: No module named infra2_sdk"
-    }
+    assert report.red_pillars() == finding
 
 
 def test_a_red_dependency_has_its_own_finding() -> None:

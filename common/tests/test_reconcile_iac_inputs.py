@@ -5775,7 +5775,7 @@ def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
     assert "infra:platform/redis" in record["uncovered"]
 
 
-@pytest.mark.parametrize("prover_result", ["fail", "none"])
+@pytest.mark.parametrize("prover_result", ["fail", "none", "error"])
 def test_post_phase_is_red_when_no_prover_passes(
     monkeypatch, tmp_path, prover_result
 ) -> None:
@@ -5784,6 +5784,8 @@ def test_post_phase_is_red_when_no_prover_passes(
     def hooks(_plan, _applied, *, slot, services=None, **_kw):
         if services is None or prover_result == "none":
             return []
+        if prover_result == "error":
+            raise RuntimeError("manifest fetch failed")
         return [
             {"service": name, "slot": slot, "status": "fail", "summary": "redis red"}
             for name in services
@@ -5792,7 +5794,8 @@ def test_post_phase_is_red_when_no_prover_passes(
     outcome, record = _run_post(monkeypatch, tmp_path, "platform/redis", hooks)
     text = {
         "fail": "redis red",
-        "none": "platform/todo has no smoke hook, and its services have none",
+        "none": "platform/todo gave no smoke result: no smoke hook",
+        "error": "gave no smoke result: RuntimeError: manifest fetch failed",
     }[prover_result]
     assert outcome.ok is False
     # The same name in each case: a later green `smoke` of the prover clears the page.
@@ -6484,7 +6487,29 @@ def test_canary_gate_result_clears_its_page_key(monkeypatch, tmp_path) -> None:
         assert (key in green, key in dict(red)) == (ok, not ok)
 
 
-def test_planned_platform_batch_passes_the_staging_rule(monkeypatch) -> None:
+def test_canary_gate_result_clears_its_page_key_in_production(
+    monkeypatch, tmp_path
+) -> None:
+    """#2181: a production run writes its result file in the later marker step."""
+    _train_stubs(monkeypatch, tmp_path)
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot([]))
+    output, state = tmp_path / "result.json", tmp_path / "state.json"
+    common = ["--before", "v3.1.22", "--after", "v3.1.23", "--promote-prod",
+              "--changed-file", "platform/30.todo/compose.yaml",
+              "--operation-state-file", str(state),
+              "--output-json", str(output)]  # fmt: skip
+    assert main([*common, "--phase", "operation", "--defer-production-marker"]) == 0
+    output.unlink()
+    assert main([*common, "--record-production-marker"]) == 0
+    _, green = reconcile.hook_findings_from_result(output)
+    assert "app-hook:platform/todo:canary_verify:production" in green
+    record = next((tmp_path / "records").glob("*operation*.json"))
+    names = [check["name"] for check in json.loads(record.read_text())["checks"]]
+    assert names.count("canary_verify") == 1
+    assert "platform/todo:canary_verify" not in names
+
+
+def test_planned_platform_batch_passes_the_staging_rule(monkeypatch, capsys) -> None:
     """#2181: the arguments that the train builds reach the production rule of a batch."""
     from common.deploy import v2
 
@@ -6514,8 +6539,10 @@ def test_planned_platform_batch_passes_the_staging_rule(monkeypatch) -> None:
     without = [item for item in argv if item != "--staging-validated"]
     assert len(without) == len(argv) - 1
     assert v2.main(without) == 1
+    capsys.readouterr()
     for flag in ("--break-glass", "--force-promote"):
         assert v2.main([*without, flag]) == 0
+        assert "[AUDIT] staging-first bypassed for platform/" in capsys.readouterr().err
     assert posted == [batch.service.split(",")] * 3
 
 

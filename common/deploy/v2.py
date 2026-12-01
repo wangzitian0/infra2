@@ -587,7 +587,14 @@ def _require_staging_first(
     """
     if service.prod_only or not env_config(deploy_type.env).requires_staging_first:
         return
-    if options.staging_validated or options.break_glass or options.force_promote:
+    if options.staging_validated:
+        return
+    if options.break_glass or options.force_promote:
+        print(
+            f"[AUDIT] staging-first bypassed for {service.key} "
+            f"(break_glass={options.break_glass}, force_promote={options.force_promote})",
+            file=sys.stderr,
+        )
         return
     raise ValueError(
         f"deploy type {deploy_type.key!r} requires a prior staging deploy of "
