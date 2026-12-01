@@ -394,16 +394,46 @@ def test_the_deploy_passes_a_record_that_dokploy_creates_late():
     assert _deploy_with_record_check(frames, [[]]) == (["deploy"], 600.0, None)
 
 
-def test_the_two_waits_of_one_deploy_end_within_two_timeouts():
-    """No record for the first trigger, then a late record that never ends."""
+def test_the_retry_of_a_deploy_keeps_one_window():
+    """No record for the first trigger, then a record that starts late and never ends."""
     running = [[]] * 4 + [[{"id": "d2", "status": "running"}]]
 
     triggers, seconds, error = _deploy_with_record_check([[]], running)
 
     assert triggers == ["deploy", "redeploy"]
     assert "is still 'running' after 420s" in error
-    # Two timeouts are 840 s; the fake clock moves in steps of 100 s.
-    assert seconds <= 900
+    # Two windows of 420 s; the fake clock moves in steps of 100 s.
+    assert seconds <= 1000
+
+
+def test_a_late_record_that_never_ends_fails_by_one_and_a_half_windows():
+    frames = [[]] * 5 + [[{"id": "d1", "status": "running"}]]
+
+    triggers, seconds, error = _deploy_with_record_check(frames, [[]])
+
+    assert triggers == ["deploy"]
+    assert "is still 'running'" in error
+    assert seconds == 700  # the first poll at or after 630 s
+
+
+def test_the_error_of_a_late_record_starts_no_retry():
+    frames = [[]] * 5 + [[{"id": "d1", "status": "running"}]]
+    frames += [[{"id": "d1", "status": "error"}]]
+
+    triggers, _seconds, error = _deploy_with_record_check(frames, [[]])
+
+    assert triggers == ["deploy"]
+    assert error.startswith("Dokploy deployment record entered error")
+
+
+def test_the_error_of_an_early_record_still_retries_once():
+    done = [[{"id": "d2", "status": "done"}]]
+
+    triggers, _seconds, error = _deploy_with_record_check(
+        [[], [{"id": "d1", "status": "error"}]], [[], *done]
+    )
+
+    assert (triggers, error) == (["deploy", "redeploy"], None)
 
 
 def test_a_wait_with_no_deploy_around_it_keeps_one_window():
