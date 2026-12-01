@@ -439,8 +439,10 @@ jobs:
               echo "::error::SIGNOZ_API_KEY secret is not set — cannot apply observability config."
               exit 1
             fi
-            uv run --locked python -m invoke fr-observability.shared.apply-alerts
-            uv run --locked python -m invoke fr-observability.shared.apply-dashboard
+            # Only the install gets more attempts (#2166); `--no-sync` keeps it out of the applies.
+            scripts/ci_retry.sh uv sync --locked
+            uv run --locked --no-sync python -m invoke fr-observability.shared.apply-alerts
+            uv run --locked --no-sync python -m invoke fr-observability.shared.apply-dashboard
           fi
 
       - name: Record production marker and stage records

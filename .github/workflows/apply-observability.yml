@@ -80,17 +80,21 @@ jobs:
             fi
           fi
 
+      # Only the install gets more attempts (#2166); `--no-sync` keeps it out of the applies.
+      - name: Install Python dependencies
+        run: scripts/ci_retry.sh uv sync --locked
+
       - name: Canary — SigNoz alert rule payload
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary' }}
-        run: uv run --locked python tools/signoz_alert_rule_probe.py
+        run: uv run --locked --no-sync python tools/signoz_alert_rule_probe.py
 
       # prune-alerts deletes unmanaged rules once, after the owner checks the would-prune list (#1435).
       - name: Apply alert rules (idempotent)
         if: ${{ inputs.mode == 'apply' || inputs.mode == 'prune-alerts' }}
         env:
           PRUNE_FLAG: ${{ inputs.mode == 'prune-alerts' && '--prune' || '' }}
-        run: uv run --locked python -m invoke fr-observability.shared.apply-alerts $PRUNE_FLAG
+        run: uv run --locked --no-sync python -m invoke fr-observability.shared.apply-alerts $PRUNE_FLAG
 
       - name: Apply dashboard (idempotent)
         if: ${{ inputs.mode == 'apply' }}
-        run: uv run --locked python -m invoke fr-observability.shared.apply-dashboard
+        run: uv run --locked --no-sync python -m invoke fr-observability.shared.apply-dashboard
