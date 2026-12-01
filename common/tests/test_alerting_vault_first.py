@@ -11,7 +11,7 @@ over in-memory stores and a small manifest with one field of each source class.
 
 from __future__ import annotations
 
-from infra2_sdk.config import EnvironmentManifest
+from common.security.manifest_model import EnvironmentManifest
 from common.security.backends import (
     SecretsError,
     SecretsResolver,

@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
-from infra2_sdk.config import EnvironmentManifest
+from common.security.manifest_model import EnvironmentManifest
 
 from common.deploy import app_manifest_sync as sync
 from common.deploy.app_contract import (

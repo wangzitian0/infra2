@@ -26,6 +26,9 @@ MUST_IMPORT_WITHOUT_SDK = [
     "tools.harness",
     "common.security",
     "common.security.registry",
+    "common.security.manifest_model",
+    "common.security.backends",
+    "common.security.supply",
     "common.observability",
 ]
 
@@ -179,7 +182,7 @@ def test_a_module_that_genuinely_needs_the_sdk_still_fails() -> None:
         [
             sys.executable,
             "-c",
-            _BLOCKER.format(module="common.security.supply", root=str(ROOT)),
+            _BLOCKER.format(module="common.deploy.stage_hooks", root=str(ROOT)),
         ],
         cwd=ROOT,
         capture_output=True,
@@ -188,5 +191,5 @@ def test_a_module_that_genuinely_needs_the_sdk_still_fails() -> None:
         stdin=subprocess.DEVNULL,
     )
     assert proc.returncode != 0, (
-        "common.security.supply imported with SDK blocked — blocker is broken"
+        "common.deploy.stage_hooks imported with SDK blocked — blocker is broken"
     )

@@ -15,7 +15,6 @@ from types import MappingProxyType
 from typing import Any
 
 import yaml
-from infra2_sdk.config import EnvironmentManifest
 from infra2_sdk.delivery import (
     CELL_POLICIES,
     CellPolicy,
@@ -31,6 +30,7 @@ from common.core._sdk_wire import (
     redact_text,
 )
 from common.deploy.yaml_text import safe_load_text
+from common.security.manifest_model import EnvironmentManifest
 
 _STAGES_DOC = (
     safe_load_text(

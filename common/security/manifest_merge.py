@@ -1,10 +1,10 @@
-"""Merge several EnvironmentManifests for one stack (#1320, absorbed from infra2-sdk)."""
+"""Merge several EnvironmentManifests for one stack (#1320)."""
 
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 
-from infra2_sdk.config import EnvironmentManifest
+from common.security.manifest_model import EnvironmentManifest
 
 
 def merge_manifests(

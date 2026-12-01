@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from infra2_sdk.config import (
+from common.security.manifest_model import (
     EnvironmentField,
     EnvironmentManifest,
 )

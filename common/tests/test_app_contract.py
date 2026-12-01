@@ -14,7 +14,7 @@ from common.deploy import app_contract
 from common.deploy.release_markers import newest_release_tag, production_marker
 from common.deploy.evidence import DeployRequest
 from common.deploy.stage_hooks import HookRunResult
-from infra2_sdk.config import EnvironmentField, EnvironmentManifest
+from common.security.manifest_model import EnvironmentField, EnvironmentManifest
 from infra2_sdk.delivery import RuntimeHooksManifest
 
 TA_REPO = "wangzitian0/truealpha"
