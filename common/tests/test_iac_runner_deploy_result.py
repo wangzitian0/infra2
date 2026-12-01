@@ -241,6 +241,15 @@ def test_sync_result_classifies_onepassword_service_account_deleted(
             "transient_transport",
             "1x",
         ),
+        (
+            # v3.2.72: a normal line of the output names a service account.
+            "record_timeout",
+            "openpanel: 1Password Service Account supply ok\n"
+            "Deploy failed: Dokploy deployment mcWGVqWZ is still 'running' after 420s "
+            "since its record appeared; not re-triggering.",
+            "dokploy_record_timeout",
+            "deployment record in Dokploy",
+        ),
     ],
 )
 def test_sync_result_classifies_failure_diagnostics(

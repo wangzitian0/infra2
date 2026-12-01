@@ -601,6 +601,12 @@ identity。
 **Dokploy 接受 deploy 请求 ≠ runtime 真变了**:每次 generic compose deploy 后,Deployer 记录现有 deployment IDs,
 要求出现新的 `running`/`done` 记录,`compose.deploy` 为 no-op 时用 `compose.redeploy` 重试一次,两次都没新记录则 sync 失败。
 
+**Record wait window.** A deploy waits `deployment_record_timeout_seconds` (default 420 s) for a new record. In the
+first wait of a deploy, a record gets that window from the time of its first read, with a hard end of 1.5 times the
+value (630 s), so the time that Dokploy holds a request is not part of it. The one retry keeps one window. An `error`
+record that is read after the first window fails the deploy with no retry. A record that is not terminal at the end
+fails the deploy with `error_kind=dokploy_record_timeout`.
+
 **记录 `done` ≠ 服务在线**(#629 / #691 / #698):record 到达终态、env 带上 hash 之后,Deployer 还要在宿主机上
 证明两件事,任一不成立则 sync 失败:(1) 身份——Dokploy 该 compose 的 checkout
 (`/etc/dokploy/compose/<appName>/code`)HEAD 等于本次 deploy 钉住的 ref,clone 在 record 建立后失败会留下

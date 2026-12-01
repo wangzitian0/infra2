@@ -188,7 +188,9 @@ class Deployer:
     # just to CREATE the deployment record (it clones infra2 from GitHub first), and a few
     # more minutes to reach `done`. 60 s produced a red release lane while the deploy went
     # on — and the redeploy fallback queued a second deployment (#629). 420 s + the 90 s
-    # runtime verification stays inside the runner's DEPLOY_TIMEOUT.
+    # runtime verification stays inside the runner's DEPLOY_TIMEOUT. A record that starts
+    # late can use up to 1.5 times this value in the first wait of a deploy
+    # (dokploy_adapter.deploy_compose_with_record_check).
     deployment_record_timeout_seconds: int = 420
     deployment_record_interval_seconds: int = 3
     # Keys supplied by a runtime secret backend must affect deployment

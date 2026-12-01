@@ -6,6 +6,7 @@ This module communicates with Dokploy API endpoints and tracks deployment record
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import re
@@ -188,6 +189,16 @@ def started_before_trigger(
     return started < floor_epoch - clock_skew_tolerance
 
 
+# A record that Dokploy creates late is not a stuck record: openpanel started minutes after
+# its request, ran 190 s, and failed a 420 s wait (v3.2.72). During the first wait of a
+# deploy this holds a hard end of 1.5 timeouts, and a late record gets its window inside it.
+# With the 420 s default the end is 630 s, which leaves 270 s of the 900 s task limit for the
+# in-service proof. The retry and a wait outside a deploy keep one window.
+_RECORD_WAIT_END: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "dokploy_record_wait_end", default=None
+)
+
+
 def wait_for_new_deployment_record(
     client: Any,
     compose_id: str,
@@ -230,6 +241,7 @@ def wait_for_new_deployment_record(
             raise_on_error=True,
             raise_on_timeout=False,
             is_filtered_fn=filter_fn,
+            latest_deadline=_RECORD_WAIT_END.get(),
             _sleep=sleep_fn,
             _now=time_fn,
         )
@@ -296,19 +308,28 @@ def deploy_compose_with_record_check(
         )
     )
 
-    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
-    trigger_epoch = time.time()
-    client.deploy_compose(compose_id)
-    try:
-        if waiter(
+    def _wait(before_ids: set[str], trigger_epoch: float) -> bool:
+        return waiter(
             client,
             compose_id,
             before_ids,
             timeout_seconds,
             interval_seconds,
             trigger_epoch,
-        ):
-            return
+        )
+
+    started = time_fn()
+    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
+    trigger_epoch = time.time()
+    client.deploy_compose(compose_id)
+    try:
+        # Only this first wait can give a late record more time (see _RECORD_WAIT_END).
+        token = _RECORD_WAIT_END.set(started + 1.5 * max(0, timeout_seconds))
+        try:
+            if _wait(before_ids, trigger_epoch):
+                return
+        finally:
+            _RECORD_WAIT_END.reset(token)
         warn(
             "Dokploy deploy did not produce a new deployment record; retrying with compose.redeploy"
         )
@@ -317,15 +338,17 @@ def deploy_compose_with_record_check(
             "Dokploy deployment record entered error"
         ):
             raise
+        if time_fn() - started > timeout_seconds:
+            # The error of a late record: one window earlier the deploy failed here too,
+            # and a retry would leave less than a window before the task limit.
+            raise
         warn(f"Dokploy deploy failed ({exc}); retrying once with compose.redeploy")
         sleep_fn(max(1, interval_seconds))
 
     before_ids = deployment_ids(get_compose_deployments(client, compose_id))
     trigger_epoch = time.time()
     client.redeploy_compose(compose_id)
-    if waiter(
-        client, compose_id, before_ids, timeout_seconds, interval_seconds, trigger_epoch
-    ):
+    if _wait(before_ids, trigger_epoch):
         return
 
     raise RuntimeError(

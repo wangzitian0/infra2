@@ -82,6 +82,7 @@ def wait_for_deployment(
     raise_on_error: bool = True,
     raise_on_timeout: bool = False,
     is_filtered_fn: Callable[[dict[str, Any]], bool] | None = None,
+    latest_deadline: float | None = None,
     _sleep: Callable[[float], None] = time.sleep,
     _now: Callable[[], float] = time.monotonic,
 ) -> RolloutResult:
@@ -90,8 +91,16 @@ def wait_for_deployment(
     ``get_deployments`` returns the compose's current deployment records each call
     (the caller injects how to fetch them, so this stays client-agnostic). See the
     module docstring for how the three flags reproduce each existing poller.
+
+    ``latest_deadline`` (a value of ``_now``) is a hard end. With it, the first new record gets
+    ``timeout_seconds`` from the poll that first reads it, so the time that Dokploy holds the
+    request before it creates the record is not part of that window. No poll waits past
+    ``latest_deadline``, with or without a record.
     """
     deadline = _now() + max(0, timeout_seconds)
+    if latest_deadline is not None:
+        deadline = min(deadline, latest_deadline)
+    record_seen = False
     attempts = 0
     terminal_statuses = (
         set(terminal_success_statuses)
@@ -142,6 +151,11 @@ def wait_for_deployment(
             if terminal_records:
                 latest = _newest(terminal_records, new_ids)
                 return RolloutResult("done", latest, tuple(sorted(new_ids)), attempts)
+
+            if latest_deadline is not None and not record_seen:
+                record_seen = True
+                window_end = _now() + max(0, timeout_seconds)
+                deadline = max(deadline, min(window_end, latest_deadline))
 
             if not require_terminal:
                 progressing_records = [
