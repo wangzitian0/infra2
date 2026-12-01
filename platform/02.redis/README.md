@@ -33,7 +33,7 @@ Shared Redis cache for all platform applications using vault-init pattern.
 ```bash
 # Deploy through deploy_v2
 python -m tools.deploy_v2 --service platform/redis --type staging --iac-ref vX.Y.Z --domain zitian.party
-python -m tools.deploy_v2 --service platform/redis --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+python -m tools.deploy_v2 --service platform/redis --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # Repair/debug only
 invoke redis.pre-compose

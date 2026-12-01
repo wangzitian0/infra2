@@ -93,9 +93,17 @@ class CanaryRealityReport:
             ok=True, summary="App-peer checks not sampled"
         )
     )
+    #: The remote script stopped: no pillar has a result of its own.
+    remote_error: str = ""
 
     def red_pillars(self) -> dict[str, str]:
-        """The name and the summary of each pillar that is red."""
+        """The name and the summary of each red part.
+
+        A name is stable and is part of a page identity. A red dependency of the Canary
+        has its own name. A remote script that stopped is one part, not seven (#2181).
+        """
+        if self.remote_error:
+            return {"remote": self.remote_error}
         pillars = {
             "sdk": self.sdk,
             "tracking": self.tracking,
@@ -105,7 +113,16 @@ class CanaryRealityReport:
             "llm": self.llm,
             "app_peer": self.app_peer,
         }
-        return {name: item.summary for name, item in pillars.items() if not item.ok}
+        red = {name: item.summary for name, item in pillars.items() if not item.ok}
+        status = (self.monitoring.details or {}).get("canary_status") or {}
+        dependencies = {
+            *(status.get("failed") or ()),
+            *(status.get("unconfigured") or ()),
+        }
+        if "monitoring" in red and dependencies:
+            summary = red.pop("monitoring")
+            red |= {f"monitoring:{name}": summary for name in sorted(dependencies)}
+        return red
 
 
 def _probe_public_summary_sso(
@@ -352,6 +369,15 @@ def _evaluate_llm_pillar(
     )
 
 
+def _container_python(container: str, script: str) -> str:
+    """The shell command that runs a Python script in a container."""
+    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    return (
+        f"docker exec {container} python3 -c "
+        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
+    )
+
+
 def _feishu_probe_command(bridge_container: str) -> str:
     script = (
         "import json, urllib.error, urllib.request\n"
@@ -363,11 +389,7 @@ def _feishu_probe_command(bridge_container: str) -> str:
         "except Exception as err:\n"
         "    print(json.dumps({'status': 'error', 'detail': str(err)}))\n"
     )
-    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
-    return (
-        f"docker exec {bridge_container} python3 -c "
-        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
-    )
+    return _container_python(bridge_container, script)
 
 
 def _summary_probe_command(container: str, *, stream: bool) -> str:
@@ -384,11 +406,20 @@ def _summary_probe_command(container: str, *, stream: bool) -> str:
         "except Exception as err:\n"
         "    print(json.dumps({'status': 'error', 'detail': str(err)}))\n"
     )
-    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
-    return (
-        f"docker exec {container} python3 -c "
-        f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
+    return _container_python(container, script)
+
+
+def _status_probe_command(container: str) -> str:
+    """Print the Canary status. A red status has HTTP 503, and its body names the cause."""
+    script = (
+        "import json, urllib.error, urllib.request\n"
+        "try:\n"
+        "    resp = urllib.request.urlopen('http://localhost:8000/api/canary/status')\n"
+        "except urllib.error.HTTPError as err:\n"
+        "    resp = err\n"
+        "print(json.dumps(json.loads(resp.read())))\n"
     )
+    return _container_python(container, script)
 
 
 def _parse_canary_sdk_version_from_compose_text(
@@ -1270,7 +1301,7 @@ def verify_canary(
         )
     remote_script = (
         f'echo "=== STATUS ===" && '
-        f"docker exec {container} python3 -c \"import urllib.request, json; print(json.dumps(json.loads(urllib.request.urlopen('http://localhost:8000/api/canary/status').read())))\" && "
+        f"{_status_probe_command(container)} && "
         f'echo "=== SDK ===" && '
         f"docker exec {container} python3 -c \"import importlib.metadata; print(importlib.metadata.version('infra2-sdk'))\" && "
         f'echo "=== TRACES ===" && '
@@ -1297,6 +1328,7 @@ def verify_canary(
     code, stdout, stderr = _ssh_cmd(remote_script, host, user, key_path, port)
     if code != 0:
         err_detail = stderr.strip() or stdout.strip()[-200:] or f"exit {code}"
+        section = re.findall(r"^=== (\w+) ===$", stdout, re.MULTILINE)[-1:]
         fail = PillarResult(ok=False, summary=f"SSH execution failed: {err_detail}")
         return CanaryRealityReport(
             environment=environment,
@@ -1310,6 +1342,10 @@ def verify_canary(
             sdk=fail,
             llm=fail,
             app_peer=fail,
+            remote_error=(
+                f"stopped in {section[0] if section else 'the SSH connection'}: "
+                f"{err_detail.splitlines()[-1]}"
+            ),
         )
 
     sections: dict[str, str] = {}

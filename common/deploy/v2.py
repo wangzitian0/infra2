@@ -1405,7 +1405,10 @@ def _handle_platform_batch(args: argparse.Namespace, service_names: list[str]) -
         args.iac_ref,
         version_ref=args.version_ref,
         options=DeployOptions(
+            staging_validated=args.staging_validated,
             code_reviewed=True if args.code_reviewed else None,
+            break_glass=args.break_glass,
+            force_promote=args.force_promote,
             wait=not args.no_wait,
             timeout=args.timeout,
             image_wait_seconds=args.image_wait_seconds,

@@ -82,7 +82,7 @@ python -m tools.deploy_v2 --service platform/alerting --type staging --iac-ref v
 
 # 3. Application tier
 python -m tools.deploy_v2 --service platform/portal --type staging --iac-ref vX.Y.Z --domain zitian.party
-python -m tools.deploy_v2 --service platform/prefect --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+python -m tools.deploy_v2 --service platform/prefect --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # Check status (requires explicit DEPLOY_ENV or INFRA_ENVIRONMENT)
 DEPLOY_ENV=staging invoke postgres.status

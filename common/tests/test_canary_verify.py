@@ -1953,6 +1953,80 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
     }
 
 
+def test_a_stopped_remote_script_is_one_finding() -> None:
+    """#2181: all pillars are red, but only one part failed: the section that stopped."""
+    with (
+        patch(
+            "common.observability.canary_verify._ssh_cmd",
+            return_value=(
+                1,
+                "=== STATUS ===\n{}\n=== SDK ===\n",
+                "Traceback:\nNo module named infra2_sdk\n",
+            ),
+        ),
+        patch(
+            "common.observability.canary_verify._resolve_ssh_credentials",
+            return_value=("host", "user", "", 22),
+        ),
+        patch(
+            "common.observability.canary_verify.urllib.request.urlopen",
+            side_effect=OSError("offline"),
+        ),
+    ):
+        report = verify_canary("staging", expected_sdk="4.15.1")
+    assert report.red_pillars() == {
+        "remote": "stopped in SDK: No module named infra2_sdk"
+    }
+
+
+def test_a_red_dependency_has_its_own_finding() -> None:
+    """#2181: a red Redis and a red S3 are different causes. HTTP 503 has the status."""
+    import base64
+    import contextlib
+    import io
+    import urllib.error
+
+    from common.observability.canary_verify import _status_probe_command
+
+    ok = PillarResult(ok=True, summary="ok")
+
+    def red(**status: list[str]) -> list[str]:
+        monitoring = PillarResult(
+            ok=False, summary="red", details={"canary_status": status}
+        )
+        return list(
+            CanaryRealityReport(
+                environment="staging",
+                all_ok=False,
+                tracking=ok,
+                logs=ok,
+                monitoring=monitoring,
+                alerts=ok,
+                installed_sdk="4.15.1",
+            ).red_pillars()
+        )
+
+    assert red(failed=["redis"]) == ["monitoring:redis"]
+    assert red(failed=["s3"], unconfigured=["postgres"]) == [
+        "monitoring:postgres",
+        "monitoring:s3",
+    ]
+    assert red() == ["monitoring"]
+
+    command = _status_probe_command("platform-todo")
+    assert command.startswith("docker exec platform-todo python3 -c ")
+    encoded = command.split("b64decode('", 1)[1].split("')", 1)[0]
+    body = b'{"ok": false, "failed": ["redis"]}'
+    error = urllib.error.HTTPError("url", 503, "red", {}, io.BytesIO(body))
+    output = io.StringIO()
+    with (
+        patch("urllib.request.urlopen", side_effect=error),
+        contextlib.redirect_stdout(output),
+    ):
+        exec(base64.b64decode(encoded).decode(), {})  # noqa: S102
+    assert json.loads(output.getvalue()) == json.loads(body)
+
+
 def test_the_span_wait_equals_the_metric_wait() -> None:
     """#2181: both waits cover one export cycle; a short span wait was a false red."""
     _, commands = _verify_with_canned_ssh(
