@@ -32,7 +32,7 @@ runs:
 
     - name: Install runtime dependencies
       shell: bash
-      run: uv pip install --system invoke httpx python-dotenv pyyaml rich "$(python tools/sdk_requirement.py)"
+      run: scripts/ci_retry.sh uv pip install --system invoke httpx python-dotenv pyyaml rich "$(python tools/sdk_requirement.py)"
 
     # A tag-push checkout has the full history (fetch-depth: 0) but no origin/main
     # remote-tracking ref. The provenance guard (assert_after_on_main) refuses any tag

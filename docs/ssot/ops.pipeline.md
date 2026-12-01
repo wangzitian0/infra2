@@ -305,6 +305,14 @@ time-budget failure even if health is green.
 `.github/workflows/*.yml|yaml`；未登记 Action、新 workflow 使用旧 major 或版本回退都必须在 CI
 fail-closed。升级基线前需审阅对应官方 major release notes，再修改这一处映射并让全仓统一收敛。
 
+**Install retry (#2166).** The release-asset CDN sometimes answers a download of the `infra2-sdk` wheel with an error
+page and a success status. uv then stops with `Encountered an unexpected header`; pip stops with a hash mismatch. Each
+`uv sync` and `uv pip install` line, and each `pip install` line of a step that reads `tools/sdk_requirement.py`, runs
+through `scripts/ci_retry.sh`, which makes at most 3 attempts. No guard test reads the workflows for this; a new install
+line without the script costs a rerun. Use the script only for an install: a second attempt of a deploy or an apply
+repeats the change. Exception: the jobs `host-hygiene-schedule` and `facet-reconcile` of `ops-checks.yml` are production
+paths (`AGENTS.md`, merge gate rule 6); their install lines make one attempt.
+
 ---
 
 ## 3. 发布机制 (Release model) — infra2 是独立产物

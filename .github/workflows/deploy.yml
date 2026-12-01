@@ -99,7 +99,7 @@ jobs:
         # until a production rebuild; test_runner_sdk_compat.py guards that gap.
         run: |
           sdk="$(python tools/sdk_requirement.py)"
-          python -m pip install invoke httpx python-dotenv rich "$sdk"
+          scripts/ci_retry.sh python -m pip install invoke httpx python-dotenv rich "$sdk"
 
       - name: Run deploy_v2
         env:

@@ -102,7 +102,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure SSH key
@@ -245,7 +245,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          uv sync --locked --no-dev
+          scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure SSH key

@@ -216,9 +216,10 @@ def test_workflow_deploy_jobs_install_the_pinned_sdk() -> None:
     for wf in ("deploy.yml",):
         text = (root / ".github/workflows" / wf).read_text(encoding="utf-8")
         # tools/sdk_requirement.py reads the hash-verified wheel from uv.lock (#1115).
+        # scripts/ci_retry.sh makes at most 3 attempts for the install (#2166).
         assert re.search(
             r'sdk="\$\(python tools/sdk_requirement\.py\)"\n\s+'
-            r'python -m pip install invoke httpx python-dotenv rich "\$sdk"',
+            r'scripts/ci_retry\.sh python -m pip install invoke httpx python-dotenv rich "\$sdk"',
             text,
         ), wf
 
