@@ -1,10 +1,11 @@
 """The environment manifest model of infra2: contract version 2 (#2167).
 
 infra2 reads each application environment manifest with this model. The installed
-infra2-sdk version does not decide which manifest infra2 can read. The model began as
-a copy of ``EnvironmentManifest`` of infra2-sdk v4.14.4 (the same fields, defaults,
-validators and ``to_dict`` key order). infra2 owns it from here: it does not follow a
-later SDK model. An entry holds the application facts (``field``, ``env``,
+infra2-sdk version does not decide which manifest infra2 can parse. The model began as
+a copy of the contract version 2 ``EnvironmentManifest`` of the infra2-sdk 4.x line (the
+same fields, defaults, validators and ``to_dict`` key order). infra2 owns it from here:
+it does not follow a later SDK model. ``validate_offline`` reads the shared variable
+table of the installed SDK. An entry holds the application facts (``field``, ``env``,
 ``required``, ``has_default``, ``sensitive``, ``empty_ok``, ``group``, ``description``)
 and the supply facts of infra2 (``source``, ``provided_by``, ``composed_from``,
 ``store_key``, ``scope``, ``ci``, ``injected``, ``aliases``).
