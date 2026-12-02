@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -81,7 +82,16 @@ def test_the_sdk_unit_names_the_canary_image_not_the_runner(
     compose.write_text(
         "services:\n  todo-v9-8:\n"
         f"    image: {CANARY_IMAGE_REPOSITORY}:v9.8.7@{DIGEST}\n"
-        '    command: ["sh", "-c", \'export SERVICE_VERSION="v9.8.7"\']\n',
+        "    command: "
+        + json.dumps(
+            [
+                "sh",
+                "-c",
+                'export SERVICE_VERSION="v9.8.7" && '
+                f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}",
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
     (compose.parent / "slots.yaml").write_text(

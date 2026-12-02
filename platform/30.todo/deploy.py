@@ -101,7 +101,7 @@ class TodoDeployer(Deployer):
         *,
         slots: tuple[CanarySlot, ...] | None = None,
     ) -> str:
-        """Idempotent SQL for slot databases, roles, schema types, and minimal DML grants."""
+        """Idempotent SQL for the roles, the slot databases and the owner of their objects."""
         if not cls._TODO_PG_PASSWORD.fullmatch(password or ""):
             raise ValueError(
                 "todo Postgres password must be 16-128 characters from [A-Za-z0-9_-]"
@@ -133,44 +133,24 @@ class TodoDeployer(Deployer):
                     f"SELECT 'CREATE DATABASE {db} OWNER {role}' "
                     f"WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{db}')\\gexec\n"
                 )
-        for role, db in targets:
-            if db != "postgres":
-                parts.append(f"\\connect {db}\n")
+        # The Canary image owns its schema (SCHEMA_MIGRATION_STEP in canary_pin). The slot
+        # role owns its database, and here also each table and enum type in its `public`
+        # schema, so the migrations of the image can change them. An older deploy made them
+        # as `postgres`. ALTER TABLE ... OWNER also moves the sequences of the table.
+        for s in active:
             parts.append(
-                "DO $enum$\nBEGIN\n"
-                "  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'canary_todo_capability') THEN\n"
-                "    CREATE TYPE canary_todo_capability AS ENUM "
-                "('general', 'postgres', 'redis', 's3', 'llm', 'otel', 'sso');\n"
-                "  END IF;\n"
-                "END\n$enum$;\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'general';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'postgres';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'redis';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 's3';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'llm';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'otel';\n"
-                "ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS 'sso';\n"
-                "CREATE TABLE IF NOT EXISTS todos (\n"
-                "  id SERIAL PRIMARY KEY,\n"
-                "  title TEXT NOT NULL,\n"
-                "  completed BOOLEAN NOT NULL DEFAULT FALSE,\n"
-                "  capability canary_todo_capability NOT NULL DEFAULT 'general',\n"
-                "  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n"
-                ");\n"
-                # ALTER TABLE takes an exclusive lock on todos before it checks the column.
-                # Ask the catalog first, so a deploy locks the table only to add the column.
-                "DO $col$\nBEGIN\n"
-                "  IF NOT EXISTS (SELECT 1 FROM information_schema.columns "
-                "WHERE table_schema = current_schema() AND table_name = 'todos' "
-                "AND column_name = 'capability') THEN\n"
-                "    ALTER TABLE todos ADD COLUMN IF NOT EXISTS capability canary_todo_capability NOT NULL DEFAULT 'general';\n"
-                "  END IF;\n"
-                "END\n$col$;\n"
-                f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO {role};\n"
-                f"GRANT USAGE, SELECT ON SEQUENCE todos_id_seq TO {role};\n"
+                f"\\connect {s.database}\n"
+                "DO $own$\nDECLARE stmt text;\nBEGIN\n"
+                "  FOR stmt IN\n"
+                f"    SELECT format('ALTER TABLE %I.%I OWNER TO %I', schemaname, tablename, '{s.pg_role}')\n"
+                f"    FROM pg_tables WHERE schemaname = 'public' AND tableowner <> '{s.pg_role}'\n"
+                "    UNION ALL\n"
+                f"    SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, '{s.pg_role}')\n"
+                "    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace\n"
+                f"    WHERE n.nspname = 'public' AND t.typtype = 'e' AND t.typowner <> '{s.pg_role}'::regrole\n"
+                "  LOOP\n    EXECUTE stmt;\n  END LOOP;\nEND\n$own$;\n"
+                "\\connect postgres\n"
             )
-            if db != "postgres":
-                parts.append("\\connect postgres\n")
         return "".join(parts)
 
     @staticmethod
@@ -186,7 +166,7 @@ class TodoDeployer(Deployer):
 
     @classmethod
     def _ensure_todo_postgres_role(cls, c, env: str | None = None) -> bool:
-        """Create or refresh the todo_app role and the todos table in the platform Postgres.
+        """Create or refresh the Canary roles and slot databases in the platform Postgres.
 
         The SQL goes over stdin, so the password never appears in an argument list on the
         runner or on the VPS. Any failure returns False: the Canary cannot log in without

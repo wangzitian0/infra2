@@ -40,6 +40,14 @@ def slot_service_version(version: str) -> str:
     return f"v{version}"
 
 
+# The Canary image owns its schema. Each slot command runs the migrations of its image
+# before the app. An image without `alembic.ini` (the 4.14 line) makes its table at start.
+SCHEMA_MIGRATION_STEP = (
+    "{ [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; }"
+)
+APP_START = "exec python /app/app.py"
+
+
 @dataclass(frozen=True)
 class CanarySlot:
     """One declarative Canary Todo minor-version runtime slot."""
@@ -182,6 +190,12 @@ def load_canary_slots(repo_root: Path = REPO_ROOT) -> tuple[CanarySlot, ...]:
             if expected_sv not in cmd_text:
                 raise CanaryPinError(
                     f"{CANARY_COMPOSE_REL} service {s.compose_service!r} command missing {expected_sv}"
+                )
+            step_at = cmd_text.find(f"{SCHEMA_MIGRATION_STEP} && {APP_START}")
+            if step_at < 0:
+                raise CanaryPinError(
+                    f"{CANARY_COMPOSE_REL} service {s.compose_service!r} command must run "
+                    f"{SCHEMA_MIGRATION_STEP!r} && {APP_START!r}"
                 )
     return slots
 

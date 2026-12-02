@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 
 import pytest
+
+from common.deploy import canary_pin
 import yaml
 
 from common.deploy.steps import preview_slot as pl
@@ -252,7 +254,11 @@ def test_todo_template_composes_database_url_from_the_todo_password():
     slot_services = _services("platform/30.todo/preview.compose.yaml")
     postgres = slot_services["postgres"]
     (init,) = [part for part in postgres["command"] if "CREATE ROLE" in part]
-    assert "canary_todo_capability" in init
+    # The image owns its schema: the init makes the login only, and the app migrates.
+    assert "CREATE TYPE" not in init and "CREATE TABLE" not in init
+    assert f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}" in " ".join(
+        slot_services["todo"]["command"]
+    )
     role = init.split("CREATE ROLE ", 1)[1].split(" ", 1)[0]
     host = postgres["container_name"]
     assert (role, host) == ("todo_app", "platform-postgres${ENV_SUFFIX}")
