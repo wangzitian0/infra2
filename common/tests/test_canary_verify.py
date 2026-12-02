@@ -2615,8 +2615,8 @@ def test_public_ingress_names_the_domain_of_each_environment() -> None:
     [
         ([(200, (True, 302))], True, 1),
         ([("timed out", (False, "timed out")), (200, (True, 302))], True, 2),
-        ([(200, (False, 200))] * 3, False, 3),
-        ([(502, (True, 302))] * 3, False, 3),
+        ([(200, (False, 200))] * 4, False, 4),
+        ([(502, (True, 302))] * 4, False, 4),
     ],
 )
 def test_public_ingress_needs_health_200_and_a_protected_summary(
@@ -2640,5 +2640,40 @@ def test_public_ingress_needs_health_200_and_a_protected_summary(
     ok, detail = cv.probe_public_ingress("production", sleep=pauses.append)
     assert ok is expected_ok, detail
     assert len(answers) - len(queue) == tries
-    assert pauses == [5.0] * (tries - 1)
+    assert pauses == [3.0] * (tries - 1)
     assert detail.startswith("todo.zitian.party: GET /api/health ")
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_ok", "tries"),
+    [
+        ([200], True, 1),
+        ([502], True, 1),
+        (["timed out", 302], True, 2),
+        (
+            ["timed out", "Name or service not known", "timed out", "timed out"],
+            False,
+            4,
+        ),
+    ],
+)
+def test_public_edge_passes_any_http_answer_and_fails_none(
+    monkeypatch, answers, expected_ok, tries
+) -> None:
+    """#2194: a 5xx of a broken Canary passes, so a repair deploy is not stopped; no
+    answer at all is a fault outside infra2."""
+    import common.observability.canary_verify as cv
+
+    queue = list(answers)
+    monkeypatch.setattr(
+        cv, "_public_health_status", lambda _d, timeout=5.0: queue.pop(0)
+    )
+    pauses: list[float] = []
+    ok, detail = cv.probe_public_edge("staging", sleep=pauses.append)
+    assert ok is expected_ok, detail
+    assert len(answers) - len(queue) == tries
+    assert pauses == [3.0] * (tries - 1)
+    if not ok:
+        assert detail.startswith(
+            "external: no HTTP answer from the edge of todo-staging"
+        )

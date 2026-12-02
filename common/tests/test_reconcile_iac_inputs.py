@@ -3263,7 +3263,7 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
     ] == [
-        ("pre", ["provenance", "public_ingress", "app_pins"]),
+        ("pre", ["provenance", "public_edge", "app_pins"]),
         ("operation", ["hook_env"]),
     ]
 
@@ -6877,30 +6877,31 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
     assert "truealpha/app" not in plan_rules.selected
 
 
-def test_public_ingress_is_a_pre_check_that_stops_the_train(monkeypatch) -> None:
-    """#2194: before a deploy, the Canary answers through Cloudflare and its summary needs
-    a login. A red answer stops the train in `pre`, before any deploy.
+def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
+    monkeypatch,
+) -> None:
+    """#2194: `pre` checks only the Cloudflare edge, code outside infra2; the result on
+    the public path is checked after the deploy. Each check raises on a red probe.
 
     ### Mutation evidence
-    - `check_public_ingress` that ignores a red probe, or a `pre` without the check, fails
-      this test.
+    - A check that ignores a red probe fails this test.
     """
     import common.observability.canary_verify as cv
 
     seen: list[str] = []
 
-    def probe(env, **_k):
+    def red(env, **_k):
         seen.append(env)
-        return (
-            False,
-            "todo.zitian.party: GET /api/health timed out; red after 3 attempts",
-        )
+        return False, "external: no HTTP answer from the edge of todo.zitian.party"
 
-    monkeypatch.setattr(cv, "probe_public_ingress", probe)
+    monkeypatch.setattr(cv, "probe_public_edge", red)
+    monkeypatch.setattr(cv, "probe_public_ingress", red)
+    with pytest.raises(SystemExit, match="public edge check failed"):
+        reconcile.check_public_edge("prod")
     with pytest.raises(SystemExit, match="public ingress check failed"):
-        reconcile.check_public_ingress("prod")
-    monkeypatch.setattr(cv, "probe_public_ingress", lambda env, **_k: (True, env))
-    assert reconcile.check_public_ingress("staging") == "staging"
-    assert seen == ["production"]
-    # The place in `pre` (after provenance, before app_pins) is pinned by the stage
-    # record test `test_writer_emits_three_valid_records`.
+        reconcile.check_public_ingress("staging")
+    monkeypatch.setattr(cv, "probe_public_edge", lambda env, **_k: (True, env))
+    assert reconcile.check_public_edge("staging") == "staging"
+    assert seen == ["production", "staging"]
+    # The place of `public_edge` in `pre` and of `public_ingress` after the deploy is
+    # pinned by the stage record tests.

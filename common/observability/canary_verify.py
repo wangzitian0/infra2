@@ -176,17 +176,46 @@ def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
         return str(err)
 
 
+def probe_public_edge(
+    environment: str,
+    *,
+    attempts: int = 4,
+    pause_seconds: float = 3.0,
+    sleep=time.sleep,
+) -> tuple[bool, str]:
+    """Prove that the Cloudflare edge of `environment` answers (#2194). Code outside infra2.
+
+    Any HTTP status passes, also a 5xx of the origin: a broken Canary must not stop the
+    deploy that repairs it. No status (DNS, TLS, timeout) fails after `attempts` tries.
+    """
+    domain = primary_public_domain(environment)
+    answer: int | str = ""
+    for attempt in range(1, attempts + 1):
+        answer = _public_health_status(domain)
+        if isinstance(answer, int):
+            return (
+                True,
+                f"{domain}: edge answered {answer} (attempt {attempt} of {attempts})",
+            )
+        if attempt < attempts:
+            sleep(pause_seconds)
+    return (
+        False,
+        f"external: no HTTP answer from the edge of {domain}: {answer}; red after {attempts} attempts",
+    )
+
+
 def probe_public_ingress(
     environment: str,
     *,
-    attempts: int = 3,
-    pause_seconds: float = 5.0,
+    attempts: int = 4,
+    pause_seconds: float = 3.0,
     sleep=time.sleep,
 ) -> tuple[bool, str]:
-    """Prove the public path of `environment` through Cloudflare to the Canary (#2194).
+    """Prove the result of a deploy on the public path of `environment` (#2194).
 
-    `GET /api/health` must answer 200, and a `POST /api/todos/summary` with no login must
-    get an SSO answer. A try that fails is made again after `pause_seconds`: on
+    Through Cloudflare, `GET /api/health` must answer 200, and a `POST /api/todos/summary`
+    with no login must get an SSO answer. A try that fails is made again after `pause_seconds`: on
     2026-12-02 a hosted runner got no answer for a few minutes, then 302 again.
     """
     domain = primary_public_domain(environment)
