@@ -733,7 +733,7 @@ def locked_sdk_version_for_app_ref(
 
 def default_github_repository() -> str:
     """Return ``GITHUB_REPOSITORY`` or the default ``wangzitian0/infra2`` slug."""
-    return os.environ.get("GITHUB_REPOSITORY", "wangzitian0/infra2")
+    return (os.environ.get("GITHUB_REPOSITORY") or "").strip() or "wangzitian0/infra2"
 
 
 def assert_app_sdk_version_verified(
@@ -2983,19 +2983,44 @@ def run_pre(
     return train
 
 
+def _service_post_version_ref(
+    service: str, *, plan: ReconcilePlan | None, after: str
+) -> str:
+    """Resolve the release ref recorded on ``post`` checks for ``service``."""
+    if plan is not None:
+        app_key = (
+            service if service in APP_SOURCES else f"{service.split('/', 1)[0]}/app"
+        )
+        if app_key in APP_SOURCES:
+            return (plan.app_release_tags.get(app_key) or after).strip()
+        if service == "platform/todo":
+            return (plan.canary_version_ref or after).strip()
+    return after.strip()
+
+
 def emit_post_record(
     stage: StageRun,
     started: str,
     hook_results: Sequence[dict[str, object]],
     *,
     skipped_services: Sequence[str] = (),
+    skipped_versions: Mapping[str, str] | None = None,
     alert_text: str = "",
 ) -> None:
     """The ``post`` record: one check for each gate hook or hash-skipped unit, and uncovered units."""
     hooked = {str(item["service"]) for item in hook_results}
     covered = hooked | set(skipped_services)
     skip_checks = [
-        CheckVerdict(f"{svc}:hash_skip", True, HASH_SKIP_DETAIL, seconds=0.0)
+        CheckVerdict(
+            f"{svc}:hash_skip",
+            True,
+            (
+                f"[{ver}] {HASH_SKIP_DETAIL}"
+                if (ver := str((skipped_versions or {}).get(svc, "")).strip())
+                else HASH_SKIP_DETAIL
+            ),
+            seconds=0.0,
+        )
         for svc in skipped_services
     ]
     checks = [*(post_checks(hook_results) if hook_results else []), *skip_checks] or (
@@ -3296,16 +3321,15 @@ def _service_hash_skip_allowed(
         return False
     if not train.before or is_zero_sha(train.before):
         return True
-    if service in APP_SOURCES:
+    if not _rev_exists(repo_root, train.before) or not _rev_exists(repo_root, after):
+        return False
+    app_key = service if service in APP_SOURCES else f"{service.split('/', 1)[0]}/app"
+    if app_key in APP_SOURCES:
         before_tags = load_app_release_tags(repo_root, rev=train.before)
-        after_tag = train.plan.app_release_tags.get(service, "")
-        if before_tags and after_tag and before_tags.get(service) != after_tag:
+        after_tag = train.plan.app_release_tags.get(app_key, "")
+        if not before_tags or not after_tag or before_tags.get(app_key) != after_tag:
             return False
-    elif (
-        service == "platform/todo"
-        and _rev_exists(repo_root, train.before)
-        and _rev_exists(repo_root, after)
-    ):
+    elif service == "platform/todo":
         if _expected_canary_sdk_at_ref(
             train.before, repo_root
         ) != _expected_canary_sdk_at_ref(after, repo_root):
@@ -3890,6 +3914,10 @@ def run_post(
             started,
             hook_results,
             skipped_services=skipped_services,
+            skipped_versions={
+                svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
+                for svc in skipped_services
+            },
             alert_text=post_alert,
         )
     return PhaseOutcome(

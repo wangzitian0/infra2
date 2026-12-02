@@ -1539,7 +1539,6 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     assert "public_ingress" in alert and "502" in alert, alert
 
 
-<<<<<<< HEAD
 def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     """#2194: the App pins scan of `pre` took 68.1 s on Staging v3.2.102. The run, the
     archive and the commit of a tag record are independent reads; they run at the same
@@ -1566,7 +1565,8 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     # A listing call, then the run, the commit and the archive (an API call and its
     # signed 302 target) at once: about 3.0 s; one after the other: about 5.0 s.
     assert seconds < 4.0, seconds
-=======
+
+
 def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
     """#2193: deploy_outcomes_from_results extracts per-service skipped/deployed/failed outcomes."""
     outcomes = reconcile.deploy_outcomes_from_results(
@@ -1618,6 +1618,10 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.setenv("GITHUB_RUN_ID", "901")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        reconcile, "_expected_canary_sdk_at_ref", lambda *_a, **_k: "4.15.3"
+    )
     monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
     monkeypatch.setattr(
         reconcile,
@@ -1696,9 +1700,65 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     assert post_rec.checks[0].ok is True
     assert (
         post_rec.checks[0].detail
-        == "unchanged config/image hash; deploy and gate skipped"
+        == "[v9.9.2] unchanged config/image hash; deploy and gate skipped"
     )
     assert post_rec.uncovered == ()
+
+
+def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2193 review: missing git rev or empty before_tags fails closed; empty GITHUB_REPOSITORY falls back."""
+    plan = reconcile.build_plan(
+        ["harness/repos.yaml"],
+        app_release_tags={"truealpha/app": "v0.3.20"},
+    )
+    train = reconcile.TrainPlan(
+        plan=plan,
+        commands=[],
+        applied=[],
+        slots="staging_gate",
+        before="v0.0.0-nonexistent-tag",
+    )
+    # 1. Missing git revision in repo_root -> fail closed (False)
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "truealpha/app",
+            outcomes={"truealpha/app": "skipped"},
+            train=train,
+            after="v0.0.1-nonexistent-tag",
+            repo_root=ROOT,
+        )
+        is False
+    )
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "platform/todo",
+            outcomes={"platform/todo": "skipped"},
+            train=train,
+            after="v0.0.1-nonexistent-tag",
+            repo_root=ROOT,
+        )
+        is False
+    )
+
+    # 2. Existing revisions, but load_app_release_tags returns {} at train.before -> fail closed (False)
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", lambda *_a, **_k: {})
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "truealpha/app",
+            outcomes={"truealpha/app": "skipped"},
+            train=train,
+            after="v9.9.2",
+            repo_root=ROOT,
+        )
+        is False
+    )
+
+    # 3. Empty or whitespace GITHUB_REPOSITORY falls back cleanly to wangzitian0/infra2
+    monkeypatch.setenv("GITHUB_REPOSITORY", "   ")
+    assert reconcile.default_github_repository() == "wangzitian0/infra2"
 
 
 def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported_skip(
@@ -1777,23 +1837,97 @@ def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported
 
 
 def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> None:
-    """#2193: verified_sdk_versions scans past hash_skip tags to historical platform/todo:staging_gate,
-    and staging_gates_verdict accepts green <service>:hash_skip."""
-    # 1. staging_gates_verdict accepts green hash_skip when staging_gate did not run
-    hash_skip_record = {
+    """#2193: staging_gates_verdict scopes <service>:hash_skip to [<version_ref>] (and subject for platform/todo),
+    and verified_sdk_versions scans past hash_skip tags to historical platform/todo:staging_gate."""
+    # 1a. Stale App version_ref in hash_skip detail must NOT satisfy a newer App release
+    stale_app_record = {
+        "subject": "tag:v3.2.104",
         "checks": [
             {
                 "name": "truealpha/app:hash_skip",
                 "ok": True,
-                "detail": reconcile.HASH_SKIP_DETAIL,
+                "detail": f"[v0.3.19] {reconcile.HASH_SKIP_DETAIL}",
                 "seconds": 0.0,
             }
-        ]
+        ],
     }
-    ok, detail = stage_records.staging_gates_verdict(
-        [hash_skip_record], {"truealpha/app": "v0.3.0"}
+    ok_stale, detail_stale = stage_records.staging_gates_verdict(
+        [stale_app_record], {"truealpha/app": "v0.3.20"}
     )
-    assert ok is True and "truealpha/app@v0.3.0" in detail
+    assert (
+        ok_stale is False
+        and "missing staging_gate for truealpha/app@v0.3.20" in detail_stale
+    )
+
+    # 1b. Matching App version_ref in hash_skip detail passes
+    matching_app_record = {
+        "subject": "tag:v3.2.105",
+        "checks": [
+            {
+                "name": "truealpha/app:hash_skip",
+                "ok": True,
+                "detail": f"[v0.3.20] {reconcile.HASH_SKIP_DETAIL}",
+                "seconds": 0.0,
+            }
+        ],
+    }
+    ok_match, detail_match = stage_records.staging_gates_verdict(
+        [stale_app_record, matching_app_record], {"truealpha/app": "v0.3.20"}
+    )
+    assert ok_match is True and "truealpha/app@v0.3.20" in detail_match
+
+    # 1c. platform/todo requires BOTH subject == tag:<ver> (non-empty) AND detail starting with [<ver>]
+    for bad_todo_rec in (
+        {
+            "subject": "",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+                }
+            ],
+        },
+        {
+            "subject": "tag:v3.2.99",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": f"[v3.2.99] {reconcile.HASH_SKIP_DETAIL}",
+                }
+            ],
+        },
+        {
+            "subject": "tag:v3.2.100",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": reconcile.HASH_SKIP_DETAIL,
+                }
+            ],
+        },
+    ):
+        ok_bad, _ = stage_records.staging_gates_verdict(
+            [bad_todo_rec], {"platform/todo": "v3.2.100"}
+        )
+        assert ok_bad is False
+
+    good_todo_rec = {
+        "subject": "tag:v3.2.100",
+        "checks": [
+            {
+                "name": "platform/todo:hash_skip",
+                "ok": True,
+                "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+            }
+        ],
+    }
+    ok_todo, detail_todo = stage_records.staging_gates_verdict(
+        [good_todo_rec], {"platform/todo": "v3.2.100"}
+    )
+    assert ok_todo is True and "platform/todo@v3.2.100" in detail_todo
 
     # 2. verified_sdk_versions finds sdk:4.15.2 from earlier tag v3.2.98 when v3.2.100 hash-skipped todo
     gh = FakeGitHub()
@@ -1821,7 +1955,7 @@ def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> Non
                 {
                     "name": "platform/todo:hash_skip",
                     "ok": True,
-                    "detail": reconcile.HASH_SKIP_DETAIL,
+                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
                     "seconds": 0.0,
                 }
             ],
@@ -1833,4 +1967,3 @@ def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> Non
         repo="o/r", token="tok", wanted={"4.15.2"}, opener=gh
     )
     assert found == {"4.15.2"}
->>>>>>> 3e7abd7d (refactor(deploy): use StageRecord as sole cross-stage bus and extract pin_sync_bot)
