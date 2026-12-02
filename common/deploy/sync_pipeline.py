@@ -568,7 +568,8 @@ class SyncPipeline:
         env_vars_dict = self.ctx.env_vars_dict
 
         try:
-            effective_hash = deployer._await_effective_config_hash(local_hash)
+            with timed_step("verify.config_hash"):
+                effective_hash = deployer._await_effective_config_hash(local_hash)
         except Exception as exc:  # noqa: BLE001
             log.log_error(
                 f"Post-deploy verification could not read effective config: {exc}"
@@ -593,7 +594,8 @@ class SyncPipeline:
             )
 
         try:
-            effective_identity = deployer.get_remote_config_identity()
+            with timed_step("verify.identity"):
+                effective_identity = deployer.get_remote_config_identity()
         except Exception as exc:  # noqa: BLE001
             log.log_error(f"Post-deploy identity verification failed: {exc}")
             return SyncResult(
@@ -629,7 +631,8 @@ class SyncPipeline:
                 details=f"Effective remote identity is stale after deploy: {details}",
             )
 
-        runtime_error = deployer.verify_runtime_applied(c, env_vars_dict)
+        with timed_step("verify.runtime"):
+            runtime_error = deployer.verify_runtime_applied(c, env_vars_dict)
         if runtime_error:
             log.log_error(
                 f"{deployer.service}: runtime verification failed: {runtime_error}"
@@ -640,7 +643,8 @@ class SyncPipeline:
             )
 
         try:
-            in_service_error = deployer.verify_in_service(c, compose_id)
+            with timed_step("verify.in_service"):
+                in_service_error = deployer.verify_in_service(c, compose_id)
         except Exception as exc:  # noqa: BLE001
             in_service_error = f"could not verify: {exc}"
         if in_service_error:
@@ -653,7 +657,8 @@ class SyncPipeline:
             )
 
         try:
-            restarted = deployer.restart_dependents(c, e)
+            with timed_step("verify.dependents"):
+                restarted = deployer.restart_dependents(c, e)
         except Exception as exc:  # noqa: BLE001
             log.log_error(
                 f"{deployer.service}: deployed, but its dependents were not restarted: {exc}"
