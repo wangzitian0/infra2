@@ -36,10 +36,15 @@ RUN curl -sSfLo /tmp/vault.zip https://releases.hashicorp.com/vault/1.15.4/vault
 WORKDIR /app
 # Build context = repo root, so the image can read uv.lock, the only infra2-sdk pin, and
 # tools/sdk_requirement.py, which turns it into a requirement whose sha256 pip verifies (#1115).
+# The release-asset CDN can answer with status 618, which pip reads as the wheel: make at
+# most 3 attempts, as scripts/ci_retry.sh does (#2166).
 COPY bootstrap/06.iac_runner/requirements.txt .
 COPY uv.lock tools/sdk_requirement.py /tmp/sdk/
 RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
-    && pip install --no-cache-dir -r requirements.txt "$sdk"
+    && for attempt in 1 2 3; do \
+        pip install --no-cache-dir -r requirements.txt "$sdk" && exit 0; \
+        [ "$attempt" = 3 ] || sleep $((attempt * 5)); \
+    done; exit 1
 # Each deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of its
 # ref, so it imports the SDK that the ref locks, not the SDK above (#1822).
 RUN pip install --no-cache-dir "uv==0.9.18" && uv --version

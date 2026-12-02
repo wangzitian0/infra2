@@ -164,6 +164,10 @@ _IMAGE_ASSIGN_RE = re.compile(
     r"(?: --extras (?P<extras>[a-z0-9][a-z0-9_-]*(?:,[a-z0-9][a-z0-9_-]*)*))?"
     r' /tmp/sdk/uv\.lock\)"$'
 )
+_IMAGE_RETRY_RE = re.compile(
+    r" && for attempt in 1 2 3; do pip install (?P<args>[^;]+) && exit 0;"
+    r' \[ "\$attempt" = 3 \] \|\| sleep \$\(\(attempt \* 5\)\); done; exit 1'
+)
 
 
 def _image_assign_line(text: str, rel: str) -> tuple[str, str]:
@@ -196,11 +200,16 @@ def test_each_image_installs_the_locked_requirement(rel: str) -> None:
     assert "tomllib" not in text, f"{rel} holds its own copy of the lock reader"
     assign_line, extras = _image_assign_line(text, rel)
     run = _run_instruction(text, assign_line)
-    assert run.startswith(f"{assign_line} && pip install "), run
+    # The install makes at most 3 attempts, with a wait only between two attempts, as
+    # scripts/ci_retry.sh (#2166). A failed assignment skips the loop and exits 1.
+    retry = _IMAGE_RETRY_RE.fullmatch(run[len(assign_line) :])
+    assert run.startswith(assign_line) and retry is not None, (
+        f"{rel}: the SDK install is not the 3-attempt loop: {run}"
+    )
     # Everything after `pip install` is pip arguments: no second command, no comment,
     # and the requirement is passed whole, once, and quoted. `${sdk%%#*}` would cut off
     # the hash, and a trailing `# "$sdk"` or `&& echo "$sdk"` would not install it.
-    args = run.split(" && pip install ", 1)[1]
+    args = retry.group("args")
     assert not set(args) & set(";|&#`"), (
         f"{rel}: pip line holds a shell operator: {args}"
     )

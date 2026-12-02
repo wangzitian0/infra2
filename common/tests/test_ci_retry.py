@@ -1,8 +1,8 @@
 """`scripts/ci_retry.sh` makes at most 3 attempts for one install command (#2166).
 
-The release-asset CDN sometimes answers a download of the infra2-sdk wheel with an
-error page and a success status. uv then stops with "Encountered an unexpected
-header"; pip stops with a hash mismatch. The install lines of the workflows run
+The release-asset CDN sometimes answers a download of the infra2-sdk wheel with
+status 618 and an error page. pip and uv stop only on a status from 400 to 599, so
+uv stops with "Encountered an unexpected header" and pip with a hash mismatch. The install lines of the workflows run
 through this script, so one such answer does not fail the job.
 """
 
