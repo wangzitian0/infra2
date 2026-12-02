@@ -13,9 +13,14 @@ RUN pip install --no-cache-dir httpx python-dotenv rich invoke "pyyaml>=6,<7" \
 
 # infra2-sdk is not on PyPI: uv.lock is the only pin. tools/sdk_requirement.py reads the
 # wheel URL and sha256 from the lock, and pip verifies the hash (#1115).
+# The release-asset CDN can answer with status 618, which pip reads as the wheel: make at
+# most 3 attempts, as scripts/ci_retry.sh does (#2166).
 COPY uv.lock tools/sdk_requirement.py /tmp/sdk/
 RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
-    && pip install --no-cache-dir "pyyaml>=6,<7" "$sdk"
+    && for attempt in 1 2 3; do \
+        pip install --no-cache-dir "pyyaml>=6,<7" "$sdk" && exit 0; \
+        sleep $((attempt * 5)); \
+    done; exit 1
 
 COPY platform/12.alerting/app.py /app/app.py
 COPY common /app/common
