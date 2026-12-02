@@ -194,18 +194,45 @@ def unevaluated_prefixes(sections: list[Section]) -> list[str]:
 def write_observation(
     sections: list[Section], env: Mapping[str, str] | None = None
 ) -> None:
-    """Record which sections did not run, if the job asked for it."""
+    """Record unevaluated prefixes and confirmed finding pairs, if requested."""
     path = (os.environ if env is None else env).get(OBSERVATION_ENV, "").strip()
     if not path:
         return
     try:
         Path(path).write_text(
-            json.dumps({"unevaluated": unevaluated_prefixes(sections)}),
+            json.dumps(
+                {
+                    "unevaluated": unevaluated_prefixes(sections),
+                    "confirmed_pairs": [
+                        list(pair) for pair in confirmed_finding_pairs(sections)
+                    ],
+                }
+            ),
             encoding="utf-8",
         )
     except OSError as exc:
         # No observation reads as "nothing observed": a paged finding stays paged.
         print(f"could not record the observation: {exc}", file=sys.stderr)
+
+
+def read_confirmed_pairs(env: Mapping[str, str]) -> list[tuple[str, str]] | None:
+    """Confirmed finding pairs recorded by ``main()``, or None when absent/unreadable."""
+    path = env.get(OBSERVATION_ENV, "").strip()
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = data["confirmed_pairs"]
+        if isinstance(raw, list) and all(
+            isinstance(item, list)
+            and len(item) == 2
+            and all(isinstance(part, str) for part in item)
+            for item in raw
+        ):
+            return [(item[0], item[1]) for item in raw]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def read_unevaluated(env: Mapping[str, str]) -> list[str]:

@@ -1321,24 +1321,27 @@ def test_iac_runner_service_map_matches_discovered_deployers(monkeypatch) -> Non
 def test_iac_runner_bootstrap_self_update_runs_before_health_check() -> None:
     """Infra-011.8: Actions updates stale runner code before checking its health."""
     workflow = DEPLOY_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
+    helper = (ROOT / "scripts/ci/bootstrap_remote.sh").read_text(encoding="utf-8")
 
-    self_update = workflow.index("Deploy IaC Runner bootstrap changes")
-    health_check = workflow.index("Check IaC Runner health")
-
-    assert self_update < health_check
+    assert "scripts/ci/bootstrap_remote.sh" in workflow
     assert "INFRA2_WATCHDOG_SSH_PRIVATE_KEY" in workflow
+    self_update = helper.index("deploy_iac_runner_bootstrap.sh")
+    health_check = helper.index("Check IaC Runner health")
+    assert self_update < health_check
 
 
 def test_iac_runner_public_health_check_retries_with_diagnostics() -> None:
     """Infra-011.8: public route convergence must not fail on one 404."""
     workflow = DEPLOY_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
+    helper = (ROOT / "scripts/ci/bootstrap_remote.sh").read_text(encoding="utf-8")
 
-    assert "IaC Runner public health attempt ${attempt}/12" in workflow
-    assert "for attempt in $(seq 1 12)" in workflow
-    assert "--connect-timeout 10" in workflow
-    assert "--max-time 20" in workflow
-    assert "Last HTTP status: $last_status" in workflow
-    assert "Traefik/Dokploy routing" in workflow
+    assert "scripts/ci/bootstrap_remote.sh" in workflow
+    assert "IaC Runner public health attempt ${attempt}/12" in helper
+    assert "for attempt in $(seq 1 12)" in helper
+    assert "--connect-timeout 10" in helper
+    assert "--max-time 20" in helper
+    assert "Last HTTP status: $last_status" in helper
+    assert "Traefik/Dokploy routing" in helper
 
 
 def test_iac_runner_bootstrap_deploy_script_is_scoped_to_runner_source() -> None:

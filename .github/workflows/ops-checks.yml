@@ -528,13 +528,18 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Install runtime dependencies
         run: |
-          sdk_requirement="$(python tools/sdk_requirement.py)"
-          python -m pip install --no-deps "$sdk_requirement"
-          python -m pip install -e .
+          scripts/ci_retry.sh uv sync --locked --no-dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Re-ensure the host-hygiene Dokploy schedule
         run: |
@@ -638,17 +643,23 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Install runtime dependencies
         run: |
-          sdk_requirement="$(python tools/sdk_requirement.py)"
-          python -m pip install --no-deps "$sdk_requirement"
-          python -m pip install -e .
+          scripts/ci_retry.sh uv sync --locked --no-dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Run facet reconcile
         run: |
@@ -675,13 +686,20 @@ jobs:
           from common.observability.page_dedup import dedup_page, run_url_from_env
           from tools.facet_reconcile import (
               confirmed_finding_pairs,
+              read_confirmed_pairs,
+              read_unevaluated,
               run_all,
               unevaluated_prefixes,
           )
           from tools.out_of_band_watchdog import deliver_out_of_band_alert
 
-          sections = run_all()
-          pairs = confirmed_finding_pairs(sections)
+          pairs = read_confirmed_pairs(os.environ)
+          if pairs is not None:
+              unevaluated = read_unevaluated(os.environ)
+          else:
+              sections = run_all()
+              pairs = confirmed_finding_pairs(sections)
+              unevaluated = unevaluated_prefixes(sections)
           if not pairs:
               print("facet reconcile failed without confirmed findings "
                     "(transient) -- not paging.")
@@ -694,7 +712,7 @@ jobs:
               # A section that was skipped or blocked proves nothing about its own
               # earlier findings; the others may still be resolved.
               observed_clean=True,
-              unevaluated=unevaluated_prefixes(sections),
+              unevaluated=unevaluated,
               detail=detail,
               page_message=(
                   f"🚨 Daily facet reconcile: {len(pairs)} confirmed drift "

@@ -477,7 +477,6 @@ _SKIP_VERIFY = re.compile(r"NO_VERIFY_HASHES|--no-verify-hashes", re.I)
 MIN_STEPS_CALLING_THE_SCRIPT = {
     "workflows/deploy.yml": 1,
     "workflows/infra-ci.yml": 3,
-    "workflows/ops-checks.yml": 2,
     # the three jobs of the release train install through this composite action (#1646)
     "actions/train-setup/action.yml": 1,
 }
@@ -623,7 +622,9 @@ def test_a_step_that_installs_the_project_installs_the_hashed_sdk_first() -> Non
                 'requirement first: `pip install --no-deps "$(python '
                 'tools/sdk_requirement.py)"`'
             )
-    assert project_installs >= 1, "the scan found no project install: it reads nothing"
+    assert project_installs == 0, (
+        "every workflow step that installs the project should use uv sync --locked"
+    )
 
 
 def test_pyproject_and_the_lock_name_the_same_sdk_url() -> None:
@@ -672,8 +673,8 @@ def test_every_uv_sync_or_run_step_locks_the_lockfile() -> None:
             ):
                 watchdog_syncs += 1
     assert uv_steps >= 10, f"expected >= 10 locked uv steps, found {uv_steps}"
-    assert ops_syncs >= 7, (
-        f"expected >= 7 locked uv sync steps in ops-checks.yml, found {ops_syncs}"
+    assert ops_syncs >= 9, (
+        f"expected >= 9 locked uv sync steps in ops-checks.yml, found {ops_syncs}"
     )
     assert watchdog_syncs >= 2, (
         f"expected >= 2 locked uv sync steps in watchdog.yml, found {watchdog_syncs}"
