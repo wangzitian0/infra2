@@ -145,7 +145,15 @@ class TodoDeployer(Deployer):
                 "  capability canary_todo_capability NOT NULL DEFAULT 'general',\n"
                 "  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n"
                 ");\n"
-                "ALTER TABLE todos ADD COLUMN IF NOT EXISTS capability canary_todo_capability NOT NULL DEFAULT 'general';\n"
+                # ALTER TABLE takes an exclusive lock before it checks the column, and the
+                # Canary probe holds the table each 60 s. Ask the catalog first (#2194).
+                "DO $col$\nBEGIN\n"
+                "  IF NOT EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'todos' "
+                "AND column_name = 'capability') THEN\n"
+                "    ALTER TABLE todos ADD COLUMN IF NOT EXISTS capability canary_todo_capability NOT NULL DEFAULT 'general';\n"
+                "  END IF;\n"
+                "END\n$col$;\n"
                 f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO {role};\n"
                 f"GRANT USAGE, SELECT ON SEQUENCE todos_id_seq TO {role};\n"
             )
