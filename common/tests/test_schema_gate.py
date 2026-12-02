@@ -247,6 +247,8 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "src.orm_registry",
         "--import",
         "src.platform.extension.sql",
+        "--alembic-config",
+        "alembic.ini",
         "--label",
         "finance_report/app",
         "--timeout",
@@ -928,6 +930,7 @@ def test_schema_check_specs_name_a_registered_backend_image():
         "src.orm_registry",
         "src.platform.extension.sql",
     )
+    assert spec.alembic_config == "alembic.ini"
 
 
 def test_schema_check_argv_lists_each_import_in_order():
@@ -939,6 +942,26 @@ def test_schema_check_argv_lists_each_import_in_order():
         "x",
         "--import",
         "y",
+        "--label",
+        "s/app",
+        "--timeout",
+        "30",
+    ]
+    spec_with_alembic = sg.SchemaCheckSpec(
+        image_repository="r",
+        metadata="a:b",
+        imports=("x", "y"),
+        alembic_config="alembic.ini",
+    )
+    assert sg.schema_check_argv("s/app", spec_with_alembic) == [
+        "--metadata",
+        "a:b",
+        "--import",
+        "x",
+        "--import",
+        "y",
+        "--alembic-config",
+        "alembic.ini",
         "--label",
         "s/app",
         "--timeout",
