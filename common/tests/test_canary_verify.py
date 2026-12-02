@@ -29,7 +29,7 @@ FIXED_NOW = datetime(2026, 10, 12, 12, 0, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
-def _no_network(monkeypatch):
+def _no_network(request, monkeypatch):
     """These tests run on fakes; no test may reach a real host (#2194).
 
     `test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout` sent the
@@ -48,6 +48,15 @@ def _no_network(monkeypatch):
     monkeypatch.setattr(
         cv, "_probe_public_summary_sso", lambda _domain, timeout=5.0: (True, 302)
     )
+    # `git ls-remote` of the production markers ran 58 times per run of this file and
+    # read the live marker on GitHub. None is the offline answer that the function
+    # defines for unit tests: the callers then read the local tags. A test whose name
+    # contains `remote_production_marker` builds a local origin and keeps the real read.
+    if "remote_production_marker" in request.node.name:
+        return
+    from common.deploy import release_markers
+
+    monkeypatch.setattr(release_markers, "remote_production_marker", lambda **_k: None)
 
 
 #: The /health document of the bridge since #1209: the `infra2_sdk.fastapi.init_service`
@@ -2568,8 +2577,12 @@ def test_the_sso_probe_passes_only_a_protected_answer(
     assert REAL_SSO_PROBE("todo.example") == expected
 
 
-def test_no_test_of_this_file_reaches_the_network() -> None:
-    """The guard of `_no_network` refuses a real connection (#2194)."""
+def test_the_guard_refuses_a_socket_and_the_remote_marker_read() -> None:
+    """`_no_network` refuses a Python socket and answers the remote marker read
+    offline (#2194). A `git` subprocess of another kind is not covered."""
+    from common.deploy import release_markers
+
+    assert release_markers.remote_production_marker(repo_root=".") is None
     import socket
 
     with pytest.raises(AssertionError, match="network connection"):
