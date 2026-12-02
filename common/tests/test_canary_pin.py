@@ -10,6 +10,7 @@ import pytest
 
 from common.deploy import canary_pin
 from common.deploy.canary_pin import (
+    load_canary_slots,
     CANARY_IMAGE_REPOSITORY,
     CanaryPinError,
     canary_image_from_compose_text,
@@ -108,6 +109,52 @@ def test_the_sdk_unit_names_the_canary_image_not_the_runner(
     monkeypatch.setattr(reconcile, "canary_sdk_unit", lambda: canary_sdk_unit(tmp_path))
     plan = reconcile.build_plan(["platform/12.alerting/compose.yaml"])
     assert reconcile.plan_units(plan)[-1] == "sdk:9.8.7"
+
+
+def _one_slot_tree(tmp_path: Path, command: str) -> Path:
+    compose = tmp_path / "platform/30.todo/compose.yaml"
+    compose.parent.mkdir(parents=True)
+    compose.write_text(
+        "services:\n  todo-v9-8:\n"
+        f"    image: {CANARY_IMAGE_REPOSITORY}:v9.8.7@{DIGEST}\n"
+        "    command: " + json.dumps(["sh", "-c", command]) + "\n",
+        encoding="utf-8",
+    )
+    (compose.parent / "slots.yaml").write_text(
+        "slots:\n- slot: v9-8\n  version: 9.8.7\n"
+        f"  digest: {DIGEST}\n  compose_service: todo-v9-8\n  primary: true\n",
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+_STEP = canary_pin.SCHEMA_MIGRATION_STEP
+_START = canary_pin.APP_START
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # No migration step: the app would start with no schema.
+        f'export SERVICE_VERSION="v9.8.7" && {_START}',
+        # The step before the export of the slot: it would migrate the shared database.
+        f'{_STEP} && export SERVICE_VERSION="v9.8.7" && {_START}',
+        # The step after the app: exec never returns.
+        f'export SERVICE_VERSION="v9.8.7" && {_START} && {_STEP}',
+    ],
+)
+def test_a_slot_command_without_the_migration_step_last_fails_closed(
+    tmp_path: Path, command: str
+) -> None:
+    """The Canary image owns its schema: each slot migrates it before the app starts."""
+    with pytest.raises(CanaryPinError, match="command must end with"):
+        load_canary_slots(_one_slot_tree(tmp_path, command))
+
+
+def test_a_slot_command_with_the_migration_step_last_loads(tmp_path: Path) -> None:
+    command = f'export SERVICE_VERSION="v9.8.7" && {_STEP} && {_START}'
+    (slot,) = load_canary_slots(_one_slot_tree(tmp_path, command))
+    assert slot.version == "9.8.7"
 
 
 def test_an_unreadable_pin_fails_closed(tmp_path) -> None:

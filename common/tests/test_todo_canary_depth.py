@@ -708,6 +708,9 @@ def test_todos_storage_sql_provisions_roles_and_databases_and_writes_no_schema(
             in block
         )
         assert f"t.typowner <> '{s.pg_role}'::regrole" in block
+        # Only the objects of the app: `public` tables and enum types, never the catalog.
+        assert "FROM pg_tables WHERE schemaname = 'public' AND tableowner" in block
+        assert "WHERE n.nspname = 'public' AND t.typtype = 'e' AND t.typowner" in block
     # The shared `postgres` database is never handed to an app role.
     assert sql.count("OWNER TO %I") == 2 * len(slots)
     assert "\\connect postgres\nDO $own$" not in sql
