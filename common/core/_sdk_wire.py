@@ -90,6 +90,47 @@ def redact_text(text: str, env: Mapping[str, str], env_re: re.Pattern[str]) -> s
     return text
 
 
+def failed_hook_detail(item: Mapping[str, Any]) -> str:
+    """The failed tasks of one hook result and one error line (#2180).
+
+    A task is a failed, not skipped check whose name is not the slot. Its form is
+    ``failed=[a, b]; <error line>``; the error line is the first failed check detail.
+    A check with the slot name is a step before each task (``env`` or ``bootstrap``):
+    then the hook summary names the step, and the check detail follows it.
+    """
+    slot = str(item.get("slot") or "")
+    raw = (
+        str(item.get("summary") or "").strip()
+        or str(item.get("stderr_tail") or "").strip()
+        or "hook failed"
+    )
+    summary = raw.splitlines()[0]
+    failed = [
+        c
+        for c in (item.get("checks") or ())
+        if isinstance(c, Mapping)
+        and c.get("name")
+        and not c.get("skipped")
+        and not c.get("ok")
+    ]
+    tasks = [str(c["name"]) for c in failed if str(c["name"]) != slot]
+    details = (str(c.get("detail") or "").strip() for c in failed)
+    error = next((d.splitlines()[0] for d in details if d), "")
+    if not tasks:
+        return summary if not error or error in summary else f"{summary}; {error}"
+    return f"failed=[{', '.join(tasks)}]; {error or summary}"
+
+
+def failed_hook_line(
+    item: Mapping[str, Any], *, default_slot: str = "?", default_vref: str = "?"
+) -> str:
+    """One alert line of a failed hook result, at most 200 characters (#2180)."""
+    svc = str(item.get("service") or "?")
+    slot = str(item.get("slot") or default_slot)
+    vref = str(item.get("version_ref") or default_vref)
+    return f"- {svc} [{slot} @ {vref}]: {failed_hook_detail(item)}"[:200]
+
+
 def _yaml() -> Any:
     import yaml
 
@@ -330,6 +371,8 @@ __all__ = [
     "_yaml",
     "canonical_json_bytes",
     "canonical_sha256",
+    "failed_hook_detail",
+    "failed_hook_line",
     "field_rendered",
     "field_store_key",
     "parse_contract_version",

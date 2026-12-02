@@ -247,38 +247,61 @@ _DIAGNOSTIC_PREFIXES = (
     "AssertionError",
     "RuntimeError",
 )
+#: A line that states the error: a pytest ``E`` line, ``<Name>Error: <text>`` or a
+#: ``✗`` line of a shell smoke script (#2180).
+_ERROR_STATEMENT_RE = re.compile(
+    r"^(?:E {3}\S|[\w.]*(?:Error|Exception)\b[^:]*:\s*\S|✗ )"
+)
+#: A line that is only a source location: ``file:///x.mjs:92``, ``node:internal/a:123``
+#: or the pytest frame head ``tests/conftest.py:206: in fixture``. The next line is the
+#: source line of that location.
+_LOCATION_LINE_RE = re.compile(r"^(?:\S+:\d+(?::\d+)?|\S+\.\w+:\d+: in \S+)$")
+#: A separator (``====``), a caret marker (``^^^^``) or a stack frame (``at f (x.js:1)``).
+_NOISE_LINE_RE = re.compile(r"^(?:[=\-_*#~^+|. ]{3,}|\^+|at \S.*)$")
 
 
 def _first_diagnostic_line(
     stderr: str | bytes | None, stdout: str | bytes | None, fallback: str
 ) -> str:
-    """Return first non-warning diagnostic line for CheckVerdict.detail."""
-    candidates: list[str] = []
+    """Return the line that states the error, for ``CheckVerdict.detail``.
+
+    The order is: an error statement (``_ERROR_STATEMENT_RE``), then a pytest
+    ``FAILED``/``ERROR`` line, then the first other line. Warning blocks, source
+    locations with their source line, separators and stack frames are not candidates.
+    """
+    ranked: list[list[str]] = [[], [], []]
     all_lines: list[str] = []
     for stream in (stderr, stdout):
         text = _strip_stream(stream)
         in_warning = False
+        skip_source_line = False
         for raw_line in text.splitlines():
             line = raw_line.strip()
             if not line:
                 continue
             all_lines.append(line)
+            if skip_source_line:
+                skip_source_line = False
+                continue
             if any(marker in line for marker in _WARNING_LINE_MARKERS):
                 in_warning = "warnings.warn(" not in line
                 continue
+            statement = bool(_ERROR_STATEMENT_RE.match(line))
+            diagnostic = statement or line.startswith(_DIAGNOSTIC_PREFIXES)
             if in_warning:
-                if line.startswith(_DIAGNOSTIC_PREFIXES) or line.startswith(
-                    "Traceback"
-                ):
+                if diagnostic or line.startswith("Traceback"):
                     in_warning = False
                 else:
                     continue
-            candidates.append(line)
-    for line in candidates:
-        if line.startswith(_DIAGNOSTIC_PREFIXES):
-            return line
-    if candidates:
-        return candidates[0]
+            if _LOCATION_LINE_RE.match(line):
+                skip_source_line = True
+                continue
+            if _NOISE_LINE_RE.match(line):
+                continue
+            ranked[0 if statement else 1 if diagnostic else 2].append(line)
+    for lines in ranked:
+        if lines:
+            return lines[0]
     return all_lines[0] if all_lines else fallback
 
 

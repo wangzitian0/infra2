@@ -1509,6 +1509,86 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "expected"),
+    [
+        pytest.param(
+            "file:///tmp/hook/e2e/navigation.mjs:92\n"
+            "  throw new Error(`gotoStable: ${route} failed twice.`);\n"
+            "        ^\n\n"
+            "Error: gotoStable: /research failed twice. attempt 1: page.goto: Timeout\n"
+            "    at gotoStable (file:///tmp/hook/e2e/navigation.mjs:92:9)\n"
+            "Node.js v22.23.4\n",
+            "ok   [administrator] /login\n",
+            "Error: gotoStable: /research failed twice. attempt 1: page.goto: Timeout",
+            id="node-uncaught-error",
+        ),
+        pytest.param(
+            "node:internal/modules/run_main:123\n"
+            "    triggerUncaughtException(\n"
+            "    ^\n\n"
+            "apiRequestContext.post: Timeout 30000ms exceeded.\n"
+            "Call log:\n"
+            "    at /tmp/hook/e2e/walk-tree.mjs:272:43\n",
+            "",
+            "apiRequestContext.post: Timeout 30000ms exceeded.",
+            id="node-internal-location",
+        ),
+        pytest.param(
+            "",
+            "========================================\n"
+            "Running smoke tests against https://staging.example\n"
+            "✓ Ready: API Health (200)\n"
+            "✗ Git SHA Mismatch!\n"
+            "========================================\n"
+            "Some smoke tests failed!\n",
+            "✗ Git SHA Mismatch!",
+            id="shell-smoke-separator",
+        ),
+        pytest.param(
+            "",
+            "========================================\nSome smoke tests failed!\n",
+            "Some smoke tests failed!",
+            id="separator-first",
+        ),
+        pytest.param(
+            "",
+            "tests/e2e/conftest.py:206: in authenticated_page\n"
+            "    except httpx.RequestError as e: pytest.fail(str(e))\n"
+            "                                    ^^^^^^^^^^^^^^^^^^^\n"
+            "E   Failed: Failed to connect to backend for user registration:\n"
+            "FAILED tests/e2e/test_upload.py::test_upload[chromium]\n",
+            "E   Failed: Failed to connect to backend for user registration:",
+            id="pytest-frame-then-error",
+        ),
+        pytest.param(
+            "",
+            "FAILED tests/e2e/test_version_check.py::test_deployed_version\n"
+            "E   AssertionError: Version mismatch! Expected: v0.2.92, Got: v0.2.91\n",
+            "E   AssertionError: Version mismatch! Expected: v0.2.92, Got: v0.2.91",
+            id="error-statement-before-test-id",
+        ),
+    ],
+)
+def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
+    stderr: str, stdout: str, expected: str
+) -> None:
+    """#2180: 13 of 32 stored check details were a warning, a source location or a
+    separator. The chooser returns the line that states the error.
+
+    ### Mutation evidence
+    - Without the location rule, ``node-internal-location`` returns
+      ``node:internal/modules/run_main:123``.
+    - Without the separator rule, ``node-internal-location`` returns the caret line
+      ``^`` and ``separator-first`` returns ``====``.
+    - Without the rank of error statements, ``error-statement-before-test-id`` returns
+      the ``FAILED`` line.
+    """
+    from common.deploy.stage_hooks import _first_diagnostic_line
+
+    assert _first_diagnostic_line(stderr, stdout, "run exited with code 1") == expected
+
+
 def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     monkeypatch, tmp_path, capsys
 ) -> None:
