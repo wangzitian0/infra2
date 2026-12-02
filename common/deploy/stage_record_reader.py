@@ -26,10 +26,13 @@ artifact: it stops ``list`` and the SDK scan with ``RuntimeError``. ``read`` nev
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import io
 import json
 import os
+import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -105,6 +108,10 @@ def _download(url: str, token: str, opener: Opener) -> bytes:
     return with_retry(call)
 
 
+#: The tag in a stage record name such as `...-post-tag-v3.2.102`.
+_TAG_SUBJECT_IN_NAME = re.compile(r"-tag-(v\d+\.\d+\.\d+)$")
+
+
 def _check_artifact(
     artifact: dict, repo: str, token: str, opener: Opener
 ) -> tuple[dict, dict] | str:
@@ -121,40 +128,64 @@ def _check_artifact(
         or repo_id != origin.get("head_repository_id")
     ):
         return "the run is not in this repository (fork)"
-    run = get_json(f"/repos/{repo}/actions/runs/{run_id}", token, opener, AGENT)
-    archive = zipfile.ZipFile(
-        io.BytesIO(_download(str(artifact["archive_download_url"]), token, opener))
-    )
-    files = [n for n in archive.namelist() if n.endswith(".json")]
-    if len(files) != 1:
-        return "the artifact does not hold one JSON file"
-    record = json.loads(archive.read(files[0]).decode("utf-8"))
-    if not isinstance(record, dict) or record.get("schema") != 1:
-        return "the file is not a stage record"
-    env, phase, subject = (
-        record.get("env"),
-        record.get("phase"),
-        str(record.get("subject")),
-    )
-    writer = WRITERS.get(str(env))
-    if writer is None or run.get("path") != writer[0]:
-        return "the run is not a run of the workflow that owns the env"
-    if run.get("event") not in writer[1]:
-        return f"the run event {run.get('event')!r} is not allowed for the env"
-    if (
-        phase not in PHASES
-        or artifact.get("name") != f"{PREFIX}{env}-{phase}-{subject.replace(':', '-')}"
-        or not str(record.get("run_url", "")).endswith(f"/actions/runs/{run_id}")
-        or not isinstance(record.get("checks"), list)
-    ):
-        return "the record does not match its artifact name or its run"
-    if not _run_is_the_subject(run, subject, repo, token, opener):
-        return "the run did not build the commit of the subject"
+    # The run, the archive and, for a tag record, the commit of the tag are independent
+    # reads: make them at the same time. The reads and their number stay the same; the
+    # App pins scan of `pre` spent 68.1 s on them one after the other (#2194).
+    tag = _TAG_SUBJECT_IN_NAME.search(str(artifact.get("name") or ""))
+    ident = tag.group(1) if tag else ""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        run_read = pool.submit(
+            get_json, f"/repos/{repo}/actions/runs/{run_id}", token, opener, AGENT
+        )
+        zip_read = pool.submit(
+            _download, str(artifact["archive_download_url"]), token, opener
+        )
+        commit_read = (
+            pool.submit(
+                get_json, f"/repos/{repo}/commits/{ident}", token, opener, AGENT
+            )
+            if ident
+            else None
+        )
+        run = run_read.result()
+        archive = zipfile.ZipFile(io.BytesIO(zip_read.result()))
+        commits = {ident: commit_read} if commit_read else {}
+        files = [n for n in archive.namelist() if n.endswith(".json")]
+        if len(files) != 1:
+            return "the artifact does not hold one JSON file"
+        record = json.loads(archive.read(files[0]).decode("utf-8"))
+        if not isinstance(record, dict) or record.get("schema") != 1:
+            return "the file is not a stage record"
+        env, phase, subject = (
+            record.get("env"),
+            record.get("phase"),
+            str(record.get("subject")),
+        )
+        writer = WRITERS.get(str(env))
+        if writer is None or run.get("path") != writer[0]:
+            return "the run is not a run of the workflow that owns the env"
+        if run.get("event") not in writer[1]:
+            return f"the run event {run.get('event')!r} is not allowed for the env"
+        if (
+            phase not in PHASES
+            or artifact.get("name")
+            != f"{PREFIX}{env}-{phase}-{subject.replace(':', '-')}"
+            or not str(record.get("run_url", "")).endswith(f"/actions/runs/{run_id}")
+            or not isinstance(record.get("checks"), list)
+        ):
+            return "the record does not match its artifact name or its run"
+        if not _run_is_the_subject(run, subject, repo, token, opener, commits):
+            return "the run did not build the commit of the subject"
     return record, run
 
 
 def _run_is_the_subject(
-    run: dict, subject: str, repo: str, token: str, opener: Opener
+    run: dict,
+    subject: str,
+    repo: str,
+    token: str,
+    opener: Opener,
+    commits: Mapping[str, concurrent.futures.Future] | None = None,
 ) -> bool:
     """The run built the commit that the subject names, on main or on that tag.
 
@@ -169,7 +200,12 @@ def _run_is_the_subject(
     if kind != "tag":
         return False
     if run.get("event") == "push":
-        commit = get_json(f"/repos/{repo}/commits/{ident}", token, opener, AGENT)
+        read = (commits or {}).get(ident)
+        commit = (
+            read.result()
+            if read is not None
+            else get_json(f"/repos/{repo}/commits/{ident}", token, opener, AGENT)
+        )
         return branch == ident and head == commit.get("sha")
     return branch == "main"
 
@@ -389,6 +425,7 @@ def verified_sdk_versions(
         else None
     )
     targets = None if wanted is None else {str(v) for v in wanted}
+    began, read = time.monotonic(), 0
     for _, record in _checked_records(
         resolved_repo,
         resolved_token,
@@ -400,6 +437,7 @@ def verified_sdk_versions(
         phases=("post", "operation"),
         max_pages=MAX_SDK_SCAN_PAGES if targets else MAX_PAGES,
     ):
+        read += 1
         passed_v, failed_v = _canary_sdk_verdict(record)
         for v in passed_v:
             if v not in revoked:
@@ -409,6 +447,10 @@ def verified_sdk_versions(
                 revoked.add(v)
         if targets and targets <= (verified | revoked):
             break
+    print(
+        f"stage_records: the SDK scan read {read} records in {time.monotonic() - began:.1f} s",
+        file=sys.stderr,
+    )
     return verified
 
 
