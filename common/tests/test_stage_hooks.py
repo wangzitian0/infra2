@@ -1,0 +1,187 @@
+"""Unit tests for streaming stall timeout and output handling in stage_hooks (#2193)."""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from common.deploy.stage_hooks import (
+    DEFAULT_STALL_TIMEOUT_SECONDS,
+    parse_hooks_manifest,
+    run_cell,
+)
+
+
+def _manifest_for_argv(
+    argv: list[str],
+    *,
+    timeout_seconds: int = 10,
+    bootstrap: str = "",
+):
+    return parse_hooks_manifest(
+        {
+            "schema_version": 3,
+            "service": "platform/todo",
+            "checks": [
+                {
+                    "id": "probe",
+                    "argv": argv,
+                    "needs": ["running_service"],
+                    "writes": False,
+                    "accepts_scale": False,
+                    "timeout_seconds": timeout_seconds,
+                    **({"bootstrap": bootstrap} if bootstrap else {}),
+                }
+            ],
+        }
+    )
+
+
+def test_default_stall_timeout_is_ninety_seconds() -> None:
+    """Default stall timeout matches the 90s policy."""
+    assert DEFAULT_STALL_TIMEOUT_SECONDS == 90.0
+
+
+def test_silent_hung_subprocess_is_killed_at_stall_timeout(tmp_path: Path) -> None:
+    """Kill a silent subprocess at stall_timeout_seconds and terminate its process group."""
+    pid_file = tmp_path / "child.pid"
+    script = (
+        "import os, pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
+        "time.sleep(30)\n"
+    )
+    manifest = _manifest_for_argv([sys.executable, "-c", script], timeout_seconds=15)
+    t0 = time.monotonic()
+    res = run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://todo-staging.zitian.party",
+        environment="staging",
+        version_ref="v3.2.100",
+        cwd=tmp_path,
+        stall_timeout_seconds=0.35,
+    )
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 3.0
+    assert res.status == "fail"
+    assert res.exit_code == 124
+    assert res.failed_step == "timeout"
+    assert "stalled with no output for 0.35s" in res.summary
+    assert len(res.checks) == 1
+    assert res.checks[0].ok is False
+    assert "stalled with no output for 0.35s" in res.checks[0].detail
+
+    if pid_file.is_file():
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        deadline = time.monotonic() + 1.0
+        alive = True
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.02)
+        if alive:
+            os.kill(child_pid, signal.SIGKILL)
+        assert not alive, "grandchild in process group must be terminated on stall"
+
+
+def test_active_chatty_subprocess_runs_past_stall_window_to_completion(
+    tmp_path: Path,
+) -> None:
+    """Keep a subprocess alive when stdout or stderr emits output within stall_timeout_seconds."""
+    script = (
+        "import sys, time\n"
+        "for idx in range(6):\n"
+        "    sys.stdout.write(f'tick {idx}\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    time.sleep(0.08)\n"
+    )
+    manifest = _manifest_for_argv([sys.executable, "-c", script], timeout_seconds=10)
+    res = run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://todo-staging.zitian.party",
+        environment="staging",
+        version_ref="v3.2.100",
+        cwd=tmp_path,
+        stall_timeout_seconds=0.3,
+    )
+    assert res.status == "pass"
+    assert res.exit_code == 0
+    assert res.failed_step == ""
+    assert len(res.checks) == 1 and res.checks[0].ok is True
+
+
+def test_chatty_subprocess_still_stops_at_overall_timeout(tmp_path: Path) -> None:
+    """Enforce overall timeout_seconds even when the subprocess prints output continuously."""
+    script = (
+        "import sys, time\n"
+        "while True:\n"
+        "    sys.stderr.write('still printing\\n')\n"
+        "    sys.stderr.flush()\n"
+        "    time.sleep(0.05)\n"
+    )
+    manifest = _manifest_for_argv([sys.executable, "-c", script], timeout_seconds=1)
+    t0 = time.monotonic()
+    res = run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://todo-staging.zitian.party",
+        environment="staging",
+        version_ref="v3.2.100",
+        cwd=tmp_path,
+        stall_timeout_seconds=5.0,
+    )
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 3.5
+    assert res.status == "fail"
+    assert res.exit_code == 124
+    assert res.failed_step == "timeout"
+    assert "timed out after 1s" in res.summary
+    assert "still printing" in res.stderr_tail
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_large_simultaneous_stdout_and_stderr_do_not_deadlock(
+    tmp_path: Path, exit_code: int
+) -> None:
+    """Drain >256 KiB from both stdout and stderr concurrently without pipe deadlock."""
+    script = (
+        "import sys\n"
+        "block = 'x' * 8192 + '\\n'\n"
+        "for _ in range(40):\n"
+        "    sys.stdout.write(block)\n"
+        "    sys.stderr.write(block)\n"
+        "sys.stdout.write('FINAL_STDOUT_LINE\\n')\n"
+        "sys.stderr.write('ERROR final stderr diagnostic\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.stderr.flush()\n"
+        f"raise SystemExit({exit_code})\n"
+    )
+    manifest = _manifest_for_argv([sys.executable, "-c", script], timeout_seconds=10)
+    res = run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://todo-staging.zitian.party",
+        environment="staging",
+        version_ref="v3.2.100",
+        cwd=tmp_path,
+        stall_timeout_seconds=2.0,
+    )
+    if exit_code == 0:
+        assert res.status == "pass"
+        assert res.exit_code == 0
+    else:
+        assert res.status == "fail"
+        assert res.exit_code == 2
+        assert res.checks[0].detail == "ERROR final stderr diagnostic"

@@ -1565,3 +1565,405 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     # A listing call, then the run, the commit and the archive (an API call and its
     # signed 302 target) at once: about 3.0 s; one after the other: about 5.0 s.
     assert seconds < 4.0, seconds
+
+
+def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
+    """#2193: deploy_outcomes_from_results extracts per-service skipped/deployed/failed outcomes."""
+    outcomes = reconcile.deploy_outcomes_from_results(
+        [
+            {
+                "service": "platform/alerting,platform/todo",
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {
+                        "results": [
+                            {"service": "platform/alerting", "action": "deployed"},
+                            {"service": "platform/todo", "action": "skipped"},
+                        ]
+                    }
+                ),
+            },
+            {
+                "service": "truealpha/app",
+                "returncode": 0,
+                "stdout": json.dumps({"ok": True, "skipped": True}),
+            },
+            {
+                "service": "finance_report/app",
+                "returncode": 1,
+                "stdout": "{}",
+            },
+        ]
+    )
+    assert outcomes == {
+        "platform/alerting": "deployed",
+        "platform/todo": "skipped",
+        "truealpha/app": "skipped",
+        "finance_report/app": "failed",
+    }
+
+
+def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2193: when operation records deploy_outcomes[svc]=='skipped' with unchanged pin, post skips
+    staging_gate (0s) and emits a truthful non-empty <service>:hash_skip CheckVerdict (#2183)."""
+    records = tmp_path / "records"
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v9.9.2")
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_RUN_ID", "901")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        reconcile, "_expected_canary_sdk_at_ref", lambda *_a, **_k: "4.15.3"
+    )
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda cmds, **_k: [
+            {
+                "service": c.service,
+                "type": c.deploy_type,
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {
+                        "results": [
+                            {"service": "platform/todo", "action": "skipped"},
+                        ]
+                    }
+                ),
+                "stderr": "",
+                "seconds": 1.2,
+            }
+            for c in cmds
+        ],
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "run_canary_reality_gate",
+        lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.3)"),
+    )
+    hook_calls: list[tuple[list[str], str]] = []
+
+    def _forbid_post_hook(_plan, applied, *, slot, services=None, **_kw):
+        target_svcs = sorted(
+            services if services is not None else reconcile.applied_services(applied)
+        )
+        hook_calls.append((target_svcs, slot))
+        return [
+            {
+                "service": svc,
+                "slot": slot,
+                "status": "pass",
+                "summary": "ok",
+                "version_ref": "v9.9.2",
+                "duration_seconds": 0.5,
+            }
+            for svc in target_svcs
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _forbid_post_hook)
+    common_argv = [
+        "--before",
+        "v9.9.1",
+        "--after",
+        "v9.9.2",
+        "--env",
+        "staging",
+        "--changed-file",
+        "platform/30.todo/compose.yaml",
+    ]
+    assert reconcile.main(["--phase", "operation", *common_argv]) == 0
+    hook_calls.clear()
+    assert reconcile.main(["--phase", "post", *common_argv]) == 0
+
+    # Zero staging_gate subprocess hooks ran in `post` because `platform/todo` was hash-skipped!
+    assert hook_calls == []
+
+    op_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
+    )
+    assert op_rec.deploy_outcomes == {"platform/todo": "skipped"}
+
+    post_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
+    )
+    assert post_rec.verdict == "pass"
+    assert len(post_rec.checks) == 1
+    assert post_rec.checks[0].name == "platform/todo:hash_skip"
+    assert post_rec.checks[0].ok is True
+    assert (
+        post_rec.checks[0].detail
+        == "[v9.9.2] unchanged config/image hash; deploy and gate skipped"
+    )
+    assert post_rec.uncovered == ()
+
+
+def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2193 review: missing git rev or empty before_tags fails closed; empty GITHUB_REPOSITORY falls back."""
+    plan = reconcile.build_plan(
+        ["harness/repos.yaml"],
+        app_release_tags={"truealpha/app": "v0.3.20"},
+    )
+    train = reconcile.TrainPlan(
+        plan=plan,
+        commands=[],
+        applied=[],
+        slots="staging_gate",
+        before="v0.0.0-nonexistent-tag",
+    )
+    # 1. Missing git revision in repo_root -> fail closed (False)
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "truealpha/app",
+            outcomes={"truealpha/app": "skipped"},
+            train=train,
+            after="v0.0.1-nonexistent-tag",
+            repo_root=ROOT,
+        )
+        is False
+    )
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "platform/todo",
+            outcomes={"platform/todo": "skipped"},
+            train=train,
+            after="v0.0.1-nonexistent-tag",
+            repo_root=ROOT,
+        )
+        is False
+    )
+
+    # 2. Existing revisions, but load_app_release_tags returns {} at train.before -> fail closed (False)
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", lambda *_a, **_k: {})
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "truealpha/app",
+            outcomes={"truealpha/app": "skipped"},
+            train=train,
+            after="v9.9.2",
+            repo_root=ROOT,
+        )
+        is False
+    )
+
+    # 3. Empty or whitespace GITHUB_REPOSITORY falls back cleanly to wangzitian0/infra2
+    monkeypatch.setenv("GITHUB_REPOSITORY", "   ")
+    assert reconcile.default_github_repository() == "wangzitian0/infra2"
+
+
+def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported_skip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2193 guard: if an App release_tag advanced since before, post never hash-skips staging_gate."""
+    records = tmp_path / "records"
+    records.mkdir()
+    writer.write_stage_record(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v9.9.2",
+        ref="refs/tags/v9.9.2",
+        event="tag",
+        run_url=RUN_URL,
+        started_at="2026-12-01T00:00:00Z",
+        checks=[writer.CheckVerdict("staging:truealpha/app", True)],
+        deploy_outcomes={"truealpha/app": "skipped"},
+        directory=records,
+    )
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v9.9.2")
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda _root, rev=None, **_k: (
+            {"truealpha/app": "v0.2.9"}
+            if rev == "v9.9.1"
+            else {"truealpha/app": "v0.3.0"}
+        ),
+    )
+    ran_services: list[str] = []
+
+    def _run_hooks(_plan, applied, *, slot, services=None, **_kw):
+        target_svcs = sorted(
+            services if services is not None else reconcile.applied_services(applied)
+        )
+        ran_services.extend(target_svcs)
+        return [
+            {
+                "service": svc,
+                "slot": slot,
+                "status": "pass",
+                "summary": "ok",
+                "version_ref": "v0.3.0",
+                "duration_seconds": 2.0,
+            }
+            for svc in target_svcs
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _run_hooks)
+    assert (
+        reconcile.main(
+            [
+                "--phase",
+                "post",
+                "--before",
+                "v9.9.1",
+                "--after",
+                "v9.9.2",
+                "--env",
+                "staging",
+                "--changed-file",
+                "harness/repos.yaml",
+            ]
+        )
+        == 0
+    )
+    assert "truealpha/app" in ran_services
+    post_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
+    )
+    assert any(c.name == "truealpha/app:staging_gate" for c in post_rec.checks)
+
+
+def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> None:
+    """#2193: staging_gates_verdict scopes <service>:hash_skip to [<version_ref>] (and subject for platform/todo),
+    and verified_sdk_versions scans past hash_skip tags to historical platform/todo:staging_gate."""
+    # 1a. Stale App version_ref in hash_skip detail must NOT satisfy a newer App release
+    stale_app_record = {
+        "subject": "tag:v3.2.104",
+        "checks": [
+            {
+                "name": "truealpha/app:hash_skip",
+                "ok": True,
+                "detail": f"[v0.3.19] {reconcile.HASH_SKIP_DETAIL}",
+                "seconds": 0.0,
+            }
+        ],
+    }
+    ok_stale, detail_stale = stage_records.staging_gates_verdict(
+        [stale_app_record], {"truealpha/app": "v0.3.20"}
+    )
+    assert (
+        ok_stale is False
+        and "missing staging_gate for truealpha/app@v0.3.20" in detail_stale
+    )
+
+    # 1b. Matching App version_ref in hash_skip detail passes
+    matching_app_record = {
+        "subject": "tag:v3.2.105",
+        "checks": [
+            {
+                "name": "truealpha/app:hash_skip",
+                "ok": True,
+                "detail": f"[v0.3.20] {reconcile.HASH_SKIP_DETAIL}",
+                "seconds": 0.0,
+            }
+        ],
+    }
+    ok_match, detail_match = stage_records.staging_gates_verdict(
+        [stale_app_record, matching_app_record], {"truealpha/app": "v0.3.20"}
+    )
+    assert ok_match is True and "truealpha/app@v0.3.20" in detail_match
+
+    # 1c. platform/todo requires BOTH subject == tag:<ver> (non-empty) AND detail starting with [<ver>]
+    for bad_todo_rec in (
+        {
+            "subject": "",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+                }
+            ],
+        },
+        {
+            "subject": "tag:v3.2.99",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": f"[v3.2.99] {reconcile.HASH_SKIP_DETAIL}",
+                }
+            ],
+        },
+        {
+            "subject": "tag:v3.2.100",
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": reconcile.HASH_SKIP_DETAIL,
+                }
+            ],
+        },
+    ):
+        ok_bad, _ = stage_records.staging_gates_verdict(
+            [bad_todo_rec], {"platform/todo": "v3.2.100"}
+        )
+        assert ok_bad is False
+
+    good_todo_rec = {
+        "subject": "tag:v3.2.100",
+        "checks": [
+            {
+                "name": "platform/todo:hash_skip",
+                "ok": True,
+                "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+            }
+        ],
+    }
+    ok_todo, detail_todo = stage_records.staging_gates_verdict(
+        [good_todo_rec], {"platform/todo": "v3.2.100"}
+    )
+    assert ok_todo is True and "platform/todo@v3.2.100" in detail_todo
+
+    # 2. verified_sdk_versions finds sdk:4.15.2 from earlier tag v3.2.98 when v3.2.100 hash-skipped todo
+    gh = FakeGitHub()
+    gh.add(
+        {
+            **_record(subject="tag:v3.2.98", run=98),
+            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "checks": [
+                {
+                    "name": "platform/todo:staging_gate",
+                    "ok": True,
+                    "detail": "[v3.2.98] ok",
+                    "seconds": 12.0,
+                }
+            ],
+        },
+        run=98,
+        created="2026-12-01T01:00:00Z",
+    )
+    gh.add(
+        {
+            **_record(subject="tag:v3.2.100", run=100),
+            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+                    "seconds": 0.0,
+                }
+            ],
+        },
+        run=100,
+        created="2026-12-01T02:00:00Z",
+    )
+    found = stage_records.verified_sdk_versions(
+        repo="o/r", token="tok", wanted={"4.15.2"}, opener=gh
+    )
+    assert found == {"4.15.2"}

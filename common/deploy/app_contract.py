@@ -33,6 +33,7 @@ from common.deploy.evidence import (
     production_request_accept_until,
 )
 from common.deploy.stage_hooks import (
+    DEFAULT_STALL_TIMEOUT_SECONDS,
     FORBIDDEN_HOOK_ENV_NAMES,
     FORBIDDEN_HOOK_ENV_PREFIXES,
     HookRunResult,
@@ -864,6 +865,7 @@ def execute_app_hook_slot(
     ambient_env: Mapping[str, str] | None = None,
     result_path: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
 ) -> HookRunResult:
     """Load (if needed) and execute one verification hook slot via ``infra2_sdk.delivery``."""
     cleaned_url = app_url.strip()
@@ -888,6 +890,7 @@ def execute_app_hook_slot(
         result_path=result_path,
         runner=runner,
         sdk_requirement=app_hook_sdk_requirement(augmented_manifest.service, cwd),
+        stall_timeout_seconds=stall_timeout_seconds,
     )
 
 

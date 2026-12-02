@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 
 import pytest
+from common.core._sdk_wire import StageRecord
 from common.observability.issue_trail import CheckVerdict
-from common.deploy.stage_record import StageRecord
 
 import common.alerting
 from common.alerting import card_body_bytes, card_budget

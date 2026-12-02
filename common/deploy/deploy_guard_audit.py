@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.core._sdk_wire import (  # noqa: E402
+    APP_HOOK_KEY_PREFIX,
+    StageRecord,
+)
 from common.deploy.config_hash import (  # noqa: E402
     _compose_artifact_files,
     _compose_has_build,
@@ -42,6 +46,7 @@ from common.deploy.dependencies import (  # noqa: E402
     fanout_coverage_violations,
     service_key_from_path,
 )
+from common.deploy.stage_record import RECORD_DIR  # noqa: E402
 
 # Canonical service roots whose layout service_key_from_path understands.
 _CANONICAL_SERVICE_ROOTS = CANONICAL_SERVICE_ROOTS
@@ -312,7 +317,6 @@ def main(root: Path = ROOT) -> int:
 
 REPORT_ENV = "DEPLOY_GUARD_AUDIT_REPORT"
 DEFAULT_REPORT_PATH = "deploy-guard-audit-report.json"
-DEFAULT_HOOK_RESULT_PATH = "scheduled-audit-result.json"
 STATIC_GUARD_KEYS = (
     "guard:fanout-sufficiency",
     "guard:webhook-delivery",
@@ -460,33 +464,113 @@ def run_recorded_check(
     return returncode
 
 
+def _split_version_prefix(detail: str) -> tuple[str, str]:
+    text = detail.strip()
+    if text.startswith("["):
+        end = text.find("]")
+        if end > 1:
+            return text[1:end].strip(), text[end + 1 :].strip()
+    return "", text
+
+
+def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    versions: dict[str, str] = {}
+    for chk in record.checks:
+        if ":" not in chk.name:
+            return [
+                {
+                    "service": chk.name,
+                    "slot": "scheduled_audit",
+                    "environment": "staging",
+                    "version_ref": "?",
+                    "status": "pass" if chk.ok else "fail",
+                    "summary": chk.detail or "scheduled_audit failed",
+                }
+            ]
+        svc, raw_sub = chk.name.split(":", 1)
+        sub_name = raw_sub.split("#", 1)[0]
+        vref, clean_detail = _split_version_prefix(chk.detail)
+        if vref and svc not in versions:
+            versions[svc] = vref
+        grouped.setdefault(svc, []).append(
+            {
+                "name": sub_name,
+                "ok": chk.ok,
+                "skipped": chk.skipped,
+                "detail": clean_detail,
+            }
+        )
+    items: list[dict[str, Any]] = []
+    for svc, entries in grouped.items():
+        active = [e for e in entries if not e["skipped"]]
+        svc_ok = bool(active) and all(bool(e["ok"]) for e in active)
+        vref = versions.get(svc, "?")
+        if len(entries) == 1 and entries[0]["name"] == "scheduled_audit":
+            summary = str(entries[0]["detail"] or ("ok" if svc_ok else "hook failed"))
+            items.append(
+                {
+                    "service": svc,
+                    "slot": "scheduled_audit",
+                    "environment": "staging",
+                    "version_ref": vref,
+                    "status": "pass" if svc_ok else "fail",
+                    "summary": summary,
+                }
+            )
+            continue
+        failed_details = [
+            str(e["detail"])
+            for e in entries
+            if not e["skipped"] and not e["ok"] and e["detail"]
+        ]
+        summary = (
+            failed_details[0]
+            if failed_details
+            else ("ok" if svc_ok else "scheduled_audit failed")
+        )
+        items.append(
+            {
+                "service": svc,
+                "slot": "scheduled_audit",
+                "environment": "staging",
+                "version_ref": vref,
+                "status": "pass" if svc_ok else "fail",
+                "summary": summary,
+                "checks": entries,
+            }
+        )
+    return items
+
+
 def _load_hook_results(
     env: Mapping[str, str] | None = None,
     *,
     hook_result_path: Path | None = None,
 ) -> list[dict[str, Any]] | None:
-    target = (
+    current = os.environ if env is None else env
+    base = (
         hook_result_path
         if hook_result_path is not None
-        else Path(
-            (os.environ if env is None else env).get("SCHEDULED_AUDIT_RESULT")
-            or DEFAULT_HOOK_RESULT_PATH
-        )
+        else Path(current.get("STAGE_RECORD_DIR") or RECORD_DIR)
     )
-    if not target.exists():
+    if base.is_dir():
+        candidates = sorted(base.glob("stage-staging.provider_regression-post-*.json"))
+        if not candidates:
+            return None
+        target = candidates[-1]
+    elif base.is_file():
+        target = base
+    else:
         return None
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
+        record = StageRecord.from_dict(raw)
     except (OSError, ValueError):
         return None
-    items = raw.get("scheduled_audit_results") if isinstance(raw, Mapping) else None
-    if not isinstance(items, list):
+    if record.env != "staging.provider_regression":
         return None
-    return [item for item in items if isinstance(item, dict)]
-
-
-#: The prefix of every App hook finding key: the one spelling, used by every writer and reader.
-APP_HOOK_KEY_PREFIX = "app-hook:"
+    return _hook_items_from_stage_record(record)
 
 
 def app_hook_pair(item: Mapping[str, Any]) -> tuple[str, str]:

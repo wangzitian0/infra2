@@ -463,6 +463,20 @@ def deliver_out_of_band_card(
         raise
 
 
+def deliver_out_of_band_alert(env: Mapping[str, str], message: str) -> None:
+    """Deliver a plain-text alert message as a Feishu card via the out-of-band channel."""
+    config = out_of_band_app_config(env)
+    mode = config["mode"]
+    if mode not in {"feishu_app", "feishu_webhook"}:
+        raise ValueError(f"Unsupported out-of-band delivery mode: {mode}")
+    if mode == "feishu_webhook" and not config["webhook_url"]:
+        raise ValueError(
+            "INFRA2_OUT_OF_BAND_FEISHU_WEBHOOK_URL or FEISHU_WEBHOOK_URL "
+            "is required for feishu_webhook mode"
+        )
+    deliver_out_of_band_card(env, text_to_card(message), fallback_text=message)
+
+
 def _deliver_text_fallback(
     env: Mapping[str, str], text: str, *, timeout: float
 ) -> dict[str, Any]:

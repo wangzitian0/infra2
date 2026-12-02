@@ -1,19 +1,19 @@
 """Deduplicate daily alerts on the GitHub plane using issue state markers."""
+# alert-delivery-exempt: shared cross-run page-dedup state engine and CLI (#962, #2193); review=2027-06-01
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
-
-from common.core._sdk_wire import canonical_json_bytes
-
-from common.observability.issue_trail import GitHubIssues, issue_trail_mode, scrub
 
 from common.alerting import (
     DISPLAY_TIMEZONE,
@@ -22,7 +22,14 @@ from common.alerting import (
     format_time,
     since_text,
 )
+from common.alerting import delivery as _alert_delivery
+from common.core._sdk_wire import (
+    APP_HOOK_KEY_PREFIX,
+    StageRecord,
+    canonical_json_bytes,
+)
 from common.observability.estate_scheduler_liveness import BOUND_CAP_ENV
+from common.observability.issue_trail import GitHubIssues, issue_trail_mode, scrub
 
 ISSUE_LABELS = ("incident",)
 DRY_RUN_ENV = "WATCHDOG_DRY_RUN"
@@ -871,6 +878,358 @@ def resolve_page_state(
     )
 
 
+_STAGE_PHASES = ("pre", "operation", "post")
+_STAGE_HOOK_SLOTS = frozenset(
+    {
+        "smoke",
+        "staging_gate",
+        "prod_gate",
+        "preview_gate",
+        "scheduled_audit",
+        "canary_verify",
+    }
+)
+_STAGE_ALERT_STATE_BY_JOB = {
+    "pre": "refused",
+    "operation": "deploy failed",
+    "post": "hook failed",
+}
+
+
+def load_stage_records(
+    directory: str | Path = "stage-records",
+    *,
+    env_prefix: str = "",
+    subject: str = "",
+) -> list[StageRecord]:
+    """Load valid ``StageRecord`` JSON files from ``directory`` ordered by phase."""
+    base = Path(directory)
+    if not base.is_dir():
+        return []
+    loaded: list[StageRecord] = []
+    for path in sorted(base.glob("*.json")):
+        try:
+            rec = StageRecord.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+        if env_prefix and not (
+            rec.env == env_prefix or rec.env.startswith(f"{env_prefix}.")
+        ):
+            continue
+        if subject and rec.subject != subject:
+            continue
+        loaded.append(rec)
+    loaded.sort(key=lambda r: _STAGE_PHASES.index(r.phase))
+    return loaded
+
+
+def _split_version_tag_prefix(detail: str) -> tuple[str, str]:
+    text = detail.strip()
+    if text.startswith("["):
+        end = text.find("]")
+        if end > 1:
+            return text[1:end].strip(), text[end + 1 :].strip()
+    return "", text
+
+
+def hook_findings_from_stage_records(
+    records: Sequence[StageRecord],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Return ``(red_hook_pairs, green_hook_keys)`` extracted from ``StageRecord`` checks (#2193)."""
+    red_by_key: dict[str, str] = {}
+    green_keys: set[str] = set()
+    for rec in records:
+        norm_env = "production" if rec.env.startswith("prod.") else "staging"
+        default_vref = (
+            rec.subject.removeprefix("tag:")
+            if rec.subject.startswith("tag:")
+            else rec.subject
+        )
+        for chk in rec.checks:
+            if chk.skipped:
+                continue
+            if chk.name in ("canary_verify", "public_ingress"):
+                svc, slot = "platform/todo", chk.name
+                vref, clean_detail = default_vref, chk.detail.strip()
+            elif ":" in chk.name:
+                svc, raw_slot = chk.name.split(":", 1)
+                slot = raw_slot.split("#", 1)[0]
+                if slot not in _STAGE_HOOK_SLOTS or svc in (
+                    "staging",
+                    "prod",
+                    "production",
+                ):
+                    continue
+                parsed_vref, clean_detail = _split_version_tag_prefix(chk.detail)
+                vref = parsed_vref or default_vref
+            else:
+                continue
+            key = f"{APP_HOOK_KEY_PREFIX}{svc}:{slot}:{norm_env}"
+            if chk.ok:
+                green_keys.add(key)
+            else:
+                summary = (clean_detail or "hook failed").splitlines()[0][:200]
+                red_by_key[key] = f"- {svc} [{slot} @ {vref}]: {summary}"
+    green_only = sorted(green_keys - set(red_by_key))
+    return sorted(red_by_key.items()), green_only
+
+
+def resolve_stage_failure_alert(
+    records: Sequence[StageRecord],
+    *,
+    after: str,
+    promote_prod: bool,
+    run_url: str,
+    reconcile_phase: str = "",
+    failed_job: str = "",
+) -> tuple[str | None, str | None]:
+    """Resolve ``(alert_text, skip_notice)`` from ``StageRecord`` artifacts (#2193)."""
+    if reconcile_phase == "sync-app-releases" and not records:
+        return (
+            None,
+            "::warning::App release PR sync failed before reconcile-deploy phase; skipping deploy-outage Feishu alert.",
+        )
+    for rec in records:
+        if failed_job and rec.phase == failed_job and rec.alert_text.strip():
+            return (rec.alert_text, None)
+    for rec in records:
+        if rec.verdict == "fail" and rec.alert_text.strip():
+            return (rec.alert_text, None)
+    for rec in records:
+        if rec.alert_text.strip():
+            return (rec.alert_text, None)
+    failed_records = [rec for rec in records if rec.verdict == "fail"]
+    if failed_records:
+        target = next(
+            (rec for rec in failed_records if rec.phase == failed_job),
+            failed_records[-1],
+        )
+        kind = "PRODUCTION promotion" if promote_prod else "staging soak"
+        state = _STAGE_ALERT_STATE_BY_JOB.get(failed_job or target.phase, "failed")
+        red_hooks, _ = hook_findings_from_stage_records([target])
+        if red_hooks:
+            head = (
+                f"⚠️ Post-deploy hook FAILED for {after} ({kind}; container deploys succeeded)"
+                f": {_STAGE_ALERT_STATE_BY_JOB['post']}."
+            )
+            lines = [head, *(line for _k, line in red_hooks), f"Run: {run_url}"]
+            return ("\n".join(lines), None)
+        header = (
+            f"🛑 IaC reconcile REFUSED for {after} ({kind}): {state}; nothing was deployed."
+            if (failed_job or target.phase) == "pre"
+            else f"🚨 IaC reconcile FAILED for {after} ({kind}): {state}."
+        )
+        lines = [
+            header,
+            *(
+                f"- {chk.name}: {chk.detail.strip()[:200] or 'failed'}"
+                for chk in target.checks
+                if not chk.skipped and not chk.ok
+            ),
+            f"Run: {run_url}",
+        ]
+        return ("\n".join(lines), None)
+    kind = "PRODUCTION promotion" if promote_prod else "staging soak"
+    state = _STAGE_ALERT_STATE_BY_JOB.get(failed_job, "")
+    crash_fallback_text = (
+        f"🚨 IaC reconcile FAILED for {after} ({kind}) before any "
+        f"deploy result was recorded (guard, provenance or runner unreachable)"
+        + (f"; state: {state}" if state else "")
+        + f".\nRun: {run_url}"
+    )
+    return (crash_fallback_text, None)
+
+
+def _parse_finding_arg(raw: str) -> Finding:
+    if "=" in raw:
+        key, line = raw.split("=", 1)
+        return Finding(key, line)
+    return Finding(raw)
+
+
+def _stdout_report(text: str, _env: Mapping[str, str]) -> bool:
+    print(text)
+    return True
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """CLI entry point for ``python -m common.observability.page_dedup`` (#2193)."""
+    eff_env = os.environ if env is None else env
+    parser = argparse.ArgumentParser(
+        description="cross-run GitHub-issue alert deduplication and StageRecord alert router"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_alert = sub.add_parser("alert", help="deduplicate and deliver a failure alert")
+    p_alert.add_argument("--job", required=True)
+    p_alert.add_argument("--label", default="")
+    p_alert.add_argument("--finding", action="append", default=[])
+    p_alert.add_argument("--message", default="")
+    p_alert.add_argument("--detail", default="")
+    p_alert.add_argument("--sticky-prefix", default="")
+    p_alert.add_argument("--green", action="append", default=[])
+    p_alert.add_argument("--unevaluated", action="append", default=[])
+    p_alert.add_argument("--observed-clean", action="store_true")
+    p_alert.add_argument("--no-feishu", action="store_true")
+    p_alert.add_argument("--mode", choices=(FULL, OPEN_ONLY, OFF), default=None)
+
+    p_resolve = sub.add_parser("resolve", help="resolve an open deduplicated alert")
+    p_resolve.add_argument("--job", required=True)
+    p_resolve.add_argument("--label", default="")
+    p_resolve.add_argument("--sticky-prefix", default="")
+    p_resolve.add_argument("--green", action="append", default=[])
+    p_resolve.add_argument("--unevaluated", action="append", default=[])
+    p_resolve.add_argument("--no-feishu", action="store_true")
+    p_resolve.add_argument("--mode", choices=(FULL, OPEN_ONLY, OFF), default=None)
+
+    p_sa = sub.add_parser(
+        "stage-alert", help="deliver deduplicated reconcile alert from StageRecords"
+    )
+    p_sa.add_argument("--records-dir", default="stage-records")
+    p_sa.add_argument("--after", default=None)
+    p_sa.add_argument("--promote-prod", action="store_true")
+    p_sa.add_argument("--reconcile-phase", default=None)
+    p_sa.add_argument("--failed-job", default=None)
+    p_sa.add_argument("--label", default="IaC 输入对账")
+
+    p_sr = sub.add_parser(
+        "stage-resolve", help="resolve reconcile alert state from StageRecords"
+    )
+    p_sr.add_argument("--records-dir", default="stage-records")
+    p_sr.add_argument("--after", default=None)
+    p_sr.add_argument("--promote-prod", action="store_true")
+    p_sr.add_argument("--label", default="IaC 输入对账")
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.command == "alert":
+        run_url = run_url_from_env(eff_env)
+        message = args.message or f"🚨 {args.label or args.job} failed.\nRun: {run_url}"
+        findings = (
+            [_parse_finding_arg(item) for item in args.finding]
+            if args.finding
+            else (
+                []
+                if args.observed_clean
+                else [Finding(args.job, message.splitlines()[0])]
+            )
+        )
+        deliver_page = (
+            (lambda _e, _t: None)
+            if args.no_feishu
+            else _alert_delivery.deliver_out_of_band_alert
+        )
+        deliver_rep = _stdout_report if args.no_feishu else None
+        outcome = dedup_page(
+            eff_env,
+            job=args.job,
+            label=args.label,
+            findings=findings,
+            page_message=message,
+            detail=args.detail,
+            deliver_page=deliver_page,
+            deliver_report=deliver_rep,
+            observed_clean=args.observed_clean,
+            unevaluated=args.unevaluated,
+            sticky_prefix=args.sticky_prefix,
+            green=args.green,
+            mode=args.mode,
+        )
+        return outcome.exit_code
+
+    if args.command == "resolve":
+        deliver_page = (
+            (lambda _e, _t: None)
+            if args.no_feishu
+            else _alert_delivery.deliver_out_of_band_alert
+        )
+        outcome = resolve_page_state(
+            eff_env,
+            job=args.job,
+            label=args.label,
+            deliver_page=deliver_page,
+            unevaluated=args.unevaluated,
+            sticky_prefix=args.sticky_prefix,
+            green=args.green,
+            mode=args.mode,
+        )
+        return outcome.exit_code
+
+    promote_prod = bool(
+        args.promote_prod or eff_env.get("INPUT_PROMOTE_PROD") == "true"
+    )
+    after = (
+        args.after
+        if args.after is not None
+        else (eff_env.get("INPUT_AFTER") or eff_env.get("GITHUB_REF_NAME") or "")
+    )
+    env_prefix = "prod" if promote_prod else "staging"
+    records = load_stage_records(args.records_dir, env_prefix=env_prefix)
+    job = "reconcile-iac-inputs-" + ("production" if promote_prod else "staging")
+    mode = FULL if eff_env.get("GITHUB_EVENT_NAME") == "push" else None
+
+    if args.command == "stage-alert":
+        reconcile_phase = (
+            args.reconcile_phase
+            if args.reconcile_phase is not None
+            else (eff_env.get("RECONCILE_PHASE") or "")
+        )
+        failed_job = (
+            args.failed_job
+            if args.failed_job is not None
+            else (eff_env.get("FAILED_JOB") or "")
+        )
+        run_url = (
+            run_url_from_env(eff_env) or "(run URL unavailable outside GitHub Actions)"
+        )
+        alert_text, skip_notice = resolve_stage_failure_alert(
+            records,
+            after=after,
+            promote_prod=promote_prod,
+            run_url=run_url,
+            reconcile_phase=reconcile_phase,
+            failed_job=failed_job,
+        )
+        if skip_notice:
+            print(skip_notice)
+            return 0
+        assert alert_text is not None
+        phase = reconcile_phase or "reconcile"
+        red_hooks, green_hooks = hook_findings_from_stage_records(records)
+        findings_list: list[tuple[str, str]] = red_hooks or [
+            (phase, alert_text.splitlines()[0])
+        ]
+        outcome = dedup_page(
+            eff_env,
+            job=job,
+            label=args.label,
+            findings=findings_list,
+            sticky_prefix=APP_HOOK_KEY_PREFIX,
+            green=green_hooks,
+            detail=alert_text,
+            page_message=alert_text,
+            deliver_page=_alert_delivery.deliver_out_of_band_alert,
+            mode=mode,
+        )
+        return outcome.exit_code
+
+    _, green_hooks = hook_findings_from_stage_records(records)
+    outcome = resolve_page_state(
+        eff_env,
+        job=job,
+        label=args.label,
+        deliver_page=_alert_delivery.deliver_out_of_band_alert,
+        sticky_prefix=APP_HOOK_KEY_PREFIX,
+        green=green_hooks,
+        mode=mode,
+    )
+    return outcome.exit_code
+
+
 __all__ = [
     "ABSENT",
     "ALL_UNEVALUATED",
@@ -896,8 +1255,16 @@ __all__ = [
     "encode_marker",
     "find_state",
     "fingerprint",
+    "hook_findings_from_stage_records",
+    "load_stage_records",
+    "main",
     "make_identity",
     "parse_marker",
     "resolve_page_state",
+    "resolve_stage_failure_alert",
     "run_url_from_env",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

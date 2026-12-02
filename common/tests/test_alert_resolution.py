@@ -74,6 +74,15 @@ RUNNER_STEP = "Runner health — 1Password service account and deploy prerequisi
 def _script(workflow: str, job: str, step_name: str) -> str:
     data = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     (step,) = [s for s in data["jobs"][job]["steps"] if s.get("name") == step_name]
+    run_cmd = step["run"].strip()
+    if run_cmd.startswith("python -m common.observability.page_dedup "):
+        import shlex
+
+        argv = shlex.split(run_cmd)[3:]
+        return (
+            "from common.observability import page_dedup\n"
+            f"raise SystemExit(page_dedup.main({argv!r}))\n"
+        )
     match = re.search(r"python - <<'PY'\n(.*?)\nPY\s*$", step["run"], re.S)
     assert match, step_name
     return match.group(1)
@@ -140,13 +149,19 @@ class World:
         for key in REPORTS:
             monkeypatch.delenv(key, raising=False)
         monkeypatch.delenv("INFRA2_WATCHDOG_VERDICTS_PATH", raising=False)
-        monkeypatch.chdir(tmp_path)  # no reconcile-result.json: the crash alert
+        monkeypatch.chdir(tmp_path)  # no stage-records/: the crash alert
         monkeypatch.setattr(page_dedup, "_api_from_env", lambda env: self.api)
         import common.alerting as alerting
+        import common.alerting.delivery as alert_delivery
         import common.observability.out_of_band_watchdog as watchdog
 
         monkeypatch.setattr(
             watchdog,
+            "deliver_out_of_band_card",
+            lambda env, card, **kw: self.cards.append(card),
+        )
+        monkeypatch.setattr(
+            alert_delivery,
             "deliver_out_of_band_card",
             lambda env, card, **kw: self.cards.append(card),
         )
@@ -523,23 +538,46 @@ def test_a_red_app_hook_resolves_only_when_a_run_evaluates_that_hook_green(
     deploy = {"RECONCILE_PHASE": "reconcile-deploy"}
 
     def result(*hooks: tuple[str, str]) -> None:
-        (tmp_path / "reconcile-result.json").write_text(
-            json.dumps(
-                {
-                    "alert_text": "⚠️ Post-deploy hook FAILED for v1.0.0",
-                    "hook_results": [
-                        {
-                            "service": "truealpha/app",
-                            "slot": slot,
-                            "environment": "staging",
-                            "status": status,
-                            "version_ref": "v0.2.90",
-                            "summary": "journey failed",
-                        }
-                        for slot, status in hooks
-                    ],
-                }
+        from common.core._sdk_wire import CheckVerdict, StageRecord
+
+        records_dir = tmp_path / "stage-records"
+        records_dir.mkdir(exist_ok=True)
+        for existing in records_dir.glob("*.json"):
+            existing.unlink()
+        checks = (
+            tuple(
+                CheckVerdict(
+                    f"truealpha/app:{slot}",
+                    status == "pass",
+                    "[v0.2.90] journey failed" if status != "pass" else "[v0.2.90] ok",
+                )
+                for slot, status in hooks
             )
+            if hooks
+            else (CheckVerdict("post_plan", True, "no post-deploy hooks required"),)
+        )
+        alert_text = (
+            "⚠️ Post-deploy hook FAILED for v1.0.0"
+            if any(status != "pass" for _, status in hooks)
+            else ""
+        )
+        rec = StageRecord(
+            env="staging.release_validation",
+            phase="post",
+            subject="tag:v1.0.0",
+            ref="refs/tags/v1.0.0",
+            event="tag",
+            run_url="https://github.com/wangzitian0/infra2/actions/runs/7",
+            started_at="2026-11-01T00:00:00Z",
+            finished_at="2026-11-01T00:01:00Z",
+            checks=checks,
+            alert_text=alert_text,
+        )
+        (
+            records_dir / "stage-staging.release_validation-post-tag-v1.0.0.json"
+        ).write_text(
+            json.dumps(rec.to_dict()),
+            encoding="utf-8",
         )
 
     # tag vN: the hook is red -> one page, the key is in the state issue
@@ -574,23 +612,38 @@ TRUEALPHA_KEY = "app-hook:truealpha/app:staging_gate:staging"
 
 
 def _write_result(tmp_path, alert_text, *hooks: tuple[str, str, str]) -> None:
-    (tmp_path / "reconcile-result.json").write_text(
-        json.dumps(
-            {
-                "alert_text": alert_text,
-                "hook_results": [
-                    {
-                        "service": svc,
-                        "slot": slot,
-                        "environment": "staging",
-                        "status": status,
-                        "version_ref": "v1",
-                        "summary": "s",
-                    }
-                    for svc, slot, status in hooks
-                ],
-            }
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+
+    records_dir = tmp_path / "stage-records"
+    records_dir.mkdir(exist_ok=True)
+    for existing in records_dir.glob("*.json"):
+        existing.unlink()
+    phase = "post" if hooks else "operation"
+    checks = (
+        tuple(
+            CheckVerdict(f"{svc}:{slot}", status == "pass", "[v1] s")
+            for svc, slot, status in hooks
         )
+        if hooks
+        else (
+            CheckVerdict("staging:platform/x", alert_text is None, alert_text or "ok"),
+        )
+    )
+    rec = StageRecord(
+        env="staging.release_validation",
+        phase=phase,
+        subject="tag:v1",
+        ref="refs/tags/v1",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/7",
+        started_at="2026-11-01T00:00:00Z",
+        finished_at="2026-11-01T00:01:00Z",
+        checks=checks,
+        alert_text=alert_text or "",
+    )
+    (records_dir / f"stage-staging.release_validation-{phase}-tag-v1.json").write_text(
+        json.dumps(rec.to_dict()),
+        encoding="utf-8",
     )
 
 
@@ -638,7 +691,7 @@ def test_the_app_hook_key_prefix_has_one_literal() -> None:
         for p in sorted(files)
         for _ in range(p.read_text(encoding="utf-8").count("app-hook:"))
     ]
-    assert hits == ["common/deploy/deploy_guard_audit.py"]
+    assert hits == ["common/core/_sdk_wire.py"]
 
 
 FINANCE_KEY = "app-hook:finance_report/app:staging_gate:staging"

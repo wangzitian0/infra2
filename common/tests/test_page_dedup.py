@@ -1551,13 +1551,17 @@ def test_audit_steps_page_report_and_resolve(step_env, tmp_path) -> None:
 
 def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -> None:
     import common.deploy.deploy_guard_audit as dga
+    from common.core._sdk_wire import CheckVerdict, StageRecord
 
     api, ch, monkeypatch = step_env
     alert, resolve = DEDUPED_JOBS["scheduled-app-audit"]
     guard_report = tmp_path / "deploy-guard-audit-report.json"
-    hook_report = tmp_path / "scheduled-audit-result.json"
+    stage_dir = tmp_path / "stage-records"
+    stage_record_path = (
+        stage_dir / "stage-staging.provider_regression-post-sha-abc.json"
+    )
     monkeypatch.setenv(dga.REPORT_ENV, str(guard_report))
-    monkeypatch.setenv("SCHEDULED_AUDIT_RESULT", str(hook_report))
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(stage_dir))
 
     def write_state(
         *, canary_fail=False, hook_summary="verdict age 49h", skip_hooks=False
@@ -1570,25 +1574,27 @@ def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -
             }
         guard_report.write_text(json.dumps({"checks": checks}), encoding="utf-8")
         if skip_hooks:
-            hook_report.unlink(missing_ok=True)
+            stage_record_path.unlink(missing_ok=True)
         else:
-            hook_report.write_text(
-                json.dumps(
-                    {
-                        "scheduled_audit_results": [
-                            {
-                                "service": "truealpha/app",
-                                "slot": "scheduled_audit",
-                                "environment": "staging",
-                                "version_ref": "v0.2.87",
-                                "status": "fail" if hook_summary else "pass",
-                                "summary": hook_summary or "ok",
-                            }
-                        ]
-                    }
+            stage_dir.mkdir(exist_ok=True)
+            rec = StageRecord(
+                env="staging.provider_regression",
+                phase="post",
+                subject="sha:abc",
+                ref="refs/heads/main",
+                event="schedule",
+                run_url="https://github.com/wangzitian0/infra2/actions/runs/9",
+                started_at="2026-11-01T00:00:00Z",
+                finished_at="2026-11-01T00:01:00Z",
+                checks=(
+                    CheckVerdict(
+                        "truealpha/app:scheduled_audit",
+                        not bool(hook_summary),
+                        f"[v0.2.87] {hook_summary or 'ok'}",
+                    ),
                 ),
-                encoding="utf-8",
             )
+            stage_record_path.write_text(json.dumps(rec.to_dict()), encoding="utf-8")
 
     def unproven():
         write_state(hook_summary="", skip_hooks=True)
@@ -1611,6 +1617,165 @@ def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -
         clean_step="resolve",
         resolved_header="✅ [已恢复] 应用运行态与 Canary 定时审计",
     )
+
+
+def test_page_dedup_cli_alert_resolve_and_stage_bus(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#2193: `python -m common.observability.page_dedup` drives alert, resolve, stage-alert, and stage-resolve."""
+    import common.alerting.delivery as alert_delivery
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+    from common.observability import page_dedup
+
+    api = FakeIssues()
+    pages: list[str] = []
+    monkeypatch.setattr(page_dedup, "_api_from_env", lambda _env: api)
+    monkeypatch.setattr(
+        alert_delivery,
+        "deliver_out_of_band_alert",
+        lambda _env, text: pages.append(text),
+    )
+
+    base_env = {
+        "GITHUB_EVENT_NAME": "schedule",
+        "GITHUB_REPOSITORY": "wangzitian0/infra2",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_TOKEN": "tok",
+    }
+
+    # 1. Generic `alert --no-feishu` and `resolve --no-feishu`
+    assert (
+        page_dedup.main(
+            [
+                "alert",
+                "--job",
+                "ops-checks.cli-test",
+                "--label",
+                "CLI Test",
+                "--finding",
+                "k1=first failure",
+                "--no-feishu",
+            ],
+            env=base_env,
+        )
+        == 0
+    )
+    assert pages == []
+    assert api.open_titles() == ["ops-checks paged: ops-checks.cli-test"]
+    capsys.readouterr()
+
+    age_state(api, "ops-checks.cli-test", 1)
+    assert (
+        page_dedup.main(
+            [
+                "alert",
+                "--job",
+                "ops-checks.cli-test",
+                "--label",
+                "CLI Test",
+                "--finding",
+                "k1=first failure",
+                "--no-feishu",
+            ],
+            env=base_env,
+        )
+        == 0
+    )
+    assert "仍未恢复 · 第 2 天 · ops-checks.cli-test" in capsys.readouterr().out
+
+    assert (
+        page_dedup.main(
+            [
+                "resolve",
+                "--job",
+                "ops-checks.cli-test",
+                "--label",
+                "CLI Test",
+                "--no-feishu",
+            ],
+            env=base_env,
+        )
+        == 0
+    )
+    assert api.open_titles() == []
+
+    # 2. `stage-alert` and `stage-resolve` from `StageRecord` directory
+    records_dir = tmp_path / "stage-records"
+    records_dir.mkdir()
+    red_post = StageRecord(
+        env="staging.release_validation",
+        phase="post",
+        subject="tag:v3.2.100",
+        ref="refs/tags/v3.2.100",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/42",
+        started_at="2026-12-01T00:00:00Z",
+        finished_at="2026-12-01T00:01:00Z",
+        checks=(
+            CheckVerdict(
+                "truealpha/app:staging_gate",
+                False,
+                "[v0.3.1] core journey failed",
+            ),
+        ),
+        alert_text="⚠️ Post-deploy hook FAILED for v3.2.100",
+    )
+    record_file = (
+        records_dir / "stage-staging.release_validation-post-tag-v3.2.100.json"
+    )
+    record_file.write_text(json.dumps(red_post.to_dict()), encoding="utf-8")
+
+    stage_env = {
+        **base_env,
+        "GITHUB_EVENT_NAME": "push",
+        "INPUT_AFTER": "v3.2.100",
+        "INPUT_PROMOTE_PROD": "false",
+        "RECONCILE_PHASE": "reconcile-deploy",
+        "FAILED_JOB": "post",
+    }
+    assert (
+        page_dedup.main(
+            ["stage-alert", "--records-dir", str(records_dir)],
+            env=stage_env,
+        )
+        == 0
+    )
+    assert len(pages) == 1
+    assert "Post-deploy hook FAILED for v3.2.100" in pages[0]
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+    green_post = StageRecord(
+        env="staging.release_validation",
+        phase="post",
+        subject="tag:v3.2.101",
+        ref="refs/tags/v3.2.101",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/43",
+        started_at="2026-12-01T00:02:00Z",
+        finished_at="2026-12-01T00:03:00Z",
+        checks=(
+            CheckVerdict(
+                "truealpha/app:staging_gate",
+                True,
+                "[v0.3.2] ok",
+            ),
+        ),
+    )
+    record_file.write_text(json.dumps(green_post.to_dict()), encoding="utf-8")
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env={
+                **base_env,
+                "GITHUB_EVENT_NAME": "push",
+                "INPUT_PROMOTE_PROD": "false",
+            },
+        )
+        == 0
+    )
+    assert len(pages) == 2 and pages[-1].startswith("✅ [已恢复]")
+    assert api.open_titles() == []
 
 
 def test_hook_duration_report_steps_page_report_and_resolve(step_env, capsys) -> None:

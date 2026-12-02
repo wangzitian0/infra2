@@ -115,8 +115,7 @@ jobs:
           INPUT_PROMOTE_PROD: ${{ inputs.promote_prod || false }}
         run: |
           set -euo pipefail
-          args=(--phase pre --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN"
-                --output-json reconcile-result.json)
+          args=(--phase pre --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN")
           [[ -n "$INPUT_BEFORE" ]] && args+=(--before "$INPUT_BEFORE")
           [[ "$INPUT_DRY_RUN" == "true" ]] && args+=(--dry-run)
           if [[ "$INPUT_PROMOTE_PROD" == "true" ]]; then
@@ -125,15 +124,6 @@ jobs:
             args+=(--env staging)
           fi
           python -m tools.reconcile_iac_inputs "${args[@]}"
-
-      - name: Upload reconcile result
-        uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: iac-input-reconcile-result-pre
-          path: reconcile-result.json
-          if-no-files-found: ignore
-          overwrite: true
 
       - name: Upload stage record pre
         uses: actions/upload-artifact@v7
@@ -174,11 +164,11 @@ jobs:
           else
             sync_args+=(--create-pr)
           fi
-          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m tools.reconcile_iac_inputs "${sync_args[@]}"
+          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"
           # The Canary image pin follows the newest infra2-sdk release (#1823 Step 0).
           pin_args=(--sync-sdk-pins --output-json sync-sdk-pins.json)
           [[ "$INPUT_DRY_RUN" == "true" ]] || pin_args+=(--create-pr)
-          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m tools.reconcile_iac_inputs "${pin_args[@]}"
+          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${pin_args[@]}"
 
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
@@ -387,7 +377,6 @@ jobs:
 
           args=(--phase operation --domain "$INTERNAL_DOMAIN"
                 --timeout 3300
-                --output-json reconcile-result.json
                 "${base_args[@]}")
           [[ "$dry_run" == "true" ]] && args+=(--dry-run)
           # `smoke` runs here. prod_gate runs here too, before the marker; staging_gate runs in `post`.
@@ -451,19 +440,10 @@ jobs:
           SIGNOZ_OUTCOME: ${{ steps.signoz.outcome }}
         run: |
           set -euo pipefail
-          marker_args=(--record-production-marker --after "$RECONCILE_AFTER" --promote-prod --domain "$INTERNAL_DOMAIN" --output-json reconcile-result.json)
+          marker_args=(--record-production-marker --after "$RECONCILE_AFTER" --promote-prod --domain "$INTERNAL_DOMAIN")
           [[ -n "${RECONCILE_BEFORE:-}" ]] && marker_args+=(--before "$RECONCILE_BEFORE")
           [[ "$SIGNOZ_OUTCOME" == "failure" ]] && marker_args+=(--observability-failed)
           python -m tools.reconcile_iac_inputs "${marker_args[@]}"
-
-      - name: Upload reconcile result
-        uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: iac-input-reconcile-result-operation
-          path: reconcile-result.json
-          if-no-files-found: ignore
-          overwrite: true
 
       - name: Upload stage record operation
         uses: actions/upload-artifact@v7
@@ -515,6 +495,15 @@ jobs:
       - name: Restore App tool caches
         uses: ./.github/actions/app-caches
 
+      - name: Download operation stage record
+        if: ${{ inputs.phase != 'post' }}
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: stage-*-operation-*
+          path: stage-records
+          merge-multiple: true
+
       - name: Post phase
         env:
           INPUT_AFTER: ${{ inputs.after || github.ref_name }}
@@ -523,8 +512,7 @@ jobs:
           INPUT_PROMOTE_PROD: ${{ inputs.promote_prod || false }}
         run: |
           set -euo pipefail
-          args=(--phase post --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN"
-                --output-json reconcile-result.json)
+          args=(--phase post --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN")
           [[ -n "$INPUT_BEFORE" ]] && args+=(--before "$INPUT_BEFORE")
           [[ "$INPUT_DRY_RUN" == "true" ]] && args+=(--dry-run)
           if [[ "$INPUT_PROMOTE_PROD" == "true" ]]; then
@@ -533,15 +521,6 @@ jobs:
             args+=(--env staging)
           fi
           python -m tools.reconcile_iac_inputs "${args[@]}"
-
-      - name: Upload reconcile result
-        uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: iac-input-reconcile-result-post
-          path: reconcile-result.json
-          if-no-files-found: ignore
-          overwrite: true
 
       - name: Upload stage record post
         uses: actions/upload-artifact@v7
@@ -556,7 +535,7 @@ jobs:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
     name: alert and stage card
     needs: [pre, operation, post, sync-inputs]
-    # Reads the results and records of the train jobs. It holds only the delivery secrets of
+    # Reads the stage records of the train jobs. It holds only the delivery secrets of
     # the alert, so a refusal in `pre` (which holds no secret) still reaches the owner.
     # Successful schedule/sync-only runs skip alert; failed sync runs still report here.
     if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && ((github.event_name != 'schedule' && !inputs.sync_app_releases) || needs.sync-inputs.result == 'failure' || needs.operation.result == 'failure') }}
@@ -591,12 +570,6 @@ jobs:
       - name: Set up the train
         uses: ./.github/actions/train-setup
 
-      - name: Download the results of the train jobs
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          pattern: iac-input-reconcile-result-*
-
       - name: Download the stage records of the train jobs
         uses: actions/download-artifact@v8
         continue-on-error: true
@@ -604,16 +577,6 @@ jobs:
           pattern: stage-*
           path: stage-records
           merge-multiple: true
-
-      # One result file for the alert steps: the first alert text of the three jobs and every hook result.
-      - name: Merge the results of the train jobs
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(iac-input-reconcile-result-*/reconcile-result.json)
-          if (( ${#files[@]} )); then
-            jq -s '{alert_text: ([.[].alert_text | select(. != null)] | first), hook_results: ([.[].hook_results // []] | add // [])}' "${files[@]}" > reconcile-result.json
-          fi
 
       # v1.1.57's reconcile (2026-09-07 08:35Z) recorded onepassword_auth_failed for
       # platform/alerting and unknown_invoke_failure for truealpha/data_engine twenty minutes
@@ -626,59 +589,7 @@ jobs:
           RECONCILE_PHASE: ${{ env.RECONCILE_PHASE || '' }}
           FAILED_JOB: ${{ env.FAILED_JOB || '' }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          from common.deploy.deploy_guard_audit import APP_HOOK_KEY_PREFIX
-          from common.observability.page_dedup import FULL, dedup_page
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from tools.reconcile_iac_inputs import (
-              hook_findings_from_result,
-              resolve_workflow_failure_alert,
-          )
-
-          run_url = "/".join(
-              v for v in (
-                  os.environ.get("GITHUB_SERVER_URL"),
-                  os.environ.get("GITHUB_REPOSITORY"),
-                  "actions/runs",
-                  os.environ.get("GITHUB_RUN_ID"),
-              ) if v
-          )
-          alert_text, skip_notice = resolve_workflow_failure_alert(
-              Path("reconcile-result.json"),
-              after=os.environ.get("INPUT_AFTER") or "",
-              promote_prod=os.environ.get("INPUT_PROMOTE_PROD") == "true",
-              run_url=run_url,
-              reconcile_phase=os.environ.get("RECONCILE_PHASE") or "",
-              failed_job=os.environ.get("FAILED_JOB") or "",
-          )
-          if skip_notice:
-              print(skip_notice)
-              raise SystemExit(0)
-          assert alert_text is not None
-          # one dedup state per environment: a staging recovery never resolves production
-          job = "reconcile-iac-inputs-" + ("production" if os.environ.get("INPUT_PROMOTE_PROD") == "true" else "staging")
-          phase = os.environ.get("RECONCILE_PHASE") or "reconcile"
-          # each red App hook is its own finding, keyed as the nightly audit keys it (#1634)
-          red_hooks, green_hooks = hook_findings_from_result(Path("reconcile-result.json"))
-          findings = red_hooks or [(phase, alert_text.splitlines()[0])]
-          outcome = dedup_page(
-              os.environ,
-              job=job,
-              label="IaC 输入对账",
-              findings=findings,
-              sticky_prefix=APP_HOOK_KEY_PREFIX,
-              green=green_hooks,
-              detail=alert_text,
-              page_message=alert_text,
-              deliver_page=deliver_out_of_band_alert,
-              # the tag push is the staging train: dedup runs for it too
-              mode=FULL if os.environ.get("GITHUB_EVENT_NAME") == "push" else None,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup stage-alert --records-dir stage-records
 
       # Only a run that reached the deploy phase proves the deploy path is healthy again:
       # a sync-only, dry-run or refused run neither pages nor resolves.
@@ -687,29 +598,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_PROMOTE_PROD: ${{ inputs.promote_prod || false }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import FULL, resolve_page_state
-          from pathlib import Path
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from common.deploy.deploy_guard_audit import APP_HOOK_KEY_PREFIX
-          from tools.reconcile_iac_inputs import hook_findings_from_result
-
-          job = "reconcile-iac-inputs-" + ("production" if os.environ.get("INPUT_PROMOTE_PROD") == "true" else "staging")
-          # a red hook key stays open until a run evaluates that hook green (#1634)
-          _, green_hooks = hook_findings_from_result(Path("reconcile-result.json"))
-          outcome = resolve_page_state(
-              os.environ,
-              job=job,
-              label="IaC 输入对账",
-              deliver_page=deliver_out_of_band_alert,
-              sticky_prefix=APP_HOOK_KEY_PREFIX,
-              green=green_hooks,
-              mode=FULL if os.environ.get("GITHUB_EVENT_NAME") == "push" else None,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup stage-resolve --records-dir stage-records
 
       # One card for the stage, from the records of the three jobs. It never stops the run.
       - name: Show the stage card

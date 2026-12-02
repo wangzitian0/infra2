@@ -11,9 +11,13 @@ from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from common.core._sdk_wire import CheckVerdict, record_verdicts, redact_text
+from common.core._sdk_wire import (
+    CheckVerdict,
+    StageRecord,
+    record_verdicts,
+    redact_text,
+)
 from common.core.http_transport import _github_api_url, _github_headers, _urlopen_json
-from common.deploy.stage_record import StageRecord
 
 _API_TIMEOUT_SECONDS = 20.0
 _TITLE_PREFIX = "ops-checks watchdog is red: "

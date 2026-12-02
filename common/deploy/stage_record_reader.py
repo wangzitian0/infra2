@@ -537,12 +537,11 @@ def read_record(
 def staging_gates_verdict(
     records: Sequence[Mapping[str, Any]], required: Mapping[str, str]
 ) -> tuple[bool, str]:
-    """Every required ``(service, version_ref)`` has a green ``staging_gate`` check (#1563).
+    """Every required ``(service, version_ref)`` has a green ``staging_gate`` or ``hash_skip`` check (#1563, #2193).
 
     ``records`` are the green post records of the staging soaks since the last production
-    marker. The post writer starts the ``detail`` of a hook check with ``[<version_ref>]``.
-    A service is missing when no record holds its check at that version, and failed when any
-    such check is red.
+    marker. The post writer starts the ``detail`` of a hook check with ``[<version_ref>]`` or
+    emits ``<service>:hash_skip`` when an unchanged unit skipped deploy and gate in Staging.
     """
     missing: list[str] = []
     failed: list[str] = []
@@ -555,9 +554,22 @@ def staging_gates_verdict(
             if check.get("name") == f"{svc}:staging_gate"
             and str(check.get("detail", "")).startswith(f"[{ver}]")
         ]
-        if not found:
+        if found:
+            if not all(check.get("ok") is True for check in found):
+                failed.append(f"{svc}@{ver}")
+            continue
+        skip_found = [
+            check
+            for record in records
+            if svc != "platform/todo"
+            or (bool(record.get("subject")) and record.get("subject") == f"tag:{ver}")
+            for check in record.get("checks", ())
+            if check.get("name") == f"{svc}:hash_skip"
+            and str(check.get("detail") or "").startswith(f"[{ver}]")
+        ]
+        if not skip_found:
             missing.append(f"{svc}@{ver}")
-        elif not all(check.get("ok") is True for check in found):
+        elif not all(check.get("ok") is True for check in skip_found):
             failed.append(f"{svc}@{ver}")
     if missing or failed:
         parts = [

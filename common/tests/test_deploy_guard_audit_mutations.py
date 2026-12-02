@@ -322,20 +322,21 @@ def test_audit_cli_includes_vault_agent_template_and_prints_per_root_breakdown(
 def test_recorded_check_cli_corrupt_report_and_scheduled_audit_crash_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#1590: `cli()` records pass/fail/skipped checks, corrupt or missing reports remain
+    """#1590/#2193: `cli()` records pass/fail/skipped checks, corrupt or missing reports remain
     unevaluated (`['']` / `observed_all_clean=False`), and a crashed `--run-scheduled-audit`
-    step without `scheduled-audit-result.json` surfaces `guard:scheduled-app-audit`."""
+    step without a `staging.provider_regression` `StageRecord` surfaces `guard:scheduled-app-audit`."""
     import json
     import sys
+    from common.core._sdk_wire import CheckVerdict, StageRecord
 
     guard_report = tmp_path / "guard-report.json"
-    hook_report = tmp_path / "hook-report.json"
+    stage_dir = tmp_path / "stage-records"
     env = {
         deploy_guard_audit.REPORT_ENV: str(guard_report),
-        "SCHEDULED_AUDIT_RESULT": str(hook_report),
+        "STAGE_RECORD_DIR": str(stage_dir),
     }
     monkeypatch.setenv(deploy_guard_audit.REPORT_ENV, str(guard_report))
-    monkeypatch.setenv("SCHEDULED_AUDIT_RESULT", str(hook_report))
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(stage_dir))
 
     # Both missing -> nothing observed, all unevaluated (`[""]`)
     assert deploy_guard_audit.unevaluated_prefixes(env) == [""]
@@ -343,7 +344,9 @@ def test_recorded_check_cli_corrupt_report_and_scheduled_audit_crash_fallback(
 
     # Corrupt JSON in both -> treated safely as empty/unreadable, never clean
     guard_report.write_text("{corrupt", encoding="utf-8")
-    hook_report.write_text("{corrupt", encoding="utf-8")
+    stage_dir.mkdir(exist_ok=True)
+    corrupt_record = stage_dir / "stage-staging.provider_regression-post-sha-abc.json"
+    corrupt_record.write_text("{corrupt", encoding="utf-8")
     assert deploy_guard_audit.unevaluated_prefixes(env) == [""]
     assert deploy_guard_audit.observed_all_clean(env) is False
 
@@ -369,7 +372,7 @@ def test_recorded_check_cli_corrupt_report_and_scheduled_audit_crash_fallback(
         ]
     )
     assert rc == 3
-    # When `hook-report.json` is corrupt/missing, the crashed runner step itself surfaces
+    # When `StageRecord` is corrupt/missing, the crashed runner step itself surfaces
     pairs = deploy_guard_audit.confirmed_finding_pairs(env)
     assert pairs == [
         (
@@ -378,24 +381,25 @@ def test_recorded_check_cli_corrupt_report_and_scheduled_audit_crash_fallback(
         )
     ]
 
-    # Once `hook-report.json` contains a concrete failing `app-hook:*` item, granular key wins
-    hook_report.write_text(
-        json.dumps(
-            {
-                "scheduled_audit_results": [
-                    {
-                        "service": "finance_report/app",
-                        "slot": "scheduled_audit",
-                        "environment": "staging",
-                        "version_ref": "v0.1.0",
-                        "status": "fail",
-                        "summary": "smoke failed",
-                    }
-                ]
-            }
+    # Once `StageRecord` contains a concrete failing `app-hook:*` check, granular key wins
+    rec = StageRecord(
+        env="staging.provider_regression",
+        phase="post",
+        subject="sha:abc",
+        ref="refs/heads/main",
+        event="schedule",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/8",
+        started_at="2026-11-01T00:00:00Z",
+        finished_at="2026-11-01T00:01:00Z",
+        checks=(
+            CheckVerdict(
+                "finance_report/app:scheduled_audit",
+                False,
+                "[v0.1.0] smoke failed",
+            ),
         ),
-        encoding="utf-8",
     )
+    corrupt_record.write_text(json.dumps(rec.to_dict()), encoding="utf-8")
     assert deploy_guard_audit.confirmed_finding_pairs(env) == [
         (
             "app-hook:finance_report/app:scheduled_audit:staging",
