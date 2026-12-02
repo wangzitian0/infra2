@@ -1,0 +1,83 @@
+# TEMPORARY DIAGNOSTIC (#2166). Do not merge: the pull request that adds this file is closed
+# after one run. It downloads the infra2-sdk release wheel many times on hosted runners and
+# prints each answer that is not the wheel, with its status, headers and first bytes.
+name: diag-wheel-download
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/diag-wheel-download.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: probe ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Download with curl, one hop at a time
+        env:
+          URL: https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl
+          GOOD: 0bad2802a5b2e60c4cece5acac91f2d7f35e42a7f7eb350e27c379692e419269
+        run: |
+          set -u
+          strip() { sed -E 's/\?[^ \r"]*/?<query>/g'; }
+          total=0; bad=0; failed_hop=0
+          for i in $(seq 1 250); do
+            total=$((total + 1))
+            hop1=$(curl -sS -o /dev/null -D h1 -w '%{http_code} %{redirect_url}' --max-time 30 "$URL" 2>&1) || true
+            code1=${hop1%% *}; target=${hop1#* }
+            if [ "$code1" != "302" ] || [ -z "$target" ]; then
+              failed_hop=$((failed_hop + 1))
+              echo "::warning::sample $i at $(date -u +%H:%M:%S): github.com answered $code1"; strip < h1 | head -20
+              continue
+            fi
+            hop2=$(curl -sS -o body -D h2 -w '%{http_code} %{size_download} %{remote_ip} %{http_version}' --max-time 60 "$target" 2>&1) || true
+            sum=$(sha256sum body | cut -c1-64)
+            if [ "$sum" != "$GOOD" ]; then
+              bad=$((bad + 1))
+              echo "::warning::sample $i at $(date -u +%H:%M:%S): asset host answered '$hop2', body sha256 $sum"
+              echo "--- github.com headers"; grep -iE '^(HTTP|x-github-request-id|date)' h1 | strip
+              echo "--- asset host headers"; strip < h2
+              echo "--- first 600 bytes of the body"; head -c 600 body | strip; echo
+            fi
+          done
+          echo "curl: samples=$total not_the_wheel=$bad github_hop_not_302=$failed_hop"
+      - name: Download with pip, 60 times, fresh cache
+        env:
+          URL: https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl
+          GOOD: 0bad2802a5b2e60c4cece5acac91f2d7f35e42a7f7eb350e27c379692e419269
+        run: |
+          set -u
+          bad=0
+          for i in $(seq 1 60); do
+            d=$(mktemp -d)
+            if ! python3 -m pip download --no-cache-dir --no-deps -vvv -d "$d" "infra2-sdk @ $URL#sha256=$GOOD" > "$d.log" 2>&1; then
+              bad=$((bad + 1))
+              echo "::warning::pip sample $i at $(date -u +%H:%M:%S) failed"
+              grep -E '"GET |HTTP/1.1" [0-9]{3}|Downloading|HASHES|Expected|Got' "$d.log" | sed -E 's/\?[^ "]*/?<query>/g' | head -12
+            fi
+            rm -rf "$d" "$d.log"
+          done
+          echo "pip: samples=60 failed=$bad"
+      - name: Download with uv, 60 times, fresh cache
+        env:
+          URL: https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl
+        run: |
+          set -u
+          python3 -m pip install --quiet uv==0.13.10
+          uv --version
+          bad=0
+          for i in $(seq 1 60); do
+            d=$(mktemp -d)
+            if ! UV_CACHE_DIR="$d/c" uv pip install --dry-run --no-deps -v --python-version 3.12 --target "$d/t" "infra2-sdk @ $URL" > "$d.log" 2>&1; then
+              bad=$((bad + 1))
+              echo "::warning::uv sample $i at $(date -u +%H:%M:%S) failed"
+              grep -E 'Received|HTTP|Range|stream|unexpected|error|cause' "$d.log" | sed -E 's/\?[^ "]*/?<query>/g' | head -14
+            fi
+            rm -rf "$d" "$d.log"
+          done
+          echo "uv: samples=60 failed=$bad"
