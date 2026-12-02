@@ -74,6 +74,57 @@ def update_repos_yaml_release_tags(
     return True
 
 
+def _reverted_app_tags(
+    repo_root: Path,
+    pinned_tags: Mapping[str, str],
+    *,
+    max_commits: int = 20,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> dict[str, set[str]]:
+    """Return remote App tags that were already pinned and reverted in ``harness/repos.yaml``."""
+    root_path = Path(repo_root)
+    if not (root_path / ".git").exists():
+        return {}
+    try:
+        logged = runner(
+            [
+                "git",
+                "log",
+                "--format=%H",
+                "-n",
+                str(max_commits),
+                "--",
+                HARNESS_REPOS_PATH,
+            ],
+            cwd=root_path,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if getattr(logged, "returncode", 1) != 0:
+        return {}
+    reverted: dict[str, set[str]] = {}
+    for sha in (logged.stdout or "").splitlines():
+        rev = sha.strip()
+        if not rev:
+            continue
+        try:
+            hist_tags = load_app_release_tags(root_path, rev=rev, runner=runner)
+        except Exception:  # noqa: BLE001
+            continue
+        for service, hist_tag in hist_tags.items():
+            pinned = pinned_tags.get(service, "")
+            if (
+                pinned
+                and RELEASE_TAG_RE.fullmatch(pinned)
+                and RELEASE_TAG_RE.fullmatch(hist_tag)
+                and version_key(hist_tag) > version_key(pinned)
+            ):
+                reverted.setdefault(service, set()).add(hist_tag)
+    return reverted
+
+
 def _query_remote_app_refs(
     repo_url: str,
     *,
@@ -291,6 +342,7 @@ def sync_app_releases(
     """Pull-based App version sync against remote App repositories (#1416, #1554)."""
     del domain
     pinned_tags = load_app_release_tags(repo_root, runner=runner)
+    reverted_tags = _reverted_app_tags(repo_root, pinned_tags, runner=runner)
     target_services = (
         [str(s) for s in services if str(s)] if services else sorted(APP_SOURCES.keys())
     )
@@ -319,7 +371,15 @@ def sync_app_releases(
         target_sha = latest_tag_sha
 
         drifted = bool(target_tag and target_tag != pinned_tag)
+        reverted_held_reason = ""
         sdk_held_reason = ""
+        if drifted and target_tag in reverted_tags.get(service, set()):
+            reverted_held_reason = (
+                f"{service}={target_tag} was previously pinned and reverted to "
+                f"{pinned_tag}; holding until a newer tag is released"
+            )
+            sys.stderr.write(f"::warning::{reverted_held_reason}\n")
+            drifted = False
         if drifted:
             if (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(
@@ -357,6 +417,7 @@ def sync_app_releases(
             "next_app_tag": computed_next_tag,
             "target_tag": target_tag,
             "target_sha": target_sha,
+            "reverted_held_reason": reverted_held_reason,
             "sdk_held_reason": sdk_held_reason,
             "needs_update": drifted,
         }
