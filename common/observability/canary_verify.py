@@ -1321,7 +1321,7 @@ def verify_canary(
         f"{feishu_cmd} && "
         f"{llm_block}"
         f'echo "=== WORKER ===" && '
-        f'{{ worker_out=$(docker exec {container} sh -c \'if [ -f /app/worker.py ]; then python3 /app/worker.py --once --health-url http://127.0.0.1:8000/readyz; else printf "{{\\"status\\":\\"unsupported\\"}}\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$worker_out" $?; }} && '
+        f'{{ worker_out=$(docker exec {container} sh -c \'if [ -f /app/worker.py ]; then python3 /app/worker.py --once --health-url http://127.0.0.1:8000/health; else printf "{{\\"status\\":\\"unsupported\\"}}\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$worker_out" $?; }} && '
         f'echo "=== SCHEMA_CHECK ===" && '
         f'{{ schema_out=$(docker exec {container} sh -c \'if [ -f /app/canary_schema.py ]; then [ -f /secrets/.env ] && {{ set -a; . /secrets/.env; set +a; }}; {db_rewrite}PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}/app"; export PYTHONPATH; if python3 -m infra2_sdk.delivery --help 2>&1 | grep -q check-schema; then python3 -m infra2_sdk.delivery check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; else python3 -m infra2_sdk.storage check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; fi; else printf "UNSUPPORTED\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$schema_out" $?; }}'
     )

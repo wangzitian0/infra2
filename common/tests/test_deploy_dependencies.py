@@ -94,20 +94,27 @@ def test_declared_dependency_glob():
 
 
 def test_shipped_manifest_fans_libs_and_tools_to_alerting():
-    # platform/alerting's Dockerfile bakes common/ and tools/ into its image, so a
-    # change to either MUST redeploy it. This guards against the manifest being
-    # emptied back to a no-op (which would let alerting run stale tooling).
+    # platform/alerting's Dockerfile bakes its runtime common subpackages and probe
+    # tools into its image, so changes to those MUST redeploy it, while changes to
+    # tests or unrelated deploy/CLI tooling fan out to nothing for alerting.
     manifest = load_dependency_manifest()
     assert "platform/alerting" in match_changed_services(
-        ["common/deploy/deployer.py"], manifest=manifest
+        ["common/alerting/card.py"], manifest=manifest
     )
     assert "platform/alerting" in match_changed_services(
+        ["tools/infra_probe_runner.py"], manifest=manifest
+    )
+    assert "platform/alerting" not in match_changed_services(
+        ["common/tests/test_alerting.py"], manifest=manifest
+    )
+    assert "platform/alerting" not in match_changed_services(
+        ["common/deploy/deployer.py"], manifest=manifest
+    )
+    assert "platform/alerting" not in match_changed_services(
         ["tools/dokploy_env.py"], manifest=manifest
     )
-    # ...but a common/ change still does NOT fan out to a service that does not
-    # bake it in.
     assert "platform/openpanel" not in match_changed_services(
-        ["common/deploy/deployer.py"], manifest=manifest
+        ["common/alerting/card.py"], manifest=manifest
     )
 
 
@@ -407,21 +414,216 @@ def test_shipped_manifest_has_no_fanout_coverage_violations():
 
 
 def test_alerting_dockerfile_copies_common_and_tools():
-    """#1270, #967: alerting's image must install base PyPI dependencies before COPY uv.lock
-    so lockfile bumps do not invalidate the third-party layer cache, and must COPY common and tools."""
+    """#1270, #967, #2193: alerting's image must install base PyPI dependencies before COPY uv.lock
+    and copy only the runtime common subpackages/helpers and probe-runner tools (never common/tests)."""
     from pathlib import Path
 
     dockerfile = (
         Path(__file__).resolve().parents[2] / "platform/12.alerting/Dockerfile"
     ).read_text(encoding="utf-8")
     for required in (
-        "COPY common /app/common",
-        "COPY tools /app/tools",
+        "COPY common/alerting /app/common/alerting",
+        "COPY common/core /app/common/core",
+        "COPY common/observability /app/common/observability",
+        "COPY common/security /app/common/security",
+        "tools/infra_probe_runner.py",
+        "tools/observability_roundtrip_probe.py",
     ):
         assert required in dockerfile
+    assert "COPY common /app/common" not in dockerfile
+    assert "COPY tools /app/tools" not in dockerfile
+    assert "common/tests" not in dockerfile
     assert "COPY libs" not in dockerfile
     base_pip_idx = dockerfile.index("RUN pip install --no-cache-dir httpx")
     copy_lock_idx = dockerfile.index("COPY uv.lock tools/sdk_requirement.py /tmp/sdk/")
     assert base_pip_idx < copy_lock_idx, (
         "base PyPI dependencies must be installed before COPY uv.lock so lockfile bumps reuse the layer cache (#967)"
     )
+
+
+def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules(
+    monkeypatch,
+):
+    from common.deploy import config_drift
+    from common.deploy import dependencies as deps_mod
+
+    # 1. uv.lock changed WITHOUT changing infra2-sdk -> zero extra x-infra2 stacks selected.
+    same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
+    monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
+    decision_lock = explain_fanout(
+        ["uv.lock"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert decision_lock.selected == {}
+    assert decision_lock.dropped == ["uv.lock"]
+
+    # 2. uv.lock changed WITH infra2-sdk change -> all x-infra2 stacks selected.
+    monkeypatch.setattr(
+        config_drift,
+        "sdk_at_ref",
+        lambda ref: same_sdk if ref == "1" * 40 else ("9.9.2", same_sdk[1], "b" * 64),
+    )
+    decision_sdk_bump = explain_fanout(
+        ["uv.lock"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert "platform/todo" in decision_sdk_bump.selected
+    assert decision_sdk_bump.dropped == []
+
+    # 2b. tools/sdk_requirement.py byte-identical -> zero extra stacks; changed -> all.
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda _ref, paths: {p: b"REQ = 1\n" for p in paths},
+    )
+    decision_req_same = explain_fanout(
+        ["tools/sdk_requirement.py"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert decision_req_same.selected == {}
+    assert decision_req_same.dropped == ["tools/sdk_requirement.py"]
+
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda ref, paths: {
+            p: (b"REQ = 1\n" if ref == "1" * 40 else b"REQ = 2\n") for p in paths
+        },
+    )
+    decision_req_changed = explain_fanout(
+        ["tools/sdk_requirement.py"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert "platform/todo" in decision_req_changed.selected
+    assert decision_req_changed.dropped == []
+
+    # 3. common/security/registry.py changed without changing any compiled YAML -> zero extra stacks.
+    monkeypatch.setattr(
+        deps_mod,
+        "_compiled_hashes_at_ref",
+        lambda _ref, rels, **_kw: {rel: f"hash:{rel}" for rel in rels},
+    )
+    decision_reg = explain_fanout(
+        ["common/security/registry.py"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert decision_reg.selected == {}
+    assert decision_reg.dropped == ["common/security/registry.py"]
+
+    # 4. Compiled output changed only for platform/todo -> only platform/todo selected.
+    monkeypatch.setattr(
+        deps_mod,
+        "_compiled_hashes_at_ref",
+        lambda ref, rels, **_kw: {
+            rel: (
+                f"changed:{ref}"
+                if rel == "platform/30.todo/compose.yaml"
+                else f"same:{rel}"
+            )
+            for rel in rels
+        },
+    )
+    decision_one = explain_fanout(
+        ["common/security/registry.py"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert list(decision_one.selected) == ["platform/todo"]
+    assert decision_one.dropped == []
+
+    # 5. Subprocess failure (None) falls back conservatively to all x-infra2 stacks.
+    monkeypatch.setattr(
+        deps_mod,
+        "_compiled_hashes_at_ref",
+        lambda *_a, **_kw: None,
+    )
+    decision_fallback = explain_fanout(
+        ["common/security/registry.py"],
+        manifest={},
+        before_ref="1" * 40,
+        after_ref="2" * 40,
+    )
+    assert "platform/todo" in decision_fallback.selected
+    assert len(decision_fallback.selected) > 1
+
+
+def test_explain_fanout_real_git_repo_compiles_before_ref_with_before_code(tmp_path):
+    """Unmocked git test: editing registry.py between two commits selects only the changed x-infra2 stack."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip()
+
+    for rel, content in {
+        "common/__init__.py": "",
+        "common/core/__init__.py": "",
+        "common/deploy/__init__.py": "",
+        "common/security/__init__.py": "",
+        "common/security/registry.py": 'VALUES = {"alpha": "v1", "beta": "v1"}\n',
+        "common/deploy/compose_compile.py": (
+            "from common.security.registry import VALUES\n"
+            "def vault_template_for(rel, text):\n"
+            "    return None\n"
+            "def compile_stack(text, *, vault_template=None, mode='deploy'):\n"
+            "    name = 'alpha' if 'alpha' in text else 'beta'\n"
+            "    return f'{name}:{VALUES[name]}\\n'\n"
+        ),
+        "platform/10.alpha/compose.yaml": "x-infra2:\n  service: alpha\n",
+        "platform/20.beta/compose.yaml": "x-infra2:\n  service: beta\n",
+    }.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test User")
+    git("add", ".")
+    git("commit", "-m", "initial")
+    before_sha = git("rev-parse", "HEAD")
+
+    (tmp_path / "common/security/registry.py").write_text(
+        'VALUES = {"alpha": "v2", "beta": "v1"}\n',
+        encoding="utf-8",
+    )
+    git("add", "common/security/registry.py")
+    git("commit", "-m", "update alpha only")
+    after_sha = git("rev-parse", "HEAD")
+
+    decision = explain_fanout(
+        ["common/security/registry.py"],
+        manifest={},
+        before_ref=before_sha,
+        after_ref=after_sha,
+        repo_root=tmp_path,
+    )
+    assert list(decision.selected) == ["platform/alpha"]
+    assert decision.dropped == []
+
+    # Non-existent before_ref must fall back conservatively to all stacks.
+    fallback = explain_fanout(
+        ["common/security/registry.py"],
+        manifest={},
+        before_ref="deadbeef" * 5,
+        after_ref=after_sha,
+        repo_root=tmp_path,
+    )
+    assert set(fallback.selected) == {"platform/alpha", "platform/beta"}

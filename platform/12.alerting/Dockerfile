@@ -23,8 +23,23 @@ RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
     done; exit 1
 
 COPY platform/12.alerting/app.py /app/app.py
-COPY common /app/common
-COPY tools /app/tools
+COPY common/__init__.py common/dokploy_identity_map.json /app/common/
+COPY common/alerting /app/common/alerting
+COPY common/core /app/common/core
+COPY common/observability /app/common/observability
+COPY common/security /app/common/security
+COPY common/deploy/__init__.py \
+    common/deploy/compose_lock.py \
+    common/deploy/dokploy_client.py \
+    common/deploy/env_config.py \
+    common/deploy/env_util.py \
+    common/deploy/in_service.py \
+    common/deploy/ingestion_verify.py \
+    common/deploy/queue.py \
+    common/deploy/routing.py \
+    common/deploy/yaml_text.py \
+    /app/common/deploy/
+COPY tools/infra_probe_runner.py tools/observability_roundtrip_probe.py /app/tools/
 
 ENV PYTHONPATH=/app
 EXPOSE 8080

@@ -51,8 +51,9 @@ class TodoDeployer(Deployer):
     subdomain = None
     service_port = 8000
     canary_slot = CANARY_SLOT
-    redeploy_on_ref_change = True
     secret_key = ""
+    # Canary proves live git_sha on every main push (#1635).
+    redeploy_on_ref_change = True
 
     backups = ()
 
@@ -238,19 +239,37 @@ class TodoDeployer(Deployer):
         return True
 
     @classmethod
-    def apply_secret_supply(cls, c, *, env=None) -> bool:
-        """Write the secrets, then make Postgres agree with the generated password.
-
-        Both `sync` and `pre_compose` call this on every run. The role is provisioned
-        after the supply succeeds and before the containers start, so the canary never
-        probes a role that does not exist yet.
-        """
-        with timed_step("secrets.supply"):
-            supplied = super().apply_secret_supply(c, env=env)
-        if not supplied:
-            return False
+    def _after_secret_supply(
+        cls, c, changed: tuple[str, ...], *, env: str | None = None
+    ) -> bool:
+        """Provision Postgres role when TODO_POSTGRES_PASSWORD changes (#2193)."""
+        if "TODO_POSTGRES_PASSWORD" not in changed:
+            return True
         with timed_step("secrets.postgres_role"):
             return cls._ensure_todo_postgres_role(c, env=env)
+
+    @classmethod
+    def composing(cls, c, env_vars: dict[str, str]) -> str:
+        """Provision Postgres roles, then deploy (`sync` skips pre_compose)."""
+        env_name = env_vars.get("ENV") or cls.env().get("ENV")
+        with timed_step("deploy.postgres_role"):
+            if not cls._ensure_todo_postgres_role(c, env=env_name):
+                raise RuntimeError(
+                    f"{cls.service}: failed to provision Postgres role {cls.TODO_PG_ROLE}"
+                )
+        return super().composing(c, env_vars)
+
+    @classmethod
+    def pre_compose(cls, c) -> dict | None:
+        """Ensure secrets and Postgres role before manual compose."""
+        result = super().pre_compose(c)
+        if result is None:
+            return None
+        env_name = result.get("ENV") or cls.env().get("ENV")
+        with timed_step("secrets.postgres_role"):
+            if not cls._ensure_todo_postgres_role(c, env=env_name):
+                return None
+        return result
 
 
 TodoDeployer.service_name, TodoDeployer.probes, TodoDeployer.secrets = (

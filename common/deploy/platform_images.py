@@ -88,8 +88,9 @@ PLATFORM_IMAGES: dict[str, PlatformImage] = {
             compose="platform/03.s3/compose.yaml",
             services=("s3",),
         ),
-        # The image copies all of common/ and tools/, so its input tag changes on most PRs.
-        # The commit tag needs no pin edit (#1822; the input-tag pin of #2055 was dropped).
+        # The image copies only the runtime alerting/core/observability/security packages,
+        # runtime deploy helpers, and probe-runner tools (excluding common/tests and
+        # rollout/reconcile tooling). The commit tag needs no pin edit (#1822, #2193).
         PlatformImage(
             key="alerting",
             repository=f"{REGISTRY}/infra2-alerting",

@@ -139,7 +139,7 @@ class AppDeployer(Deployer):
         ProbeFacet(
             name="finance-report-backend-http",
             kind="http",
-            target="http://finance_report-backend${ENV_SUFFIX}:8000/health",
+            target="http://finance_report-backend${ENV_SUFFIX}:8000/livez",
             expected="200",
         ),
         ProbeFacet(

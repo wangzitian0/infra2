@@ -20,10 +20,17 @@ from __future__ import annotations
 from common.deploy.yaml_text import safe_load_text
 
 import fnmatch
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from common.core.constants import REPO_ROOT
+from common.core.ref_worktree import run_at_ref
 
 _ROOT = REPO_ROOT
 DEFAULT_MANIFEST = _ROOT / "docs" / "ssot" / "deploy-dependencies.yaml"
@@ -160,8 +167,243 @@ class FanoutDecision:
     dropped: list[str] = field(default_factory=list)
 
 
+_SDK_COMPILER_PATHS = frozenset({"uv.lock"})
+_RAW_BYTE_COMPILER_PATHS = frozenset({"tools/sdk_requirement.py"})
+_COMPILE_AT_REF_TIMEOUT_S = 60
+_SECRET_ENV_RE = re.compile(
+    r"TOKEN|SECRET|PASSWORD|PRIVATE|WEBHOOK|API_KEY|_KEY$", re.I
+)
+_COMPILE_AT_REF_SCRIPT = r"""
+import hashlib, json, sys
+from pathlib import Path
+
+sys.path.insert(0, ".")
+from common.deploy.compose_compile import compile_stack, vault_template_for
+
+out = {}
+for rel in json.loads(sys.stdin.read()):
+    path = Path(rel)
+    if not path.is_file():
+        out[rel] = None
+        continue
+    try:
+        text = path.read_text(encoding="utf-8")
+        vault_template = vault_template_for(rel, text)
+        compiled = compile_stack(text, vault_template=vault_template)
+        out[rel] = hashlib.sha256(compiled.encode("utf-8")).hexdigest()
+    except Exception:
+        out[rel] = None
+print("REF_COMPILED " + json.dumps(out))
+"""
+
+
+def _is_valid_git_ref(ref: str | None) -> bool:
+    if not ref:
+        return False
+    stripped = str(ref).strip()
+    return bool(stripped) and set(stripped) != {"0"}
+
+
+def _call_with_optional_root(fn, *args, repo_root: Path):
+    if Path(repo_root).resolve() != _ROOT.resolve():
+        try:
+            if "root" in inspect.signature(fn).parameters:
+                return fn(*args, root=repo_root)
+        except (TypeError, ValueError):
+            pass
+    return fn(*args)
+
+
+def _is_ancestor_commit(ref: str, *targets: str, repo_root: Path) -> bool:
+    verify = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        cwd=repo_root,
+        capture_output=True,
+    )
+    if verify.returncode != 0:
+        return False
+    for target in targets:
+        if not _is_valid_git_ref(target):
+            continue
+        check = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ref, target],
+            cwd=repo_root,
+            capture_output=True,
+        )
+        if check.returncode == 0:
+            return True
+    return False
+
+
+def _compiled_hashes_at_ref(
+    ref: str,
+    compose_rels: list[str],
+    *,
+    repo_root: Path,
+    ancestor_targets: tuple[str, ...],
+) -> dict[str, str | None] | None:
+    """Compile all x-infra2 stacks using ``ref``'s own code in one subprocess."""
+    if not _is_ancestor_commit(ref, *ancestor_targets, repo_root=repo_root):
+        return None
+    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
+    try:
+        proc = run_at_ref(
+            ref,
+            [sys.executable, "-c", _COMPILE_AT_REF_SCRIPT],
+            root=repo_root,
+            timeout=_COMPILE_AT_REF_TIMEOUT_S,
+            env=env,
+            stdin=json.dumps(compose_rels),
+        )
+    except Exception:  # noqa: BLE001 - conservative fallback on git/subprocess failure
+        return None
+    if proc.returncode != 0:
+        return None
+    line = next(
+        (x for x in proc.stdout.splitlines() if x.startswith("REF_COMPILED ")), None
+    )
+    if line is None:
+        return None
+    try:
+        parsed = json.loads(line.removeprefix("REF_COMPILED "))
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _select_compiler_affected_stacks(
+    compiler_hits: list[str],
+    *,
+    selected: dict[str, str],
+    before_ref: str | None,
+    after_ref: str | None,
+    repo_root: Path,
+) -> bool:
+    """Filter x-infra2 stacks by compile equivalence when before/after refs exist."""
+    stacks = x_infra2_stacks(repo_root)
+    if not stacks:
+        return False
+    if not (_is_valid_git_ref(before_ref) and _is_valid_git_ref(after_ref)):
+        for service_key in stacks:
+            selected.setdefault(
+                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
+            )
+        return True
+
+    from common.deploy import config_drift
+
+    sdk_hits = [f for f in compiler_hits if f in _SDK_COMPILER_PATHS]
+    raw_byte_hits = [f for f in compiler_hits if f in _RAW_BYTE_COMPILER_PATHS]
+    local_hits = [
+        f
+        for f in compiler_hits
+        if f not in _SDK_COMPILER_PATHS and f not in _RAW_BYTE_COMPILER_PATHS
+    ]
+
+    if sdk_hits:
+        try:
+            sdk_before = _call_with_optional_root(
+                config_drift.sdk_at_ref, before_ref, repo_root=repo_root
+            )
+            sdk_after = _call_with_optional_root(
+                config_drift.sdk_at_ref, after_ref, repo_root=repo_root
+            )
+            sdk_changed = (
+                sdk_before is None or sdk_after is None or sdk_before != sdk_after
+            )
+        except Exception:  # noqa: BLE001 - unreadable refs fall back conservatively
+            sdk_changed = True
+        if sdk_changed:
+            for service_key in stacks:
+                selected.setdefault(
+                    service_key, f"x-infra2 compiler input ({sdk_hits[0]})"
+                )
+            return True
+
+    if raw_byte_hits:
+        try:
+            bytes_before = _call_with_optional_root(
+                config_drift.contents_at_ref,
+                before_ref,
+                raw_byte_hits,
+                repo_root=repo_root,
+            )
+            bytes_after = _call_with_optional_root(
+                config_drift.contents_at_ref,
+                after_ref,
+                raw_byte_hits,
+                repo_root=repo_root,
+            )
+            raw_changed = any(
+                p not in bytes_before
+                or p not in bytes_after
+                or bytes_before[p] != bytes_after[p]
+                for p in raw_byte_hits
+            )
+        except Exception:  # noqa: BLE001 - unreadable refs fall back conservatively
+            raw_changed = True
+        if raw_changed:
+            for service_key in stacks:
+                selected.setdefault(
+                    service_key, f"x-infra2 compiler input ({raw_byte_hits[0]})"
+                )
+            return True
+
+    if not local_hits:
+        return False
+
+    candidates = [
+        (service_key, compose_rel)
+        for service_key, compose_rel in stacks.items()
+        if service_key not in selected
+    ]
+    if not candidates:
+        return False
+
+    compose_rels = [compose_rel for _, compose_rel in candidates]
+    ancestor_targets = (str(after_ref), "HEAD", "origin/main", "main")
+    before_hashes = _compiled_hashes_at_ref(
+        str(before_ref),
+        compose_rels,
+        repo_root=repo_root,
+        ancestor_targets=ancestor_targets,
+    )
+    after_hashes = _compiled_hashes_at_ref(
+        str(after_ref),
+        compose_rels,
+        repo_root=repo_root,
+        ancestor_targets=ancestor_targets,
+    )
+    if before_hashes is None or after_hashes is None:
+        for service_key, _ in candidates:
+            selected.setdefault(
+                service_key, f"x-infra2 compiler input ({local_hits[0]})"
+            )
+        return True
+
+    added = False
+    for service_key, compose_rel in candidates:
+        compiled_before = before_hashes.get(compose_rel)
+        compiled_after = after_hashes.get(compose_rel)
+        if (
+            compiled_before is None
+            or compiled_after is None
+            or compiled_before != compiled_after
+        ):
+            selected.setdefault(
+                service_key, f"x-infra2 compiler input ({local_hits[0]})"
+            )
+            added = True
+    return added
+
+
 def explain_fanout(
-    changed_files, manifest: dict[str, list[str]] | None = None
+    changed_files,
+    manifest: dict[str, list[str]] | None = None,
+    *,
+    before_ref: str | None = None,
+    after_ref: str | None = None,
+    repo_root: Path = _ROOT,
 ) -> FanoutDecision:
     """Like match_changed_services, but records WHY each service was selected.
 
@@ -185,11 +427,14 @@ def explain_fanout(
 
     compiler_hits = [f for f in files if f in COMPILER_INPUT_PATHS]
     if compiler_hits:
-        for service_key in x_infra2_stacks():
-            selected.setdefault(
-                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
-            )
-        matched.update(compiler_hits)
+        if _select_compiler_affected_stacks(
+            compiler_hits,
+            selected=selected,
+            before_ref=before_ref,
+            after_ref=after_ref,
+            repo_root=repo_root,
+        ):
+            matched.update(compiler_hits)
 
     for service_key, globs in manifest.items():
         hits = [f for f in files if any(fnmatch.fnmatch(f, g) for g in globs)]

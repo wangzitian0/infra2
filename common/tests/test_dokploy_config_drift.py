@@ -643,3 +643,32 @@ def test_a_timed_out_release_run_stops_further_release_runs(monkeypatch) -> None
     assert calls == ["a" * 40]
     assert row.verdict == "in_sync"
     assert "unavailable" in row.note
+
+
+def test_fixed_app_with_sha256_config_hash_is_cache_bust_not_legacy_identity(
+    monkeypatch,
+) -> None:
+    """Fixed apps (iac_pinned=False) emit a 64-hex CONFIGURATION_SHA256 without INFRA_CONFIG_SOURCE_SHA256."""
+    monkeypatch.setattr(
+        drift.service_registry, "all_services", lambda: ["truealpha/app"]
+    )
+    monkeypatch.setattr(drift, "_load_deployer", lambda _sid: object())
+    monkeypatch.setattr(drift, "_commit_at_ref", lambda _tag: "a" * 40)
+    monkeypatch.setattr(drift, "_set_env", lambda _env: None)
+    monkeypatch.setattr(
+        drift,
+        "_deployed_identities",
+        lambda: {
+            "truealpha/app": DeployedIdentity(
+                runtime_hash="f" * 64,
+                source_hash=None,
+                deploy_ref="a" * 40,
+            )
+        },
+    )
+
+    rows = drift.scan("production/v1.0.0")
+    assert len(rows) == 1
+    assert rows[0].service == "truealpha/app"
+    assert rows[0].verdict == "cache_bust"
+    assert rows[0].deployed == "f" * 64

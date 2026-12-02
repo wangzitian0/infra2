@@ -2292,7 +2292,13 @@ def _latest_canary_release_tag(
             )
             tag_files = changed_files_from_git(repo_root, prev or None, tag)
             if (
-                "platform/todo" in explain_fanout(tag_files).selected
+                "platform/todo"
+                in explain_fanout(
+                    tag_files,
+                    before_ref=prev or None,
+                    after_ref=tag,
+                    repo_root=repo_root,
+                ).selected
                 or MANIFEST_PATH in tag_files
                 or any(path in SOURCE_HASH_FORMULA_PATHS for path in tag_files)
                 or matches_service_dependencies("platform/todo", tag_files)
@@ -2313,7 +2319,9 @@ def build_plan(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> ReconcilePlan:
     files = sorted(dict.fromkeys(str(path) for path in changed_files if str(path)))
-    decision = explain_fanout(files)
+    decision = explain_fanout(
+        files, before_ref=before, after_ref=after, repo_root=repo_root
+    )
     selected: dict[str, str] = {}
     ignored: dict[str, str] = {}
     dropped = list(decision.dropped)
@@ -2636,12 +2644,23 @@ def _run_one_command(
     return record
 
 
+def _is_app_artifact_command(command: DeployCommand) -> bool:
+    """True for app-artifact service commands eligible for concurrent staging."""
+    names = [name for name in command.service.split(",") if name]
+    if not names:
+        return False
+    try:
+        return all(service_spec(name).artifact_source == "app" for name in names)
+    except Exception:  # noqa: BLE001 - unknown services stay sequential
+        return False
+
+
 def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
-    """True when contiguous staging non-platform commands share no companion dependency."""
+    """True when contiguous staging app-artifact commands share no infra2 companion dependency."""
     if len(batch) <= 1:
         return False
     if any(
-        command.deploy_type != "staging" or _is_platform_unit(command)
+        command.deploy_type != "staging" or not _is_app_artifact_command(command)
         for command in batch
     ):
         return False
@@ -2653,7 +2672,11 @@ def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
             companions = service_spec(name).companions
         except Exception:  # noqa: BLE001 - unknown services remain sequential
             return False
-        if any(companion in batch_services for companion in companions):
+        if any(
+            companion in batch_services
+            and service_spec(companion).artifact_source != "app"
+            for companion in companions
+        ):
             return False
     return True
 
@@ -2675,7 +2698,11 @@ def run_deploy_commands(
     """
     results: list[dict] = []
     for _key, group in itertools.groupby(
-        commands, key=lambda command: (command.deploy_type, _is_platform_unit(command))
+        commands,
+        key=lambda command: (
+            command.deploy_type,
+            not _is_app_artifact_command(command),
+        ),
     ):
         batch = list(group)
         if not _can_parallelize_batch(batch):
