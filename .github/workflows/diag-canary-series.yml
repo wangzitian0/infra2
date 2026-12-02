@@ -1,4 +1,4 @@
-name: diag canary reach series (temporary, do not merge, #2194)
+name: diag canary reach series (temporary, do not merge, #2194) v2
 on:
   pull_request:
     paths: [".github/workflows/diag-canary-series.yml"]
@@ -18,10 +18,11 @@ jobs:
         run: |
           set +e
           for i in $(seq 1 30); do
-            for d in todo.zitian.party todo-staging.zitian.party; do
-              out=$(curl -4 -s -D - -o /dev/null --max-time 8 "https://$d/api/health" -w 'http=%{http_code} s=%{time_total}')
+            for u in https://todo.zitian.party/api/health https://www.cloudflare.com/cdn-cgi/trace https://pypi.org/simple/ https://github.com/; do
+              d=$(echo "$u" | cut -d/ -f3)
+              out=$(curl -4 -s -D - -o /dev/null --max-time 8 "$u" -w 'http=%{http_code} s=%{time_total} connect=%{time_connect} tls=%{time_appconnect}')
               ray=$(printf '%s' "$out" | tr -d '\r' | awk -F': ' 'tolower($1)=="cf-ray"{print $2}' | sed -E 's/^[0-9a-f]+-//')
-              res=$(printf '%s' "$out" | grep -oE 'http=[0-9]+ s=[0-9.]+$')
+              res=$(printf '%s' "$out" | grep -oE 'http=[0-9]+ s=[0-9.]+ connect=[0-9.]+ tls=[0-9.]+$')
               echo "$(date -u +%H:%M:%SZ) $d $res colo=${ray:-none}"
             done
             sleep 20
