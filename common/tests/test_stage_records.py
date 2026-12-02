@@ -1545,13 +1545,13 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     time, and each record still reads its run once.
 
     ### Mutation evidence
-    - The old reads one after the other take 4 x 0.5 s and fail the bound.
+    - The old reads one after the other take 5 calls x 1.0 s and fail the bound.
     """
     import time as _time
 
     class _Slow(_CountingGitHub):
         def __call__(self, request, timeout=0):
-            _time.sleep(0.5)
+            _time.sleep(1.0)
             return super().__call__(request, timeout)
 
     gh = _Slow()
@@ -1562,5 +1562,6 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     assert _verified(gh, wanted={"4.4.0"}) == {"4.4.0"}
     seconds = _time.monotonic() - began
     assert gh.run_reads == 1
-    # One listing call, then one round of parallel reads: about 1.0 s; in a row, 2.0 s.
-    assert seconds < 1.8, seconds
+    # A listing call, then the run, the commit and the archive (an API call and its
+    # signed 302 target) at once: about 3.0 s; one after the other: about 5.0 s.
+    assert seconds < 4.0, seconds
