@@ -65,7 +65,7 @@ services:
         priority: 10
         sso: todo-v4-14-auth
   todo-v4-15:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.2@sha256:a5900c6fe7a7e58693d5868b5bde8d07005c1ddca60ba917dcae49d9dcddf9d1
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.3@sha256:0f7981299b2dc3dc48b6e46bab16a25a10a4ff9b8d4ead154d99a4a087d113c7
     container_name: platform-todo-v4-15${ENV_SUFFIX}
     user: 65532:65532
     cap_drop:
@@ -77,7 +77,7 @@ services:
     command:
     - sh
     - -c
-    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.2" && exec python /app/app.py
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.3" && exec python /app/app.py
     x-vault: {}
     x-capabilities:
       s3: {}
