@@ -1,12 +1,5 @@
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
-ARG GIT_SHA=unknown
-ARG RUNNER_INPUT_SHA256=""
-LABEL git.sha="${GIT_SHA}"
-LABEL runner.input.sha256="${RUNNER_INPUT_SHA256}"
-ENV GIT_SHA="${GIT_SHA}"
-ENV RUNNER_INPUT_SHA256="${RUNNER_INPUT_SHA256}"
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     curl \
@@ -34,6 +27,10 @@ RUN curl -sSfLo /tmp/vault.zip https://releases.hashicorp.com/vault/1.15.4/vault
     && vault version
 
 WORKDIR /app
+# Each deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of its
+# ref, so it imports the SDK that the ref locks, not the SDK below (#1822).
+RUN pip install --no-cache-dir "uv==0.9.18" && uv --version
+
 # Build context = repo root, so the image can read uv.lock, the only infra2-sdk pin, and
 # tools/sdk_requirement.py, which turns it into a requirement whose sha256 pip verifies (#1115).
 # The release-asset CDN can answer with status 618, which pip reads as the wheel: make at
@@ -45,9 +42,15 @@ RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
         pip install --no-cache-dir -r requirements.txt "$sdk" && exit 0; \
         [ "$attempt" = 3 ] || sleep $((attempt * 5)); \
     done; exit 1
-# Each deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of its
-# ref, so it imports the SDK that the ref locks, not the SDK above (#1822).
-RUN pip install --no-cache-dir "uv==0.9.18" && uv --version
+
+# GIT_SHA changes with each commit, and a changed build argument builds each later layer
+# again. These lines come after the install layers, so those layers stay cached (#2194).
+ARG GIT_SHA=unknown
+ARG RUNNER_INPUT_SHA256=""
+LABEL git.sha="${GIT_SHA}"
+LABEL runner.input.sha256="${RUNNER_INPUT_SHA256}"
+ENV GIT_SHA="${GIT_SHA}"
+ENV RUNNER_INPUT_SHA256="${RUNNER_INPUT_SHA256}"
 
 COPY bootstrap/06.iac_runner/webhook_server.py .
 COPY bootstrap/06.iac_runner/sync_runner.py .
