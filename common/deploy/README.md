@@ -21,6 +21,7 @@
 | `schema_gate.py` | Pre-deploy enum schema gate against live DB (`python -m infra2_sdk.storage check-schema` in the app image) | `SchemaCheckSpec`, `SchemaGateError`, `gate_applies()`, `run_schema_gate()` |
 | `in_service.py` | Container health & liveness verification | `ContainerObservation`, `InServiceVerdict`, `expected_running_services()`, `parse_docker_ps()`, `in_service_verdict()`, `container_names()` |
 | `rollout.py` | Dokploy rollout polling & terminal status | `RolloutError`, `RolloutResult`, `wait_for_deployment()`, `TERMINAL_SUCCESS_STATUSES` |
+| `step_timing.py` | Seconds of each step of one service deploy | `record_steps()`, `timed_step()`, `format_steps()` |
 | `failure_snapshot.py` | Dokploy failure diagnosis & GitHub summary snapshot | `emit_failure_snapshot()`, `build_snapshot()`, `classify()` |
 | `contract.py` | Deploy target contract per service | `service_spec()`, `ServiceSpec`, `validate_deploy_target()` |
 | `env_config.py` | Compose environment for fixed and preview stacks | `app_compose_env_config()`, `preview_service_config()`, `otel_env()` |

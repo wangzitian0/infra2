@@ -21,6 +21,7 @@ from common.deploy.canary_pin import (
     primary_canary_slot,
 )
 from common.deploy.deployer import Deployer, make_tasks
+from common.deploy.step_timing import timed_step
 from common.core.facets import SignalFacet
 
 shared_tasks = sys.modules.get("platform.30.todo.shared")
@@ -224,9 +225,12 @@ class TodoDeployer(Deployer):
         after the supply succeeds and before the containers start, so the canary never
         probes a role that does not exist yet.
         """
-        if not super().apply_secret_supply(c, env=env):
+        with timed_step("secrets.supply"):
+            supplied = super().apply_secret_supply(c, env=env)
+        if not supplied:
             return False
-        return cls._ensure_todo_postgres_role(c, env=env)
+        with timed_step("secrets.postgres_role"):
+            return cls._ensure_todo_postgres_role(c, env=env)
 
 
 TodoDeployer.service_name, TodoDeployer.probes, TodoDeployer.secrets = (
