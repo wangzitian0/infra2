@@ -1,0 +1,36 @@
+name: diag runner cache (temporary, do not merge, #2194)
+on:
+  pull_request:
+    paths: [".github/workflows/diag-runner-cache.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Build each Dockerfile order twice, changing only GIT_SHA
+        run: |
+          set -u
+          git show b7e85d44:bootstrap/06.iac_runner/Dockerfile > /tmp/Dockerfile.old
+          git show b7427c71:bootstrap/06.iac_runner/Dockerfile > /tmp/Dockerfile.new
+          docker version --format 'docker {{.Server.Version}}'
+          build() {
+            local order=$1 sha=$2 t0 t1 rc
+            t0=$(date +%s.%N)
+            docker build --progress=plain -f "/tmp/Dockerfile.$order" \
+              --build-arg GIT_SHA="$sha" --build-arg RUNNER_INPUT_SHA256="$sha" \
+              -t "diag-runner:$order-$sha" . > "/tmp/build-$order-$sha.log" 2>&1
+            rc=$?
+            t1=$(date +%s.%N)
+            printf '%s sha=%s exit=%s seconds=%.1f cached=%s\n' "$order" "$sha" "$rc" \
+              "$(echo "$t1 - $t0" | bc)" "$(grep -c ' CACHED$' "/tmp/build-$order-$sha.log")"
+            grep -E '^#[0-9]+ (DONE [0-9.]+s|CACHED)$' "/tmp/build-$order-$sha.log" | tr '\n' ' '; echo
+          }
+          build old aaaa1111
+          build old bbbb2222
+          build new aaaa1111
+          build new bbbb2222
