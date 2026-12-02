@@ -1,0 +1,40 @@
+name: diag canary domain reach (temporary, do not merge, #2194)
+on:
+  pull_request:
+    paths: [".github/workflows/diag-canary-reach.yml"]
+permissions:
+  contents: read
+jobs:
+  reach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Probe the Canary domains the way canary_verify does
+        run: |
+          set -u
+          for d in todo.zitian.party todo-staging.zitian.party; do
+            echo "== $d"
+            python3 -c "import socket,sys; print('getaddrinfo order:', [a[0].name for a in socket.getaddrinfo(sys.argv[1], 443, type=socket.SOCK_STREAM)])" "$d"
+            for i in 1 2 3 4 5; do
+              curl -4 -s -o /dev/null -X POST --data '{}' -H 'Content-Type: application/json' --max-time 10 -w "curl -4 http=%{http_code} s=%{time_total}\n" "https://$d/api/todos/summary"
+              curl -6 -s -o /dev/null -X POST --data '{}' -H 'Content-Type: application/json' --max-time 10 -w "curl -6 http=%{http_code} s=%{time_total}\n" "https://$d/api/todos/summary" || echo "curl -6 exit=$?"
+              python3 - "$d" <<'PY'
+          import sys, time, urllib.request, urllib.error
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *a, **k):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          req = urllib.request.Request(f"https://{sys.argv[1]}/api/todos/summary", data=b"{}", method="POST",
+                                       headers={"Content-Type": "application/json", "User-Agent": "tools.canary_verify/1.0"})
+          t = time.monotonic()
+          try:
+              with opener.open(req, timeout=5.0) as r:
+                  res = r.status
+          except urllib.error.HTTPError as e:
+              res = e.code
+          except Exception as e:
+              res = f"{type(e).__name__}: {e}"
+          print(f"python urllib -> {res} in {time.monotonic() - t:.2f}s")
+          PY
+            done
+          done
