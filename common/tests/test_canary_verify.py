@@ -2496,3 +2496,44 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             now=FIXED_NOW,
             release_ref="v3.2.84",
         )
+
+
+def test_public_ingress_names_the_domain_of_each_environment() -> None:
+    from common.observability.canary_verify import primary_public_domain
+
+    assert primary_public_domain("production") == "todo.zitian.party"
+    assert primary_public_domain("staging") == "todo-staging.zitian.party"
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_ok", "tries"),
+    [
+        ([(200, (True, 302))], True, 1),
+        ([("timed out", (False, "timed out")), (200, (True, 302))], True, 2),
+        ([(200, (False, 200))] * 3, False, 3),
+        ([(502, (True, 302))] * 3, False, 3),
+    ],
+)
+def test_public_ingress_needs_health_200_and_a_protected_summary(
+    monkeypatch, answers, expected_ok, tries
+) -> None:
+    """#2194: a blip gets another try; an open summary or a dead health route stays red."""
+    import common.observability.canary_verify as cv
+
+    queue = list(answers)
+    current: list[tuple] = []
+
+    def health(_domain, timeout=5.0):
+        current[:] = [queue.pop(0)]
+        return current[0][0]
+
+    monkeypatch.setattr(cv, "_public_health_status", health)
+    monkeypatch.setattr(
+        cv, "_probe_public_summary_sso", lambda _d, timeout=5.0: current[0][1]
+    )
+    pauses: list[float] = []
+    ok, detail = cv.probe_public_ingress("production", sleep=pauses.append)
+    assert ok is expected_ok, detail
+    assert len(answers) - len(queue) == tries
+    assert pauses == [5.0] * (tries - 1)
+    assert detail.startswith("todo.zitian.party: GET /api/health ")

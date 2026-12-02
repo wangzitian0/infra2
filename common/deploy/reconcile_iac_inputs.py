@@ -3415,6 +3415,10 @@ def run_pre(
         if not args.dry_run:
             with timed_check(checks, "provenance"):
                 assert_after_on_main(args.after, repo_root)
+            # A fixed check of each environment before its deploy: the Canary answers
+            # through Cloudflare, and its summary needs a login (#2194).
+            with timed_check(checks, "public_ingress"):
+                check_public_ingress(target_env)
         train = plan_train(
             args,
             repo_root,
@@ -3637,6 +3641,17 @@ def _expected_canary_sdk_at_ref(after: str, repo_root: Path) -> str:
     if shown_compose.returncode == 0:
         return canary_image_from_compose_text(shown_compose.stdout)[1]
     return canary_sdk_version(repo_root)
+
+
+def check_public_ingress(target_env: str) -> str:
+    """Raise when the public path of the target environment is red (`probe_public_ingress`)."""
+    from common.observability.canary_verify import probe_public_ingress
+
+    env_name = "production" if target_env in ("prod", "production") else "staging"
+    ok, detail = probe_public_ingress(env_name)
+    if not ok:
+        raise SystemExit(f"::error::public ingress check failed: {detail}")
+    return detail
 
 
 def run_canary_reality_gate(

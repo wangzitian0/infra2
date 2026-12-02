@@ -128,8 +128,8 @@ A cell is one stage and one phase. A stage moves the artifact one step. Pre answ
 | Local | App: the focused tests of the changed files, in one process | the push | App: a manual run by a person; it holds nothing |
 | CI | App: the PR checks with recorded LLM answers | Platform: the build of the artifact | App: the main-branch regression |
 | Preview | Platform: `contract` | Platform: the deploy from zero. App: `smoke`. | App: `preview_gate` |
-| Staging | Platform: `contract`, `provenance`, `env`, `upstream_post` | Platform: the deploy of the release tag. App: `smoke`. | App: `staging_gate` |
-| Prod | Platform: the same four checks, then the owner's approval | Platform: the promotion of the same artifact. App: `smoke`. | App: `prod_gate` |
+| Staging | Platform: `contract`, `provenance`, `public_ingress`, `env`, `upstream_post` | Platform: the deploy of the release tag. App: `smoke`. | App: `staging_gate` |
+| Prod | Platform: the same five checks, then the owner's approval | Platform: the promotion of the same artifact. App: `smoke`. | App: `prod_gate` |
 | Schedule | — | — | App: `scheduled_audit` |
 
 State: `stages.yaml` in the SDK has the 16 cells (15 grid cells plus `scheduled_audit`). `STAGE_HOOK_PLANS` derives the Preview, Staging, Prod and `scheduled_audit` rows from it. The Local row and the CI row have no scheduler entry.
@@ -386,7 +386,7 @@ The marker is immutable: never move it.
 
 | Job | Holds | Does |
 |---|---|---|
-| `pre` | no secret, no `environment`, `contents: read` | The guards of `tools/reconcile_iac_inputs.py --phase pre`: tag form, tag on `origin/main`, App pins and, for a production promotion, `upstream_post`. |
+| `pre` | no secret, no `environment`, `contents: read` | The guards of `tools/reconcile_iac_inputs.py --phase pre`: tag form, tag on `origin/main`, the public path of the target environment (`public_ingress`), App pins and, for a production promotion, `upstream_post`. |
 | `operation` | `environment: production` for a promotion, all deploy secrets, `contents: write` | `hook_env`, the deploy, `smoke`, `prod_gate` (production only), the runner update, the production marker. It is the only job that waits for the owner: a promotion needs one approval, after `pre` passed. |
 | `post` | the staging test-account secrets (a production run passes none), `contents: read` | The staging gate hook (`staging_gate`) and the `post` record. It makes no deploy call. A production run skips it: `operation` runs `prod_gate` and writes the `post` record, green or red. `--phase post` for production is refused ("production post runs inside operation"). |
 | `alert` | the Feishu delivery secrets | The alert and the resolve step, and one stage card from the three records. |
@@ -476,7 +476,7 @@ production promotion does not upload its `post` record (#2123). A record is a
 - **Writers.** `tools/reconcile_iac_inputs.py --phase pre|operation|post` writes one record in each job of a release tag (`--phase all` writes the three in one process). The job `record` of
   `infra-ci.yml` writes the `post` record of a commit on main (`github_ci.merge_authority`). The job runs on a push to main
   only, and it needs every `blocks_merge: true` job of `ci-gate-inventory.yaml`. A cancelled job means no record.
-- **Checks.** `pre`: `contract`, `provenance`, `app_pins` and for a production promotion `upstream_post`. `operation`: `hook_env`, one check for each deploy command with its seconds, one for each `smoke` hook and for a production promotion the check `production_marker` (the record is written after the marker; a rejected or failed marker is a failed `operation` record). `post`: one check for each gate hook, its `detail` starting with `[<version_ref>]`. A failed `operation` runs no `post` and writes no `post` record. A dry run writes no record.
+- **Checks.** `pre`: `contract`, `provenance`, `public_ingress`, `app_pins` and for a production promotion `upstream_post`. `public_ingress` (#2194) sends `GET /api/health` (must be 200) and a `POST /api/todos/summary` with no login (must get 301, 302, 303, 307, 308, 401 or 403) to the primary Canary domain of the target environment through Cloudflare, at most 3 tries 5 s apart (`common.observability.canary_verify.probe_public_ingress`). `operation`: `hook_env`, one check for each deploy command with its seconds, one for each `smoke` hook and for a production promotion the check `production_marker` (the record is written after the marker; a rejected or failed marker is a failed `operation` record). `post`: one check for each gate hook, its `detail` starting with `[<version_ref>]`. A failed `operation` runs no `post` and writes no `post` record. A dry run writes no record.
 - **Units.** `app:<service>` and `infra:<service>` come from the deploy plan. `harness:<dir>` comes from changed files outside
   every service. For a planned deploy, `sdk:<version>` comes from `canary_sdk_unit()` (pinned `platform/30.todo/compose.yaml` + `slots.yaml`); `infra-ci:record` and un-planned runs read `tools/sdk_requirement.py` from `uv.lock`. `uncovered` lists the services that no hook slot checked.
 - **Upload.** Each record is the artifact `stage-<env>-<phase>-<subject>` (the colon of the subject becomes a hyphen). The

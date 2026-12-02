@@ -108,6 +108,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [c.name for c in loaded["pre"].checks] == [
         "contract",
         "provenance",
+        "public_ingress",
         "app_pins",
     ]
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)

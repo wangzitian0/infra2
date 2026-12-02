@@ -3195,7 +3195,6 @@ def test_workflow_hook_secret_names_equal_the_allow_list() -> None:
 
 
 def _ta_manifest_requiring_ta_email(required_slot: str = "staging_gate"):
-
     return _hooks_v3("truealpha/app", required_env={required_slot: ["TA_EMAIL"]})
 
 
@@ -3263,7 +3262,10 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert deploy_calls == []
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
-    ] == [("pre", ["provenance", "app_pins"]), ("operation", ["hook_env"])]
+    ] == [
+        ("pre", ["provenance", "public_ingress", "app_pins"]),
+        ("operation", ["hook_env"]),
+    ]
 
 
 def _hook_env_run(monkeypatch, tmp_path, *, slot: str, promote: bool) -> list[object]:
@@ -4257,7 +4259,6 @@ def test_hook_checkout_survives_a_refused_tag_fetch_and_says_so(
 def test_release_ref_is_needed_only_by_the_slot_that_declares_checkout_lineage(
     slot, expected
 ) -> None:
-
     manifest = _hooks_v3("truealpha/app", lineage=("scheduled_audit",))
     assert reconcile._slot_release_ref(manifest, (slot,), "v1.2.3") == expected
 
@@ -6874,3 +6875,32 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
     assert "platform/redis" not in plan_rules.selected
     assert "truealpha/data_engine" not in plan_rules.selected
     assert "truealpha/app" not in plan_rules.selected
+
+
+def test_public_ingress_is_a_pre_check_that_stops_the_train(monkeypatch) -> None:
+    """#2194: before a deploy, the Canary answers through Cloudflare and its summary needs
+    a login. A red answer stops the train in `pre`, before any deploy.
+
+    ### Mutation evidence
+    - `check_public_ingress` that ignores a red probe, or a `pre` without the check, fails
+      this test.
+    """
+    import common.observability.canary_verify as cv
+
+    seen: list[str] = []
+
+    def probe(env, **_k):
+        seen.append(env)
+        return (
+            False,
+            "todo.zitian.party: GET /api/health timed out; red after 3 attempts",
+        )
+
+    monkeypatch.setattr(cv, "probe_public_ingress", probe)
+    with pytest.raises(SystemExit, match="public ingress check failed"):
+        reconcile.check_public_ingress("prod")
+    monkeypatch.setattr(cv, "probe_public_ingress", lambda env, **_k: (True, env))
+    assert reconcile.check_public_ingress("staging") == "staging"
+    assert seen == ["production"]
+    # The place in `pre` (after provenance, before app_pins) is pinned by the stage
+    # record test `test_writer_emits_three_valid_records`.

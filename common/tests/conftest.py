@@ -145,3 +145,19 @@ def _no_live_runner_sdk_check(request, monkeypatch):
         "assert_runner_sdk_covers_ref",
         lambda *_a, **_k: "runner SDK check stubbed in unit tests",
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_live_public_ingress_check(request, monkeypatch):
+    """A reconcile test does not reach the public Canary domain in `pre` (#2194).
+
+    A test whose name contains ``public_ingress`` keeps the real check."""
+    if "public_ingress" in request.node.name:
+        return
+    import common.deploy.reconcile_iac_inputs as reconcile
+
+    monkeypatch.setattr(
+        reconcile,
+        "check_public_ingress",
+        lambda *_a, **_k: "public ingress check stubbed in unit tests",
+    )
