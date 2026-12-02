@@ -10,11 +10,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Probe the Canary domains the way canary_verify does
+        shell: bash
         run: |
-          set -u
+          set +e
+          curl -s --max-time 10 https://www.cloudflare.com/ips-v4 > /tmp/cf4.txt
           for d in todo.zitian.party todo-staging.zitian.party; do
             echo "== $d"
-            python3 -c "import socket,sys; print('getaddrinfo order:', [a[0].name for a in socket.getaddrinfo(sys.argv[1], 443, type=socket.SOCK_STREAM)])" "$d"
+            python3 -c "import socket,sys,ipaddress; nets=[ipaddress.ip_network(l.strip()) for l in open('/tmp/cf4.txt') if l.strip()]; infos=socket.getaddrinfo(sys.argv[1], 443, type=socket.SOCK_STREAM); print('getaddrinfo order:', [a[0].name for a in infos]); print('IPv4 in Cloudflare ranges:', [any(ipaddress.ip_address(a[4][0]) in n for n in nets) for a in infos if a[0]==socket.AF_INET])" "$d"
             for i in 1 2 3 4 5; do
               curl -4 -s -o /dev/null -X POST --data '{}' -H 'Content-Type: application/json' --max-time 10 -w "curl -4 http=%{http_code} s=%{time_total}\n" "https://$d/api/todos/summary"
               curl -6 -s -o /dev/null -X POST --data '{}' -H 'Content-Type: application/json' --max-time 10 -w "curl -6 http=%{http_code} s=%{time_total}\n" "https://$d/api/todos/summary" || echo "curl -6 exit=$?"
