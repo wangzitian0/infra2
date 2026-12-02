@@ -17,6 +17,7 @@ from common.observability.canary_verify import (
     CanaryRealityReport,
     PillarResult,
     _evaluate_freshness,
+    _probe_public_summary_sso as REAL_SSO_PROBE,
     _resolve_locked_sdk_version,
     _resolve_ssh_credentials,
     main,
@@ -25,6 +26,29 @@ from common.observability.canary_verify import (
 
 
 FIXED_NOW = datetime(2026, 10, 12, 12, 0, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """These tests run on fakes; no test may reach a real host (#2194).
+
+    `test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout` sent the
+    SSO probe to the production domain, and a hosted runner timed out after 5 s. The
+    public-SSO probe answers 302 here; `test_the_sso_probe_*` test its own verdict. The
+    real probe runs in `canary_verify` against the deployed environment.
+    """
+    import socket
+
+    import common.observability.canary_verify as cv
+
+    def refuse(address, *_args, **_kwargs):
+        raise AssertionError(f"a unit test opened a network connection to {address}")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(
+        cv, "_probe_public_summary_sso", lambda _domain, timeout=5.0: (True, 302)
+    )
+
 
 #: The /health document of the bridge since #1209: the `infra2_sdk.fastapi.init_service`
 #: report. `test_alert_bridge_accepts_the_health_body_the_alerting_app_serves` proves that
@@ -2496,3 +2520,57 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             now=FIXED_NOW,
             release_ref="v3.2.84",
         )
+
+
+class _FakeOpener:
+    """Answers the SSO probe with one status or one error, with no network."""
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    def open(self, _req, timeout):
+        assert timeout == 5.0
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        resp = MagicMock()
+        resp.status = self.outcome
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (302, (True, 302)),
+        (401, (True, 401)),
+        (403, (True, 403)),
+        (200, (False, 200)),
+        (500, (False, 500)),
+        (TimeoutError("timed out"), (False, "timed out")),
+    ],
+)
+def test_the_sso_probe_passes_only_a_protected_answer(
+    monkeypatch, outcome, expected
+) -> None:
+    """A redirect or a refusal proves SSO; a 200, a 5xx or a timeout does not (#2194)."""
+    import urllib.error
+
+    import common.observability.canary_verify as cv
+
+    if isinstance(outcome, int) and outcome != 200:
+        outcome = urllib.error.HTTPError(
+            "https://todo.example/api/todos/summary", outcome, "x", None, None
+        )
+    monkeypatch.setattr(
+        cv.urllib.request, "build_opener", lambda *_h: _FakeOpener(outcome)
+    )
+    assert REAL_SSO_PROBE("todo.example") == expected
+
+
+def test_no_test_of_this_file_reaches_the_network() -> None:
+    """The guard of `_no_network` refuses a real connection (#2194)."""
+    import socket
+
+    with pytest.raises(AssertionError, match="network connection"):
+        socket.create_connection(("todo.zitian.party", 443), timeout=1)
