@@ -3194,7 +3194,6 @@ def test_workflow_hook_secret_names_equal_the_allow_list() -> None:
 
 
 def _ta_manifest_requiring_ta_email(required_slot: str = "staging_gate"):
-
     return _hooks_v3("truealpha/app", required_env={required_slot: ["TA_EMAIL"]})
 
 
@@ -4255,7 +4254,6 @@ def test_hook_checkout_survives_a_refused_tag_fetch_and_says_so(
 def test_release_ref_is_needed_only_by_the_slot_that_declares_checkout_lineage(
     slot, expected
 ) -> None:
-
     manifest = _hooks_v3("truealpha/app", lineage=("scheduled_audit",))
     assert reconcile._slot_release_ref(manifest, (slot,), "v1.2.3") == expected
 
@@ -6472,6 +6470,34 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     )
     assert gate(report(sdk=True), green)[0::2] == (False, 1)
     assert gate(report(logs=True), report(logs=True), green)[0::2] == (True, 3)
+
+
+def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> None:
+    """#2194: Staging v3.2.98 spent 113.4 s in canary_verify, and one pass takes about
+    30 s. Each retried try names its red pillars, and the pass names its attempt.
+
+    ### Mutation evidence
+    - No print before the 20 s sleep, or a print without the red pillars, fails this test.
+    """
+    import common.observability.canary_verify as cv
+
+    def report(**red: bool) -> cv.CanaryRealityReport:
+        names = ("tracking", "logs", "monitoring", "alerts", "sdk", "llm", "app_peer")
+        pillars = {name: cv.PillarResult(name not in red, name) for name in names}
+        return cv.CanaryRealityReport(
+            environment="staging", all_ok=not red, installed_sdk="4.15.1", **pillars
+        )
+
+    queue = [report(monitoring=True, logs=True), report(monitoring=True), report()]
+    monkeypatch.setattr(cv, "verify_canary", lambda *_a, **_k: queue.pop(0))
+    ok, detail = reconcile.run_canary_reality_gate(
+        target_env="staging", after="HEAD", repo_root=ROOT, sleep_fn=lambda _s: None
+    )
+    assert ok and "attempt 3 of 4" in detail, detail
+    assert capsys.readouterr().err.splitlines() == [
+        "canary_verify attempt 1 of 4 (staging): red logs, monitoring; next try in 20 s",
+        "canary_verify attempt 2 of 4 (staging): red monitoring; next try in 20 s",
+    ]
 
 
 def test_canary_gate_result_clears_its_page_key(monkeypatch, tmp_path) -> None:

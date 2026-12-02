@@ -3671,8 +3671,8 @@ def run_canary_reality_gate(
         if report.all_ok:
             return (
                 True,
-                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}); "
-                f"{report.llm.summary}",
+                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}, "
+                f"attempt {attempt} of {max_attempts}); {report.llm.summary}",
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
         red_llm_attempts += not report.llm.ok
@@ -3681,6 +3681,14 @@ def run_canary_reality_gate(
         )
         if hard_fail or attempt == max_attempts:
             break
+        # Name the red pillars of each try: one pass takes about 30 s, and the time of
+        # the tries after a deploy is the wait for the evidence that is red (#2194).
+        print(
+            f"canary_verify attempt {attempt} of {max_attempts} ({env_name}): red "
+            f"{', '.join(sorted(report.red_pillars()))}; next try in 20 s",
+            file=sys.stderr,
+            flush=True,
+        )
         sleep_fn(20)
 
     assert report is not None
