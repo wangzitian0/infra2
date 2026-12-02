@@ -2308,6 +2308,38 @@ def test_fallback_of_a_red_health_check_is_the_slot_version_not_the_commit_sha()
 
 
 @pytest.mark.parametrize(
+    ("health_body", "kwargs", "version"),
+    [
+        # A green check without a reported version: the version that the slot writes.
+        ({"ok": True}, {"expected_sdk": "9.8.7"}, "v9.8.7"),
+        # No safe slot version: the expected version is the last fallback.
+        (
+            {"ok": False},
+            {"expected_sdk": "not a version", "expected_version": "v1.2.3"},
+            "v1.2.3",
+        ),
+        ({"ok": False}, {"expected_sdk": "", "expected_version": "v1.2.3"}, "v1.2.3"),
+    ],
+)
+def test_fallback_order_when_no_version_is_observed(
+    health_body: dict[str, object], kwargs: dict[str, str], version: str
+) -> None:
+    fresh = FIXED_NOW.strftime("%Y-%m-%d %H:%M:%S")
+    base_ok = _canned_stdout(
+        traces=f"500\t{fresh}",
+        logs=f"100\t{fresh}",
+        environment="staging",
+    )
+    _, commands = _verify_with_canned_ssh(
+        "staging", base_ok, health_body=health_body, **kwargs
+    )
+    metrics_sql = _remote_query(commands[0], "CANARY_METRICS", "CONTAINER_STARTED_AT")
+    assert f"resource_attrs['service.version'] = '{version}'" in metrics_sql, (
+        metrics_sql
+    )
+
+
+@pytest.mark.parametrize(
     ("health_body", "health_error", "reason"),
     [
         (

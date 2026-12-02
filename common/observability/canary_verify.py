@@ -1188,8 +1188,8 @@ def verify_canary(
         f"/var/lib/infra2-availability-ledger{suffix}/availability-ledger.json"
     )
 
-    # 1. Public Health Check (runs before ClickHouse SQL construction so observed
-    # `service.version` can scope telemetry queries when expected_version is omitted).
+    # 1. Public Health Check. It runs before the ClickHouse SQL: a green check gives the
+    # observed `service.version` that scopes the telemetry queries.
     health_ok = False
     health_data: dict[str, Any] = {}
     # The summary names why the check is red: the train records only the summary (#2218).
@@ -1231,24 +1231,19 @@ def verify_canary(
                 f"are not {want!r}"
             )
 
-    telemetry_version: str | None = None
-    if (
-        health_ok
-        and isinstance(observed_version, str)
-        and observed_version.strip()
-        and observed_version.strip() != "unknown"
-        and _SAFE_VERSION_RE.fullmatch(observed_version.strip())
-    ):
-        telemetry_version = observed_version.strip()
-    elif expected_sdk:
-        # No observed version: the slot of `expected_sdk` writes this `service.version`.
-        # The commit SHA in `expected_version` is on no Canary metric or GenAI span (#2218).
-        from common.deploy.canary_pin import slot_service_version
+    from common.deploy.canary_pin import slot_service_version
 
-        if _SAFE_VERSION_RE.fullmatch(slot_service_version(expected_sdk)):
-            telemetry_version = slot_service_version(expected_sdk)
-    elif expected_version and _SAFE_VERSION_RE.fullmatch(expected_version.strip()):
-        telemetry_version = expected_version.strip()
+    # Without an observed version, the first safe fallback scopes the queries. The slot of
+    # `expected_sdk` writes `v<version>`; the commit SHA that the train gives as
+    # `expected_version` is on no Canary metric or GenAI span (#2218).
+    observed = observed_version.strip() if isinstance(observed_version, str) else ""
+    candidates = ([observed] if health_ok and observed != "unknown" else []) + [
+        slot_service_version(expected_sdk) if expected_sdk else "",
+        (expected_version or "").strip(),
+    ]
+    telemetry_version: str | None = next(
+        (c for c in candidates if c and _SAFE_VERSION_RE.fullmatch(c)), None
+    )
 
     # The same environment, version and window scope the ClickHouse telemetry queries.
     # shlex.quote protects the SQL at the remote shell boundary.
@@ -1623,7 +1618,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-version",
         default=None,
-        help="Expected service.version emitted to SigNoz telemetry",
+        help="The version or git_sha that /api/health must report",
     )
     parser.add_argument(
         "--release-ref",
