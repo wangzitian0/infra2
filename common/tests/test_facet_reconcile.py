@@ -183,3 +183,31 @@ def test_the_entry_point_keeps_every_name_a_workflow_imports() -> None:
             imported |= {n.strip() for n in names.split(",") if n.strip()}
     assert imported >= {"run_all", "read_unevaluated"}
     assert [name for name in sorted(imported) if not hasattr(entry, name)] == []
+
+
+def test_write_observation_persists_confirmed_pairs_for_alert_step(
+    monkeypatch, tmp_path
+) -> None:
+    """#2193: main() writes confirmed_pairs so the workflow alert step does not re-run run_all()."""
+    obs_path = tmp_path / "facet-observation.json"
+    monkeypatch.setenv(fr.OBSERVATION_ENV, str(obs_path))
+    monkeypatch.setattr(
+        fr,
+        "run_all",
+        lambda: [
+            _section(name="compose-id", skipped="Cloudflare unavailable"),
+            _section(name="dns", confirmed=["drift-1"], blockers=["drift-1"]),
+        ],
+    )
+    import common.alerting as alerting
+
+    monkeypatch.setattr(alerting, "deliver_infra2_report", lambda _text: True)
+    assert fr.main() == 1
+    assert fr.read_unevaluated({fr.OBSERVATION_ENV: str(obs_path)}) == [
+        "compose-id:",
+        "dns:",
+    ]
+    assert fr.read_confirmed_pairs({fr.OBSERVATION_ENV: str(obs_path)}) == [
+        ("dns:drift-1", "[dns] drift-1")
+    ]
+    assert fr.read_confirmed_pairs({}) is None
