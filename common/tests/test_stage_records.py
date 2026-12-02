@@ -1516,7 +1516,7 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
 
 
 def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ) -> None:
     """#2194: the result check on the public path runs after the deploy and stops the
     run when it is red; the edge check of `pre` passed.
@@ -1535,3 +1535,11 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     last = loaded.checks[-1]
     assert (last.name, last.ok) == ("public_ingress", False)
     assert "502" in last.detail
+    # The alert names the red check, not a crash before any deploy result.
+    payloads = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith('{"alert_text"')
+    ]
+    alert = next(p["alert_text"] for p in payloads if p.get("phase") == "operation")
+    assert "public_ingress" in alert and "502" in alert, alert

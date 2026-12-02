@@ -65,7 +65,7 @@ The document returns HTTP 200 only when every gating check passes. It returns HT
 
 | Surface | Who can reach it | Used by |
 |---------|------------------|---------|
-| `GET /api/health` | Public (Traefik router priority 100, exact path); container healthcheck probes `/readyz` (`v4-14`) or `/health` (`v4-15+`) | `staging_gate`, `prod_gate`, the `public_edge` check of the train `pre` phase, the `public_ingress` check after each deploy (with the SSO answer of `POST /api/todos/summary`), and public health checks |
+| `GET /api/health` | Public (Traefik router priority 100, exact path); container healthcheck probes `/readyz` (`v4-14`) or `/health` (`v4-15+`) | `staging_gate`, `prod_gate`, the `public_ingress` check after each deploy (the `public_edge` check of `pre` reads `/cdn-cgi/trace` of the same domain, which Cloudflare answers itself) (with the SSO answer of `POST /api/todos/summary`), and public health checks |
 | `GET /api/canary/status` | The Docker network, and SSO users through the protected router | Probe runner (`todo-canary-status` for primary slot, `todo-<slot>-canary-status` for secondary slots), the dashboard |
 | `POST /api/todos/summary` | SSO users and internal Docker callers (`docker exec` via `tools/canary_verify.py`) | Manual UI trigger and low-frequency LLM verification |
 | `GET /` and the rest | SSO users only (Authentik ForwardAuth, priority 10) | People |

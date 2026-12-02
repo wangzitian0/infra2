@@ -1544,7 +1544,12 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
             ),
         ]
     )
-    assert len(out["hook_results"]) == 4
+    app_hooks = [h for h in out["hook_results"] if h.get("slot") != "public_ingress"]
+    assert len(app_hooks) == 4
+    # Each deploy adds the result check on the public path (#2194).
+    assert [
+        h["status"] for h in out["hook_results"] if h.get("slot") == "public_ingress"
+    ] == ["pass"]
 
 
 def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(

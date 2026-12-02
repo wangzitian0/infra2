@@ -176,6 +176,24 @@ def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
         return str(err)
 
 
+def _public_edge_status(domain: str, timeout: float = 5.0) -> int | str:
+    """The status of `GET /cdn-cgi/trace`: the Cloudflare edge answers it itself, and the
+    request never reaches the origin."""
+    req = urllib.request.Request(
+        f"https://{domain}/cdn-cgi/trace",
+        headers={"User-Agent": "tools.canary_verify/1.0"},
+    )
+    try:
+        with urllib.request.build_opener(_NoRedirectHandler()).open(
+            req, timeout=timeout
+        ) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as err:
+        return int(err.code)
+    except Exception as err:
+        return str(err)
+
+
 def probe_public_edge(
     environment: str,
     *,
@@ -185,13 +203,14 @@ def probe_public_edge(
 ) -> tuple[bool, str]:
     """Prove that the Cloudflare edge of `environment` answers (#2194). Code outside infra2.
 
-    Any HTTP status passes, also a 5xx of the origin: a broken Canary must not stop the
-    deploy that repairs it. No status (DNS, TLS, timeout) fails after `attempts` tries.
+    The edge answers `GET /cdn-cgi/trace` itself, so a broken or hung Canary cannot make
+    this check red and stop the deploy that repairs it. Any HTTP status passes; no status
+    (DNS, TLS, timeout) fails after `attempts` tries.
     """
     domain = primary_public_domain(environment)
     answer: int | str = ""
     for attempt in range(1, attempts + 1):
-        answer = _public_health_status(domain)
+        answer = _public_edge_status(domain)
         if isinstance(answer, int):
             return (
                 True,

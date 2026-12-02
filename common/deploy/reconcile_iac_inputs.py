@@ -4042,15 +4042,29 @@ def run_operation(
             ingress_detail, ingress_ok = check_public_ingress(target_env), True
         except SystemExit as exc:
             ingress_detail, ingress_ok = str(exc), False
+        ingress_seconds = round(time.monotonic() - ingress_began, 3)
         canary_verify_checks.append(
             CheckVerdict(
                 "public_ingress",
                 ingress_ok,
                 ingress_detail[:300],
-                seconds=round(time.monotonic() - ingress_began, 3),
+                seconds=ingress_seconds,
             )
         )
         hooks_failed = not ingress_ok
+        # As a hook result, the alert names it, and a green run clears its page key.
+        (green_results if ingress_ok else hook_results).append(
+            {
+                "service": "platform/todo",
+                "slot": "public_ingress",
+                "environment": "production" if promote_prod else "staging",
+                "version_ref": args.after,
+                "status": "pass" if ingress_ok else "fail",
+                "ok": ingress_ok,
+                "duration_seconds": ingress_seconds,
+                "summary": ingress_detail,
+            }
+        )
     facts: dict[str, object] = {
         "plan": train.plan.to_dict(),
         "commands": [command.to_dict() for command in train.commands],

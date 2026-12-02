@@ -2665,8 +2665,10 @@ def test_public_edge_passes_any_http_answer_and_fails_none(
     import common.observability.canary_verify as cv
 
     queue = list(answers)
+    monkeypatch.setattr(cv, "_public_edge_status", lambda _d, timeout=5.0: queue.pop(0))
+    # The edge check must not read `/api/health`: a hung Canary would make it red.
     monkeypatch.setattr(
-        cv, "_public_health_status", lambda _d, timeout=5.0: queue.pop(0)
+        cv, "_public_health_status", lambda *_a, **_k: pytest.fail("health is the app")
     )
     pauses: list[float] = []
     ok, detail = cv.probe_public_edge("staging", sleep=pauses.append)
