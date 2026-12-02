@@ -624,3 +624,74 @@ def test_open_or_update_pr_shared_by_app_and_sdk_sync() -> None:
             }
     assert "_open_or_update_pr" in callees["sync_app_releases"]
     assert "_open_or_update_pr" in callees["sync_sdk_pins"]
+
+
+def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Hold candidate tags that were already pinned and reverted in harness/repos.yaml history."""
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    for step_tag in ("v0.3.19", "v0.3.20", "v0.3.19"):
+        repos_yaml.write_text(
+            "schema_version: 1\n"
+            "repositories:\n"
+            "  - id: finance-report\n"
+            "    role: external-application\n"
+            f"    release_tag: {step_tag}\n"
+            "  - id: truealpha\n"
+            "    role: external-application\n"
+            "    release_tag: v0.3.41\n",
+            encoding="utf-8",
+        )
+        if not (tmp_path / ".git").exists():
+            subprocess.run(
+                ["git", "init"], cwd=tmp_path, check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "config", "user.email", "test@example.com"],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test User"],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+            )
+        subprocess.run(
+            ["git", "add", "harness/repos.yaml"],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-m", f"pin finance_report {step_tag}"],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    remote_fr_tag = {"tag": "v0.3.20"}
+
+    def _fake_remote(repo_url: str, **_kw):
+        if "finance_report" in repo_url:
+            return (SHA, {"v0.3.19": "1" * 40, remote_fr_tag["tag"]: SHA})
+        return ("2" * 40, {"v0.3.41": "3" * 40, "v0.3.42": "2" * 40})
+
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_remote)
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.2.107")
+    writes = _record_manifest_writes(monkeypatch)
+
+    res = pin_sync_bot.sync_app_releases(tmp_path, apply_repos_yaml=True)
+    assert res["updates"] == {"truealpha/app": "v0.3.42"}
+    assert "reverted" in str(res["apps"]["finance_report/app"]["reverted_held_reason"])
+    assert "::warning::" in capsys.readouterr().err
+    assert writes == [{"refs": {"truealpha/app": "2" * 40}, "root": tmp_path}]
+
+    remote_fr_tag["tag"] = "v0.3.21"
+    res2 = pin_sync_bot.sync_app_releases(tmp_path, apply_repos_yaml=True)
+    assert res2["updates"] == {"finance_report/app": "v0.3.21"}
