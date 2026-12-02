@@ -57,6 +57,20 @@ def _no_network(request, monkeypatch):
     from common.deploy import release_markers
 
     monkeypatch.setattr(release_markers, "remote_production_marker", lambda **_k: None)
+    # Production then served the newest local `production/*` tag, which a shallow CI
+    # checkout does not have: the expected SDK was empty on CI and set on a laptop.
+    # Production of this repository serves HEAD here; a test that passes its own
+    # `repo_root` of another repository, or patches this function, keeps its own answer.
+    real_served = cv._resolve_served_release_ref
+    this_repo = Path(cv.__file__).resolve().parents[2]
+
+    def served(*, environment="production", repo_root=None, runner=subprocess.run):
+        own = repo_root is None or Path(repo_root).resolve() == this_repo
+        if environment == "production" and own:
+            return "HEAD"
+        return real_served(environment=environment, repo_root=repo_root, runner=runner)
+
+    monkeypatch.setattr(cv, "_resolve_served_release_ref", served)
 
 
 #: The /health document of the bridge since #1209: the `infra2_sdk.fastapi.init_service`
