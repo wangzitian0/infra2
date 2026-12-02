@@ -17,9 +17,8 @@ Prefect is a modern workflow orchestration platform. This deployment includes:
 | File | Purpose |
 |------|---------|
 | `compose.yaml` | x-infra2 source; the compiler adds the vault-agent sidecar (#1822 step B) |
-| `deploy.py` | PrefectDeployer with vault-init |
+| `deploy.py` | PrefectDeployer with vault-init and `status` task |
 | `env.manifest.json` | Secret keys; the vault-agent template renders from it |
-| `shared_tasks.py` | `status` task |
 | `vault-policy.hcl` | Read-only policy for the prefect, postgres and redis secrets |
 
 The compiled text has no `vault-agent.hcl` or `secrets.ctmpl` file in git. Read it with

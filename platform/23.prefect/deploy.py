@@ -1,13 +1,12 @@
 """Prefect deployment with vault-init"""
 
-import sys
+from types import SimpleNamespace
+from common.common import check_service
 from common.deploy.deployer import Deployer, make_tasks
 from common.core.environ import with_env_suffix
 from common.security.store import get_secrets, vault_token
 from common.console import success, info, fatal
 from common.core.facets import ProbeFacet, SecretsFacet, SignalFacet
-
-shared_tasks = sys.modules.get("platform.23.prefect.shared")
 
 
 class PrefectDeployer(Deployer):
@@ -149,11 +148,15 @@ class PrefectDeployer(Deployer):
         return False
 
 
-if shared_tasks:
-    _tasks = make_tasks(PrefectDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check if Prefect server is running and healthy."""
+    return check_service(
+        c,
+        "prefect-server",
+        'python -c "import urllib.request as u, sys; sys.exit(0 if u.urlopen(\\"http://localhost:4200/api/health\\", timeout=1).read().strip() == b\\"true\\" else 1)"',
+    )
+
+
+_tasks = make_tasks(PrefectDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

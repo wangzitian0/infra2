@@ -321,10 +321,19 @@ class OnePasswordDeployer(Deployer):
 if shared_tasks:
     _tasks = make_tasks(OnePasswordDeployer, shared_tasks)
     status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
+
+
+@task
+def setup(c):
+    """Full 1Password Connect setup - skips if healthy."""
+    if shared_tasks:
+        result = shared_tasks.status(c)
+        if result.get("is_ready"):
+            success("1password already healthy - skipping")
+            return
+    if OnePasswordDeployer.pre_compose(c):
+        OnePasswordDeployer.composing(c)
+        OnePasswordDeployer.post_compose(c, shared_tasks)
 
 
 @task

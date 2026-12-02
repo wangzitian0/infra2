@@ -836,15 +836,76 @@ def run_sync_spec(
             os.environ.pop("VAULT_SECRETS_TEMPLATE", None)
 
 
+def run_service_sync(target: str, *, force: bool = False) -> SyncResult:
+    """Load one Deployer class and run SyncPipeline directly without Invoke discovery."""
+    from invoke import Context
+
+    from common.console import error, header, info, success, warning
+    from common.deploy.deployer import discover_services, load_deployer_class
+
+    cleaned = target.strip()
+    if "/" in cleaned:
+        service_id = cleaned
+    else:
+        by_task = {v: k for k, v in discover_services().items()}
+        if cleaned not in by_task:
+            raise ValueError(f"Unknown service or sync task {target!r}")
+        service_id = by_task[cleaned]
+    deployer_cls = load_deployer_class(service_id)
+    if deployer_cls is None:
+        raise ValueError(f"No Deployer class found for {service_id!r}")
+    console_logger = ConsoleLogger(
+        header=header,
+        info=info,
+        warning=warning,
+        error=error,
+        success=success,
+    )
+    return SyncPipeline(
+        deployer=deployer_cls,
+        context=Context(),
+        force=force,
+        logger=console_logger,
+    ).run()
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint invoked by iac-runner inside a ref-locked venv."""
-    parser = argparse.ArgumentParser(description="Execute SyncPipeline v2 spec")
+    parser = argparse.ArgumentParser(
+        description="Execute SyncPipeline service or v2 spec"
+    )
+    parser.add_argument(
+        "--service",
+        default="",
+        help="Service ID (e.g. platform/postgres) or sync target to run directly via SyncPipeline",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force deploy even when configuration hash matches",
+    )
     parser.add_argument(
         "--spec-env",
         default="IAC_SYNC_SPEC",
         help="Environment variable holding JSON spec (default: IAC_SYNC_SPEC)",
     )
     args = parser.parse_args(argv)
+    if args.service:
+        try:
+            svc_res = run_service_sync(args.service, force=args.force)
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"ERROR: SyncPipeline failed ({type(exc).__name__}): {exc}",
+                file=sys.stderr,
+            )
+            return 1
+        if svc_res.action == SyncAction.FAILED:
+            print(
+                f"{args.service} sync failed: {svc_res.get('details', 'unknown')}",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
     raw = os.environ.get(args.spec_env, "").strip()
     if not raw:
         print(

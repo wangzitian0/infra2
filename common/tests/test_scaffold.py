@@ -209,14 +209,14 @@ def test_scaffold_app_py_wires_db_healthcheck(tmp_path: Path):
     out_pg = tmp_path / "pg_app"
     scaffold_service("pg-service", out_pg, db="postgres")
     app_pg = (out_pg / "app.py").read_text(encoding="utf-8")
-    assert "from infra2_sdk.storage import PostgresSettings, probe_postgres" in app_pg
-    assert 'checks=(CallableCheck("db", check_db),)' in app_pg
+    assert "from infra2_sdk.storage import Postgres" in app_pg
+    assert 'checks={"db": check_db}' in app_pg
 
     out_none = tmp_path / "none_app"
     scaffold_service("none-service", out_none, db="none")
     app_none = (out_none / "app.py").read_text(encoding="utf-8")
-    assert "probe_postgres" not in app_none
-    assert "CallableCheck" not in app_none
+    assert "Postgres" not in app_none
+    assert "check_db" not in app_none
 
 
 @pytest.mark.parametrize("profile", ["infra2", "standalone"])
@@ -252,7 +252,7 @@ def test_scaffolded_postgres_app_builds_its_settings_from_an_explicit_dsn(
     ]
     assert len(assignments) == 1, "app.py must assign db_settings once"
     call = assignments[0]
-    assert isinstance(call, ast.Call) and ast.unparse(call.func) == "PostgresSettings"
+    assert isinstance(call, ast.Call) and ast.unparse(call.func) == "Postgres"
     assert [keyword.arg for keyword in call.keywords] == ["url"]
     assert ast.unparse(call.keywords[0].value) == "database_url"
     assert "database_url = os.environ.get('DATABASE_URL', '').strip()" in [
@@ -504,10 +504,15 @@ def test_standalone_app_starts_and_answers_livez_without_a_tier(tmp_path: Path):
 
 
 def test_infra2_app_stops_at_import_without_a_tier(tmp_path: Path):
-    result = _run_generated_app(tmp_path, "infra2", "import app")
+    code = (
+        "import os\n"
+        "os.environ['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://127.0.0.1:4318'\n"
+        "import app\n"
+    )
+    result = _run_generated_app(tmp_path, "infra2", code)
 
     assert result.returncode != 0
-    assert "ValueError: ENVIRONMENT is required" in result.stderr
+    assert "ENVIRONMENT or deployment.environment.name is required" in result.stderr
 
 
 def test_infra2_app_starts_with_a_known_tier(tmp_path: Path):
@@ -625,7 +630,7 @@ def test_generated_postgres_app_uses_a_set_database_url(tmp_path: Path, profile:
         tmp_path / "app",
         profile,
         variables,
-        "import app\nprint(app.db_settings.url)",
+        "import app\nprint(app.db_settings.dsn)",
     )
 
     assert result.returncode == 0, result.stderr

@@ -16,8 +16,7 @@ from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from infra2_sdk.service import DependencyStatus
-from infra2_sdk.storage import PostgresSettings, S3Settings, probe_postgres, probe_s3
+from infra2_sdk.storage import Postgres, S3
 
 from common.observability.probe_environment import resolve_probe_environment
 
@@ -103,8 +102,8 @@ def run_probe(
     tcp_connect: Callable[[str, int, float], None] | None = None,
     command_runner: Callable[[str, float], subprocess.CompletedProcess[str]]
     | None = None,
-    postgres_prober: Callable[[PostgresSettings], object] | None = None,
-    s3_prober: Callable[[S3Settings], object] | None = None,
+    postgres_prober: Callable[[Postgres], object] | None = None,
+    s3_prober: Callable[[S3], object] | None = None,
 ) -> ProbeResult:
     started = time.monotonic()
     try:
@@ -383,9 +382,9 @@ def _run_command(
     return result.stdout.strip()
 
 
-def _check_dep(prober, settings) -> str:
-    result = prober(settings)
-    if result.status != DependencyStatus.PRESENT:
+def _check_dep(prober, adapter) -> str:
+    result = prober(adapter)
+    if not result.ok:
         raise RuntimeError(result.detail)
     return result.detail
 
@@ -400,24 +399,17 @@ def _run_postgres(
     if not password:
         raise RuntimeError("PROBE_POSTGRES_PASSWORD is not set")
     user = os.environ.get("PROBE_POSTGRES_USER", "probe_monitor").strip()
-    settings = PostgresSettings(
+    adapter = Postgres(
         url=f"postgresql://{user}:{password}@{spec.target}",
-        connect_timeout_seconds=max(1, min(60, int(spec.timeout_seconds))),
+        connect_timeout=float(max(1, min(60, int(spec.timeout_seconds)))),
     )
-    if prober is not None:
-        return _check_dep(prober, settings)
-    return _check_dep(
-        lambda cfg: probe_postgres(
-            cfg.url, connect_timeout=cfg.connect_timeout_seconds
-        ),
-        settings,
-    )
+    return _check_dep(prober or (lambda cfg: cfg.probe()), adapter)
 
 
 def _run_s3(
     spec: ProbeSpec,
     *,
-    prober: Callable[[S3Settings], object] | None,
+    prober: Callable[[S3], object] | None,
 ) -> str:
     """Real ``head_bucket`` reachability, not just an HTTP 200 on a liveness path."""
     bucket = os.environ.get("PROBE_S3_BUCKET", "").strip()
@@ -428,15 +420,15 @@ def _run_s3(
             "PROBE_S3_BUCKET / PROBE_S3_ACCESS_KEY / PROBE_S3_SECRET_KEY are not set"
         )
     return _check_dep(
-        prober or probe_s3,
-        S3Settings(
+        prober or (lambda cfg: cfg.probe()),
+        S3(
             bucket=bucket,
             endpoint_url=spec.target,
             access_key_id=access_key,
             secret_access_key=secret_key,
             use_path_style=True,
-            connect_timeout_seconds=max(1.0, min(60.0, spec.timeout_seconds)),
-            read_timeout_seconds=max(1.0, min(60.0, spec.timeout_seconds)),
+            connect_timeout=max(1.0, min(60.0, spec.timeout_seconds)),
+            read_timeout=max(1.0, min(60.0, spec.timeout_seconds)),
         ),
     )
 

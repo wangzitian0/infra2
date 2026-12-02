@@ -4,11 +4,10 @@ IaC Runner Deployment
 GitOps webhook service for automatic infrastructure sync.
 """
 
-import sys
+from types import SimpleNamespace
+from common.common import check_service
 from common.deploy.deployer import Deployer, make_tasks
 from common.core.facets import BackupFacet, SecretsFacet
-
-shared_tasks = sys.modules.get("bootstrap.06.iac_runner.shared")
 
 
 class IaCRunnerDeployer(Deployer):
@@ -69,11 +68,11 @@ class IaCRunnerDeployer(Deployer):
     )
 
 
-if shared_tasks:
-    _tasks = make_tasks(IaCRunnerDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check IaC Runner health status."""
+    return check_service(c, "iac-runner", "curl -sf http://localhost:8080/health")
+
+
+_tasks = make_tasks(IaCRunnerDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

@@ -6,6 +6,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from types import SimpleNamespace
+
+from common.common import check_service
 from common.deploy.deployer import Deployer, make_tasks
 from common.console import header, success, info, warning, error
 from common.core.facets import (
@@ -17,8 +20,6 @@ from common.core.facets import (
 )
 from common.observability.openpanel import openpanel_env
 from common.security.store import VaultSecrets, get_secrets
-
-shared_tasks = sys.modules.get("finance_report.10.app.shared")
 
 
 def _s3_bucket_request(
@@ -434,11 +435,20 @@ class AppDeployer(Deployer):
         return cls._ensure_s3_bucket_via_api(env=env)
 
 
-if shared_tasks:
-    _tasks = make_tasks(AppDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check application health status (frontend + backend)."""
+    backend_ok = check_service(
+        c, "finance_report-backend", "curl -f http://localhost:8000/health"
+    )
+    frontend_ok = check_service(
+        c, "finance_report-frontend", "curl -f http://localhost:3000"
+    )
+    return {
+        "is_ready": backend_ok["is_ready"] and frontend_ok["is_ready"],
+        "details": f"backend={backend_ok['details']}, frontend={frontend_ok['details']}",
+    }
+
+
+_tasks = make_tasks(AppDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

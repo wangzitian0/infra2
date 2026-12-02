@@ -51,10 +51,11 @@ def names_missing_from_installed_sdk(
     return missing
 
 
-# Same module list as the runner: `INVOKE_BOOTSTRAP` in sync_runner.py.
+# Direct SyncPipeline entrypoint plus Invoke task collection loaded in the ref venv.
 LOAD_COLLECTION = (
     "import json, os, runpy, sys\n"
-    "sys.path.insert(0, '.')\n"
+    "sys.path.insert(0, os.getcwd())\n"
+    "import common.deploy.sync_pipeline\n"
     "sys.argv = ['invoke', '--list']\n"
     "try:\n"
     "    runpy.run_module('invoke', run_name='__main__')\n"
@@ -170,6 +171,20 @@ def test_import_scanner_reports_the_name_that_broke_the_runner() -> None:
 
 def test_the_installed_sdk_is_the_wheel_that_uv_lock_pins() -> None:
     assert importlib.metadata.version("infra2-sdk") == locked_sdk_version()
+
+
+def test_sync_pipeline_cli_runs_under_safe_path_with_pythonpath() -> None:
+    result = subprocess.run(
+        [sys.executable, "-P", "-m", "common.deploy.sync_pipeline", "--help"],
+        cwd=ROOT,
+        env={"PATH": "/usr/bin:/bin", "PYTHONSAFEPATH": "1", "PYTHONPATH": str(ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--service" in result.stdout
 
 
 def test_runner_task_collection_imports_only_names_of_the_runner_sdk() -> None:

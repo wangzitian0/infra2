@@ -11,9 +11,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def canonical_json_bytes(payload: Any) -> bytes:
@@ -63,40 +60,6 @@ def parse_string(
 def reject_unknown(data: Mapping[str, Any], allowed: Iterable[str], label: str) -> None:
     if unknown := sorted(set(data) - set(allowed)):
         raise ValueError(f"unknown {label} field(s): {unknown}")
-
-
-def parse_bool(raw: Mapping[str, Any], key: str, *, default: bool = False) -> bool:
-    value = raw.get(key, default)
-    if type(value) is not bool:
-        raise ValueError(f"{key} must be a boolean")
-    return value
-
-
-def validate_http_url(
-    value: str, *, label: str, allow_fragment: bool = True, validate_port: bool = False
-) -> None:
-    try:
-        ep = urlsplit(value)
-        host = ep.hostname
-        if validate_port:
-            _ = ep.port
-    except ValueError:
-        raise ValueError(f"{label} must be a valid HTTP URL") from None
-    if (
-        ep.scheme not in {"http", "https"}
-        or not ep.netloc
-        or not host
-        or any(c.isspace() for c in ep.netloc)
-    ):
-        raise ValueError(f"{label} must use http:// or https:// with a host")
-    if ep.username is not None or ep.password is not None:
-        raise ValueError(f"{label} must not contain credentials")
-    if not allow_fragment and ep.fragment:
-        raise ValueError(f"{label} must not contain a fragment")
-
-
-def _is_loopback_host(host: str) -> bool:
-    return host.strip("[]").lower() in _LOOPBACK_HOSTS
 
 
 def parse_iso_utc(value: object, *, allow_naive: bool = False) -> datetime:
@@ -244,13 +207,11 @@ def read_locked_sdk_version(lock: Path) -> str:
 
 __all__ = [
     "CheckVerdict",
-    "_is_loopback_host",
     "_yaml",
     "canonical_json_bytes",
     "canonical_sha256",
     "field_rendered",
     "field_store_key",
-    "parse_bool",
     "parse_contract_version",
     "parse_env_manifest_dict",
     "parse_iso_utc",
@@ -262,5 +223,4 @@ __all__ = [
     "require_contract_version",
     "sdk_requirement_from_lock_text",
     "sdk_version_from_lock_text",
-    "validate_http_url",
 ]

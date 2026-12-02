@@ -9,8 +9,7 @@ Static homepage for platform services, powered by Homer. Protected by Authentik 
 | File | Purpose |
 |------|---------|
 | `compose.yaml` | Docker Compose + SSO forward auth labels |
-| `deploy.py` | Invoke tasks (pre_compose/composing/post_compose/setup) |
-| `shared_tasks.py` | Status checks |
+| `deploy.py` | PortalDeployer and status checks |
 | `config.yml.tmpl` | Homer config template (rendered before deploy) |
 
 ## Source of Truth
@@ -28,9 +27,7 @@ python -m tools.deploy_v2 --service platform/portal --type staging --iac-ref vX.
 python -m tools.deploy_v2 --service platform/portal --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # Repair/debug only
-invoke portal.pre_compose
-invoke portal.composing
-invoke portal.post_compose
+invoke portal.sync --force
 ```
 
 `pre_compose` will:

@@ -767,14 +767,6 @@ def _query_remote_app_refs(
     return main_sha, tag_shas
 
 
-def _extract_sdk_version_from_requirement(requirement: str) -> str:
-    """Return ``X.Y.Z`` from a direct-wheel or PEP-508 requirement string."""
-    match = re.search(
-        r"infra2[_-]sdk[-= ]+([0-9]+\.[0-9]+\.[0-9]+)", requirement, re.IGNORECASE
-    )
-    return match.group(1) if match else ""
-
-
 def locked_sdk_version_for_app_ref(
     service: str,
     ref: str,
@@ -808,13 +800,9 @@ def locked_sdk_version_for_app_ref(
         raise ValueError(
             f"failed to fetch {repo_slug}:{lock_rel}@{ref} ({detail or f'exit {res.returncode}'})"
         )
-    req = sdk_requirement_from_lock_text(
-        res.stdout, label=f"{repo_slug}:{lock_rel}@{ref}"
-    )
-    sdk_ver = _extract_sdk_version_from_requirement(req)
-    if not sdk_ver:
-        raise ValueError(f"could not parse infra2-sdk version from {req!r}")
-    return sdk_ver
+    label = f"{repo_slug}:{lock_rel}@{ref}"
+    _ = sdk_requirement_from_lock_text(res.stdout, label=label)
+    return sdk_version_from_lock_text(res.stdout, label=label)
 
 
 def assert_app_sdk_version_verified(

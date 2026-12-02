@@ -491,6 +491,38 @@ def is_application_manifest(body: str | bytes) -> bool:
     )
 
 
+def assert_env(
+    manifest: EnvironmentManifest | str | Path,
+    environ: Mapping[str, str] | None = None,
+    *,
+    require_injected: bool = False,
+) -> None:
+    """Fail closed when ``environ`` misses required or injected contract v2 variables."""
+    if isinstance(manifest, EnvironmentManifest):
+        loaded = manifest
+        label = loaded.source
+    else:
+        path = Path(manifest)
+        if not path.is_file():
+            raise RuntimeError(f"environment manifest {path} is missing")
+        loaded = EnvironmentManifest.from_file(path)
+        label = str(path)
+    import os as _os
+
+    env = _os.environ if environ is None else environ
+    missing = [
+        fld.env
+        for fld in loaded.fields
+        if (fld.required or (require_injected and fld.injected))
+        and not (
+            isinstance(val := env.get(fld.env), str) and (fld.empty_ok or val.strip())
+        )
+    ]
+    if missing:
+        names = ", ".join(sorted(missing))
+        raise RuntimeError(f"{label}: missing {len(missing)} variable(s): {names}")
+
+
 __all__ = [
     "APPLICATION_CONTRACT_VERSION",
     "APPLICATION_KEYS",
@@ -501,6 +533,7 @@ __all__ = [
     "BindingGap",
     "EnvironmentField",
     "EnvironmentManifest",
+    "assert_env",
     "bind_application_manifest",
     "binding_of",
     "is_application_manifest",
