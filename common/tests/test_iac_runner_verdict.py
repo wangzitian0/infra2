@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+import common.console as cons
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -74,3 +80,32 @@ def test_a_green_result_carries_its_verdict_in_both_dict_shapes(monkeypatch):
         "❌ postgres: not in service after deploy: no container for postgres"
     ]
     assert "diagnostic" in failed.to_public_dict()
+
+
+# Staging v3.2.98 showed "todo: step seconds ... verify.identity=0.7s" and no
+# verify.in_service: rich wrapped the line, and the tail had no marker (#2194).
+LONG = "todo: step seconds " + " ".join(f"verify.part{i}=1.0s" for i in range(25))
+
+
+@pytest.mark.parametrize(
+    ("printer", "marker"),
+    [(cons.success, "✅"), (cons.error, "❌"), (cons.warning, "⚠️")],
+)
+def test_a_long_verdict_line_reaches_the_runner_whole(monkeypatch, printer, marker):
+    """### Mutation evidence
+    - `console.print(...)` without `soft_wrap=True` splits the line at 80 columns and
+      fails this test.
+    """
+    out = io.StringIO()
+    monkeypatch.setattr(cons, "console", Console(file=out, width=80))
+    printer(LONG)
+    kept = _sync_runner(monkeypatch).verdict_lines(out.getvalue())
+    assert len(kept) == 1, out.getvalue()
+    assert kept[0].startswith(marker) and kept[0].endswith(LONG), kept[0]
+
+
+def test_an_error_detail_stays_one_line(monkeypatch):
+    out = io.StringIO()
+    monkeypatch.setattr(cons, "console", Console(file=out, width=80))
+    cons.error("short", detail=LONG)
+    assert out.getvalue().splitlines()[1].strip() == LONG
