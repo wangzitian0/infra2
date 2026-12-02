@@ -125,7 +125,10 @@ def test_canary_slots_and_retirement_guard() -> None:
 
     slots = load_canary_slots(REPO_ROOT)
     assert [s.slot for s in slots] == ["v4-14", "v4-15"]
-    assert [s.version for s in slots] == ["4.14.4", "4.15.2"]
+    # The SDK pin PR moves each version: the test checks that each slot names its line.
+    assert [s.slot for s in slots] == [
+        "v" + "-".join(s.version.split(".")[:2]) for s in slots
+    ]
     assert [s.primary for s in slots] == [False, True]
 
     pkg = "infra2" + "-sdk"
@@ -370,7 +373,8 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
 
     slots = load_canary_slots(REPO_ROOT)
     assert set(probe.CANARY_PIN_RE.findall(real)) == {s.version for s in slots}
-    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == "4.15.2"
+    primary = next(s.version for s in slots if s.primary)
+    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == primary
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",
