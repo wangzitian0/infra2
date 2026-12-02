@@ -220,7 +220,10 @@ def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_de
     hook_idx = names.index(hook_name)
     hook_step = app_steps[hook_idx]
     assert "--run-scheduled-audit" in hook_step["run"]
-    assert "--output-json scheduled-audit-result.json" in hook_step["run"]
+    assert "scheduled-audit-result.json" not in hook_step["run"]
+    assert "scheduled-audit-result.json" not in yaml.safe_dump(
+        jobs["scheduled-app-audit"]
+    )
 
     alert_idx = names.index("Alert on confirmed failure")
     resolve_idx = names.index("Resolve the paged failures")

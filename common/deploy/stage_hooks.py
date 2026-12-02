@@ -6,7 +6,9 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -32,6 +34,7 @@ from common.security.manifest_model import EnvironmentManifest
 
 POLICY_VERSION = int(STAGE_METADATA["policy_version"])
 BOOTSTRAP_CAP_SECONDS = int(STAGE_METADATA["bootstrap_cap_seconds"])
+DEFAULT_STALL_TIMEOUT_SECONDS: float = 90.0
 FORBIDDEN_HOOK_ENV_NAMES: frozenset[str] = frozenset(
     {
         "AWS_ACCESS_KEY_ID",
@@ -364,12 +367,103 @@ def _cell_rows_and_spec(
     return rows, budget, req, opt
 
 
+def _run_step_streaming(
+    argv: Sequence[str],
+    *,
+    timeout: float,
+    stall_timeout_seconds: float,
+    clean_env: Mapping[str, str],
+    cwd: Path | None,
+) -> tuple[int, str, str, str]:
+    """Run ``argv`` with non-blocking pipe readers; return ``(returncode, stdout, stderr, timeout_kind)``."""
+    t0 = time.monotonic()
+    proc = subprocess.Popen(
+        list(argv),
+        env=clean_env,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    last_activity = [t0]
+    activity_lock = threading.Lock()
+
+    def _drain(stream: Any, bucket: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            read_chunk = getattr(stream, "read1", stream.read)
+            while True:
+                chunk = read_chunk(4096)
+                if not chunk:
+                    break
+                bucket.append(chunk)
+                with activity_lock:
+                    last_activity[0] = time.monotonic()
+        except OSError:
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+    timeout_kind = ""
+    try:
+        while True:
+            now = time.monotonic()
+            rem_overall = (t0 + timeout) - now
+            if rem_overall <= 0:
+                timeout_kind = "overall"
+                break
+            if stall_timeout_seconds > 0:
+                with activity_lock:
+                    idle = now - last_activity[0]
+                rem_stall = stall_timeout_seconds - idle
+                if rem_stall <= 0:
+                    timeout_kind = "stall"
+                    break
+                wait_slice = min(rem_overall, rem_stall, 0.05)
+            else:
+                wait_slice = min(rem_overall, 0.05)
+            try:
+                proc.wait(timeout=max(wait_slice, 0.001))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                proc.kill()
+            proc.wait()
+    t_out.join(timeout=2.0)
+    t_err.join(timeout=2.0)
+    return (
+        int(proc.returncode or 0),
+        b"".join(out_chunks).decode("utf-8", "replace"),
+        b"".join(err_chunks).decode("utf-8", "replace"),
+        timeout_kind,
+    )
+
+
 def _run_step(
     argv: Sequence[str],
     *,
     step_name: str,
     check_id: str,
     timeout: float,
+    stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
     clean_env: Mapping[str, str],
     cwd: Path | None,
     runner: Callable[..., subprocess.CompletedProcess[str]],
@@ -378,6 +472,46 @@ def _run_step(
     timeout_label: str,
 ) -> tuple[bool, int, str, str, float]:
     t0 = time.monotonic()
+    if runner is subprocess.run:
+        try:
+            returncode, stdout_text, stderr_text, timeout_kind = _run_step_streaming(
+                argv,
+                timeout=timeout,
+                stall_timeout_seconds=stall_timeout_seconds,
+                clean_env=clean_env,
+                cwd=cwd,
+            )
+        except BaseException as exc:
+            bad(check_id, redact_text(str(exc), clean_env, _SECRET_ENV_NAME), t0)
+            flush()
+            raise
+        dur = time.monotonic() - t0
+        if timeout_kind:
+            msg = (
+                f"{step_name} stalled with no output for {stall_timeout_seconds:g}s"
+                if timeout_kind == "stall"
+                else f"{step_name} timed out {timeout_label}"
+            )
+            bad(check_id, msg, t0)
+            return (
+                False,
+                124,
+                "timeout",
+                _format_hook_output_tail(stdout_text, stderr_text, msg),
+                dur,
+            )
+        if returncode != 0:
+            msg = f"{step_name} exited with code {returncode}"
+            tail = _format_hook_output_tail(stdout_text, stderr_text, msg)
+            diag = _first_diagnostic_line(stderr_text, stdout_text, msg)
+            bad(
+                check_id,
+                redact_text(diag, clean_env, _SECRET_ENV_NAME),
+                t0,
+            )
+            return False, returncode, step_name, tail, dur
+        return True, 0, "", "", dur
+
     try:
         proc = runner(
             list(argv),
@@ -429,6 +563,7 @@ def _execute_cell(
     result_path: Path | None,
     runner: Callable[..., subprocess.CompletedProcess[str]],
     sdk_requirement: str = "",
+    stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
 ) -> HookRunResult:
     policy = CELL_POLICIES[cell_id]
     effective_stop = policy.stop_on_fail
@@ -571,6 +706,7 @@ def _execute_cell(
             step_name="bootstrap",
             check_id="",
             timeout=max(boot_end - time.monotonic(), 0.001),
+            stall_timeout_seconds=stall_timeout_seconds,
             clean_env=clean_env,
             cwd=cwd,
             runner=runner,
@@ -580,7 +716,12 @@ def _execute_cell(
         )
         boot_seconds = time.monotonic() - boot_start
         if not ok:
-            msg = (
+            stalled_detail = (
+                done[-1].detail
+                if done and "stalled with no output" in done[-1].detail
+                else ""
+            )
+            msg = stalled_detail or (
                 f"bootstrap timed out {boot_label}"
                 if fstep == "timeout"
                 else f"bootstrap exited with code {code}"
@@ -600,6 +741,7 @@ def _execute_cell(
             step_name="run",
             check_id=r.id,
             timeout=min(r.timeout_seconds, rem),
+            stall_timeout_seconds=stall_timeout_seconds,
             clean_env=clean_env,
             cwd=cwd,
             runner=runner,
@@ -608,7 +750,12 @@ def _execute_cell(
             timeout_label=t_label,
         )
         if not ok:
-            msg = (
+            stalled_detail = (
+                done[-1].detail
+                if done and "stalled with no output" in done[-1].detail
+                else ""
+            )
+            msg = stalled_detail or (
                 f"run timed out {t_label}"
                 if fstep == "timeout"
                 else f"run exited with code {code}"
@@ -637,6 +784,7 @@ def run_cell(
     result_path: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     sdk_requirement: str = "",
+    stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
 ) -> HookRunResult:
     """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``.
 
@@ -658,10 +806,12 @@ def run_cell(
         result_path=result_path,
         runner=runner,
         sdk_requirement=sdk_requirement,
+        stall_timeout_seconds=stall_timeout_seconds,
     )
 
 
 __all__ = [
+    "DEFAULT_STALL_TIMEOUT_SECONDS",
     "HOOK_ARTIFACTS_DIR",
     "HOOK_CHECKS_FILE",
     "HOOK_VENV_DIR",

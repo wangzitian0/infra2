@@ -1054,23 +1054,21 @@ def test_reconcile_workflow_pages_on_failure_with_the_runner_diagnostics() -> No
     names = [step.get("name") for step in job["steps"]]
     alert = job["steps"][names.index("Alert on failure")]
     assert (
-        names.index("Merge the results of the train jobs")
+        names.index("Download the stage records of the train jobs")
         < names.index("Alert on failure")
         < names.index("Resolve the reconcile failure alert")
     )
     assert alert["if"].startswith("env.FAILED_JOB != ''")
     assert "inputs.dry_run" in alert["if"]
-    assert "deliver_out_of_band_alert" in alert["run"] and "alert_text" in alert["run"]
-    # the result files of the three jobs reach this job as artifacts
+    assert "python -m common.observability.page_dedup stage-alert" in alert["run"]
+    # the stage records of the three jobs reach this job as artifacts
     uploads = {
-        step["with"]["name"]
+        step["name"]
         for name in ("pre", "operation", "post")
         for step in workflow["jobs"][name]["steps"]
-        if step.get("name") == "Upload reconcile result"
+        if step.get("name", "").startswith("Upload stage record ")
     }
-    assert uploads == {
-        f"iac-input-reconcile-result-{n}" for n in ("pre", "operation", "post")
-    }
+    assert uploads == {f"Upload stage record {n}" for n in ("pre", "operation", "post")}
 
 
 def test_github_run_url_is_real_or_clearly_absent() -> None:
@@ -1781,69 +1779,9 @@ def test_main_does_not_swallow_an_unrelated_error_from_the_marker_call(
         _run_promotion_main(monkeypatch, capsys, broken)
 
 
-def test_sync_app_releases_updates_repos_yaml_when_remote_tag_advances(
-    monkeypatch, capsys, tmp_path
-) -> None:
-    """#1416 (T1): --sync-app-releases --apply-repos-yaml queries upstream App tags,
-    detects a newer vX.Y.Z tag than harness/repos.yaml, and updates harness/repos.yaml
-    in place while preserving comments."""
-    repos_yaml = tmp_path / "harness" / "repos.yaml"
-    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
-    repos_yaml.write_text(
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    # keep this comment\n"
-        "    release_tag: v0.2.46\n"
-        "  - id: truealpha\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.80\n",
-        encoding="utf-8",
-    )
-
-    def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
-            return (
-                SHA,
-                {"v0.2.46": "1" * 40, "v0.2.47": SHA},
-            )
-        return (
-            "2" * 40,
-            {"v0.2.80": "2" * 40},
-        )
-
-    monkeypatch.setattr(reconcile, "_query_remote_app_refs", _fake_remote)
-    monkeypatch.setattr(reconcile, "newest_release_tag", lambda **_kw: "v3.1.22")
-    writes = _record_manifest_writes(monkeypatch)
-
-    rc = main(
-        [
-            "--repo-root",
-            str(tmp_path),
-            "--sync-app-releases",
-            "--apply-repos-yaml",
-        ]
-    )
-    assert rc == 0
-    out = json.loads(capsys.readouterr().out)
-    assert out["needs_update"] is True
-    assert out["updates"] == {"finance_report/app": "v0.2.47"}
-    assert out["repos_yaml_updated"] is True
-    # The copy of the advanced App is projected at the commit of the new tag (#1822).
-    assert writes == [{"refs": {"finance_report/app": SHA}, "root": tmp_path}]
-    assert out["manifests_updated"] == [_FAKE_COPY]
-    assert out["next_infra_tag"] == "v3.1.23"
-
-    updated_text = repos_yaml.read_text(encoding="utf-8")
-    assert "# keep this comment" in updated_text
-    assert "release_tag: v0.2.47" in updated_text
-    assert "release_tag: v0.2.80" in updated_text
-
-
 def test_deleted_legacy_alert_and_tag_wheels_are_absent() -> None:
-    """#1590: legacy tag-cutting, hardcoded lineage slot sets, issue-API proxies,
-    and schedule alert-suppression duplicates must stay removed."""
+    """#1590/#2193: legacy tag-cutting, PR-bot sync functions, and JSON result alert helpers
+    stay removed from reconcile_iac_inputs."""
     for removed in (
         "LINEAGE_HOOK_SLOTS",
         "release_ref_for_slot",
@@ -1851,120 +1789,14 @@ def test_deleted_legacy_alert_and_tag_wheels_are_absent() -> None:
         "scheduled_audit_alert_text",
         "resolve_audit_job_failure_alert",
         "should_suppress_schedule_hook_alert",
+        "sync_app_releases",
+        "sync_sdk_pins",
+        "resolve_workflow_failure_alert",
+        "hook_findings_from_result",
     ):
         assert not hasattr(reconcile, removed), f"{removed} must not exist"
     with pytest.raises(SystemExit):
         main(["--sync-app-releases", "--cut-infra-tag"])
-
-
-def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_updates_pr(
-    monkeypatch, tmp_path
-) -> None:
-    """#1416 (Fix 1): --create-pr commits harness/repos.yaml + gitlinks, force-pushes
-    origin HEAD:refs/heads/<pr_branch>, resets the local checkout back to orig_head,
-    and opens a new PR (or updates an existing open PR) via gh."""
-    repos_yaml = tmp_path / "harness" / "repos.yaml"
-    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
-    repos_yaml.write_text(
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.46\n"
-        "  - id: truealpha\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.80\n",
-        encoding="utf-8",
-    )
-
-    def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
-            return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
-        return ("2" * 40, {"v0.2.80": "2" * 40})
-
-    monkeypatch.setattr(reconcile, "_query_remote_app_refs", _fake_remote)
-    monkeypatch.setattr(reconcile, "newest_release_tag", lambda **_kw: "v3.1.22")
-    _record_manifest_writes(monkeypatch)
-
-    calls: list[list[str]] = []
-    open_prs_response = "[]"
-
-    def _runner(cmd, **_kw):
-        argv = [str(x) for x in cmd]
-        calls.append(argv)
-        if argv == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(
-                argv, 0, stdout="orig123456\n", stderr=""
-            )
-        if argv[:3] == ["gh", "pr", "list"]:
-            return subprocess.CompletedProcess(
-                argv, 0, stdout=open_prs_response, stderr=""
-            )
-        if argv[:3] == ["gh", "pr", "create"]:
-            return subprocess.CompletedProcess(
-                argv,
-                0,
-                stdout="https://github.com/wangzitian0/infra2/pull/1501\n",
-                stderr="",
-            )
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    res = reconcile.sync_app_releases(
-        tmp_path,
-        apply_repos_yaml=True,
-        create_pr=True,
-        pr_branch="chore/sync-app-releases",
-        runner=_runner,
-    )
-    assert res["pr_created"] is True
-    assert res["pr_updated"] is False
-    assert res["pr_url"] == "https://github.com/wangzitian0/infra2/pull/1501"
-    assert res["pr_number"] == 1501
-    assert res["pr_branch"] == "chore/sync-app-releases"
-    assert [
-        "git",
-        "push",
-        "--force-with-lease",
-        "origin",
-        "HEAD:refs/heads/chore/sync-app-releases",
-    ] in calls
-    assert ["git", "reset", "--hard", "orig123456"] in calls
-    assert any(c[:3] == ["gh", "pr", "create"] for c in calls)
-    # The train commit carries the regenerated App manifest copy (#1822).
-    assert [
-        "git",
-        "add",
-        "harness/repos.yaml",
-        _FAKE_COPY,
-    ] in calls
-
-    # Second run when an open PR already exists -> updates via gh pr edit
-    repos_yaml.write_text(
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.46\n"
-        "  - id: truealpha\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.80\n",
-        encoding="utf-8",
-    )
-    calls.clear()
-    open_prs_response = json.dumps(
-        [{"number": 1501, "url": "https://github.com/wangzitian0/infra2/pull/1501"}]
-    )
-    res2 = reconcile.sync_app_releases(
-        tmp_path,
-        apply_repos_yaml=True,
-        create_pr=True,
-        pr_branch="chore/sync-app-releases",
-        runner=_runner,
-    )
-    assert res2["pr_created"] is False
-    assert res2["pr_updated"] is True
-    assert res2["pr_number"] == 1501
-    assert any(c[:4] == ["gh", "pr", "edit", "1501"] for c in calls)
 
 
 #: Compact schema-v3 test fixtures modeling the App hook manifest contracts (#1877).
@@ -2407,78 +2239,16 @@ def test_audit_app_hooks_cli_validates_both_apps(monkeypatch, capsys, tmp_path) 
     assert out["services"]["truealpha/app"]["ok"] is True
 
 
-def test_sync_app_releases_create_pr_surfaces_gh_stderr_on_failure(
-    monkeypatch, capsys, tmp_path
-) -> None:
-    """#1463: when `gh pr create` or `gh pr edit` fails with CalledProcessError,
-    sync_app_releases writes the captured stderr to sys.stderr before re-raising."""
-    repos_yaml = tmp_path / "harness" / "repos.yaml"
-    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
-    repos_yaml.write_text(
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.46\n"
-        "  - id: truealpha\n"
-        "    role: external-application\n"
-        "    release_tag: v0.2.80\n",
-        encoding="utf-8",
-    )
-
-    def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
-            return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
-        return ("2" * 40, {"v0.2.80": "2" * 40})
-
-    monkeypatch.setattr(reconcile, "_query_remote_app_refs", _fake_remote)
-    monkeypatch.setattr(reconcile, "newest_release_tag", lambda **_kw: "v3.1.22")
-    _record_manifest_writes(monkeypatch)
-
-    open_prs_response = "[]"
-
-    def _failing_runner(cmd, **_kw):
-        argv = [str(x) for x in cmd]
-        if argv == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(
-                argv, 0, stdout="orig123456\n", stderr=""
-            )
-        if argv[:3] == ["gh", "pr", "list"]:
-            return subprocess.CompletedProcess(
-                argv, 0, stdout=open_prs_response, stderr=""
-            )
-        if argv[:3] in (["gh", "pr", "create"], ["gh", "pr", "edit"]):
-            raise subprocess.CalledProcessError(
-                1,
-                argv,
-                output="",
-                stderr="GraphQL: GitHub Actions is not permitted to create or approve pull requests",
-            )
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    with pytest.raises(subprocess.CalledProcessError):
-        reconcile.sync_app_releases(
-            tmp_path,
-            apply_repos_yaml=True,
-            create_pr=True,
-            pr_branch="chore/sync-app-releases",
-            runner=_failing_runner,
-        )
-    err = capsys.readouterr().err
-    assert (
-        "gh pr command failed (exit 1): GraphQL: GitHub Actions is not permitted to create or approve pull requests"
-        in err
-    )
-
-
 def test_reconcile_workflow_skips_deploy_outage_alert_when_sync_app_releases_fails(
     monkeypatch, tmp_path, capsys
 ) -> None:
-    """#1463: the `alert` job of reconcile-iac-inputs.yml sets RECONCILE_PHASE=sync-app-releases
+    """#1463/#2193: the `alert` job of reconcile-iac-inputs.yml sets RECONCILE_PHASE=sync-app-releases
     for a sync run and RECONCILE_PHASE=reconcile-deploy only when a deploy job succeeded, and
-    Alert on failure skips the page (dedup_page) when a failure occurs during
-    sync-app-releases before reconcile-result.json exists."""
-    import tools.out_of_band_watchdog as watchdog
+    Alert on failure skips the page when a failure occurs during sync-app-releases before any StageRecord exists."""
+    import shlex
+
+    import common.alerting.delivery as alert_delivery
+    from common.observability import page_dedup
 
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     alert_job = workflow["jobs"]["alert"]
@@ -2498,7 +2268,7 @@ def test_reconcile_workflow_skips_deploy_outage_alert_when_sync_app_releases_fai
     )
     assert "RECONCILE_PHASE" not in operation_script
     assert "sync_args" not in operation_script
-    assert 'python -m tools.reconcile_iac_inputs "${sync_args[@]}"' in sync_script
+    assert 'python -m common.deploy.pin_sync_bot "${sync_args[@]}"' in sync_script
     assert 'python -m tools.reconcile_iac_inputs "${args[@]}"' in operation_script
     phase = alert_job["env"]["RECONCILE_PHASE"]
     assert (
@@ -2511,35 +2281,31 @@ def test_reconcile_workflow_skips_deploy_outage_alert_when_sync_app_releases_fai
     assert "!inputs.run_hook_slot && 'reconcile-deploy'" in phase
 
     assert alert_step["env"]["RECONCILE_PHASE"] == "${{ env.RECONCILE_PHASE || '' }}"
-    alert_run = alert_step["run"]
-    py_body = alert_run.split("python - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    alert_argv = shlex.split(alert_step["run"].strip())[3:]
 
     delivered: list[str] = []
     monkeypatch.setattr(
-        watchdog,
+        alert_delivery,
         "deliver_out_of_band_alert",
         lambda _env, text: delivered.append(text),
     )
+    monkeypatch.setattr(page_dedup, "_api_from_env", lambda _env: None)
     monkeypatch.chdir(tmp_path)
 
-    # Case 1: failure during sync-app-releases (no reconcile-result.json) -> skip Feishu alert
+    # Case 1: failure during sync-app-releases (no StageRecords) -> skip Feishu alert
     monkeypatch.setenv("RECONCILE_PHASE", "sync-app-releases")
     monkeypatch.setenv("INPUT_AFTER", "v3.1.25")
     monkeypatch.setenv("INPUT_PROMOTE_PROD", "false")
-    with pytest.raises(SystemExit) as exc_info:
-        exec(compile(py_body, "<alert-on-failure>", "exec"), {})
-    assert exc_info.value.code == 0
+    assert page_dedup.main(alert_argv) == 0
     assert delivered == []
     assert (
         "App release PR sync failed before reconcile-deploy phase; skipping deploy-outage Feishu alert."
         in capsys.readouterr().out
     )
 
-    # Case 2: failure during reconcile-deploy (no reconcile-result.json) -> pages Feishu
+    # Case 2: failure during reconcile-deploy (no StageRecords) -> pages Feishu
     monkeypatch.setenv("RECONCILE_PHASE", "reconcile-deploy")
-    with pytest.raises(SystemExit) as exc_info:
-        exec(compile(py_body, "<alert-on-failure>", "exec"), {})
-    assert exc_info.value.code == 0  # the page went out through dedup_page
+    assert page_dedup.main(alert_argv) == 0
     assert len(delivered) == 1
     assert "🚨 IaC reconcile FAILED for v3.1.25 (staging soak)" in delivered[0]
 
@@ -2757,9 +2523,11 @@ def test_every_declared_hook_slot_is_wired_into_workflows() -> None:
 def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
     monkeypatch, tmp_path
 ) -> None:
-    """#1500 (AC2): both sync_app_releases (when applying/creating PR) and reconcile.main
+    """#1500 (AC2): both pin_sync_bot.sync_app_releases (when applying/creating PR) and reconcile.main
     (when executing App deploy commands) must verify App version_ref is on main and fail
     closed when assert_app_version_ref_on_main rejects an off-main tag."""
+    import common.deploy.pin_sync_bot as pin_sync_bot
+
     repos_yaml = tmp_path / "harness" / "repos.yaml"
     repos_yaml.parent.mkdir(parents=True, exist_ok=True)
     repos_yaml.write_text(
@@ -2779,18 +2547,21 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
             return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": "bad" + "0" * 37})
         return ("2" * 40, {"v0.2.80": "2" * 40})
 
-    monkeypatch.setattr(reconcile, "_query_remote_app_refs", _fake_remote)
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_remote)
 
     def _reject_off_main(version_ref, deploy_type, *, service, **_kw):
         raise ValueError(
             f"{service} version_ref {version_ref!r} is not reachable from main"
         )
 
+    monkeypatch.setattr(
+        pin_sync_bot, "assert_app_version_ref_on_main", _reject_off_main
+    )
     monkeypatch.setattr(reconcile, "assert_app_version_ref_on_main", _reject_off_main)
 
     # 1. sync_app_releases fails closed before mutating repos.yaml
     with pytest.raises(ValueError, match="not reachable from main"):
-        reconcile.sync_app_releases(
+        pin_sync_bot.sync_app_releases(
             tmp_path,
             apply_repos_yaml=True,
         )
@@ -3985,20 +3756,21 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
     )
 
 
-def test_resolve_workflow_failure_alert_and_scheduled_audit_json_contract(
+def test_resolve_stage_failure_alert_and_scheduled_audit_stage_record_contract(
     monkeypatch, tmp_path, capsys
 ) -> None:
-    """#1590: resolve_workflow_failure_alert fails closed on missing/corrupt/null JSON,
+    """#1590/#2193: resolve_stage_failure_alert fails closed on empty StageRecords,
     skips sync-app-releases failures before deploy, and --run-scheduled-audit writes
-    structured scheduled_audit_results for page_dedup."""
-    from common.deploy.stage_hooks import HookRunResult
+    a staging.provider_regression StageRecord for deploy_guard_audit and page_dedup."""
+    from common.core._sdk_wire import CheckVerdict, StageRecord
     from common.deploy.git_refs import ResolvedRef
+    from common.deploy.stage_hooks import HookRunResult
+    from common.observability import page_dedup
 
-    result_file = tmp_path / "reconcile-result.json"
     run_url = "https://github.com/wangzitian0/infra2/actions/runs/777"
 
-    assert reconcile.resolve_workflow_failure_alert(
-        result_file,
+    assert page_dedup.resolve_stage_failure_alert(
+        [],
         after="",
         promote_prod=False,
         run_url=run_url,
@@ -4012,24 +3784,42 @@ def test_resolve_workflow_failure_alert_and_scheduled_audit_json_contract(
         "🚨 IaC reconcile FAILED for v3.1.48 (staging soak) before any "
         f"deploy result was recorded (guard, provenance or runner unreachable).\nRun: {run_url}"
     )
-    assert reconcile.resolve_workflow_failure_alert(
-        result_file,
+    assert page_dedup.resolve_stage_failure_alert(
+        [],
         after="v3.1.48",
         promote_prod=False,
         run_url=run_url,
         reconcile_phase="reconcile-deploy",
     ) == (expected_crash, None)
 
-    result_file.write_text("{corrupt", encoding="utf-8")
-    text_prod, notice_prod = reconcile.resolve_workflow_failure_alert(
-        result_file, after="v3.1.48", promote_prod=True, run_url=run_url
+    corrupt_dir = tmp_path / "corrupt-records"
+    corrupt_dir.mkdir()
+    (
+        corrupt_dir / "stage-prod.release_integrity-operation-tag-v3.1.48.json"
+    ).write_text("{corrupt", encoding="utf-8")
+    text_prod, notice_prod = page_dedup.resolve_stage_failure_alert(
+        page_dedup.load_stage_records(corrupt_dir, env_prefix="prod"),
+        after="v3.1.48",
+        promote_prod=True,
+        run_url=run_url,
     )
     assert notice_prod is None and "(PRODUCTION promotion)" in (text_prod or "")
 
     hook_msg = f"⚠️ Post-deploy hook FAILED for v3.1.48 (staging soak; container deploys succeeded).\nRun: {run_url}"
-    result_file.write_text(json.dumps({"alert_text": hook_msg}), encoding="utf-8")
-    assert reconcile.resolve_workflow_failure_alert(
-        result_file, after="v3.1.48", promote_prod=False, run_url=run_url
+    rec = StageRecord(
+        env="staging.release_validation",
+        phase="post",
+        subject="tag:v3.1.48",
+        ref="refs/tags/v3.1.48",
+        event="tag",
+        run_url=run_url,
+        started_at="2026-11-01T00:00:00Z",
+        finished_at="2026-11-01T00:01:00Z",
+        checks=(CheckVerdict("truealpha/app:staging_gate", False, "failed"),),
+        alert_text=hook_msg,
+    )
+    assert page_dedup.resolve_stage_failure_alert(
+        [rec], after="v3.1.48", promote_prod=False, run_url=run_url
     ) == (hook_msg, None)
 
     repos_yaml = tmp_path / "harness" / "repos.yaml"
@@ -4063,7 +3853,11 @@ def test_resolve_workflow_failure_alert_and_scheduled_audit_json_contract(
             summary="nightly verdict failed",
         ),
     )
-    sched_out = tmp_path / "scheduled-audit-result.json"
+    stage_dir = tmp_path / "sched-stage-records"
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(stage_dir))
+    monkeypatch.setenv("GITHUB_SHA", SHA)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     rc = main(
         [
             "--repo-root",
@@ -4071,15 +3865,14 @@ def test_resolve_workflow_failure_alert_and_scheduled_audit_json_contract(
             "--run-scheduled-audit",
             "--sync-service",
             "truealpha/app",
-            "--output-json",
-            str(sched_out),
         ]
     )
     capsys.readouterr()
     assert rc == 1
-    saved = json.loads(sched_out.read_text(encoding="utf-8"))
-    assert set(saved) == {"scheduled_audit_results"}
-    assert saved["scheduled_audit_results"][0]["summary"] == "nightly verdict failed"
+    (saved_file,) = stage_dir.glob("stage-staging.provider_regression-*.json")
+    saved = StageRecord.from_dict(json.loads(saved_file.read_text(encoding="utf-8")))
+    assert saved.verdict == "fail"
+    assert saved.checks[0].detail == "[v0.2.87] nightly verdict failed"
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -5002,216 +4795,6 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     assert len(deploy_calls) == 1
 
 
-def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """#1635 AC2: sync_app_releases holds candidate tags pinning an unverified SDK."""
-    lock_rel = "uv" + ".lock"
-    sample_lock = (ROOT / lock_rel).read_text(encoding="utf-8")
-    current_match = re.search(r"infra2_sdk-([0-9]+\.[0-9]+\.[0-9]+)-", sample_lock)
-    assert current_match
-    locked_ver = current_match.group(1)
-
-    repos_yaml = tmp_path / "harness" / "repos.yaml"
-    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
-    initial_yaml = (
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
-        "    release_tag: v0.2.69\n"
-        "    sdk_lock: apps/backend/" + lock_rel + "\n"
-        "  - id: truealpha\n"
-        "    role: external-application\n"
-        "    path: repos/truealpha\n"
-        "    source: https://github.com/wangzitian0/truealpha\n"
-        "    release_tag: v0.2.96\n"
-        "    sdk_lock: " + lock_rel + "\n"
-    )
-    repos_yaml.write_text(initial_yaml, encoding="utf-8")
-
-    def _fake_refs(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
-            return (SHA, {"v0.2.69": "1" * 40, "v0.2.70": SHA})
-        return ("2" * 40, {"v0.2.96": "2" * 40})
-
-    monkeypatch.setattr(reconcile, "_query_remote_app_refs", _fake_refs)
-    monkeypatch.setattr(reconcile, "newest_release_tag", lambda **_kw: "v3.1.74")
-    _record_manifest_writes(monkeypatch)
-
-    def _runner(cmd, **_kw):
-        argv = [str(item) for item in cmd]
-        if argv[:2] == ["gh", "api"]:
-            return subprocess.CompletedProcess(argv, 0, stdout=sample_lock, stderr="")
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    held_res = reconcile.sync_app_releases(
-        tmp_path,
-        apply_repos_yaml=True,
-        verified_sdk_versions_override={"0.0.1"},
-        runner=_runner,
-    )
-    assert held_res["updates"] == {}
-    assert held_res["repos_yaml_updated"] is False
-    assert "staging_gate" in str(
-        held_res["apps"]["finance_report/app"]["sdk_held_reason"]
-    )
-    assert repos_yaml.read_text(encoding="utf-8") == initial_yaml
-    assert "::warning::" in capsys.readouterr().err
-
-    ok_res = reconcile.sync_app_releases(
-        tmp_path,
-        apply_repos_yaml=True,
-        verified_sdk_versions_override={locked_ver},
-        runner=_runner,
-    )
-    assert ok_res["updates"] == {"finance_report/app": "v0.2.70"}
-    assert ok_res["repos_yaml_updated"] is True
-
-
-def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """#1733: missing token / SDK record read failure must exit non-zero and leave sdk_held_reason empty."""
-    lock_rel = "uv" + ".lock"
-    sample_lock = (ROOT / lock_rel).read_text(encoding="utf-8")
-
-    repos_yaml = tmp_path / "harness" / "repos.yaml"
-    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
-    repos_yaml.write_text(
-        "schema_version: 1\n"
-        "repositories:\n"
-        "  - id: finance-report\n"
-        "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
-        "    release_tag: v0.2.69\n"
-        "    sdk_lock: apps/backend/" + lock_rel + "\n",
-        encoding="utf-8",
-    )
-
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.setattr(
-        reconcile,
-        "_query_remote_app_refs",
-        lambda *_a, **_kw: (SHA, {"v0.2.69": "1" * 40, "v0.2.70": SHA}),
-    )
-
-    def _runner(cmd, **_kw):
-        argv = [str(item) for item in cmd]
-        if argv[:2] == ["gh", "api"]:
-            return subprocess.CompletedProcess(argv, 0, stdout=sample_lock, stderr="")
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    with pytest.raises(ValueError, match="requires repo and token"):
-        reconcile.sync_app_releases(
-            tmp_path,
-            services=("finance_report/app",),
-            create_pr=True,
-            runner=_runner,
-        )
-
-    monkeypatch.setattr(
-        reconcile,
-        "locked_sdk_version_for_app_ref",
-        lambda *_a, **_kw: "4.10.0",
-    )
-    with pytest.raises(ValueError, match="requires repo and token"):
-        main(
-            [
-                "--repo-root",
-                str(tmp_path),
-                "--sync-app-releases",
-                "--sync-service",
-                "finance_report/app",
-                "--create-pr",
-            ]
-        )
-    assert "sdk_held_reason" not in capsys.readouterr().out
-
-    # Transient SDK record read failure (e.g. malformed JSON / ValueError) also raises instead of holding.
-    monkeypatch.setenv("GITHUB_TOKEN", "ghs_test_token")
-    monkeypatch.setattr(
-        reconcile,
-        "verified_sdk_versions",
-        lambda **_kw: (_ for _ in ()).throw(json.JSONDecodeError("bad json", "{", 1)),
-    )
-    with pytest.raises(json.JSONDecodeError):
-        reconcile.sync_app_releases(
-            tmp_path,
-            services=("finance_report/app",),
-            create_pr=True,
-            runner=_runner,
-        )
-
-
-def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import shutil
-    import urllib.error
-
-    from common.deploy.canary_pin import (
-        CANARY_COMPOSE_RELS,
-        CANARY_SLOTS_REL,
-        canary_sdk_version,
-    )
-
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    monkeypatch.setattr(reconcile, "APP_SOURCES", {})
-
-    def no_runner(*_a, **_k):
-        raise AssertionError("no git or gh call expected")
-
-    older = f"{major}.{minor - 1 if minor else 0}.{patch}" if minor else "0.0.1"
-    res = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=older,
-        verified_versions=set(),
-        digest_resolver=lambda _v: pytest.fail("no lookup for an older release"),
-        runner=no_runner,
-    )
-    assert res["needs_canary_bump"] is False
-
-    from common.deploy.canary_pin import CanaryImageMissing
-
-    def not_yet(version: str) -> str:
-        raise CanaryImageMissing(version)
-
-    res = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=f"{major}.{minor}.{patch + 1}",
-        verified_versions=set(),
-        digest_resolver=not_yet,
-        runner=no_runner,
-    )
-    assert res["needs_canary_bump"] is True
-    assert res["canary_image_published"] is False and res["pr_created"] is False
-    assert canary_sdk_version(tmp_path) == current
-
-    def server_error(version: str) -> str:
-        raise urllib.error.HTTPError("u", 503, "unavailable", None, None)
-
-    with pytest.raises(urllib.error.HTTPError):
-        reconcile.sync_sdk_pins(
-            tmp_path,
-            create_pr=True,
-            latest_sdk=f"{major}.{minor}.{patch + 1}",
-            verified_versions=set(),
-            digest_resolver=server_error,
-            runner=no_runner,
-        )
-
-
 def test_the_schedule_branch_runs_the_canary_pin_bot() -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/reconcile-iac-inputs.yml").read_text(
@@ -5228,178 +4811,6 @@ def test_the_schedule_branch_runs_the_canary_pin_bot() -> None:
     assert "--sync-app-releases" in script
     assert "--sync-sdk-pins" in script
     assert script.index("--sync-app-releases") < script.index("--sync-sdk-pins")
-
-
-def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When verified_versions is None: bumping skips verified_sdk_versions; matching passes wanted={target_sdk}."""
-    import shutil
-
-    from common.deploy.canary_pin import (
-        CANARY_COMPOSE_RELS,
-        CANARY_SLOTS_REL,
-        canary_sdk_version,
-    )
-
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    newer = f"{major}.{minor}.{patch + 1}"
-    monkeypatch.setattr(
-        reconcile, "APP_SOURCES", {"finance_report/app": "w/f", "truealpha/app": "w/t"}
-    )
-    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
-
-    def fail_if_scanned(**_kw):
-        raise AssertionError("verified_sdk_versions must not be called during bump")
-
-    monkeypatch.setattr(reconcile, "verified_sdk_versions", fail_if_scanned)
-    res_bump = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=newer,
-        verified_versions=None,
-    )
-    assert res_bump["needs_canary_bump"] is True
-    assert res_bump["canary_verified"] is False
-    assert res_bump["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_bump["eligible_apps"] == []
-
-    calls: list[dict[str, object]] = []
-
-    def fake_verified(**kw):
-        calls.append(kw)
-        return {current}
-
-    monkeypatch.setattr(reconcile, "verified_sdk_versions", fake_verified)
-    res_match = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=current,
-        verified_versions=None,
-    )
-    assert calls == [{"repo": "wangzitian0/infra2", "wanted": {current}}]
-    assert res_match["needs_canary_bump"] is False
-    assert res_match["canary_verified"] is True
-    assert res_match["held_apps"] == []
-    assert res_match["eligible_apps"] == ["finance_report/app", "truealpha/app"]
-
-    monkeypatch.setattr(
-        reconcile,
-        "verified_sdk_versions",
-        lambda **kw: calls.append(kw) or set(),
-    )
-    res_unverified = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=current,
-        verified_versions=None,
-    )
-    assert calls[-1] == {"repo": "wangzitian0/infra2", "wanted": {current}}
-    assert res_unverified["canary_verified"] is False
-    assert res_unverified["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_unverified["eligible_apps"] == []
-
-
-def test_sync_sdk_pins_holds_app_prs_until_canary_verified(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#1639, #1823: the Canary image pin moves first; Apps wait until staging verifies it."""
-    import shutil
-
-    from common.deploy.canary_pin import (
-        CANARY_COMPOSE_RELS,
-        CANARY_SLOTS_REL,
-        canary_sdk_version,
-    )
-
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    target = f"{major}.{minor}.{patch + 1}"
-    digest = "sha256:" + "b" * 64
-
-    calls: list[list[str]] = []
-
-    def _runner(cmd, **_kw):
-        argv = [str(item) for item in cmd]
-        calls.append(argv)
-        if argv == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
-        if argv[:3] == ["gh", "pr", "list"]:
-            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
-        if argv[:3] == ["gh", "pr", "create"]:
-            return subprocess.CompletedProcess(
-                argv,
-                0,
-                stdout="https://github.com/wangzitian0/infra2/pull/1800\n",
-                stderr="",
-            )
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        reconcile, "APP_SOURCES", {"finance_report/app": "w/f", "truealpha/app": "w/t"}
-    )
-    resolved: list[str] = []
-    res_held = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=f"v{target}",
-        verified_versions={current},
-        digest_resolver=lambda version: resolved.append(version) or digest,
-        runner=_runner,
-    )
-    assert res_held["needs_canary_bump"] is True
-    assert res_held["current_canary_sdk"] == current
-    assert res_held["canary_digest"] == digest
-    assert res_held["canary_verified"] is False
-    assert res_held["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_held["pr_created"] is True and res_held["pr_number"] == 1800
-    assert resolved == [target]
-    for rel in CANARY_COMPOSE_RELS:
-        assert f"infra2-canary-todo:v{target}@{digest}" in (tmp_path / rel).read_text()
-    assert canary_sdk_version(tmp_path) == target
-    assert ["uv", "lock"] not in calls, "the infra2 own SDK pin does not move"
-    added = [argv for argv in calls if argv[:2] == ["git", "add"]]
-    assert added and all(rel in added[0] for rel in CANARY_COMPOSE_RELS)
-
-    res_ready = reconcile.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=target,
-        verified_versions={current, target},
-        digest_resolver=lambda _v: pytest.fail("no bump: no digest lookup"),
-        runner=_runner,
-    )
-    assert res_ready["needs_canary_bump"] is False
-    assert res_ready["canary_verified"] is True
-    assert res_ready["held_apps"] == []
-    assert res_ready["eligible_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_ready["pr_created"] is False
-
-
-def test_open_or_update_pr_shared_by_app_and_sdk_sync() -> None:
-    """Both sync_app_releases and sync_sdk_pins delegate PR management to _open_or_update_pr."""
-    source_path = ROOT / "common" / "deploy" / "reconcile_iac_inputs.py"
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    callees: dict[str, set[str]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in (
-            "sync_app_releases",
-            "sync_sdk_pins",
-        ):
-            callees[node.name] = {
-                sub.func.id
-                for sub in ast.walk(node)
-                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
-            }
-    assert "_open_or_update_pr" in callees["sync_app_releases"]
-    assert "_open_or_update_pr" in callees["sync_sdk_pins"]
 
 
 def test_run_scheduled_app_audits_waits_for_staging_health_when_enabled(
@@ -5909,46 +5320,45 @@ def test_failure_alert_state_follows_failed_job() -> None:
     assert legacy is not None and legacy.splitlines()[0] == (
         "🚨 IaC reconcile FAILED for v1.2.3 (staging soak)."
     )
-    # a job that crashed before it wrote a result: the fallback names the state
+    # a job that crashed before it wrote a StageRecord: the fallback names the state
+    from common.observability import page_dedup
+
     for job, state in reconcile.ALERT_STATE_BY_JOB.items():
-        text, _ = reconcile.resolve_workflow_failure_alert(
-            Path("/nonexistent/reconcile-result.json"), failed_job=job, **common
-        )
+        text, _ = page_dedup.resolve_stage_failure_alert([], failed_job=job, **common)
         assert text is not None and f"; state: {state}." in text.replace("\n", " ")
 
 
-def test_each_phase_writes_its_own_result_for_the_alert_job(
+def test_each_phase_writes_its_own_stage_record_for_the_alert_job(
     monkeypatch, tmp_path
 ) -> None:
-    """The failed job writes the alert text of its own state into its result file."""
+    """#2193: the failed job writes its alert_text directly into its StageRecord."""
+    from common.core._sdk_wire import StageRecord
+
     order = _train_stubs(monkeypatch, tmp_path, returncode=1)
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
-    result = tmp_path / "operation.json"
-    assert (
-        main(["--phase", "operation", "--output-json", str(result), *_TRAIN_ARGV]) == 1
-    )
-    data = json.loads(result.read_text())
-    assert data["phase"] == "operation" and "deploy failed" in data["alert_text"]
+    assert main(["--phase", "operation", *_TRAIN_ARGV]) == 1
+    op_file = next((tmp_path / "records").glob("*-operation-*.json"))
+    op_rec = StageRecord.from_dict(json.loads(op_file.read_text(encoding="utf-8")))
+    assert op_rec.phase == "operation" and "deploy failed" in op_rec.alert_text
 
     def refuse(*_a, **_k):
         raise SystemExit("::error::tag is not on main")
 
     monkeypatch.setattr(reconcile, "assert_after_on_main", refuse)
-    pre = tmp_path / "pre.json"
     with pytest.raises(SystemExit):
-        main(["--phase", "pre", "--output-json", str(pre), *_TRAIN_ARGV])
-    data = json.loads(pre.read_text())
-    assert data["phase"] == "pre" and "refused" in data["alert_text"]
-    assert "- provenance: ::error::tag is not on main" in data["alert_text"]
+        main(["--phase", "pre", *_TRAIN_ARGV])
+    pre_file = next((tmp_path / "records").glob("*-pre-*.json"))
+    pre_rec = StageRecord.from_dict(json.loads(pre_file.read_text(encoding="utf-8")))
+    assert pre_rec.phase == "pre" and "refused" in pre_rec.alert_text
+    assert "- provenance: ::error::tag is not on main" in pre_rec.alert_text
 
     monkeypatch.undo()
-    green = tmp_path / "green.json"
     order = _train_stubs(monkeypatch, tmp_path / "g")
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
     # a production run has no post phase: `operation` ran `prod_gate`
     with pytest.raises(SystemExit, match="production post runs inside operation"):
-        main(["--phase", "post", "--output-json", str(green), *_TRAIN_ARGV])
-    assert order == [] and not green.exists()
+        main(["--phase", "post", *_TRAIN_ARGV])
+    assert order == [] and not (tmp_path / "g" / "records").exists()
 
 
 def _tagged_repo(tmp_path: Path, tags: list[str], markers: list[str]) -> Path:
@@ -6036,9 +5446,8 @@ def test_the_runner_fanout_and_the_plan_agree_on_a_compiler_input(
 
 
 def test_the_entry_point_keeps_every_name_a_workflow_imports() -> None:
-    """#1823 Step 4.3 moved the logic to common/deploy. Inline Python in the
-    workflows still imports names from `tools.reconcile_iac_inputs`; each must
-    resolve there, or the alert job fails at run time."""
+    """#1823/#2193: any symbol imported from `tools.reconcile_iac_inputs` in workflows resolves,
+    and `reconcile-iac-inputs.yml` alert routes through `common.observability.page_dedup`."""
     import tools.reconcile_iac_inputs as entry
 
     pattern = re.compile(
@@ -6049,9 +5458,13 @@ def test_the_entry_point_keeps_every_name_a_workflow_imports() -> None:
         for match in pattern.finditer(workflow.read_text(encoding="utf-8")):
             names = match.group(1) or match.group(2)
             imported |= {n.strip() for n in names.split(",") if n.strip()}
-    assert {"hook_findings_from_result", "resolve_workflow_failure_alert"} <= imported
     missing = sorted(name for name in imported if not hasattr(entry, name))
     assert not missing, f"tools.reconcile_iac_inputs no longer exports {missing}"
+    reconcile_wf = (
+        ROOT / ".github" / "workflows" / "reconcile-iac-inputs.yml"
+    ).read_text(encoding="utf-8")
+    assert "python -m common.observability.page_dedup stage-alert" in reconcile_wf
+    assert "python -m common.observability.page_dedup stage-resolve" in reconcile_wf
 
 
 def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
@@ -6509,37 +5922,43 @@ def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> N
 
 
 def test_canary_gate_result_clears_its_page_key(monkeypatch, tmp_path) -> None:
-    """#2181: the green gate is in the result file, so a red key of it can clear."""
+    """#2181/#2193: the green canary_verify check is in the StageRecord, so a red key of it clears."""
+    from common.observability import page_dedup
+
     _train_stubs(monkeypatch, tmp_path)
     key = "app-hook:platform/todo:canary_verify:staging"
-    output = tmp_path / "result.json"
     argv = ["--phase", "operation", "--before", "v3.1.22", "--after", "v3.1.23",
-            "--env", "staging", "--changed-file", "platform/30.todo/compose.yaml",
-            "--output-json", str(output)]  # fmt: skip
+            "--env", "staging", "--changed-file", "platform/30.todo/compose.yaml"]  # fmt: skip
     for ok in (False, True):
+        for old in (tmp_path / "records").glob("*.json"):
+            old.unlink()
         monkeypatch.setattr(
             reconcile, "run_canary_reality_gate", lambda ok=ok, **_k: (ok, "detail")
         )
         assert main(argv) == (0 if ok else 1)
-        red, green = reconcile.hook_findings_from_result(output)
+        red, green = page_dedup.hook_findings_from_stage_records(
+            page_dedup.load_stage_records(tmp_path / "records", env_prefix="staging")
+        )
         assert (key in green, key in dict(red)) == (ok, not ok)
 
 
 def test_canary_gate_result_clears_its_page_key_in_production(
     monkeypatch, tmp_path
 ) -> None:
-    """#2181: a production run writes its result file in the later marker step."""
+    """#2181/#2193: a production run writes its StageRecords in the later marker step."""
+    from common.observability import page_dedup
+
     _train_stubs(monkeypatch, tmp_path)
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot([]))
-    output, state = tmp_path / "result.json", tmp_path / "state.json"
+    state = tmp_path / "state.json"
     common = ["--before", "v3.1.22", "--after", "v3.1.23", "--promote-prod",
               "--changed-file", "platform/30.todo/compose.yaml",
-              "--operation-state-file", str(state),
-              "--output-json", str(output)]  # fmt: skip
+              "--operation-state-file", str(state)]  # fmt: skip
     assert main([*common, "--phase", "operation", "--defer-production-marker"]) == 0
-    output.unlink()
     assert main([*common, "--record-production-marker"]) == 0
-    _, green = reconcile.hook_findings_from_result(output)
+    _, green = page_dedup.hook_findings_from_stage_records(
+        page_dedup.load_stage_records(tmp_path / "records", env_prefix="prod")
+    )
     assert "app-hook:platform/todo:canary_verify:production" in green
     record = next((tmp_path / "records").glob("*operation*.json"))
     names = [check["name"] for check in json.loads(record.read_text())["checks"]]

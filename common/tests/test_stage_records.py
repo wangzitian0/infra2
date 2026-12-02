@@ -1539,6 +1539,7 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     assert "public_ingress" in alert and "502" in alert, alert
 
 
+<<<<<<< HEAD
 def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     """#2194: the App pins scan of `pre` took 68.1 s on Staging v3.2.102. The run, the
     archive and the commit of a tag record are independent reads; they run at the same
@@ -1565,3 +1566,271 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
     # A listing call, then the run, the commit and the archive (an API call and its
     # signed 302 target) at once: about 3.0 s; one after the other: about 5.0 s.
     assert seconds < 4.0, seconds
+=======
+def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
+    """#2193: deploy_outcomes_from_results extracts per-service skipped/deployed/failed outcomes."""
+    outcomes = reconcile.deploy_outcomes_from_results(
+        [
+            {
+                "service": "platform/alerting,platform/todo",
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {
+                        "results": [
+                            {"service": "platform/alerting", "action": "deployed"},
+                            {"service": "platform/todo", "action": "skipped"},
+                        ]
+                    }
+                ),
+            },
+            {
+                "service": "truealpha/app",
+                "returncode": 0,
+                "stdout": json.dumps({"ok": True, "skipped": True}),
+            },
+            {
+                "service": "finance_report/app",
+                "returncode": 1,
+                "stdout": "{}",
+            },
+        ]
+    )
+    assert outcomes == {
+        "platform/alerting": "deployed",
+        "platform/todo": "skipped",
+        "truealpha/app": "skipped",
+        "finance_report/app": "failed",
+    }
+
+
+def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2193: when operation records deploy_outcomes[svc]=='skipped' with unchanged pin, post skips
+    staging_gate (0s) and emits a truthful non-empty <service>:hash_skip CheckVerdict (#2183)."""
+    records = tmp_path / "records"
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v9.9.2")
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_RUN_ID", "901")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda cmds, **_k: [
+            {
+                "service": c.service,
+                "type": c.deploy_type,
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {
+                        "results": [
+                            {"service": "platform/todo", "action": "skipped"},
+                        ]
+                    }
+                ),
+                "stderr": "",
+                "seconds": 1.2,
+            }
+            for c in cmds
+        ],
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "run_canary_reality_gate",
+        lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.3)"),
+    )
+    hook_calls: list[tuple[list[str], str]] = []
+
+    def _forbid_post_hook(_plan, applied, *, slot, services=None, **_kw):
+        target_svcs = sorted(
+            services if services is not None else reconcile.applied_services(applied)
+        )
+        hook_calls.append((target_svcs, slot))
+        return [
+            {
+                "service": svc,
+                "slot": slot,
+                "status": "pass",
+                "summary": "ok",
+                "version_ref": "v9.9.2",
+                "duration_seconds": 0.5,
+            }
+            for svc in target_svcs
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _forbid_post_hook)
+    common_argv = [
+        "--before",
+        "v9.9.1",
+        "--after",
+        "v9.9.2",
+        "--env",
+        "staging",
+        "--changed-file",
+        "platform/30.todo/compose.yaml",
+    ]
+    assert reconcile.main(["--phase", "operation", *common_argv]) == 0
+    hook_calls.clear()
+    assert reconcile.main(["--phase", "post", *common_argv]) == 0
+
+    # Zero staging_gate subprocess hooks ran in `post` because `platform/todo` was hash-skipped!
+    assert hook_calls == []
+
+    op_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
+    )
+    assert op_rec.deploy_outcomes == {"platform/todo": "skipped"}
+
+    post_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
+    )
+    assert post_rec.verdict == "pass"
+    assert len(post_rec.checks) == 1
+    assert post_rec.checks[0].name == "platform/todo:hash_skip"
+    assert post_rec.checks[0].ok is True
+    assert (
+        post_rec.checks[0].detail
+        == "unchanged config/image hash; deploy and gate skipped"
+    )
+    assert post_rec.uncovered == ()
+
+
+def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported_skip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2193 guard: if an App release_tag advanced since before, post never hash-skips staging_gate."""
+    records = tmp_path / "records"
+    records.mkdir()
+    writer.write_stage_record(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v9.9.2",
+        ref="refs/tags/v9.9.2",
+        event="tag",
+        run_url=RUN_URL,
+        started_at="2026-12-01T00:00:00Z",
+        checks=[writer.CheckVerdict("staging:truealpha/app", True)],
+        deploy_outcomes={"truealpha/app": "skipped"},
+        directory=records,
+    )
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v9.9.2")
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda _root, rev=None, **_k: (
+            {"truealpha/app": "v0.2.9"}
+            if rev == "v9.9.1"
+            else {"truealpha/app": "v0.3.0"}
+        ),
+    )
+    ran_services: list[str] = []
+
+    def _run_hooks(_plan, applied, *, slot, services=None, **_kw):
+        target_svcs = sorted(
+            services if services is not None else reconcile.applied_services(applied)
+        )
+        ran_services.extend(target_svcs)
+        return [
+            {
+                "service": svc,
+                "slot": slot,
+                "status": "pass",
+                "summary": "ok",
+                "version_ref": "v0.3.0",
+                "duration_seconds": 2.0,
+            }
+            for svc in target_svcs
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _run_hooks)
+    assert (
+        reconcile.main(
+            [
+                "--phase",
+                "post",
+                "--before",
+                "v9.9.1",
+                "--after",
+                "v9.9.2",
+                "--env",
+                "staging",
+                "--changed-file",
+                "harness/repos.yaml",
+            ]
+        )
+        == 0
+    )
+    assert "truealpha/app" in ran_services
+    post_rec = StageRecord.from_dict(
+        json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
+    )
+    assert any(c.name == "truealpha/app:staging_gate" for c in post_rec.checks)
+
+
+def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> None:
+    """#2193: verified_sdk_versions scans past hash_skip tags to historical platform/todo:staging_gate,
+    and staging_gates_verdict accepts green <service>:hash_skip."""
+    # 1. staging_gates_verdict accepts green hash_skip when staging_gate did not run
+    hash_skip_record = {
+        "checks": [
+            {
+                "name": "truealpha/app:hash_skip",
+                "ok": True,
+                "detail": reconcile.HASH_SKIP_DETAIL,
+                "seconds": 0.0,
+            }
+        ]
+    }
+    ok, detail = stage_records.staging_gates_verdict(
+        [hash_skip_record], {"truealpha/app": "v0.3.0"}
+    )
+    assert ok is True and "truealpha/app@v0.3.0" in detail
+
+    # 2. verified_sdk_versions finds sdk:4.15.2 from earlier tag v3.2.98 when v3.2.100 hash-skipped todo
+    gh = FakeGitHub()
+    gh.add(
+        {
+            **_record(subject="tag:v3.2.98", run=98),
+            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "checks": [
+                {
+                    "name": "platform/todo:staging_gate",
+                    "ok": True,
+                    "detail": "[v3.2.98] ok",
+                    "seconds": 12.0,
+                }
+            ],
+        },
+        run=98,
+        created="2026-12-01T01:00:00Z",
+    )
+    gh.add(
+        {
+            **_record(subject="tag:v3.2.100", run=100),
+            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "checks": [
+                {
+                    "name": "platform/todo:hash_skip",
+                    "ok": True,
+                    "detail": reconcile.HASH_SKIP_DETAIL,
+                    "seconds": 0.0,
+                }
+            ],
+        },
+        run=100,
+        created="2026-12-01T02:00:00Z",
+    )
+    found = stage_records.verified_sdk_versions(
+        repo="o/r", token="tok", wanted={"4.15.2"}, opener=gh
+    )
+    assert found == {"4.15.2"}
+>>>>>>> 3e7abd7d (refactor(deploy): use StageRecord as sole cross-stage bus and extract pin_sync_bot)

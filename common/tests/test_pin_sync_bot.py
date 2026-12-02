@@ -1,0 +1,626 @@
+"""Unit tests for PR-bot App release and Canary SDK pin synchronization (#2193)."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import shutil
+import subprocess
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+import common.deploy.pin_sync_bot as pin_sync_bot
+import common.deploy.reconcile_iac_inputs as reconcile
+from common.deploy.canary_pin import (
+    CANARY_COMPOSE_RELS,
+    CANARY_SLOTS_REL,
+    CanaryImageMissing,
+    canary_sdk_version,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+SHA = "a" * 40
+_FAKE_COPY = "finance_report/finance_report/10.app/env.manifest.json"
+
+
+def _record_manifest_writes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """Stub write_app_manifest_copies in pin_sync_bot and record calls."""
+    calls: list[dict[str, object]] = []
+
+    def _fake_write(refs, *, root, fetcher=None):
+        calls.append({"refs": dict(refs), "root": root})
+        return [_FAKE_COPY]
+
+    monkeypatch.setattr(pin_sync_bot, "write_app_manifest_copies", _fake_write)
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def _stub_guards(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stub remote GitHub compare and SDK verification unless the test exercises them."""
+    monkeypatch.setattr(
+        pin_sync_bot, "assert_app_version_ref_on_main", lambda *_a, **_kw: None
+    )
+    if "sdk" not in request.node.name.lower():
+        monkeypatch.setattr(
+            pin_sync_bot, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
+        )
+
+
+def test_sync_app_releases_updates_repos_yaml_when_remote_tag_advances(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Update harness/repos.yaml in place while preserving YAML comments."""
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    # keep this comment\n"
+        "    release_tag: v0.2.46\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.80\n",
+        encoding="utf-8",
+    )
+
+    def _fake_remote(repo_url: str, **_kw):
+        if "finance_report" in repo_url:
+            return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
+        return ("2" * 40, {"v0.2.80": "2" * 40})
+
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_remote)
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.1.22")
+    writes = _record_manifest_writes(monkeypatch)
+
+    rc = pin_sync_bot.main(
+        [
+            "--repo-root",
+            str(tmp_path),
+            "--sync-app-releases",
+            "--apply-repos-yaml",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["needs_update"] is True
+    assert out["updates"] == {"finance_report/app": "v0.2.47"}
+    assert out["repos_yaml_updated"] is True
+    assert writes == [{"refs": {"finance_report/app": SHA}, "root": tmp_path}]
+    assert out["manifests_updated"] == [_FAKE_COPY]
+    assert out["next_infra_tag"] == "v3.1.23"
+
+    updated_text = repos_yaml.read_text(encoding="utf-8")
+    assert "# keep this comment" in updated_text
+    assert "release_tag: v0.2.47" in updated_text
+    assert "release_tag: v0.2.80" in updated_text
+
+
+def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_updates_pr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Commit harness/repos.yaml and manifest copies, push pr_branch, reset HEAD, and open or edit PR."""
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.46\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.80\n",
+        encoding="utf-8",
+    )
+
+    def _fake_remote(repo_url: str, **_kw):
+        if "finance_report" in repo_url:
+            return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
+        return ("2" * 40, {"v0.2.80": "2" * 40})
+
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_remote)
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.1.22")
+    _record_manifest_writes(monkeypatch)
+
+    calls: list[list[str]] = []
+    open_prs_response = "[]"
+
+    def _runner(cmd, **_kw):
+        argv = [str(x) for x in cmd]
+        calls.append(argv)
+        if argv == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="orig123456\n", stderr=""
+            )
+        if argv[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(
+                argv, 0, stdout=open_prs_response, stderr=""
+            )
+        if argv[:3] == ["gh", "pr", "create"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                stdout="https://github.com/wangzitian0/infra2/pull/1501\n",
+                stderr="",
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    res = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        apply_repos_yaml=True,
+        create_pr=True,
+        pr_branch="chore/sync-app-releases",
+        runner=_runner,
+    )
+    assert res["pr_created"] is True
+    assert res["pr_updated"] is False
+    assert res["pr_url"] == "https://github.com/wangzitian0/infra2/pull/1501"
+    assert res["pr_number"] == 1501
+    assert res["pr_branch"] == "chore/sync-app-releases"
+    assert [
+        "git",
+        "push",
+        "--force-with-lease",
+        "origin",
+        "HEAD:refs/heads/chore/sync-app-releases",
+    ] in calls
+    assert ["git", "reset", "--hard", "orig123456"] in calls
+    assert any(c[:3] == ["gh", "pr", "create"] for c in calls)
+    assert ["git", "add", "harness/repos.yaml", _FAKE_COPY] in calls
+
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.46\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.80\n",
+        encoding="utf-8",
+    )
+    calls.clear()
+    open_prs_response = json.dumps(
+        [{"number": 1501, "url": "https://github.com/wangzitian0/infra2/pull/1501"}]
+    )
+    res2 = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        apply_repos_yaml=True,
+        create_pr=True,
+        pr_branch="chore/sync-app-releases",
+        runner=_runner,
+    )
+    assert res2["pr_created"] is False
+    assert res2["pr_updated"] is True
+    assert res2["pr_number"] == 1501
+    assert any(c[:4] == ["gh", "pr", "edit", "1501"] for c in calls)
+
+
+def test_sync_app_releases_create_pr_surfaces_gh_stderr_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Write captured gh stderr before re-raising CalledProcessError."""
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.46\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.80\n",
+        encoding="utf-8",
+    )
+
+    def _fake_remote(repo_url: str, **_kw):
+        if "finance_report" in repo_url:
+            return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
+        return ("2" * 40, {"v0.2.80": "2" * 40})
+
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_remote)
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.1.22")
+    _record_manifest_writes(monkeypatch)
+
+    def _failing_runner(cmd, **_kw):
+        argv = [str(x) for x in cmd]
+        if argv == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="orig123456\n", stderr=""
+            )
+        if argv[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+        if argv[:3] in (["gh", "pr", "create"], ["gh", "pr", "edit"]):
+            raise subprocess.CalledProcessError(
+                1,
+                argv,
+                output="",
+                stderr="GraphQL: GitHub Actions is not permitted to create or approve pull requests",
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        pin_sync_bot.sync_app_releases(
+            tmp_path,
+            apply_repos_yaml=True,
+            create_pr=True,
+            pr_branch="chore/sync-app-releases",
+            runner=_failing_runner,
+        )
+    err = capsys.readouterr().err
+    assert (
+        "gh pr command failed (exit 1): GraphQL: GitHub Actions is not permitted to create or approve pull requests"
+        in err
+    )
+
+
+def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hold candidate App tags that pin an unverified infra2-sdk version."""
+    lock_rel = "uv" + ".lock"
+    sample_lock = (ROOT / lock_rel).read_text(encoding="utf-8")
+    current_match = re.search(r"infra2_sdk-([0-9]+\.[0-9]+\.[0-9]+)-", sample_lock)
+    assert current_match
+    locked_ver = current_match.group(1)
+
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    initial_yaml = (
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    path: repos/finance_report\n"
+        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    release_tag: v0.2.69\n"
+        "    sdk_lock: apps/backend/" + lock_rel + "\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    path: repos/truealpha\n"
+        "    source: https://github.com/wangzitian0/truealpha\n"
+        "    release_tag: v0.2.96\n"
+        "    sdk_lock: " + lock_rel + "\n"
+    )
+    repos_yaml.write_text(initial_yaml, encoding="utf-8")
+
+    def _fake_refs(repo_url: str, **_kw):
+        if "finance_report" in repo_url:
+            return (SHA, {"v0.2.69": "1" * 40, "v0.2.70": SHA})
+        return ("2" * 40, {"v0.2.96": "2" * 40})
+
+    monkeypatch.setattr(pin_sync_bot, "_query_remote_app_refs", _fake_refs)
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.1.74")
+    _record_manifest_writes(monkeypatch)
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        if argv[:2] == ["gh", "api"]:
+            return subprocess.CompletedProcess(argv, 0, stdout=sample_lock, stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    held_res = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        apply_repos_yaml=True,
+        verified_sdk_versions_override={"0.0.1"},
+        runner=_runner,
+    )
+    assert held_res["updates"] == {}
+    assert held_res["repos_yaml_updated"] is False
+    assert "staging_gate" in str(
+        held_res["apps"]["finance_report/app"]["sdk_held_reason"]
+    )
+    assert repos_yaml.read_text(encoding="utf-8") == initial_yaml
+    assert "::warning::" in capsys.readouterr().err
+
+    ok_res = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        apply_repos_yaml=True,
+        verified_sdk_versions_override={locked_ver},
+        runner=_runner,
+    )
+    assert ok_res["updates"] == {"finance_report/app": "v0.2.70"}
+    assert ok_res["repos_yaml_updated"] is True
+
+
+def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Raise on missing GitHub token or corrupt SDK stage record instead of holding."""
+    lock_rel = "uv" + ".lock"
+    sample_lock = (ROOT / lock_rel).read_text(encoding="utf-8")
+
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    path: repos/finance_report\n"
+        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    release_tag: v0.2.69\n"
+        "    sdk_lock: apps/backend/" + lock_rel + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda *_a, **_kw: (SHA, {"v0.2.69": "1" * 40, "v0.2.70": SHA}),
+    )
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        if argv[:2] == ["gh", "api"]:
+            return subprocess.CompletedProcess(argv, 0, stdout=sample_lock, stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    with pytest.raises(ValueError, match="requires repo and token"):
+        pin_sync_bot.sync_app_releases(
+            tmp_path,
+            services=("finance_report/app",),
+            create_pr=True,
+            runner=_runner,
+        )
+
+    monkeypatch.setattr(
+        reconcile,
+        "locked_sdk_version_for_app_ref",
+        lambda *_a, **_kw: "4.10.0",
+    )
+    with pytest.raises(ValueError, match="requires repo and token"):
+        pin_sync_bot.main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--sync-app-releases",
+                "--sync-service",
+                "finance_report/app",
+                "--create-pr",
+            ]
+        )
+    assert "sdk_held_reason" not in capsys.readouterr().out
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_test_token")
+    monkeypatch.setattr(
+        reconcile,
+        "verified_sdk_versions",
+        lambda **_kw: (_ for _ in ()).throw(json.JSONDecodeError("bad json", "{", 1)),
+    )
+    with pytest.raises(json.JSONDecodeError):
+        pin_sync_bot.sync_app_releases(
+            tmp_path,
+            services=("finance_report/app",),
+            create_pr=True,
+            runner=_runner,
+        )
+
+
+def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep current Canary SDK pin on older versions or unpublished images; raise on HTTP 5xx."""
+    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    current = canary_sdk_version(tmp_path)
+    major, minor, patch = (int(part) for part in current.split("."))
+    monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {})
+
+    def no_runner(*_a, **_k):
+        raise AssertionError("no git or gh call expected")
+
+    older = f"{major}.{minor - 1 if minor else 0}.{patch}" if minor else "0.0.1"
+    res = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=True,
+        latest_sdk=older,
+        verified_versions=set(),
+        digest_resolver=lambda _v: pytest.fail("no lookup for an older release"),
+        runner=no_runner,
+    )
+    assert res["needs_canary_bump"] is False
+
+    def not_yet(version: str) -> str:
+        raise CanaryImageMissing(version)
+
+    res = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=True,
+        latest_sdk=f"{major}.{minor}.{patch + 1}",
+        verified_versions=set(),
+        digest_resolver=not_yet,
+        runner=no_runner,
+    )
+    assert res["needs_canary_bump"] is True
+    assert res["canary_image_published"] is False and res["pr_created"] is False
+    assert canary_sdk_version(tmp_path) == current
+
+    def server_error(version: str) -> str:
+        raise urllib.error.HTTPError("u", 503, "unavailable", None, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        pin_sync_bot.sync_sdk_pins(
+            tmp_path,
+            create_pr=True,
+            latest_sdk=f"{major}.{minor}.{patch + 1}",
+            verified_versions=set(),
+            digest_resolver=server_error,
+            runner=no_runner,
+        )
+
+
+def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skip verified_sdk_versions during a Canary bump and pass wanted={target_sdk} when current."""
+    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    current = canary_sdk_version(tmp_path)
+    major, minor, patch = (int(part) for part in current.split("."))
+    newer = f"{major}.{minor}.{patch + 1}"
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "APP_SOURCES",
+        {"finance_report/app": "w/f", "truealpha/app": "w/t"},
+    )
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
+
+    def fail_if_scanned(**_kw):
+        raise AssertionError("verified_sdk_versions must not be called during bump")
+
+    monkeypatch.setattr(pin_sync_bot, "verified_sdk_versions", fail_if_scanned)
+    res_bump = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=False,
+        latest_sdk=newer,
+        verified_versions=None,
+    )
+    assert res_bump["needs_canary_bump"] is True
+    assert res_bump["canary_verified"] is False
+    assert res_bump["held_apps"] == ["finance_report/app", "truealpha/app"]
+    assert res_bump["eligible_apps"] == []
+
+    calls: list[dict[str, object]] = []
+
+    def fake_verified(**kw):
+        calls.append(kw)
+        return {current}
+
+    monkeypatch.setattr(pin_sync_bot, "verified_sdk_versions", fake_verified)
+    res_match = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=False,
+        latest_sdk=current,
+        verified_versions=None,
+    )
+    assert calls == [{"repo": "wangzitian0/infra2", "wanted": {current}}]
+    assert res_match["needs_canary_bump"] is False
+    assert res_match["canary_verified"] is True
+    assert res_match["held_apps"] == []
+    assert res_match["eligible_apps"] == ["finance_report/app", "truealpha/app"]
+
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "verified_sdk_versions",
+        lambda **kw: calls.append(kw) or set(),
+    )
+    res_unverified = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=False,
+        latest_sdk=current,
+        verified_versions=None,
+    )
+    assert calls[-1] == {"repo": "wangzitian0/infra2", "wanted": {current}}
+    assert res_unverified["canary_verified"] is False
+    assert res_unverified["held_apps"] == ["finance_report/app", "truealpha/app"]
+    assert res_unverified["eligible_apps"] == []
+
+
+def test_sync_sdk_pins_holds_app_prs_until_canary_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Advance Canary image pin first and hold App bumps until Staging verifies the SDK."""
+    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    current = canary_sdk_version(tmp_path)
+    major, minor, patch = (int(part) for part in current.split("."))
+    target = f"{major}.{minor}.{patch + 1}"
+    digest = "sha256:" + "b" * 64
+
+    calls: list[list[str]] = []
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        calls.append(argv)
+        if argv == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
+        if argv[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+        if argv[:3] == ["gh", "pr", "create"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                stdout="https://github.com/wangzitian0/infra2/pull/1800\n",
+                stderr="",
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "APP_SOURCES",
+        {"finance_report/app": "w/f", "truealpha/app": "w/t"},
+    )
+    resolved: list[str] = []
+    res_held = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=True,
+        latest_sdk=f"v{target}",
+        verified_versions={current},
+        digest_resolver=lambda version: resolved.append(version) or digest,
+        runner=_runner,
+    )
+    assert res_held["needs_canary_bump"] is True
+    assert res_held["current_canary_sdk"] == current
+    assert res_held["canary_digest"] == digest
+    assert res_held["canary_verified"] is False
+    assert res_held["held_apps"] == ["finance_report/app", "truealpha/app"]
+    assert res_held["pr_created"] is True and res_held["pr_number"] == 1800
+    assert resolved == [target]
+    for rel in CANARY_COMPOSE_RELS:
+        assert f"infra2-canary-todo:v{target}@{digest}" in (tmp_path / rel).read_text()
+    assert canary_sdk_version(tmp_path) == target
+    assert ["uv", "lock"] not in calls
+    added = [argv for argv in calls if argv[:2] == ["git", "add"]]
+    assert added and all(rel in added[0] for rel in CANARY_COMPOSE_RELS)
+
+    res_ready = pin_sync_bot.sync_sdk_pins(
+        tmp_path,
+        create_pr=True,
+        latest_sdk=target,
+        verified_versions={current, target},
+        digest_resolver=lambda _v: pytest.fail("no bump: no digest lookup"),
+        runner=_runner,
+    )
+    assert res_ready["needs_canary_bump"] is False
+    assert res_ready["canary_verified"] is True
+    assert res_ready["held_apps"] == []
+    assert res_ready["eligible_apps"] == ["finance_report/app", "truealpha/app"]
+    assert res_ready["pr_created"] is False
+
+
+def test_open_or_update_pr_shared_by_app_and_sdk_sync() -> None:
+    """Verify both sync_app_releases and sync_sdk_pins delegate PR creation to _open_or_update_pr."""
+    source_path = ROOT / "common" / "deploy" / "pin_sync_bot.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    callees: dict[str, set[str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in (
+            "sync_app_releases",
+            "sync_sdk_pins",
+        ):
+            callees[node.name] = {
+                sub.func.id
+                for sub in ast.walk(node)
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+            }
+    assert "_open_or_update_pr" in callees["sync_app_releases"]
+    assert "_open_or_update_pr" in callees["sync_sdk_pins"]

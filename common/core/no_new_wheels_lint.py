@@ -270,8 +270,10 @@ def lint_workflow_callsites(
             start = m.start()
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
             block = text[start:end]
-            uses_primitive = any(p in block for p in PRIMITIVES) or (
-                "deliver_page=deliver_out_of_band_alert" in block
+            uses_primitive = (
+                any(p in block for p in PRIMITIVES)
+                or ("deliver_page=deliver_out_of_band_alert" in block)
+                or ("common.observability.page_dedup" in block)
             )
             if not uses_primitive:
                 continue
@@ -312,9 +314,9 @@ def lint_workflow_callsites(
                         f"{target}: '# signal: {name}' is not a registered signal"
                     )
                 elif name in day_reports:
-                    if (
-                        "deliver_out_of_band_alert(" in block
-                        or "dedup_page(" not in block
+                    if "deliver_out_of_band_alert(" in block or (
+                        "dedup_page(" not in block
+                        and "-m common.observability.page_dedup" not in block
                     ):
                         errors.append(
                             f"{target}: day/report signal '{name}' must route paging "

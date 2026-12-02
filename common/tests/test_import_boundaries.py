@@ -412,3 +412,62 @@ def test_upper_layer_imports_on_a_synthetic_tree(tmp_path: Path) -> None:
         ("common/b.py", "tools.gone"),
         ("common/c.py", "bootstrap.thing"),
     }
+
+
+def _reachable_modules(graph: dict[str, set[str]], start: str) -> set[str]:
+    visited: set[str] = set()
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        for target in graph.get(current, ()):
+            if target not in visited:
+                visited.add(target)
+                stack.append(target)
+    return visited
+
+
+def test_stage_card_and_page_dedup_do_not_import_common_deploy() -> None:
+    """#2193: `stage_card` and `page_dedup` render/deduplicate from `StageRecord` with zero `common.deploy` imports."""
+    import subprocess
+    import sys
+
+    graph = scan_module_imports(ROOT, ignore_type_checking=False)
+    for mod in (
+        "common.alerting.stage_card",
+        "common.observability.page_dedup",
+        "common.observability.issue_trail",
+    ):
+        assert mod in graph, f"missing module in import graph: {mod}"
+        direct_deploy_deps = sorted(
+            dep
+            for dep in graph[mod]
+            if dep == "common.deploy" or dep.startswith("common.deploy.")
+        )
+        assert direct_deploy_deps == [], (
+            f"{mod} must not import common.deploy (found: {direct_deploy_deps})"
+        )
+        assert "common.deploy.reconcile_iac_inputs" not in _reachable_modules(
+            graph, mod
+        ), f"{mod} must not transitively import common.deploy.reconcile_iac_inputs"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import json, sys\n"
+                "import common.alerting.stage_card as sc\n"
+                "import common.observability.page_dedup as pd\n"
+                "from common.alerting import is_report_only_environment\n"
+                "is_report_only_environment('staging')\n"
+                "pd.resolve_stage_failure_alert([], after='v1.0.0', promote_prod=False, run_url='u')\n"
+                "print(json.dumps([m for m in sorted(sys.modules) if m == 'common.deploy' or m.startswith('common.deploy.')]))\n"
+            ),
+        ],
+        cwd=ROOT,
+        env={"PYTHONPATH": str(ROOT)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert proc.stdout.strip() == "[]"

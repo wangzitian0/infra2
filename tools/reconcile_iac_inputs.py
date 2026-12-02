@@ -8,13 +8,7 @@ The logic is in ``common/deploy/reconcile_iac_inputs.py``
 
 from __future__ import annotations
 
-# The `alert` job of `.github/workflows/reconcile-iac-inputs.yml` imports the
-# two hook-result functions from this module.
-from common.deploy.reconcile_iac_inputs import (  # noqa: F401
-    hook_findings_from_result,
-    main,
-    resolve_workflow_failure_alert,
-)
+from common.deploy.reconcile_iac_inputs import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

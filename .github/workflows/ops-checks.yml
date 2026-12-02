@@ -289,7 +289,7 @@ jobs:
           WAIT_FOR_STAGING_READY: "1"
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python tools/deploy_guard_audit.py --record-check guard:scheduled-app-audit "scheduled App runtime audits" -- python -m tools.reconcile_iac_inputs --run-scheduled-audit --output-json scheduled-audit-result.json --artifacts-dir scheduled-audit-artifacts
+          python tools/deploy_guard_audit.py --record-check guard:scheduled-app-audit "scheduled App runtime audits" -- python -m tools.reconcile_iac_inputs --run-scheduled-audit --artifacts-dir scheduled-audit-artifacts
 
       - name: Configure SSH key for Canary reality verification
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY != '' }}
@@ -313,7 +313,6 @@ jobs:
         with:
           name: scheduled-audit-results
           path: |
-            scheduled-audit-result.json
             scheduled-audit-artifacts
             deploy-guard-audit-report.json
           retention-days: 30

@@ -462,46 +462,34 @@ def test_every_job_has_its_own_permissions_and_the_workflow_default_is_read_only
     }
 
 
-def test_the_alert_job_merges_the_results_of_the_three_jobs() -> None:
-    """The failed job writes `alert_text`, a deploy job writes `hook_results`; the merge step
-    gives the alert steps one `reconcile-result.json` (a jq filter, run here when jq exists)."""
-    import json
-    import shutil
-    import subprocess
-
-    if shutil.which("jq") is None:
-        pytest.skip("jq is not installed")
-    script = next(
-        s["run"]
-        for s in _load()["jobs"]["alert"]["steps"]
-        if s.get("name") == "Merge the results of the train jobs"
+def test_the_alert_job_reads_stage_records_only_without_reconcile_result() -> None:
+    """`StageRecord` is the sole cross-stage bus; `reconcile-result.json` is retired (#2193)."""
+    raw = (ROOT / ".github/workflows/reconcile-iac-inputs.yml").read_text(
+        encoding="utf-8"
     )
-    filter_ = re.search(r"jq -s '(.*?)' \"\$\{files\[@\]\}\"", script, re.S).group(1)
+    assert "reconcile-result.json" not in raw
+    assert "iac-input-reconcile-result" not in raw
 
-    def merged(*results: dict) -> dict:
-        out = subprocess.run(
-            ["jq", "-s", filter_],
-            input="\n".join(json.dumps(r) for r in results),
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        return json.loads(out)
+    workflow = _load()
+    post_steps = {s.get("name"): s for s in workflow["jobs"]["post"]["steps"]}
+    dl_op = post_steps["Download operation stage record"]
+    assert dl_op["with"]["pattern"] == "stage-*-operation-*"
+    assert dl_op["with"]["path"] == "stage-records"
 
-    op = {"alert_text": None, "hook_results": [{"slot": "smoke", "status": "pass"}]}
-    post = {
-        "alert_text": "hook failed",
-        "hook_results": [{"slot": "staging_gate", "status": "fail"}],
-    }
-    pre = {"alert_text": None, "hook_results": []}
-    assert merged(op, post, pre) == {
-        "alert_text": "hook failed",
-        "hook_results": [
-            {"slot": "smoke", "status": "pass"},
-            {"slot": "staging_gate", "status": "fail"},
-        ],
-    }
-    assert merged(pre) == {"alert_text": None, "hook_results": []}
+    alert_steps = {s.get("name"): s for s in workflow["jobs"]["alert"]["steps"]}
+    assert "Merge the results of the train jobs" not in alert_steps
+    assert "Download the results of the train jobs" not in alert_steps
+    dl_stage = alert_steps["Download the stage records of the train jobs"]
+    assert dl_stage["with"]["pattern"] == "stage-*"
+    assert dl_stage["with"]["path"] == "stage-records"
+    assert (
+        alert_steps["Alert on failure"]["run"].strip()
+        == "python -m common.observability.page_dedup stage-alert --records-dir stage-records"
+    )
+    assert (
+        alert_steps["Resolve the reconcile failure alert"]["run"].strip()
+        == "python -m common.observability.page_dedup stage-resolve --records-dir stage-records"
+    )
 
 
 def test_show_stage_card_receives_reports_feishu_env() -> None:
@@ -543,7 +531,7 @@ def _sync_token_violations(workflow: dict) -> list[str]:
     expected_call = (
         'GITHUB_TOKEN="$SYNC_PR_TOKEN" '
         'GH_TOKEN="$SYNC_PR_TOKEN" '
-        'python -m tools.reconcile_iac_inputs "${sync_args[@]}"'
+        'python -m common.deploy.pin_sync_bot "${sync_args[@]}"'
     )
     if expected_call not in run_script:
         found.append(
