@@ -46,10 +46,10 @@
 # `common/deploy/config_hash.py`) reconcile all `iac_pinned` services.
 version: 1
 services:
-  # platform/alerting's Dockerfile does `COPY common /app/common` and
-  # `COPY tools /app/tools` with build context = repo root, so it bakes both
-  # trees into its image. A change to either must redeploy it; without this
-  # entry alerting would silently run stale tooling.
+  # platform/alerting's Dockerfile copies only the runtime common subpackages,
+  # runtime deploy helpers, and probe-runner CLI tools with build context = repo
+  # root (excluding common/tests and rollout/reconcile tooling), so unrelated
+  # test or deploy-script edits do not rebuild or redeploy alerting.
   #
   # The deploy.py globs (#541): alerting's INFRA_PROBE_SPECS env is RENDERED
   # from every service's ProbeFacet declarations (deploy.py Deployer attrs),
@@ -57,8 +57,25 @@ services:
   # config hash — otherwise the runner keeps probing the previous set.
   platform/alerting:
     depends_on:
-      - common/**
-      - tools/**
+      - common/__init__.py
+      - common/dokploy_identity_map.json
+      - common/alerting/**
+      - common/core/**
+      - common/observability/**
+      - common/security/**
+      - common/deploy/__init__.py
+      - common/deploy/compose_lock.py
+      - common/deploy/dokploy_client.py
+      - common/deploy/env_config.py
+      - common/deploy/env_util.py
+      - common/deploy/in_service.py
+      - common/deploy/ingestion_verify.py
+      - common/deploy/queue.py
+      - common/deploy/routing.py
+      - common/deploy/yaml_text.py
+      - tools/infra_probe_runner.py
+      - tools/observability_roundtrip_probe.py
+      - tools/sdk_requirement.py
       - platform/*/deploy.py
       - platform/30.todo/slots.yaml
       - finance_report/finance_report/*/deploy.py

@@ -926,6 +926,7 @@ def _deploy_fixed_v2(
             sync_spec=sync_spec,
         )
         parsed = _runner_sync_detail(final)
+        skipped = bool(parsed.get("skipped", False))
         detail = {
             "env": target.env,
             "sha": resolved.sha,
@@ -937,8 +938,11 @@ def _deploy_fixed_v2(
             "force_promote": opt.force_promote,
             "pause_rollback": opt.pause_rollback,
             "max_rollback_attempts": opt.max_rollback_attempts,
+            "skipped": skipped,
             "iac_runner": response,
         }
+        if skipped:
+            detail["action"] = "skipped"
         if opt.wait:
             detail["iac_runner_final"] = final
             status = str((final or {}).get("status", "")).lower()
@@ -994,9 +998,10 @@ def _deploy_fixed_v2(
     finally:
         if injected_template:
             os.environ.pop("VAULT_SECRETS_TEMPLATE", None)
+    skipped = bool(getattr(plan, "skipped", False))
     _progress(
         f"SyncPipeline rollout of {service} to {target.env}",
-        "in service" if opt.wait else "triggered",
+        "skipped" if skipped else ("in service" if opt.wait else "triggered"),
         promote_started,
     )
     detail = {
@@ -1010,7 +1015,10 @@ def _deploy_fixed_v2(
         "force_promote": opt.force_promote,
         "pause_rollback": opt.pause_rollback,
         "max_rollback_attempts": opt.max_rollback_attempts,
+        "skipped": skipped,
     }
+    if skipped:
+        detail["action"] = "skipped"
     return DeployV2Result(target, data_lane, "sync-pipeline", detail)
 
 

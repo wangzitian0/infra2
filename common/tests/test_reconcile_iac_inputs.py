@@ -6776,3 +6776,109 @@ def test_run_deploy_commands_keeps_prod_apps_sequential_on_failure() -> None:
     assert len(calls) == 1
     assert [r["service"] for r in results] == ["finance_report/app"]
     assert results[0]["returncode"] == 1
+
+
+def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batch() -> (
+    None
+):
+    """Staging app-artifact services (including truealpha/data_engine) run concurrently after infra2 platform units."""
+    import threading
+    from common.deploy.reconcile_iac_inputs import (
+        DeployCommand,
+        _is_platform_unit,
+    )
+
+    platform_cmd = DeployCommand(
+        service="platform/todo", deploy_type="staging", argv=("deploy", "todo")
+    )
+    fr_cmd = DeployCommand(
+        service="finance_report/app", deploy_type="staging", argv=("deploy", "fr")
+    )
+    ta_cmd = DeployCommand(
+        service="truealpha/app", deploy_type="staging", argv=("deploy", "ta")
+    )
+    de_cmd = DeployCommand(
+        service="truealpha/data_engine", deploy_type="staging", argv=("deploy", "de")
+    )
+    assert _is_platform_unit(platform_cmd) is True
+    assert _is_platform_unit(de_cmd) is True
+
+    barrier = threading.Barrier(3, timeout=2.0)
+    seen_order: list[str] = []
+
+    def runner(argv, **_kwargs):
+        seen_order.append(argv[1])
+        if argv[1] != "todo":
+            barrier.wait()
+        return subprocess.CompletedProcess(argv, 0, '{"ok": true}', "")
+
+    results = run_deploy_commands([platform_cmd, fr_cmd, ta_cmd, de_cmd], runner=runner)
+    assert seen_order[0] == "todo"
+    assert [r["service"] for r in results] == [
+        "platform/todo",
+        "finance_report/app",
+        "truealpha/app",
+        "truealpha/data_engine",
+    ]
+
+    # Prod remains strictly sequential even across apps and truealpha/data_engine.
+    prod_calls: list[str] = []
+
+    def fail_prod(argv, **_kwargs):
+        prod_calls.append(argv[1])
+        return subprocess.CompletedProcess(argv, 1, "", "boom")
+
+    prod_results = run_deploy_commands(
+        [
+            DeployCommand("truealpha/app", "prod", ("deploy", "ta-prod")),
+            DeployCommand("truealpha/data_engine", "prod", ("deploy", "de-prod")),
+        ],
+        runner=fail_prod,
+    )
+    assert prod_calls == ["ta-prod"]
+    assert len(prod_results) == 1
+
+
+def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent(
+    monkeypatch,
+) -> None:
+    """build_plan passes before/after refs so non-SDK uv.lock bumps and non-affecting registry edits do not fan out."""
+    from common.deploy import config_drift
+
+    same_sdk = (
+        "4.15.2",
+        "https://example.invalid/infra2_sdk-4.15.2-py3-none-any.whl",
+        "a" * 64,
+    )
+    monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
+    plan_lock = build_plan(["uv.lock"], before="1" * 40, after="2" * 40)
+    # Only explicit uv.lock manifest declarers select uv.lock; other x-infra2 stacks stay unselected.
+    assert "platform/alerting" in plan_lock.selected
+    assert "platform/todo" in plan_lock.selected
+    assert "platform/redis" not in plan_lock.selected
+    assert "truealpha/data_engine" not in plan_lock.selected
+
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda _ref, paths: {p: b"services: {}\n" for p in paths},
+    )
+    monkeypatch.setattr(
+        config_drift,
+        "compiled_at_ref",
+        lambda path, _text, _ref: f"compiled:{path}",
+    )
+    plan_reg = build_plan(
+        ["common/security/registry.py"], before="1" * 40, after="2" * 40
+    )
+    assert "platform/redis" not in plan_reg.selected
+    assert "truealpha/data_engine" not in plan_reg.selected
+    assert "truealpha/app" not in plan_reg.selected
+
+    plan_rules = build_plan(
+        ["common/deploy/compose_rules.py"], before="1" * 40, after="2" * 40
+    )
+    assert "platform/alerting" not in plan_rules.selected
+    assert "platform/redis" not in plan_rules.selected
+    assert "truealpha/data_engine" not in plan_rules.selected
+    assert "truealpha/app" not in plan_rules.selected

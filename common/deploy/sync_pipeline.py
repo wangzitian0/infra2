@@ -772,7 +772,8 @@ def run_sync_spec(
             )
             return {
                 "mode": "fixed",
-                "action": "up",
+                "action": "skipped" if plan.skipped else "up",
+                "skipped": plan.skipped,
                 "env": plan.env,
                 "sha": plan.sha,
                 "compose_id": plan.compose_id,

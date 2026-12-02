@@ -855,40 +855,72 @@ def test_deploy_without_wait_does_not_poll_deployments():
     assert calls == []
 
 
-# --- bash-parity: env keys, cache-bust, model overrides (P2 step 4b) -------------
+# --- deterministic SHA-256 content hash & skip ------------------------------------
 
 
-def test_deploy_sets_cache_bust_and_static_infra_keys():
+def test_deploy_sets_deterministic_sha256_hash_and_static_infra_keys(monkeypatch):
+    import re
+    import common.deploy.config_drift as config_drift
+
+    real = config_drift.contents_at_ref
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda ref, paths: real("b" * 40 if ref == "a" * 40 else ref, paths),
+    )
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
         "staging",
         FULL_SHA,
+        options=PromoteOptions(iac_ref="a" * 40),
         deps=PromoteDeps(client=client, domain="zitian.party", now=lambda: 1000),
     )
-    # CONFIGURATION_SHA256 is the per-deploy cache-bust (short sha, forces redeploy even
-    # on the same digest)
-    assert plan.env_vars["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-1000000"
+    h1 = plan.env_vars["CONFIGURATION_SHA256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", h1)
     assert "IAC_CONFIG_HASH" not in plan.env_vars
     assert plan.env_vars["COMPOSE_PROFILES"] == "app"
     assert plan.env_vars["TRAEFIK_ENABLE"] == "true"
     assert plan.env_vars["INTERNAL_DOMAIN"] == "zitian.party"
+    assert plan.skipped is False
+
+    # Pure-infra iac_ref change without compiled compose or env change keeps the same hash,
+    # while still updating OTEL_RESOURCE_ATTRIBUTES / OTEL_WORKER_RESOURCE_ATTRIBUTES / INFRA_IAC_REF.
+    client2 = FakeDokploy()
+    plan2 = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(iac_ref="b" * 40),
+        deps=PromoteDeps(client=client2, domain="zitian.party", now=lambda: 2000),
+    )
+    assert plan2.env_vars["CONFIGURATION_SHA256"] == h1
+    assert plan2.env_vars["INFRA_IAC_REF"] == "b" * 40
+    assert "infra.iac.ref=" + ("b" * 40) in plan2.env_vars["OTEL_RESOURCE_ATTRIBUTES"]
 
 
-def test_cache_bust_differs_for_two_deploys_in_the_same_second():
-    # promote-not-rebuild deploys the same sha repeatedly; the hash must still change,
-    # even for two deploys within the same wall second (whole-second granularity would
-    # collide here and re-introduce a no-op — ms resolution must keep them distinct).
+def test_content_hash_changes_when_image_tag_or_env_changes():
     c1 = FakeDokploy()
     c2 = FakeDokploy()
+    c3 = FakeDokploy()
     h1 = dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=c1, domain="z.p", now=lambda: 1.2)
-    ).env_vars
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(image_ref="v1.0.0", iac_ref="b" * 40),
+        deps=PromoteDeps(client=c1, domain="zitian.party"),
+    ).env_vars["CONFIGURATION_SHA256"]
     h2 = dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=c2, domain="z.p", now=lambda: 1.8)
-    ).env_vars
-    assert h1["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-1200"
-    assert h2["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-1800"
-    assert h1["CONFIGURATION_SHA256"] != h2["CONFIGURATION_SHA256"]
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(image_ref="v1.0.1", iac_ref="b" * 40),
+        deps=PromoteDeps(client=c2, domain="zitian.party"),
+    ).env_vars["CONFIGURATION_SHA256"]
+    h3 = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(image_ref="v1.0.0", iac_ref="b" * 40),
+        deps=PromoteDeps(client=c3, domain="other.party"),
+    ).env_vars["CONFIGURATION_SHA256"]
+    assert h1 != h2
+    assert h1 != h3
 
 
 def test_deploy_replaces_compose_env_and_removes_model_overrides():
@@ -1279,6 +1311,8 @@ def test_verify_effective_config_hash_tolerates_transient_read_error():
 
 
 def test_deploy_verify_config_confirms_pushed_hash_rolled_out():
+    import re
+
     # the reflecting fake echoes the pushed env back, so the effective hash matches.
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
@@ -1287,7 +1321,7 @@ def test_deploy_verify_config_confirms_pushed_hash_rolled_out():
         options=PromoteOptions(verify_config=True),
         deps=PromoteDeps(client=client, domain="zitian.party", now=lambda: 1000),
     )
-    assert plan.env_vars["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-1000000"
+    assert re.fullmatch(r"[0-9a-f]{64}", plan.env_vars["CONFIGURATION_SHA256"])
     assert "IAC_CONFIG_HASH" not in plan.env_vars
     assert client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
 
@@ -1464,32 +1498,126 @@ def test_verify_in_service_gives_up_at_the_deadline():
         )
 
 
-def test_deploy_fast_swap_uses_deterministic_config_hash():
-    # R17 (#750): truealpha/app staging has fast_swap=True, so CONFIGURATION_SHA256 is
-    # deterministic (tag + iac_ref) to avoid churning vault-agent when secrets and code are unchanged,
-    # while still advancing when iac_ref advances.
-    client = FakeDokploy()
+def test_deploy_skips_when_hash_and_image_match_and_live_health_passes(monkeypatch):
+    import re
+    import common.deploy.config_drift as config_drift
+
+    real = config_drift.contents_at_ref
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda ref, paths: real("b" * 40 if ref == "a" * 40 else ref, paths),
+    )
+    initial_client = FakeDokploy()
+    first = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="a" * 40),
+        deps=PromoteDeps(client=initial_client, domain="zitian.party"),
+    )
+    expected_hash = first.env_vars["CONFIGURATION_SHA256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", expected_hash)
+
+    remote_env = (
+        f"VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s\nVAULT_ADDR=https://vault.zitian.party\n"
+        f"IMAGE_TAG={SHORT_SHA}\nCONFIGURATION_SHA256={expected_hash}\n"
+    )
+    skip_client = FakeDokploy(env_str=remote_env)
     plan = dp.execute_fixed_rollout(
         "staging",
         FULL_SHA,
         options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40),
-        deps=PromoteDeps(client=client, domain="zitian.party"),
+        deps=PromoteDeps(
+            client=skip_client,
+            domain="zitian.party",
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "ok", "version": "{SHORT_SHA}"}}',
+            ),
+        ),
     )
-    assert plan.env_vars["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-{'b' * 7}"
-    assert "IAC_CONFIG_HASH" not in plan.env_vars
+    assert plan.skipped is True
+    assert skip_client.source_updates == []
+    assert skip_client.updated == []
+    assert skip_client.deployed == []
 
 
-def test_deploy_fast_swap_falls_back_to_ms_hash_when_iac_ref_missing():
-    # When iac_ref is omitted, fast_swap safely falls back to the per-call timestamp cache-bust.
-    client = FakeDokploy()
-    plan = dp.execute_fixed_rollout(
+def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted(
+    monkeypatch,
+):
+    import common.deploy.config_drift as config_drift
+
+    real = config_drift.contents_at_ref
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda ref, paths: real("b" * 40 if ref == "a" * 40 else ref, paths),
+    )
+    initial_client = FakeDokploy()
+    first = dp.execute_fixed_rollout(
         "staging",
         FULL_SHA,
-        options=PromoteOptions(service="truealpha/app", iac_ref=""),
-        deps=PromoteDeps(client=client, domain="zitian.party", now=lambda: 1000),
+        options=PromoteOptions(service="truealpha/app", iac_ref="a" * 40),
+        deps=PromoteDeps(client=initial_client, domain="zitian.party"),
     )
-    assert plan.env_vars["CONFIGURATION_SHA256"] == f"deploy-{SHORT_SHA}-1000000"
-    assert "IAC_CONFIG_HASH" not in plan.env_vars
+    expected_hash = first.env_vars["CONFIGURATION_SHA256"]
+    remote_env = (
+        f"VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s\nVAULT_ADDR=https://vault.zitian.party\n"
+        f"IMAGE_TAG={SHORT_SHA}\nCONFIGURATION_SHA256={expected_hash}\n"
+    )
+
+    # 1. Container unhealthy -> must deploy instead of skipping.
+    unhealthy_client = FakeDokploy(env_str=remote_env)
+    unhealthy_client._containers = [
+        dict(row, status="Up 10 seconds (unhealthy)")
+        if row["name"] == "truealpha-web-staging"
+        else row
+        for row in healthy_host()
+    ]
+    plan_unhealthy = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40, wait=False),
+        deps=PromoteDeps(
+            client=unhealthy_client,
+            domain="zitian.party",
+            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+        ),
+    )
+    assert plan_unhealthy.skipped is False
+    assert unhealthy_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+
+    # 2. Public /api/health serves stale version -> must deploy instead of skipping.
+    stale_http_client = FakeDokploy(env_str=remote_env)
+    plan_stale = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40, wait=False),
+        deps=PromoteDeps(
+            client=stale_http_client,
+            domain="zitian.party",
+            http_get=lambda _u: (200, '{"status": "ok", "version": "0000000"}'),
+        ),
+    )
+    assert plan_stale.skipped is False
+    assert stale_http_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+
+    # 3. force_promote=True -> must deploy even when unchanged and healthy.
+    forced_client = FakeDokploy(env_str=remote_env)
+    plan_forced = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(
+            service="truealpha/app", iac_ref="b" * 40, wait=False, force_promote=True
+        ),
+        deps=PromoteDeps(
+            client=forced_client,
+            domain="zitian.party",
+            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+        ),
+    )
+    assert plan_forced.skipped is False
+    assert forced_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
 
 
 # --- public /api/health version-identity smoke gate (#569) ------------------------

@@ -1570,8 +1570,8 @@ def test_app_peer_pillar_rejects_unsupported_and_accepts_platform_todo_service()
     assert strict.all_ok is False
     assert "unsupported" in strict.app_peer.summary
 
-    # /readyz returns service="platform-todo" while legacy /api/health returned "platform/todo".
-    readyz_ok, _ = _verify_with_canned_ssh(
+    # /health returns service="platform-todo" while legacy /api/health returned "platform/todo".
+    health_ok, _ = _verify_with_canned_ssh(
         "production",
         _with_app_peer_sections(
             pre_base,
@@ -1584,8 +1584,8 @@ def test_app_peer_pillar_rejects_unsupported_and_accepts_platform_todo_service()
         ),
         expected_sdk="4.9.1",
     )
-    assert readyz_ok.app_peer.ok is True
-    assert readyz_ok.all_ok is True
+    assert health_ok.app_peer.ok is True
+    assert health_ok.all_ok is True
 
     # Error prose containing "unsupported" must fail with non-zero exit.
     false_unsupported, _ = _verify_with_canned_ssh(
@@ -1601,7 +1601,7 @@ def test_app_peer_pillar_rejects_unsupported_and_accepts_platform_todo_service()
     assert "worker exited 1" in false_unsupported.app_peer.summary
 
 
-def test_app_peer_remote_script_uses_readyz_and_passes_valid_shell_syntax() -> None:
+def test_app_peer_remote_script_uses_health_and_passes_valid_shell_syntax() -> None:
     captured: list[str] = []
 
     def fake_ssh(script, host, user, key_path, port):
@@ -1653,9 +1653,9 @@ def test_app_peer_remote_script_uses_readyz_and_passes_valid_shell_syntax() -> N
     assert report.all_ok is True
     assert len(captured) == 1
     script = captured[0]
-    assert "http://127.0.0.1:8000/readyz" in script
+    assert "http://127.0.0.1:8000/health" in script
     assert (
-        "python3 /app/worker.py --once --health-url http://127.0.0.1:8000/readyz"
+        "python3 /app/worker.py --once --health-url http://127.0.0.1:8000/health"
         in script
     )
     assert "--service-name" not in script

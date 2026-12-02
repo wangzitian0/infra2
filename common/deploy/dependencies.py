@@ -20,6 +20,7 @@ from __future__ import annotations
 from common.deploy.yaml_text import safe_load_text
 
 import fnmatch
+import inspect
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -160,8 +161,124 @@ class FanoutDecision:
     dropped: list[str] = field(default_factory=list)
 
 
+_SDK_COMPILER_PATHS = frozenset({"uv.lock", "tools/sdk_requirement.py"})
+
+
+def _is_valid_git_ref(ref: str | None) -> bool:
+    if not ref:
+        return False
+    stripped = str(ref).strip()
+    return bool(stripped) and set(stripped) != {"0"}
+
+
+def _call_with_optional_root(fn, *args, repo_root: Path):
+    if Path(repo_root).resolve() != _ROOT.resolve():
+        try:
+            if "root" in inspect.signature(fn).parameters:
+                return fn(*args, root=repo_root)
+        except (TypeError, ValueError):
+            pass
+    return fn(*args)
+
+
+def _select_compiler_affected_stacks(
+    compiler_hits: list[str],
+    *,
+    selected: dict[str, str],
+    before_ref: str | None,
+    after_ref: str | None,
+    repo_root: Path,
+) -> bool:
+    """Filter x-infra2 stacks by compile equivalence when before/after refs exist."""
+    stacks = x_infra2_stacks(repo_root)
+    if not (_is_valid_git_ref(before_ref) and _is_valid_git_ref(after_ref)):
+        for service_key in stacks:
+            selected.setdefault(
+                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
+            )
+        return bool(stacks)
+
+    from common.deploy import config_drift
+
+    sdk_hits = [f for f in compiler_hits if f in _SDK_COMPILER_PATHS]
+    local_hits = [f for f in compiler_hits if f not in _SDK_COMPILER_PATHS]
+
+    if sdk_hits:
+        try:
+            sdk_before = _call_with_optional_root(
+                config_drift.sdk_at_ref, before_ref, repo_root=repo_root
+            )
+            sdk_after = _call_with_optional_root(
+                config_drift.sdk_at_ref, after_ref, repo_root=repo_root
+            )
+            sdk_changed = (
+                sdk_before is None or sdk_after is None or sdk_before != sdk_after
+            )
+        except Exception:  # noqa: BLE001 - unreadable refs fall back conservatively
+            sdk_changed = True
+        if sdk_changed:
+            for service_key in stacks:
+                selected.setdefault(
+                    service_key, f"x-infra2 compiler input ({sdk_hits[0]})"
+                )
+            return bool(stacks)
+
+    if not local_hits:
+        return False
+
+    added = False
+    for service_key, compose_rel in stacks.items():
+        if service_key in selected:
+            continue
+        changed = False
+        try:
+            before_files = _call_with_optional_root(
+                config_drift.contents_at_ref,
+                before_ref,
+                [compose_rel],
+                repo_root=repo_root,
+            )
+            after_files = _call_with_optional_root(
+                config_drift.contents_at_ref,
+                after_ref,
+                [compose_rel],
+                repo_root=repo_root,
+            )
+            if compose_rel not in before_files or compose_rel not in after_files:
+                changed = True
+            else:
+                compiled_before = _call_with_optional_root(
+                    config_drift.compiled_at_ref,
+                    compose_rel,
+                    before_files[compose_rel].decode("utf-8"),
+                    before_ref,
+                    repo_root=repo_root,
+                )
+                compiled_after = _call_with_optional_root(
+                    config_drift.compiled_at_ref,
+                    compose_rel,
+                    after_files[compose_rel].decode("utf-8"),
+                    after_ref,
+                    repo_root=repo_root,
+                )
+                changed = compiled_before != compiled_after
+        except Exception:  # noqa: BLE001 - unreadable/uncompilable stacks fall back conservatively
+            changed = True
+        if changed:
+            selected.setdefault(
+                service_key, f"x-infra2 compiler input ({local_hits[0]})"
+            )
+            added = True
+    return added
+
+
 def explain_fanout(
-    changed_files, manifest: dict[str, list[str]] | None = None
+    changed_files,
+    manifest: dict[str, list[str]] | None = None,
+    *,
+    before_ref: str | None = None,
+    after_ref: str | None = None,
+    repo_root: Path = _ROOT,
 ) -> FanoutDecision:
     """Like match_changed_services, but records WHY each service was selected.
 
@@ -185,11 +302,14 @@ def explain_fanout(
 
     compiler_hits = [f for f in files if f in COMPILER_INPUT_PATHS]
     if compiler_hits:
-        for service_key in x_infra2_stacks():
-            selected.setdefault(
-                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
-            )
-        matched.update(compiler_hits)
+        if _select_compiler_affected_stacks(
+            compiler_hits,
+            selected=selected,
+            before_ref=before_ref,
+            after_ref=after_ref,
+            repo_root=repo_root,
+        ):
+            matched.update(compiler_hits)
 
     for service_key, globs in manifest.items():
         hits = [f for f in files if any(fnmatch.fnmatch(f, g) for g in globs)]

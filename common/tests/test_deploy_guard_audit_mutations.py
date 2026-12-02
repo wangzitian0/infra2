@@ -164,10 +164,11 @@ def test_renaming_service_dir_without_dot_fails_unmapped_and_floor_guards(
         v.startswith("platform: found 0 compose files, below floor 13")
         for v in violations
     )
+    platform_floor = deploy_guard_audit._SERVICE_ROOT_FLOORS["platform"][1]
     assert any(
         # `${DATA_PATH}` template mounts still count as inputs (#1438), so not exactly 0.
         v.startswith("platform: read ")
-        and v.endswith("config-hash inputs, below floor 350")
+        and v.endswith(f"config-hash inputs, below floor {platform_floor}")
         for v in violations
     )
 
@@ -270,10 +271,11 @@ def test_rewriting_mounts_and_contexts_to_bare_var_fails_dockerfile_canary_and_f
     )
 
     violations = deploy_guard_audit.floor_violations(composes, root=tmp_path)
+    platform_floor = deploy_guard_audit._SERVICE_ROOT_FLOORS["platform"][1]
     assert any(
         # `${DATA_PATH}` template mounts still count as inputs (#1438), so not exactly 0.
         v.startswith("platform: read ")
-        and v.endswith("config-hash inputs, below floor 350")
+        and v.endswith(f"config-hash inputs, below floor {platform_floor}")
         for v in violations
     )
     assert deploy_guard_audit.main(root=tmp_path) == 1

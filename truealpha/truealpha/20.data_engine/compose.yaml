@@ -115,6 +115,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+      start_interval: 2s
 
   dagster-daemon:
     <<: *dagster-service
@@ -150,6 +151,7 @@ services:
       timeout: 30s
       retries: 3
       start_period: 60s
+      start_interval: 2s
 
 volumes:
   secrets:

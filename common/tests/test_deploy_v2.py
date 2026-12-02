@@ -1359,6 +1359,7 @@ def test_run_sync_spec_fixed_summarizes_real_app_rollout_plan(monkeypatch):
     assert out == {
         "mode": "fixed",
         "action": "up",
+        "skipped": False,
         "env": "staging",
         "sha": "a" * 40,
         "compose_id": "cmp-123",
@@ -1369,6 +1370,35 @@ def test_run_sync_spec_fixed_summarizes_real_app_rollout_plan(monkeypatch):
         "max_rollback_attempts": 2,
     }
     assert "env_vars" not in out
+
+    skipped_plan = AppRolloutPlan(
+        env="staging",
+        sha="a" * 40,
+        compose_id="cmp-123",
+        data="strict-app-image",
+        env_vars={"SECRET_TEMPLATE": "huge-secret-blob"},
+        rollback_class="A",
+        force_promote=False,
+        pause_rollback=False,
+        max_rollback_attempts=2,
+        skipped=True,
+    )
+    monkeypatch.setattr(
+        sp.SyncPipeline, "run_fixed", classmethod(lambda cls, *a, **kw: skipped_plan)
+    )
+    out_skipped = sp.run_sync_spec(
+        {
+            "mode": "fixed",
+            "action": "up",
+            "service": "finance_report/app",
+            "env": "staging",
+            "code": "v1.0.0",
+        },
+        client=object(),
+        expected_env="staging",
+    )
+    assert out_skipped["action"] == "skipped"
+    assert out_skipped["skipped"] is True
 
 
 def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):

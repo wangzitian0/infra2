@@ -96,14 +96,46 @@ class AppRolloutPlan:
     force_promote: bool = False
     pause_rollback: bool = False
     max_rollback_attempts: int = 2
+    skipped: bool = False
 
 
 class ReleaseTemplateMismatch(ValueError):
     """The compiled Vault template of an x-infra2 app stack differs from the release."""
 
 
+_VOLATILE_HASH_ENV_KEYS = frozenset(
+    {
+        "CONFIGURATION_SHA256",
+        "INFRA_IAC_REF",
+        "IAC_DEPLOY_REF",
+        "OTEL_RESOURCE_ATTRIBUTES",
+        "OTEL_WORKER_RESOURCE_ATTRIBUTES",
+        "IAC_SOURCE_CONFIG_HASH",
+    }
+)
+
+
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _compute_fixed_rollout_hash(
+    image_tag: str,
+    source_fields: dict[str, Any],
+    env_vars: dict[str, str],
+) -> str:
+    """Compute a deterministic SHA-256 content hash for a fixed-compose rollout."""
+    canonical_env = {
+        key: value
+        for key, value in env_vars.items()
+        if key not in _VOLATILE_HASH_ENV_KEYS
+    }
+    payload = {
+        "image_tag": image_tag,
+        "source_fields": source_fields,
+        "env": canonical_env,
+    }
+    return _sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 
 def wait_for_rollout(
@@ -721,7 +753,6 @@ def execute_fixed_rollout(
     dep = deps or AppRolloutDeps()
     if dep.client is None:
         raise ValueError("execute_fixed_rollout requires deps.client")
-    now_fn = dep.now if dep.now is not None else time.time
     if opt.force_promote:
         print(
             f"[AUDIT] force_promote=True requested for {opt.service} -> {env} (code={code!r})",
@@ -748,10 +779,6 @@ def execute_fixed_rollout(
     rollback_class = evaluate_schema_gate(
         opt.service, cfg, image_tag, force_promote=opt.force_promote
     )
-    if cfg.fast_swap and opt.iac_ref:
-        config_hash = f"deploy-{image_tag}-{opt.iac_ref[:7]}"
-    else:
-        config_hash = f"deploy-{image_tag}-{int(now_fn() * 1000)}"
 
     source_fields = rollout_source_fields(
         opt.service, branch=opt.branch, iac_ref=opt.iac_ref
@@ -764,8 +791,10 @@ def execute_fixed_rollout(
         cfg=cfg,
         image_tag=image_tag,
         iac_ref=opt.iac_ref,
-        config_hash=config_hash,
+        config_hash="",
     )
+    config_hash = _compute_fixed_rollout_hash(image_tag, source_fields, env_vars)
+    env_vars["CONFIGURATION_SHA256"] = config_hash
 
     compose_id = cfg.compose_id
     app_url = cfg.app_url(domain=dep.domain)
@@ -775,6 +804,47 @@ def execute_fixed_rollout(
             existing_env = _parse_env_text(dep.client.get_compose_env(compose_id) or "")
         except Exception:  # noqa: BLE001
             existing_env = {}
+        if (
+            not opt.force_promote
+            and existing_env.get("IMAGE_TAG") == image_tag
+            and existing_env.get("CONFIGURATION_SHA256") == config_hash
+        ):
+            try:
+                verify_in_service(
+                    dep.client, opt.service, cfg.env_suffix, timeout=0, interval=1
+                )
+                if opt.verify_smoke:
+                    verify_public_health(
+                        f"{app_url.rstrip('/')}/api/health",
+                        expected_version=image_tag,
+                        timeout=0,
+                        interval=1,
+                        http_get=dep.http_get,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[SKIP-FALLBACK] {opt.service} ({env}) matches {image_tag} / "
+                    f"{config_hash[:12]}, but live health check failed ({exc}); deploying.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"[SKIP] {opt.service} ({env}) already at {image_tag} "
+                    f"({config_hash[:12]}) and healthy; skipping deploy.",
+                    file=sys.stderr,
+                )
+                return AppRolloutPlan(
+                    env=env,
+                    sha=sha,
+                    compose_id=compose_id,
+                    data=data_lane,
+                    env_vars=env_vars,
+                    rollback_class=rollback_class,
+                    force_promote=opt.force_promote,
+                    pause_rollback=opt.pause_rollback,
+                    max_rollback_attempts=opt.max_rollback_attempts,
+                    skipped=True,
+                )
         previous_image_tag = existing_env.get("IMAGE_TAG")
         try:
             previous_rollback_attempts = int(
