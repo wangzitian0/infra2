@@ -777,3 +777,97 @@ def test_parse_manifest_rejects_retired_mirror_to_1password_and_registry_owns_mi
             ),
             label="missing-version",
         )
+
+
+def test_app_hook_sdk_requirement_reads_the_lock_of_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """#2194: an App gate runs on the SDK that the App locks, read from its checkout."""
+    from common.core._sdk_wire import sdk_requirement_from_lock_text
+
+    lock_text = (Path(__file__).resolve().parents[2] / "uv.lock").read_text("utf-8")
+    (tmp_path / "apps/backend").mkdir(parents=True)
+    (tmp_path / "apps/backend/uv.lock").write_text(lock_text, "utf-8")
+    expected = sdk_requirement_from_lock_text(lock_text)
+    assert expected.startswith("infra2-sdk @ https://") and "#sha256=" in expected
+    assert (
+        app_contract.app_hook_sdk_requirement("finance_report/app", tmp_path)
+        == expected
+    )
+    # No App lock for the service, no checkout, or no lock file: the runner Python.
+    assert app_contract.app_hook_sdk_requirement("platform/todo", tmp_path) == ""
+    assert app_contract.app_hook_sdk_requirement("finance_report/app", None) == ""
+    assert app_contract.app_hook_sdk_requirement("truealpha/app", tmp_path) == ""
+
+
+def test_an_app_hook_runs_in_its_own_venv_with_the_locked_sdk(tmp_path: Path) -> None:
+    """#2194: Staging v3.2.101 ran the finance_report gate on infra2's SDK in the shared
+    runner Python, and App gates run at the same time. With a requirement, the venv is
+    made first, the SDK goes into it, and the bootstrap and the checks find it first.
+
+    ### Mutation evidence
+    - No venv on PATH, or the requirement not installed, fails this test.
+    """
+    from common.deploy import stage_hooks
+
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def runner(argv, *, env, **_kwargs):
+        calls.append((list(argv), dict(env)))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    raw = {
+        "schema_version": 3,
+        "service": "finance_report/app",
+        "checks": [
+            {
+                "id": "staging_gate",
+                "argv": ["python", "-m", "pytest", "tests/e2e"],
+                "needs": ["code", "running_service"],
+                "writes": False,
+                "accepts_scale": False,
+                "timeout_seconds": 30,
+                "bootstrap": 'uv pip install --python "$(command -v python)" -r r.txt',
+            }
+        ],
+    }
+    manifest = stage_hooks.parse_hooks_manifest(raw)
+    requirement = "infra2-sdk @ https://example.invalid/sdk-fixture.whl#sha256=00"
+    venv = tmp_path / stage_hooks.HOOK_VENV_DIR
+    result = stage_hooks.run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://report-staging.example",
+        environment="staging",
+        version_ref="v0.3.19",
+        cwd=tmp_path,
+        ambient_env={"PATH": "/usr/bin:/bin", "HOME": "/home/x"},
+        runner=runner,
+        sdk_requirement=requirement,
+    )
+    assert result.status == "pass"
+    argvs = [argv for argv, _env in calls]
+    assert argvs[0][:2] == ["uv", "venv"] and "--system-site-packages" in argvs[0]
+    assert argvs[0][-1] == str(venv)
+    assert argvs[1][:2] == ["sh", "-c"] and argvs[1][3:] == [
+        requirement,
+        str(venv / "bin" / "python"),
+    ]
+    assert argvs[2][:2] == ["sh", "-lc"] and argvs[3] == raw["checks"][0]["argv"]
+    for _argv, env in calls[2:]:
+        assert env["PATH"].split(os.pathsep)[0] == str(venv / "bin")
+        assert env["VIRTUAL_ENV"] == str(venv)
+
+    calls.clear()
+    stage_hooks.run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://report-staging.example",
+        environment="staging",
+        version_ref="v0.3.19",
+        cwd=tmp_path,
+        ambient_env={"PATH": "/usr/bin:/bin", "HOME": "/home/x"},
+        runner=runner,
+    )
+    assert [argv[:2] for argv, _env in calls] == [["sh", "-lc"], ["python", "-m"]]
+    assert "VIRTUAL_ENV" not in calls[0][1]

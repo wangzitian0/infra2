@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -57,6 +58,8 @@ FORBIDDEN_HOOK_ENV_PREFIXES: tuple[str, ...] = (
     "VAULT_",
 )
 HOOK_CHECKS_FILE = "checks.jsonl"
+#: An App hook runs in this venv inside its checkout, with the SDK that the App locks.
+HOOK_VENV_DIR = ".hook-venv"
 HOOK_ARTIFACTS_DIR = ".artifacts/hooks"
 _HOOK_FAILED_STEPS = frozenset({"", "env", "bootstrap", "run", "timeout"})
 _HOOK_STDERR_TAIL_LIMIT = 2000
@@ -425,6 +428,7 @@ def _execute_cell(
     ambient_env: Mapping[str, str] | None,
     result_path: Path | None,
     runner: Callable[..., subprocess.CompletedProcess[str]],
+    sdk_requirement: str = "",
 ) -> HookRunResult:
     policy = CELL_POLICIES[cell_id]
     effective_stop = policy.stop_on_fail
@@ -525,9 +529,45 @@ def _execute_cell(
     boot_label = (
         f"after {BOOTSTRAP_CAP_SECONDS}s (bootstrap cap {BOOTSTRAP_CAP_SECONDS}s)"
     )
-    for cmd in boot_cmds:
+    steps: list[list[str]] = []
+    if sdk_requirement:
+        # The App gates of a run start at the same time. In the shared Python of the runner
+        # they ran on infra2's SDK, and each bootstrap changed what the other one imports
+        # (Staging v3.2.101, #2194). Each App hook now has its own venv with the SDK that
+        # the App locks; the venv still sees the packages of the runner Python.
+        venv = (cwd or Path()) / HOOK_VENV_DIR
+        shutil.rmtree(venv, ignore_errors=True)
+        base_python = shutil.which("python3", path=clean_env.get("PATH")) or "python3"
+        steps.append(
+            [
+                "uv",
+                "venv",
+                "--quiet",
+                "--system-site-packages",
+                "--python",
+                base_python,
+                str(venv),
+            ]
+        )
+        steps.append(
+            [
+                "sh",
+                "-c",
+                'for i in 1 2 3; do uv pip install --quiet --python "$1" "$0" && exit 0; '
+                '[ "$i" = 3 ] || sleep 3; done; exit 1',
+                sdk_requirement,
+                str(venv / "bin" / "python"),
+            ]
+        )
+        clean_env = {
+            **clean_env,
+            "PATH": f"{venv / 'bin'}{os.pathsep}{clean_env.get('PATH', '')}",
+            "VIRTUAL_ENV": str(venv),
+        }
+    steps.extend(["sh", "-lc", cmd] for cmd in boot_cmds)
+    for argv in steps:
         ok, code, fstep, tail, _ = _run_step(
-            ["sh", "-lc", cmd],
+            argv,
             step_name="bootstrap",
             check_id="",
             timeout=max(boot_end - time.monotonic(), 0.001),
@@ -596,8 +636,13 @@ def run_cell(
     ambient_env: Mapping[str, str] | None = None,
     result_path: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    sdk_requirement: str = "",
 ) -> HookRunResult:
-    """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``."""
+    """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``.
+
+    With ``sdk_requirement``, the bootstrap and the checks run in ``<cwd>/.hook-venv``,
+    which holds that SDK requirement.
+    """
     cell_id = _resolve_cell_id(stage_or_cell, phase, environment=environment)
     p = CELL_POLICIES[cell_id]
     slot_label = p.check_list if isinstance(p.check_list, str) else cell_id
@@ -612,12 +657,14 @@ def run_cell(
         ambient_env=ambient_env,
         result_path=result_path,
         runner=runner,
+        sdk_requirement=sdk_requirement,
     )
 
 
 __all__ = [
     "HOOK_ARTIFACTS_DIR",
     "HOOK_CHECKS_FILE",
+    "HOOK_VENV_DIR",
     "HookRunResult",
     "STAGE_HOOK_PLANS",
     "StageHookPlan",

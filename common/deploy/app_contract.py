@@ -56,7 +56,8 @@ from common.security.backends import render_agent_policy, render_agent_template
 
 from common.security.secrets_render import escape_composed_url_secrets
 
-from common.core.constants import APP_SOURCES, REPO_ROOT
+from common.core._sdk_wire import sdk_requirement_from_lock_text
+from common.core.constants import APP_SDK_LOCKS, APP_SOURCES, REPO_ROOT
 from common.core.fetch_app_manifests import http_get
 from common.core.registry import ServiceMeta, service_attrs
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX
@@ -886,6 +887,28 @@ def execute_app_hook_slot(
         ambient_env=effective_ambient,
         result_path=result_path,
         runner=runner,
+        sdk_requirement=app_hook_sdk_requirement(augmented_manifest.service, cwd),
+    )
+
+
+def app_hook_sdk_requirement(service: str, cwd: Path | None) -> str:
+    """The SDK requirement that an App locks in its checkout, for its own hook venv (#2194).
+
+    An App gate must run on the SDK that the App runs, not on infra2's. A service with no
+    App lock, or a checkout without the lock file, gets "" and the shared runner Python.
+    """
+    lock_rel = APP_SDK_LOCKS.get(service)
+    if not lock_rel or cwd is None:
+        return ""
+    lock = Path(cwd) / lock_rel
+    if not lock.is_file():
+        print(
+            f"::warning::{service}: no {lock_rel} in the hook checkout; "
+            "the hook runs on the runner Python"
+        )
+        return ""
+    return sdk_requirement_from_lock_text(
+        lock.read_text(encoding="utf-8"), label=f"{service}:{lock_rel}"
     )
 
 
