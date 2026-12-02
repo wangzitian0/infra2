@@ -141,7 +141,7 @@ State: `stages.yaml` in the SDK has the 16 cells (15 grid cells plus `scheduled_
 **Roles**
 
 1. The SDK is the scheduler. For one cell it reads the policy table and the manifest. It runs each check within its time limit, gives each check the scale, writes the record and returns the verdict.
-2. Each App and the Canary Todo own one manifest, `runtime-hooks.manifest.json`. The manifest has one row for each check. It cannot change a budget or a scale.
+2. Each App and the Canary Todo own one manifest, `runtime-hooks.manifest.json`. The manifest has one row for each check. It cannot change a budget or a scale. An App hook runs its bootstrap and checks in `<checkout>/.hook-venv`, a venv that holds the infra2-sdk of the App's own lock (`APP_SDK_LOCKS`) and sees the packages of the runner Python (`common.deploy.app_contract.app_hook_sdk_requirement`, #2194). The App gates of a run start at the same time, so they must not share and change one Python.
 3. A caller starts the scheduler. The callers are a git hook (Local), the CI workflow (CI), the infra2 release code (Preview, Staging, Prod) and the clock.
 4. The Canary Todo runs each new scheduler version and each new policy version first (rule 6).
 
