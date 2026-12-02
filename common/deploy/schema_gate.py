@@ -76,6 +76,7 @@ class SchemaCheckSpec:
     image_repository: str
     metadata: str
     imports: tuple[str, ...] = ()
+    alembic_config: str | None = None
 
 
 # The single declaration of the gated services. The finance_report image ships no file
@@ -93,6 +94,7 @@ _SCHEMA_CHECK_SPECS: dict[str, SchemaCheckSpec] = {
             "src.orm_registry",
             "src.platform.extension.sql",
         ),
+        alembic_config="alembic.ini",
     ),
 }
 
@@ -287,7 +289,13 @@ try:
         elif raw_out:
             sys.stdout.write(raw_out)
     else:
-        code = schema_check.main([*_strip_flag(sys.argv[1:], "--timeout"), "--db-url", db_url])
+        code = schema_check.main(
+            [
+                *_strip_flag(_strip_flag(sys.argv[1:], "--timeout"), "--alembic-config"),
+                "--db-url",
+                db_url,
+            ]
+        )
 except SystemExit:
     raise
 except Exception as exc:
@@ -343,6 +351,8 @@ def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
     argv = ["--metadata", spec.metadata]
     for module in spec.imports:
         argv += ["--import", module]
+    if spec.alembic_config:
+        argv += ["--alembic-config", spec.alembic_config]
     return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]
 
 
