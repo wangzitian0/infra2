@@ -600,6 +600,9 @@ def test_todos_storage_sql_provisions_todo_app_role_and_table(deploy) -> None:
         "ALTER TABLE todos ADD COLUMN IF NOT EXISTS capability canary_todo_capability NOT NULL DEFAULT 'general'"
         in normalized
     )
+    assert normalized.index("column_name = 'capability'") < normalized.index(
+        "ALTER TABLE todos ADD COLUMN"
+    ), "the column check must come before ALTER TABLE, which locks the table (#2194)"
     assert (
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO todo_app" in normalized
     )
