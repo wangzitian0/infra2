@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from common.deploy.step_timing import record_steps, timed_step
+from common.deploy.step_timing import format_steps, record_steps, timed_step
 from common.deploy.sync_pipeline import (
     ConsoleLogger,
     SyncAction,
@@ -108,3 +108,11 @@ def test_steps_of_two_deploys_do_not_mix() -> None:
         pass
 
     assert (list(first), list(second)) == (["a"], ["b"])
+
+
+def test_the_line_holds_no_three_digit_number() -> None:
+    """A classifier reads "dokploy" and "401" anywhere in the output as an auth failure."""
+    line = format_steps({"deploy": 401.3, "verify": 59.96, "check": 0.04}, 503.0)
+
+    assert line == "total=8m23.0s deploy=6m41.3s verify=1m00.0s check=0.0s"
+    assert not any(token in line for token in ("401", "503", "500"))

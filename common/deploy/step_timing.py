@@ -39,7 +39,20 @@ def timed_step(name: str) -> Iterator[None]:
             steps[name] = steps.get(name, 0.0) + time.monotonic() - began
 
 
+def _duration(seconds: float) -> str:
+    """`41.3s`, or `6m41.3s` from 60 s on.
+
+    The seconds part has at most two digits before the point, so the line holds no
+    three-digit number that a failure classifier reads as an HTTP status (`401`).
+    """
+    seconds = round(seconds, 1)
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes, rest = divmod(seconds, 60)
+    return f"{int(minutes)}m{rest:04.1f}s"
+
+
 def format_steps(steps: dict[str, float], total: float) -> str:
     """Return one line: the total, then each step in the order in which it ended."""
-    parts = [f"{name}={seconds:.1f}" for name, seconds in steps.items()]
-    return " ".join([f"total={total:.1f}", *parts])
+    parts = [f"{name}={_duration(seconds)}" for name, seconds in steps.items()]
+    return " ".join([f"total={_duration(total)}", *parts])
