@@ -35,6 +35,11 @@ _SLOT_ID_RE = re.compile(r"^v\d+-\d+$")
 _PG_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
 
 
+def slot_service_version(version: str) -> str:
+    """The ``service.version`` of a Canary slot: its command exports ``SERVICE_VERSION``."""
+    return f"v{version}"
+
+
 @dataclass(frozen=True)
 class CanarySlot:
     """One declarative Canary Todo minor-version runtime slot."""
@@ -173,7 +178,7 @@ def load_canary_slots(repo_root: Path = REPO_ROOT) -> tuple[CanarySlot, ...]:
                 if isinstance(raw_cmd, list)
                 else str(raw_cmd)
             )
-            expected_sv = f'SERVICE_VERSION="v{s.version}"'
+            expected_sv = f'SERVICE_VERSION="{slot_service_version(s.version)}"'
             if expected_sv not in cmd_text:
                 raise CanaryPinError(
                     f"{CANARY_COMPOSE_REL} service {s.compose_service!r} command missing {expected_sv}"
@@ -346,7 +351,7 @@ def rewrite_canary_pin(text: str, version: str, digest: str) -> str:
         )
         return re.sub(
             rf'SERVICE_VERSION="v{re.escape(major)}\.{re.escape(minor)}\.\d+"',
-            f'SERVICE_VERSION="v{version}"',
+            f'SERVICE_VERSION="{slot_service_version(version)}"',
             updated,
         )
     pattern = re.compile(
@@ -358,7 +363,7 @@ def rewrite_canary_pin(text: str, version: str, digest: str) -> str:
     updated = pattern.sub(f"{CANARY_IMAGE_REPOSITORY}:v{version}@{digest}", text)
     return re.sub(
         r'SERVICE_VERSION="v\d+\.\d+\.\d+"',
-        f'SERVICE_VERSION="v{version}"',
+        f'SERVICE_VERSION="{slot_service_version(version)}"',
         updated,
     )
 
@@ -456,8 +461,8 @@ def _promote_minor_compose_slot(
             .replace(old_primary.pg_role, new_pg_role)
             .replace(f"/{old_primary.database}", f"/{new_db}")
             .replace(
-                f'SERVICE_VERSION="v{old_primary.version}"',
-                f'SERVICE_VERSION="v{version}"',
+                f'SERVICE_VERSION="{slot_service_version(old_primary.version)}"',
+                f'SERVICE_VERSION="{slot_service_version(version)}"',
             )
             for part in cmd
         ]
