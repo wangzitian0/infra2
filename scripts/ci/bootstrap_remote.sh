@@ -4,6 +4,11 @@ set -euo pipefail
 # Remote IaC Runner bootstrap deploy and public /health wait loop.
 # Reused by reconcile-iac-inputs.yml (Wave 0) and deploy.yml (bootstrap).
 
+key_path="${INFRA2_WATCHDOG_SSH_KEY_PATH:-}"
+if [[ -z "$key_path" && -z "${INFRA2_WATCHDOG_SSH_PRIVATE_KEY:-}" ]]; then
+  echo "::error::INFRA2_WATCHDOG_SSH_KEY_PATH or INFRA2_WATCHDOG_SSH_PRIVATE_KEY is required."
+  exit 1
+fi
 if [[ -z "${INFRA2_WATCHDOG_SSH_HOST:-}" ]]; then
   echo "::error::INFRA2_WATCHDOG_SSH_HOST is required."
   exit 1
@@ -21,12 +26,7 @@ if [[ -z "${IAC_RUNNER_URL:-}" ]]; then
   exit 1
 fi
 
-key_path="${INFRA2_WATCHDOG_SSH_KEY_PATH:-}"
 if [[ -z "$key_path" ]]; then
-  if [[ -z "${INFRA2_WATCHDOG_SSH_PRIVATE_KEY:-}" ]]; then
-    echo "::error::INFRA2_WATCHDOG_SSH_KEY_PATH or INFRA2_WATCHDOG_SSH_PRIVATE_KEY is required."
-    exit 1
-  fi
   install -m 700 -d ~/.ssh
   key_path="$HOME/.ssh/infra2_bootstrap"
   printf '%s\n' "$INFRA2_WATCHDOG_SSH_PRIVATE_KEY" > "$key_path"
