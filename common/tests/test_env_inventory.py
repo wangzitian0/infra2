@@ -1,8 +1,8 @@
-"""Fixture, mutation, and repository contract tests for tools/env_inventory.py (#1236).
+"""Fixture, mutation, and repository contract tests for common/core/env_inventory.py (#1236).
 
 This test module verifies two levels:
 1. Synthetic fixture and mutation tests for every scanner and analyzer rule in
-   ``tools/env_inventory.py``.
+   ``common/core/env_inventory.py``.
 2. Repository-wide SSOT guards G1, G2, and G3 over the tracked tree and pinned
    application manifests, plus mutation proofs that each guard fails when a
    violation is seeded.

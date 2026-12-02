@@ -31,7 +31,7 @@ def test_the_committed_map_matches_the_deploy_tree():
         service_registry.DOKPLOY_IDENTITY_MAP_PATH.read_text(encoding="utf-8")
     )
     assert committed == gen_dokploy_identity_map.build(), (
-        "run `python tools/gen_dokploy_identity_map.py`"
+        "run `python -m common.core.gen_dokploy_identity_map`"
     )
 
 

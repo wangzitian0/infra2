@@ -1,4 +1,4 @@
-"""Tests for tools/no_new_wheels_lint.py (#542 task 5, #720 debt expiration)."""
+"""Tests for common/core/no_new_wheels_lint.py (#542 task 5, #720 debt expiration)."""
 
 from __future__ import annotations
 

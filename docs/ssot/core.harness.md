@@ -174,9 +174,9 @@ Without `--online`, none of these keys appears.
 命令被拒绝。agent transcript 只 `stat`，从不读取。`--watch` 只打印状态迁移与心跳，
 任一项离开 `WAITING` 即退出。退出码：0 无需处理、1 需行动、2 有项完成而其余仍在等待
 （仅 watch）、3 停滞、4 无法判定（含用法与 watch list 错误）、5 watch 预算耗尽。
-它只打印、不投递告警，因此不注册 signal（`tools/no_new_wheels_lint.py` 只约束告警投递调用）。
+它只打印、不投递告警，因此不注册 signal（`common/core/no_new_wheels_lint.py` 只约束告警投递调用）。
 
-`tools/orchestrator_guard_hook.py` 是可选的 Claude Code hook：主会话中超过 4 分钟的
+`common/core/orchestrator_guard_hook.py` 是可选的 Claude Code hook：主会话中超过 4 分钟的
 前台调用与前台等待循环被拒绝，watch list 非空却未 arm watch 时拦截一次结束回合；
 subagent（hook 输入含 `agent_id`）豁免。`.claude/settings.json` 需 owner 审阅，仓库不自动接线。
 

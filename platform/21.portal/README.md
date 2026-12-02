@@ -120,7 +120,7 @@ labels:
 
 ## Updating Links
 
-Edit `config.yml.tmpl` and re-run `invoke portal.pre_compose` to regenerate the config.
+Edit `config.yml.tmpl` and re-run `invoke portal.sync --force` to regenerate the config.
 
 ## Applications Group
 

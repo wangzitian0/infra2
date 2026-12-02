@@ -419,7 +419,7 @@ SigNoz dashboards (#1464). `common/observability_dashboards.py::DASHBOARD_FILES`
   that one workflow run wrote; it passes when every record passes and it has a `post` record. The `operation` job of a
   production promotion uploads only its `operation` record, so the reader gets no `post` record of that run: such a run
   passes on the `production_marker` check of its `operation` record. The source is
-  `tools/stage_records.py list` (reader: `common/deploy/stage_record_reader.py`; artifacts `stage-<env>-<phase>-<subject>`; see `ops.pipeline.md` §4.3), passed to
+  `python -m common.deploy.stage_record_reader list` (artifacts `stage-<env>-<phase>-<subject>`; see `ops.pipeline.md` §4.3), passed to
   `common/observability/digest.py` by `tools/watchdog_weekly_digest.py`; the maths is `common/observability/delivery_section.py`.
   A failed read shows as one line "stage records unavailable" and the digest still goes out.
 - **Delivery board (#1644 Q1).** Each day at 21:00 UTC+8, `tools/delivery_board.py` sends one card with five delivery
@@ -624,7 +624,7 @@ Runbook 入库仅交付操作路径；#723 要求的一次现场演练、完整�
 
 ## 10. 故障排查
 
-- **ClickHouse 启动失败**:`docker logs platform-clickhouse${ENV_SUFFIX}`;常见权限(uid=101)/磁盘 → `invoke clickhouse.pre-compose`。
+- **ClickHouse 启动失败**:`docker logs platform-clickhouse${ENV_SUFFIX}`;常见权限(uid=101)/磁盘 → `invoke clickhouse.sync --force`。
 - **OTLP 未显示**:`docker logs platform-signoz-otel-collector`;查 `otel-collector-config.yaml` exporter。
 - **Frontend 502**:`docker logs platform-signoz${ENV_SUFFIX}`;等 query-service 健康。
 

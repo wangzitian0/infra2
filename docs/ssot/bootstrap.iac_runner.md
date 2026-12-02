@@ -462,7 +462,7 @@ export VAULT_ROOT_TOKEN=$(op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Token'
 DEPLOY_ENV=production invoke vault.setup-approle --project=bootstrap --service=iac_runner
 
 # 3. 部署服务
-invoke iac-runner.setup
+invoke iac-runner.sync --force
 
 # 4. 验证部署
 docker ps --filter name=iac-runner
@@ -596,7 +596,7 @@ git pull origin main
 # （通常在 Dokploy 中配置自动构建）
 
 # 3. 重新部署
-invoke iac-runner.setup
+invoke iac-runner.sync --force
 
 # 4. 验证
 docker ps --filter name=iac-runner
@@ -750,8 +750,8 @@ flowchart LR
 
 **IaC Runner 宕机时的应对**:
 1. **tag reconcile 失败**（`reconcile-iac-inputs.yml` 红 + 带外告警）→ Platform 服务保持当前状态（无影响）
-2. **手动部署** → 直接使用 `invoke {service}.setup`（不依赖 IaC Runner）
-3. **快速恢复** → `docker restart iac-runner` 或 `invoke iac-runner.setup`
+2. **手动部署** → 直接使用 `invoke {service}.sync --force`（不依赖 IaC Runner）
+3. **快速恢复** → `docker restart iac-runner` 或 `invoke iac-runner.sync --force`
 
 **关键原则**:
 - ✅ IaC Runner 宕机不影响已运行的服务

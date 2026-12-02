@@ -77,13 +77,16 @@ def run_preflight(verbose: bool = False) -> int:
         ),
         (
             "CI gate hierarchy lint",
-            [sys.executable, "-m", "tools.ci_gate_lint", ".github/workflows/"],
+            [sys.executable, "-m", "common.core.ci_gate_lint", ".github/workflows/"],
         ),
         (
             "Watchdog consistency audit",
             [sys.executable, "tools/watchdog_consistency_audit.py"],
         ),
-        ("No-new-wheels lint", [sys.executable, "tools/no_new_wheels_lint.py"]),
+        (
+            "No-new-wheels lint",
+            [sys.executable, "-m", "common.core.no_new_wheels_lint"],
+        ),
         (
             "Service identity audit",
             [sys.executable, "tools/service_identity_audit.py"],
@@ -91,7 +94,7 @@ def run_preflight(verbose: bool = False) -> int:
         ("Deploy guard audit", [sys.executable, "tools/deploy_guard_audit.py"]),
         (
             "Backup inventory audit",
-            [sys.executable, "tools/backup_inventory_audit.py"],
+            [sys.executable, "-m", "common.backup.verification"],
         ),
         (
             "Deployer contract light preflight",
@@ -457,7 +460,7 @@ def run_deployers(verbose: bool = False) -> int:
     # 2. Run service facet completeness matrix
     print("  Checking service facet completeness matrix...")
     try:
-        _run_cmd([sys.executable, "-m", "tools.service_facet_matrix"])
+        _run_cmd([sys.executable, "-m", "common.core.service_facet_matrix"])
     except subprocess.CalledProcessError as exc:
         print("  ❌ Service facet matrix failed.")
         if exc.stdout:

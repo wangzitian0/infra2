@@ -1469,18 +1469,24 @@ def test_every_gate_auditor_reads_workflows_through_ci_spec() -> None:
     workflow, or a `.read_text()` on a path that came from `WORKFLOWS`/`workflow`.
     """
     root = Path(__file__).resolve().parents[2]
-    for name in ("ci_gate_audit.py", "ci_gate_lint.py", "ci_gate_ruleset_audit.py"):
-        for folder in ("tools", "common/core"):
-            source = (root / folder / name).read_text(encoding="utf-8")
-            offenders = [
-                line.strip()
-                for line in source.splitlines()
-                if "yaml.safe_load" in line and "INVENTORY" not in line.upper()
-            ]
-            assert not offenders, (
-                f"{folder}/{name} parses a workflow itself instead of using "
-                f"tools.ci_spec.read_workflow: {offenders}"
-            )
+    auditor_paths = (
+        "tools/ci_gate_audit.py",
+        "common/core/ci_gate_audit.py",
+        "common/core/ci_gate_lint.py",
+        "tools/ci_gate_ruleset_audit.py",
+        "common/core/ci_gate_ruleset_audit.py",
+    )
+    for rel_path in auditor_paths:
+        source = (root / rel_path).read_text(encoding="utf-8")
+        offenders = [
+            line.strip()
+            for line in source.splitlines()
+            if "yaml.safe_load" in line and "INVENTORY" not in line.upper()
+        ]
+        assert not offenders, (
+            f"{rel_path} parses a workflow itself instead of using "
+            f"tools.ci_spec.read_workflow: {offenders}"
+        )
 
 
 def test_the_linter_still_reports_why_a_workflow_did_not_parse(tmp_path) -> None:

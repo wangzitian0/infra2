@@ -5,7 +5,7 @@ By default, databases are preserved and database users are locked (NOLOGIN).
 Passing --purge-data performs destructive cleanup of databases and secrets.
 
 Usage:
-    python -m tools.service_offboard <service> [--project apps] [--env production] [--purge-data]
+    python -m common.core.service_offboard <service> [--project apps] [--env production] [--purge-data]
     invoke service.offboard <service> [--project apps] [--env production] [--purge-data]
 """
 

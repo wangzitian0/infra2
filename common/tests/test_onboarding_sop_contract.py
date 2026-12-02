@@ -39,7 +39,7 @@ def test_onboarding_sop_scaffold_command_flags_are_valid() -> None:
 
     # Extract the scaffold command block
     match = re.search(
-        r"```bash\s*\n\s*uv run python -m tools\.scaffold\s+(.*?)\n\s*```",
+        r"```bash\s*\n\s*uv run python -m common\.core\.scaffold\s+(.*?)\n\s*```",
         text,
         re.DOTALL,
     )

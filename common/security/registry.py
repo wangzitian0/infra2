@@ -1,7 +1,7 @@
 """Which manifests describe each deployed service (plan PR-D/E).
 
 One registry for everything derived from a service's environment manifest: the Vault
-Agent template and policy (tools/secrets_render.py), the secret supply on deploy
+Agent template and policy (common/security/secrets_render.py), the secret supply on deploy
 (common/security/supply.py) and the daily reconcile (tools/secrets_reconcile.py).
 """
 

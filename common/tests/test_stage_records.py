@@ -729,12 +729,6 @@ def test_the_staging_gate_verdict_passes_a_green_release_and_an_empty_requiremen
     assert stage_records.staging_gates_verdict([], {})[0] is True
 
 
-def test_the_tools_entry_is_the_reader() -> None:
-    import tools.stage_records as shim
-
-    assert shim.main is stage_records.main
-
-
 def test_stage_records_reader_has_no_third_party_import() -> None:
     """Only the standard library and the one GET helper of ``common.deploy``."""
     source = (ROOT / "common/deploy/stage_record_reader.py").read_text()

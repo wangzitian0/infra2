@@ -1,6 +1,6 @@
 """The "Delivery" section of the weekly and monthly digest (#1645).
 
-``summarize_delivery`` turns stage records (the dicts of ``tools.stage_records list --json``)
+``summarize_delivery`` turns stage records (the dicts of ``common.deploy.stage_record_reader list --json``)
 into counts for each env (``preview``, ``staging``, ``prod``) and for each change kind (the
 prefix of ``units``: ``app``, ``sdk``, ``infra``, ``harness``). A run is the records of one
 env that one workflow run wrote. ``run_passes`` judges a run. ``delivery_lines`` renders the

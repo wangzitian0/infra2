@@ -16,7 +16,7 @@ event is the required one (``push`` for a tag soak: a dispatch run does not coun
 commit of the subject is on ``main``. It judges the checks of the record, not its ``verdict``
 field. The exit code is 0 for a pass, 1 for a refusal and 4 when it cannot decide.
 
-The command lines are ``python -m tools.stage_records list`` and ``... read``.
+The command lines are ``python -m common.deploy.stage_record_reader list`` and ``... read``.
 
 Fail safe: ``list`` skips an artifact it doubts and writes the reason to stderr. A read that
 GitHub did not answer (HTTP 403, 429 or 5xx, or a network error) is not a doubt about one

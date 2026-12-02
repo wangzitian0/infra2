@@ -48,7 +48,7 @@ registering it in `common/observability/watchers/resident.py::build_watchers` โ€
 sidecar, compose service, or standalone loop. A new alert path must register
 its signal in `docs/ssot/watchdog-signals.yaml` (internal probe signals derive
 automatically from the service's `ProbeFacet`/`SignalFacet` declarations);
-`tools/no_new_wheels_lint.py` blocks CI otherwise.
+`common/core/no_new_wheels_lint.py` blocks CI otherwise.
 
 `reconcile_iac_inputs.py` orchestrates the unified multi-app and platform release train across
 `reconcile-iac-inputs.yml`. It detects changed `iac_pinned` platform services and App `release_tag`
@@ -79,7 +79,7 @@ ahead/behind, dirty paths, and release identity; optional `--fetch` refreshes or
 metadata but never checks out/pulls submodules or changes application policy. `sweep`
 classifies every item on the orchestrator's watch list (agents, PRs, release logs,
 workflow runs, worktrees) into one state; logic in `common/core/harness/sweep.py`. It only
-prints, so it registers no alert signal (`tools/no_new_wheels_lint.py` scans for
+prints, so it registers no alert signal (`common/core/no_new_wheels_lint.py` scans for
 alert-delivery calls; it makes none).
 
 `dokploy_config_drift.py` is read-only and compares production's versioned,
@@ -114,7 +114,7 @@ The layer definition is in [`docs/ssot/core.harness.md` ยง5.3](../docs/ssot/core
 |-----------|-------|---------|
 | `env` | `tools/env_tool.py` | Remote env/secret SSOT operations |
 | `dokploy` | `tools/dokploy_env.py` | Dokploy project/environment helpers |
-| `local` | `tools/local_init.py` (logic: `common/core/local_init.py`) | Local CLI checks and bootstrap helpers |
+| `local` | `common/core/local_init.py` | Local CLI checks and bootstrap helpers |
 | `vault-audit` | `tools/vault_audit.py` | Read-only Vault app-token self-refresh audit |
 
 ## Common Conventions

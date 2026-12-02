@@ -1,4 +1,4 @@
-"""tools/orchestrator_guard_hook: the main conversation never blocks for long, never
+"""common.core.orchestrator_guard_hook: the main conversation never blocks for long, never
 ends its turn with an unwatched watch list; subagents are exempt."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 from common.core import orchestrator_guard_hook as hook
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "tools" / "orchestrator_guard_hook.py"
+SCRIPT = ROOT / "common" / "core" / "orchestrator_guard_hook.py"
 # The 2026-09-16 waiter: it grepped the gate's prose and never matched the real outcome.
 INCIDENT = (
     'until OUT=$(uv run python tools/merge_ready.py 901 2>&1 | tail -1); echo "$OUT" | '

@@ -1,4 +1,4 @@
-"""tools/secrets_prune: a service's store holds only what something reads (#649)."""
+"""common.security.secrets_prune: a service's store holds only what something reads (#649)."""
 
 from __future__ import annotations
 
@@ -224,6 +224,6 @@ def test_the_prune_never_removes_a_key_a_deployer_reads(service_id):
     missing = sorted(set(DEPLOYER_READS[service_id]) - allowed)
     assert not missing, (
         f"{service_id}: deploy.py reads {missing} from its own Vault path, but neither the "
-        "manifest nor Service.store_only_keys declares them — tools/secrets_prune.py would "
+        "manifest nor Service.store_only_keys declares them — common/security/secrets_prune.py would "
         "delete them"
     )
