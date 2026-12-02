@@ -14,8 +14,8 @@ from rich.table import Table
 if TYPE_CHECKING:
     from invoke import Context, Result
 
-# A verdict line (✅ ❌ ⚠️ ℹ️ 🛑) is one line whatever the width: the IaC runner keeps only
-# the lines that start with a marker, so a wrapped tail is lost (#2194).
+# Each message below prints as one line whatever the width. The IaC runner keeps only the
+# lines that start with ✅, ❌ or ⚠️ (VERDICT_MARKERS), so a wrapped tail is lost (#2194).
 console = Console()
 
 __all__ = [
