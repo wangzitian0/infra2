@@ -217,6 +217,11 @@ jobs:
       - name: Set up the train
         uses: ./.github/actions/train-setup
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
       - name: Configure SSH key for the pre-deploy schema gate
         if: ${{ env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY != '' }}
         uses: ./.github/actions/ssh-setup
@@ -314,6 +319,7 @@ jobs:
               INFRA2_DEPLOY_SHA="$deploy_sha" \
                 IAC_RUNNER_TARGET_ENV="$runner_target_env" \
                 RUNNER_INPUT_SHA256="$target_runner_hash" \
+                IAC_RUNNER_URL="${IAC_RUNNER_URL:-}" \
                 bash scripts/ci/bootstrap_remote.sh
             fi
           fi

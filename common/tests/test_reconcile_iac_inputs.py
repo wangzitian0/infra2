@@ -1172,13 +1172,17 @@ def test_reconcile_workflow_folds_in_bootstrap_and_observability_apply_on_promot
 
     reconcile_step = steps[reconcile_idx]
     script = reconcile_step["run"]
+    bootstrap_helper = (ROOT / "scripts/ci/bootstrap_remote.sh").read_text(
+        encoding="utf-8"
+    )
     non_dry_run_idx = script.index('if [[ "$dry_run" != "true" ]]; then')
-    bootstrap_idx = script.index("< scripts/deploy_iac_runner_bootstrap.sh")
-    health_idx = script.index("IaC Runner public health attempt ${attempt}/12")
+    bootstrap_idx = script.index("bash scripts/ci/bootstrap_remote.sh")
     run_reconcile_idx = script.index(
         '\npython -m tools.reconcile_iac_inputs "${args[@]}"'
     )
-    assert non_dry_run_idx < bootstrap_idx < health_idx < run_reconcile_idx
+    assert non_dry_run_idx < bootstrap_idx < run_reconcile_idx
+    assert '< "${repo_root}/scripts/deploy_iac_runner_bootstrap.sh"' in bootstrap_helper
+    assert "IaC Runner public health attempt ${attempt}/12" in bootstrap_helper
 
     obs_step = steps[obs_idx]
     assert (
@@ -1245,9 +1249,15 @@ def _run_runner_block(
     _git(repo, "add", "f.txt")
     _git(repo, "commit", "-q", "-m", "one")
     _git(repo, "tag", "v9.9.9")
-    # The block feeds this file to ssh on stdin (the real one is read by the stub).
-    (repo / "scripts").mkdir()
+    # The block feeds these scripts to bash/ssh (the real bootstrap deploy is read by the stub).
+    (repo / "scripts" / "ci").mkdir(parents=True)
     (repo / "scripts" / "deploy_iac_runner_bootstrap.sh").write_text("true\n")
+    helper_copy = repo / "scripts" / "ci" / "bootstrap_remote.sh"
+    helper_copy.write_text(
+        (ROOT / "scripts" / "ci" / "bootstrap_remote.sh").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    helper_copy.chmod(0o755)
     home = tmp_path / "home"
     home.mkdir()
     header = (
