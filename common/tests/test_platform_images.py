@@ -340,13 +340,16 @@ def test_the_real_alerting_hash_reads_the_image_inputs_without_the_vault_mounts(
     text = yaml.safe_dump({"services": {n: services[n] for n in image.services}})
     files = config_hash._compose_artifact_files(str(compose), text)
     assert files == pi.input_files(image)
-    assert len(files) > 400
+    assert len(files) > 50
+    rels = {p.relative_to(ROOT).as_posix() for p in files}
+    assert not any(rel.startswith("common/tests/") for rel in rels)
 
 
 def test_the_alerting_hash_covers_each_tracked_file_that_the_dockerfile_copies() -> (
     None
 ):
-    """The Dockerfile copies uv.lock, tools/sdk_requirement.py, app.py, common and tools.
+    """The Dockerfile copies uv.lock, tools/sdk_requirement.py, app.py, runtime common
+    subpackages/helpers, and probe-runner tools (excluding common/tests and rollout tooling).
 
     The repository has no .dockerignore, so the build copies each tracked file below
     these paths. git (not the hash code) lists them.
@@ -354,8 +357,29 @@ def test_the_alerting_hash_covers_each_tracked_file_that_the_dockerfile_copies()
     import subprocess
 
     image = pi.PLATFORM_IMAGES["alerting"]
-    copied = ["uv.lock", "tools/sdk_requirement.py", "platform/12.alerting/app.py"]
-    copied += ["common", "tools"]
+    copied = [
+        "uv.lock",
+        "tools/sdk_requirement.py",
+        "platform/12.alerting/app.py",
+        "common/__init__.py",
+        "common/dokploy_identity_map.json",
+        "common/alerting",
+        "common/core",
+        "common/observability",
+        "common/security",
+        "common/deploy/__init__.py",
+        "common/deploy/compose_lock.py",
+        "common/deploy/dokploy_client.py",
+        "common/deploy/env_config.py",
+        "common/deploy/env_util.py",
+        "common/deploy/in_service.py",
+        "common/deploy/ingestion_verify.py",
+        "common/deploy/queue.py",
+        "common/deploy/routing.py",
+        "common/deploy/yaml_text.py",
+        "tools/infra_probe_runner.py",
+        "tools/observability_roundtrip_probe.py",
+    ]
     assert not (ROOT / ".dockerignore").exists()
     tracked = subprocess.run(
         ["git", "ls-files", "--", *copied],
@@ -366,9 +390,10 @@ def test_the_alerting_hash_covers_each_tracked_file_that_the_dockerfile_copies()
         timeout=60,
     ).stdout.split()
     inputs = {p.relative_to(ROOT).as_posix() for p in pi.input_files(image)}
-    assert len(tracked) > 400
+    assert len(tracked) > 50
     assert set(tracked) <= inputs
     assert "platform/12.alerting/Dockerfile" in inputs
+    assert "common/tests/test_platform_images.py" not in inputs
     outside = {
         p
         for p in inputs - {image.dockerfile}
@@ -606,7 +631,7 @@ def test_a_bad_matrix_request_raises(kwargs: dict, match: str) -> None:
 
 def test_a_pull_request_that_changes_an_input_builds_the_commit_image() -> None:
     check = "f" * 40
-    changed = frozenset({"common/deploy/platform_images.py", "docs/x.md"})
+    changed = frozenset({"common/alerting/card.py", "docs/x.md"})
     rows = pi.build_matrix(check=check, changed=changed)
     assert [(r["key"], r["kind"], r["image"]) for r in rows] == [
         ("s3", "inputs", rows[0]["image"]),
@@ -616,6 +641,7 @@ def test_a_pull_request_that_changes_an_input_builds_the_commit_image() -> None:
         "platform/12.alerting/Dockerfile",
         "uv.lock",
         "tools/sdk_requirement.py",
+        "tools/infra_probe_runner.py",
     ):
         assert [
             r["key"] for r in pi.build_matrix(check=check, changed=frozenset({path}))
@@ -623,6 +649,14 @@ def test_a_pull_request_that_changes_an_input_builds_the_commit_image() -> None:
             "s3",
             "alerting",
         ]
+    for non_input in (
+        "common/tests/test_platform_images.py",
+        "common/deploy/platform_images.py",
+    ):
+        assert [
+            r["key"]
+            for r in pi.build_matrix(check=check, changed=frozenset({non_input}))
+        ] == ["s3"]
 
 
 def test_a_pull_request_without_an_input_change_builds_no_commit_image() -> None:

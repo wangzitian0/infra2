@@ -447,11 +447,7 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
     from common.deploy import config_drift
 
     # 1. uv.lock changed WITHOUT changing infra2-sdk -> zero extra x-infra2 stacks selected.
-    same_sdk = (
-        "4.15.2",
-        "https://example.invalid/infra2_sdk-4.15.2-py3-none-any.whl",
-        "a" * 64,
-    )
+    same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
     monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
     decision_lock = explain_fanout(
         ["uv.lock"],
@@ -466,7 +462,7 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
     monkeypatch.setattr(
         config_drift,
         "sdk_at_ref",
-        lambda ref: same_sdk if ref == "1" * 40 else ("4.15.3", same_sdk[1], "b" * 64),
+        lambda ref: same_sdk if ref == "1" * 40 else ("9.9.2", same_sdk[1], "b" * 64),
     )
     decision_sdk_bump = explain_fanout(
         ["uv.lock"],

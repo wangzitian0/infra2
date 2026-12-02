@@ -6845,11 +6845,7 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
     """build_plan passes before/after refs so non-SDK uv.lock bumps and non-affecting registry edits do not fan out."""
     from common.deploy import config_drift
 
-    same_sdk = (
-        "4.15.2",
-        "https://example.invalid/infra2_sdk-4.15.2-py3-none-any.whl",
-        "a" * 64,
-    )
+    same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
     monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
     plan_lock = build_plan(["uv.lock"], before="1" * 40, after="2" * 40)
     # Only explicit uv.lock manifest declarers select uv.lock; other x-infra2 stacks stay unselected.

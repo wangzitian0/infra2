@@ -85,15 +85,19 @@ def _hash_input_paths(
 
 
 def contents_at_ref(
-    ref: str, paths: list[str], *, root: Path = ROOT
+    ref: str, paths: list[str], *, root: Path | None = None
 ) -> dict[str, bytes]:
     """{repo-relative path: content bytes} at a git ref, via one ``git cat-file --batch`` (in
     memory; no checkout / worktree). A path absent at the ref is omitted (caller detects it)."""
     if not paths:
         return {}
+    effective_root = ROOT if root is None else root
     stdin = "".join(f"{ref}:{p}\n" for p in paths).encode()
     proc = subprocess.run(
-        ["git", "cat-file", "--batch"], input=stdin, cwd=root, capture_output=True
+        ["git", "cat-file", "--batch"],
+        input=stdin,
+        cwd=effective_root,
+        capture_output=True,
     )
     proc.check_returncode()
     out: dict[str, bytes] = {}
@@ -121,13 +125,13 @@ _SDK_LOCK_RE = re.compile(
 SDK_DOWNLOAD_TIMEOUT_S = 60
 
 
-def sdk_at_ref(ref: str, *, root: Path = ROOT) -> tuple[str, str, str] | None:
+def sdk_at_ref(ref: str, *, root: Path | None = None) -> tuple[str, str, str] | None:
     """``(version, wheel_url, sha256)`` of infra2-sdk in ``uv.lock`` at ``ref``.
 
     None when ``uv.lock`` is absent at ``ref`` or does not hold all three."""
     found = (
         contents_at_ref(ref, ["uv.lock"])
-        if root == ROOT
+        if root is None
         else contents_at_ref(ref, ["uv.lock"], root=root)
     )
     lock = found.get("uv.lock")
@@ -187,7 +191,7 @@ def _sdk_dir_for(version: str, url: str, sha256: str) -> Path:
 
 
 def compiled_at_ref(
-    compose_path: str, text: str, ref: str, *, root: Path = ROOT
+    compose_path: str, text: str, ref: str, *, root: Path | None = None
 ) -> str:
     """The compose text that the deploy at ``ref`` hashed (infra2#1822).
 
@@ -208,7 +212,7 @@ def compiled_at_ref(
         return text
     # The compiled bytes depend on the SDK compiler. Another SDK than the one ``ref``
     # pins can give other bytes, and then a false DRIFT; stop the comparison instead.
-    pinned = sdk_at_ref(ref) if root == ROOT else sdk_at_ref(ref, root=root)
+    pinned = sdk_at_ref(ref) if root is None else sdk_at_ref(ref, root=root)
     installed = installed_sdk_version()
     if pinned is None or pinned[0] != installed:
         raise ComposeSourceError(
@@ -221,7 +225,7 @@ def compiled_at_ref(
         return compile_stack(text)
     found = (
         contents_at_ref(ref, manifests)
-        if root == ROOT
+        if root is None
         else contents_at_ref(ref, manifests, root=root)
     )
     absent = [p for p in manifests if p not in found]
