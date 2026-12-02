@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+import urllib.error
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -169,11 +171,13 @@ def _verify_with_canned_ssh(
     environment: str,
     stdout: str,
     health_body: dict[str, object] | None = None,
+    health_error: BaseException | None = None,
     **kwargs: object,
 ) -> tuple[CanaryRealityReport, list[str]]:
     """Run verify_canary with canned SSH output.
 
-    Return the report and every remote command passed to `_ssh_cmd`.
+    `health_error` makes the public `/api/health` request raise. Return the report and
+    every remote command passed to `_ssh_cmd`.
     """
     import contextlib
     from common.observability import canary_verify
@@ -203,6 +207,8 @@ def _verify_with_canned_ssh(
         ).encode()
         mock_resp.__enter__.return_value = mock_resp
         mock_url.return_value = mock_resp
+        if health_error is not None:
+            mock_url.side_effect = health_error
         report = verify_canary(environment, now=FIXED_NOW, **kwargs)  # type: ignore[arg-type]
     return report, commands
 
@@ -2269,6 +2275,113 @@ def test_verify_canary_matches_expected_version_against_git_sha_and_queries_obse
     )
     assert stale.monitoring.ok is False
     assert "public_health=fail" in stale.monitoring.summary
+
+
+def test_fallback_of_a_red_health_check_is_the_slot_version_not_the_commit_sha() -> (
+    None
+):
+    """A red health check gives no observed version. The telemetry queries read the
+    `service.version` that the slot writes, not the commit SHA of the release (#2218)."""
+    fresh = FIXED_NOW.strftime("%Y-%m-%d %H:%M:%S")
+    base_ok = _canned_stdout(
+        traces=f"500\t{fresh}",
+        logs=f"100\t{fresh}",
+        environment="staging",
+    )
+    sha = "3c8c801f1713609c17bb37e765376f4e2740ba4d"
+    report, commands = _verify_with_canned_ssh(
+        "staging",
+        base_ok,
+        health_body={"ok": False},
+        expected_version=sha,
+        expected_sdk="9.8.7",
+        require_llm=True,
+    )
+    assert report.monitoring.ok is False
+    assert "public_health=fail (ok=False)" in report.monitoring.summary
+    metrics_sql = _remote_query(commands[0], "CANARY_METRICS", "CONTAINER_STARTED_AT")
+    assert "resource_attrs['service.version'] = 'v9.8.7'" in metrics_sql, metrics_sql
+    assert sha not in commands[0]
+    assert (
+        commands[0].count("'v9.8.7'") >= 5
+    )  # traces, logs, metrics, GenAI spans and metrics
+
+
+@pytest.mark.parametrize(
+    ("health_body", "kwargs", "version"),
+    [
+        # A green check without a reported version: the version that the slot writes.
+        ({"ok": True}, {"expected_sdk": "9.8.7"}, "v9.8.7"),
+        # No safe slot version: the expected version is the last fallback.
+        (
+            {"ok": False},
+            {"expected_sdk": "not a version", "expected_version": "v1.2.3"},
+            "v1.2.3",
+        ),
+        ({"ok": False}, {"expected_sdk": "", "expected_version": "v1.2.3"}, "v1.2.3"),
+    ],
+)
+def test_fallback_order_when_no_version_is_observed(
+    health_body: dict[str, object], kwargs: dict[str, str], version: str
+) -> None:
+    fresh = FIXED_NOW.strftime("%Y-%m-%d %H:%M:%S")
+    base_ok = _canned_stdout(
+        traces=f"500\t{fresh}",
+        logs=f"100\t{fresh}",
+        environment="staging",
+    )
+    _, commands = _verify_with_canned_ssh(
+        "staging", base_ok, health_body=health_body, **kwargs
+    )
+    metrics_sql = _remote_query(commands[0], "CANARY_METRICS", "CONTAINER_STARTED_AT")
+    assert f"resource_attrs['service.version'] = '{version}'" in metrics_sql, (
+        metrics_sql
+    )
+
+
+@pytest.mark.parametrize(
+    ("health_body", "health_error", "reason"),
+    [
+        (
+            None,
+            urllib.error.HTTPError("u", 404, "Not Found", Message(), None),
+            "HTTP 404",
+        ),
+        (
+            None,
+            urllib.error.URLError(TimeoutError("timed out")),
+            "URLError: <urlopen error timed out>",
+        ),
+        ({"ok": "yes"}, None, "ok='yes'"),
+        (
+            {"ok": True, "version": "v1.2.3", "git_sha": "oldsha99"},
+            None,
+            "version 'v1.2.3' and git_sha 'oldsha99' are not 'abc1234'",
+        ),
+    ],
+)
+def test_health_reason_names_why_public_health_is_red(
+    health_body: dict[str, object] | None,
+    health_error: BaseException | None,
+    reason: str,
+) -> None:
+    """The train records only the summary, so the summary names the cause (#2218)."""
+    fresh = FIXED_NOW.strftime("%Y-%m-%d %H:%M:%S")
+    base_ok = _canned_stdout(
+        traces=f"500\t{fresh}",
+        logs=f"100\t{fresh}",
+        environment="staging",
+    )
+    report, _ = _verify_with_canned_ssh(
+        "staging",
+        base_ok,
+        health_body=health_body,
+        health_error=health_error,
+        expected_version="abc1234",
+    )
+    assert report.monitoring.ok is False
+    assert f"public_health=fail ({reason})," in report.monitoring.summary
+    assert report.monitoring.details["health_reason"] == reason
 
 
 def test_ssh_cmd_retries_transient_255_transport_drop_only(monkeypatch) -> None:

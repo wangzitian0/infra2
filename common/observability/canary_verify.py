@@ -1188,10 +1188,12 @@ def verify_canary(
         f"/var/lib/infra2-availability-ledger{suffix}/availability-ledger.json"
     )
 
-    # 1. Public Health Check (runs before ClickHouse SQL construction so observed
-    # `service.version` can scope telemetry queries when expected_version is omitted).
+    # 1. Public Health Check. It runs before the ClickHouse SQL: a green check gives the
+    # observed `service.version` that scopes the telemetry queries.
     health_ok = False
     health_data: dict[str, Any] = {}
+    # The summary names why the check is red: the train records only the summary (#2218).
+    health_reason = ""
     try:
         req = urllib.request.Request(
             f"https://{domain}/api/health",
@@ -1201,8 +1203,16 @@ def verify_canary(
             if resp.status == 200:
                 health_data = json.loads(resp.read().decode())
                 health_ok = health_data.get("ok") is True
+                if not health_ok:
+                    health_reason = f"ok={health_data.get('ok')!r}"
+            else:
+                health_reason = f"HTTP {resp.status}"
+    except urllib.error.HTTPError as err:
+        health_data = {"error": str(err)}
+        health_reason = f"HTTP {err.code}"
     except Exception as err:
         health_data = {"error": str(err)}
+        health_reason = f"{type(err).__name__}: {err}"[:160]
 
     observed_version = health_data.get("version")
     observed_git_sha = health_data.get("git_sha")
@@ -1216,18 +1226,24 @@ def verify_canary(
         )
         if not (ver_matches or sha_matches):
             health_ok = False
+            health_reason = (
+                f"version {observed_version!r} and git_sha {observed_git_sha!r} "
+                f"are not {want!r}"
+            )
 
-    telemetry_version: str | None = None
-    if (
-        health_ok
-        and isinstance(observed_version, str)
-        and observed_version.strip()
-        and observed_version.strip() != "unknown"
-        and _SAFE_VERSION_RE.fullmatch(observed_version.strip())
-    ):
-        telemetry_version = observed_version.strip()
-    elif expected_version and _SAFE_VERSION_RE.fullmatch(expected_version.strip()):
-        telemetry_version = expected_version.strip()
+    from common.deploy.canary_pin import slot_service_version
+
+    # Without an observed version, the first safe fallback scopes the queries. The slot of
+    # `expected_sdk` writes `v<version>`; the commit SHA that the train gives as
+    # `expected_version` is on no Canary metric or GenAI span (#2218).
+    observed = observed_version.strip() if isinstance(observed_version, str) else ""
+    candidates = ([observed] if health_ok and observed != "unknown" else []) + [
+        slot_service_version(expected_sdk) if expected_sdk else "",
+        (expected_version or "").strip(),
+    ]
+    telemetry_version: str | None = next(
+        (c for c in candidates if c and _SAFE_VERSION_RE.fullmatch(c)), None
+    )
 
     # The same environment, version and window scope the ClickHouse telemetry queries.
     # shlex.quote protects the SQL at the remote shell boundary.
@@ -1416,7 +1432,7 @@ def verify_canary(
         ok=monitoring_ok,
         summary=(
             f"Ledger {ledger_summary}, "
-            f"public_health={'pass' if health_ok else 'fail'}, "
+            f"public_health={'pass' if health_ok else f'fail ({health_reason})'}, "
             f"internal_status={gating_detail}, "
             f"metrics={'pass' if metrics_ok else metrics_summary}"
         ),
@@ -1424,6 +1440,7 @@ def verify_canary(
             "ledger": ledger_data,
             "ledger_check": ledger_check,
             "health": health_data,
+            "health_reason": health_reason,
             "canary_status": canary_status,
             "canary_metrics": metrics_details,
         },
@@ -1601,7 +1618,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-version",
         default=None,
-        help="Expected service.version emitted to SigNoz telemetry",
+        help="The version or git_sha that /api/health must report",
     )
     parser.add_argument(
         "--release-ref",
