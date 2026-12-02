@@ -152,12 +152,18 @@ def _probe_public_summary_sso(
 
 
 def primary_public_domain(environment: str) -> str:
-    """The public domain of the primary Canary slot in `environment`."""
-    return (
-        "todo.zitian.party"
-        if environment == "production"
-        else "todo-staging.zitian.party"
-    )
+    """The public domain of the primary Canary slot in `environment`.
+
+    Only "production" and "staging" exist; any other name is an error, so a wrong name
+    cannot send a probe to the other environment.
+    """
+    domains = {
+        "production": "todo.zitian.party",
+        "staging": "todo-staging.zitian.party",
+    }
+    if environment not in domains:
+        raise ValueError(f"unknown Canary environment: {environment!r}")
+    return domains[environment]
 
 
 def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:

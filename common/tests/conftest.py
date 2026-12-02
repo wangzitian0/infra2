@@ -152,16 +152,18 @@ def _no_live_public_path_checks(request, monkeypatch):
     """A reconcile test does not reach the public Canary domain (#2194): neither the edge
     check of `pre` nor the result check after a deploy.
 
-    A test whose name contains ``public_edge`` or ``public_ingress`` keeps the real check."""
+    A test whose name or file name contains ``public_edge`` or ``public_ingress`` keeps
+    the real check."""
     import common.deploy.reconcile_iac_inputs as reconcile
 
-    if "public_edge" not in request.node.name:
+    names = f"{request.node.name} {request.path.name}"
+    if "public_edge" not in names:
         monkeypatch.setattr(
             reconcile,
             "check_public_edge",
             lambda *_a, **_k: "public edge check stubbed in unit tests",
         )
-    if "public_ingress" not in request.node.name:
+    if "public_ingress" not in names:
         monkeypatch.setattr(
             reconcile,
             "check_public_ingress",

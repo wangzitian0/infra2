@@ -2608,6 +2608,9 @@ def test_public_ingress_names_the_domain_of_each_environment() -> None:
 
     assert primary_public_domain("production") == "todo.zitian.party"
     assert primary_public_domain("staging") == "todo-staging.zitian.party"
+    for wrong in ("prod", "Production", "", "preview"):
+        with pytest.raises(ValueError, match="unknown Canary environment"):
+            primary_public_domain(wrong)
 
 
 @pytest.mark.parametrize(
