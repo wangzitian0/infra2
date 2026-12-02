@@ -225,8 +225,9 @@ def test_status_task_runs_the_compose_healthcheck(service_id, monkeypatch):
     module.shared.tasks["status"].body(Context())
     module.status.body(Context())  # the make_tasks `status` calls the same check
     assert seen == [pinned["status"], pinned["status"]]
-    for name in ("pre_compose", "composing", "post_compose", "setup", "sync"):
-        assert isinstance(getattr(module, name), Task), name
+    assert isinstance(module.sync, Task)
+    for removed in ("pre_compose", "composing", "post_compose", "setup"):
+        assert not hasattr(module, removed), removed
     # The status command is the compose healthcheck with `$$` unescaped.
     compose = yaml.safe_load((ROOT / pinned["compose_path"]).read_text("utf-8"))
     test = compose["services"][pinned["service"]]["healthcheck"]["test"]
@@ -271,7 +272,7 @@ def test_a_plain_deployer_gets_no_preset_facts():
 
 
 def test_invoke_keeps_every_task_name_of_the_three_stacks():
-    """The task names before the preset: six deploy tasks and `shared.status`."""
+    """The live task names of the preset stacks: `status`, `sync`, and `shared.status`."""
     from tools.loader import ns
 
     names = set(ns.task_names)
@@ -280,10 +281,6 @@ def test_invoke_keeps_every_task_name_of_the_three_stacks():
             f"{prefix}.{name}"
             for name in (
                 "status",
-                "pre-compose",
-                "composing",
-                "post-compose",
-                "setup",
                 "sync",
                 "shared.status",
             )

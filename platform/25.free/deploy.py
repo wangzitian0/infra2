@@ -6,12 +6,13 @@ import json
 import os
 import secrets
 import shlex
-import sys
 import uuid
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from urllib.parse import quote
 
+from common.common import check_service
 from common.deploy.config_hash import mount_fingerprint_env
 from common.deploy.deployer import Deployer, make_tasks
 from common.console import error, run_with_status, success, header, info, warning
@@ -19,9 +20,6 @@ from common.core.facets import BackupFacet, Exemption
 
 # Printed by the remote read command when the host file does not exist (#1449).
 ABSENT_SENTINEL = "__IAC_ABSENT__"
-
-# Get shared_tasks from sys.modules (loaded by tools/loader.py)
-shared_tasks = sys.modules.get("platform.25.free.shared")
 
 
 class FreeDeployer(Deployer):
@@ -389,11 +387,11 @@ class FreeDeployer(Deployer):
         return ok
 
 
-if shared_tasks:
-    _tasks = make_tasks(FreeDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check local free service status."""
+    return check_service(c, "free", "sing-box version")
+
+
+_tasks = make_tasks(FreeDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

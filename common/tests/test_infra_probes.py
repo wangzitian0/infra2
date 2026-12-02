@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from infra2_sdk.service import DependencyStatus
 from infra2_sdk.service import ProbeResult as SdkProbeResult
 
 import common.observability.probes as probes
@@ -188,7 +187,7 @@ def test_postgres_probe_runs_a_real_select_1_not_just_a_tcp_handshake(
         seen_settings["dsn"] = settings.url
         return SdkProbeResult(
             name="database",
-            status=DependencyStatus.PRESENT,
+            ok=True,
             detail="SELECT 1 succeeded",
             duration_ms=4.0,
         )
@@ -230,7 +229,7 @@ def test_postgres_probe_reports_the_sdk_detail_on_absence(monkeypatch) -> None:
         spec,
         postgres_prober=lambda _settings: SdkProbeResult(
             name="database",
-            status=DependencyStatus.ABSENT,
+            ok=False,
             detail="OperationalError: connection refused",
             duration_ms=4.0,
         ),
@@ -254,7 +253,7 @@ def test_s3_probe_runs_a_real_head_bucket_not_just_an_http_200(monkeypatch) -> N
         seen_settings["endpoint_url"] = settings.endpoint_url
         return SdkProbeResult(
             name="object_storage",
-            status=DependencyStatus.PRESENT,
+            ok=True,
             detail="bucket accessible",
             duration_ms=6.0,
         )

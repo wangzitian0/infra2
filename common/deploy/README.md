@@ -18,7 +18,7 @@
 | `steps/app_rollout.py` | Fixed-compose staging & production rollout steps | `execute_fixed_rollout()`, `AppRolloutOptions`, `AppRolloutDeps` |
 | `steps/preview_slot.py` | Dynamic preview slot lifecycle steps | `execute_preview_up()`, `execute_preview_down()`, `PreviewSlotOptions` |
 | `stack_presets.py` | App PostgreSQL/Redis stack presets; facts come from `common/core/stack_preset_facts.py` | `PostgresStackDeployer`, `RedisStackDeployer`, `stack_tasks()` |
-| `schema_gate.py` | Pre-deploy enum schema gate against live DB (`python -m infra2_sdk.storage check-schema` in the app image) | `SchemaCheckSpec`, `SchemaGateError`, `gate_applies()`, `run_schema_gate()` |
+| `schema_gate.py` | Pre-deploy enum schema gate against live DB (`python -m infra2_sdk.delivery check-schema` in the app image) | `SchemaCheckSpec`, `SchemaGateError`, `gate_applies()`, `run_schema_gate()` |
 | `in_service.py` | Container health & liveness verification | `ContainerObservation`, `InServiceVerdict`, `expected_running_services()`, `parse_docker_ps()`, `in_service_verdict()`, `container_names()` |
 | `rollout.py` | Dokploy rollout polling & terminal status | `RolloutError`, `RolloutResult`, `wait_for_deployment()`, `TERMINAL_SUCCESS_STATUSES` |
 | `step_timing.py` | Seconds of each step of one service deploy | `record_steps()`, `timed_step()`, `format_steps()` |

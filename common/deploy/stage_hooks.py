@@ -9,18 +9,16 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from importlib.resources import files as _pkg_files
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-import yaml
 from infra2_sdk.delivery import (
     CELL_POLICIES,
+    STAGE_METADATA,
     CellPolicy,
     CheckRow,
     RuntimeHooksManifest,
-    resolve_check_cells,
 )
 
 from common.core._sdk_wire import (
@@ -29,20 +27,10 @@ from common.core._sdk_wire import (
     record_verdicts,
     redact_text,
 )
-from common.deploy.yaml_text import safe_load_text
 from common.security.manifest_model import EnvironmentManifest
 
-_STAGES_DOC = (
-    safe_load_text(
-        yaml,
-        _pkg_files("infra2_sdk")
-        .joinpath("data/stages.yaml")
-        .read_text(encoding="utf-8"),
-    )
-    or {}
-)
-POLICY_VERSION = int(_STAGES_DOC["policy_version"])
-BOOTSTRAP_CAP_SECONDS = int(_STAGES_DOC["bootstrap_cap_seconds"])
+POLICY_VERSION = int(STAGE_METADATA["policy_version"])
+BOOTSTRAP_CAP_SECONDS = int(STAGE_METADATA["bootstrap_cap_seconds"])
 FORBIDDEN_HOOK_ENV_NAMES: frozenset[str] = frozenset(
     {
         "AWS_ACCESS_KEY_ID",
@@ -348,7 +336,7 @@ def _excluded_override(check: CheckRow, cell_id: str) -> Any:
 def _cell_rows_and_spec(
     manifest: RuntimeHooksManifest, cell_id: str
 ) -> tuple[list[CheckRow], int, tuple[str, ...], tuple[str, ...]]:
-    rows = [c for c in manifest.checks if cell_id in resolve_check_cells(c)]
+    rows = [c for c in manifest.checks if cell_id in c.resolve_cells()]
     policy = CELL_POLICIES[cell_id]
     req = tuple(
         dict.fromkeys(

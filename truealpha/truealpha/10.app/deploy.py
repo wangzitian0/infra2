@@ -6,6 +6,9 @@ import time
 import urllib.error
 import urllib.request
 
+from types import SimpleNamespace
+
+from common.common import check_service
 from common.core.environ import get_env
 from common.console import error, header, info, success, warning
 from common.deploy.deployer import Deployer, make_tasks
@@ -17,8 +20,6 @@ from common.core.facets import (
     SignalFacet,
     StorageFacet,
 )
-
-shared_tasks = sys.modules.get("truealpha.10.app.shared")
 
 
 class AppDeployer(Deployer):
@@ -430,8 +431,7 @@ class AppDeployer(Deployer):
         if existing_access_key and existing_secret_key:
             info("S3 credentials already exist in Vault, skipping bucket creation")
             try:
-                from infra2_sdk.service import DependencyStatus
-                from infra2_sdk.storage import S3Settings, probe_s3
+                from infra2_sdk.storage import S3
 
                 env_suffix = get_env().get("ENV_SUFFIX", "")
                 endpoint = (
@@ -439,14 +439,13 @@ class AppDeployer(Deployer):
                     if env_suffix
                     else "http://platform-s3:9000"
                 )
-                s3_settings = S3Settings(
+                res = S3(
                     bucket=bucket_name,
                     endpoint_url=endpoint,
                     access_key_id=existing_access_key,
                     secret_access_key=existing_secret_key,
-                )
-                res = probe_s3(s3_settings)
-                if res.status != DependencyStatus.PRESENT:
+                ).probe()
+                if not res.ok:
                     raise RuntimeError(res.detail)
                 info(f"S3 bucket '{bucket_name}' verified reachable via S3 API")
             except Exception as exc:
@@ -537,11 +536,22 @@ class AppDeployer(Deployer):
             )
 
 
-if shared_tasks:
-    _tasks = make_tasks(AppDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check TrueAlpha application health status (web + llm)."""
+    llm_ok = check_service(
+        c,
+        "truealpha-llm",
+        "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\"",
+    )
+    web_ok = check_service(
+        c, "truealpha-web", "wget -q -T 3 -O /dev/null http://127.0.0.1:3000"
+    )
+    return {
+        "is_ready": llm_ok["is_ready"] and web_ok["is_ready"],
+        "details": f"llm={llm_ok['details']}, web={web_ok['details']}",
+    }
+
+
+_tasks = make_tasks(AppDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

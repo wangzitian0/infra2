@@ -212,7 +212,7 @@ def test_composed_url_templates_wrap_secrets_with_urlquery_for_reserved_chars(
     """v3.2.14 root cause: a 44-char base64 password containing `/`, `+`, `=` breaks URL parsing unless urlquery-escaped."""
     import urllib.parse
 
-    from infra2_sdk.storage import RedisSettings
+    from infra2_sdk.storage import Redis
 
     (tmp_path / "svc").mkdir()
     (tmp_path / "svc/compose.yaml").write_text(_X_INFRA2, encoding="utf-8")
@@ -249,7 +249,7 @@ def test_composed_url_templates_wrap_secrets_with_urlquery_for_reserved_chars(
 
     raw_pw = "aB+cD/eF1234567890123456789012345678901234="
     encoded = urllib.parse.quote(raw_pw, safe="")
-    parsed = RedisSettings(url=f"redis://:{encoded}@platform-redis-staging:6379/0")
+    parsed = Redis(url=f"redis://:{encoded}@platform-redis-staging:6379/0")
     split = urllib.parse.urlsplit(parsed.url)
     assert split.hostname == "platform-redis-staging"
     assert split.port == 6379

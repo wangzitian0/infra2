@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from infra2_sdk.service import CallableCheck, init_service, serve
+from infra2_sdk.service import ProbeResult, init_service, serve
 from pydantic import BaseModel, ConfigDict, Field
 
 from common.alerting import (
@@ -57,12 +57,12 @@ def _is_basic_auth_valid(header: str | None) -> bool:
     return secrets.compare_digest(header, expected)
 
 
-def _alerting_readiness_checker() -> tuple[bool, str]:
+def _alerting_readiness_checker() -> ProbeResult:
     try:
         _ = _validate_delivery_config()
-        return True, "delivery config valid"
+        return ProbeResult(name="delivery", ok=True, detail="delivery config valid")
     except Exception as exc:
-        return False, str(exc)
+        return ProbeResult(name="delivery", ok=False, detail=str(exc))
 
 
 class FeishuHealthResponse(BaseModel):
@@ -111,7 +111,7 @@ _basic_security = HTTPBasic(auto_error=False)
 
 
 # FastAPI service with the infra2_sdk standard runtime.
-# init_service mounts /livez, /readyz and /health. /health is the SDK report.
+# init_service mounts /livez and /health. /health is the SDK report.
 # _alerting_readiness_checker is its one check: a bad delivery config gives 503.
 # init_service starts OpenTelemetry when the deploy issued the endpoint (#1209).
 # The bridge pages people. A bad OTEL_* value is logged and never stops it.
@@ -121,10 +121,10 @@ fastapi_app = FastAPI(title="platform-alerting")
 init_service(
     fastapi_app,
     name="platform-alerting",
-    checks=(CallableCheck("delivery", _alerting_readiness_checker),),
-    enable_otel=True,
+    checks={"delivery": _alerting_readiness_checker},
     strict_otel=False,
     check_timeout_seconds=READINESS_TIMEOUT_SECONDS,
+    cache_seconds=0.0,
 )
 
 

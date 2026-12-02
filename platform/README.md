@@ -156,12 +156,8 @@ class NewDeployer(Deployer):
         ProbeFacet(name="http", kind="http", target="http://127.0.0.1:8000/livez"),
     )
 
-_tasks = make_tasks(NewDeployer)
+_tasks = make_tasks(NewDeployer, shared_tasks)
 status = _tasks["status"]
-pre_compose = _tasks["pre_compose"]
-composing = _tasks["composing"]
-post_compose = _tasks["post_compose"]
-setup = _tasks["setup"]
 sync = _tasks["sync"]
 ```
 

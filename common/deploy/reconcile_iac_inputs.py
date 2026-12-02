@@ -767,14 +767,6 @@ def _query_remote_app_refs(
     return main_sha, tag_shas
 
 
-def _extract_sdk_version_from_requirement(requirement: str) -> str:
-    """Return ``X.Y.Z`` from a direct-wheel or PEP-508 requirement string."""
-    match = re.search(
-        r"infra2[_-]sdk[-= ]+([0-9]+\.[0-9]+\.[0-9]+)", requirement, re.IGNORECASE
-    )
-    return match.group(1) if match else ""
-
-
 def locked_sdk_version_for_app_ref(
     service: str,
     ref: str,
@@ -808,13 +800,9 @@ def locked_sdk_version_for_app_ref(
         raise ValueError(
             f"failed to fetch {repo_slug}:{lock_rel}@{ref} ({detail or f'exit {res.returncode}'})"
         )
-    req = sdk_requirement_from_lock_text(
-        res.stdout, label=f"{repo_slug}:{lock_rel}@{ref}"
-    )
-    sdk_ver = _extract_sdk_version_from_requirement(req)
-    if not sdk_ver:
-        raise ValueError(f"could not parse infra2-sdk version from {req!r}")
-    return sdk_ver
+    label = f"{repo_slug}:{lock_rel}@{ref}"
+    _ = sdk_requirement_from_lock_text(res.stdout, label=label)
+    return sdk_version_from_lock_text(res.stdout, label=label)
 
 
 def assert_app_sdk_version_verified(
@@ -3710,8 +3698,8 @@ def run_canary_reality_gate(
         if report.all_ok:
             return (
                 True,
-                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}); "
-                f"{report.llm.summary}",
+                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}, "
+                f"attempt {attempt} of {max_attempts}); {report.llm.summary}",
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
         red_llm_attempts += not report.llm.ok
@@ -3720,6 +3708,14 @@ def run_canary_reality_gate(
         )
         if hard_fail or attempt == max_attempts:
             break
+        # Name the red pillars of each try: one pass takes about 30 s, and the time of
+        # the tries after a deploy is the wait for the evidence that is red (#2194).
+        print(
+            f"canary_verify attempt {attempt} of {max_attempts} ({env_name}): red "
+            f"{', '.join(sorted(report.red_pillars()))}; next try in 20 s",
+            file=sys.stderr,
+            flush=True,
+        )
         sleep_fn(20)
 
     assert report is not None

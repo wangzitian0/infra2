@@ -116,7 +116,6 @@ def _load_project(ns, root, project_name, prefix=""):
 
         if loaded:
             ns.add_collection(coll, name=task_name)
-            success(f"{project_name}/{name}")
 
 
 def _load_tools(ns, root):
@@ -129,39 +128,34 @@ def _load_tools(ns, root):
     coll = Collection()
     if _load_tasks_into_collection(tools_dir / "env_tool.py", "tools.env_tool", coll):
         ns.add_collection(coll, name="env")
-        success("tools/env")
 
     coll = Collection()
     if _load_tasks_into_collection(
         tools_dir / "dokploy_env.py", "tools.dokploy_env", coll
     ):
         ns.add_collection(coll, name="dokploy")
-        success("tools/dokploy")
 
     coll = Collection()
     if _load_tasks_into_collection(
-        tools_dir / "local_init.py", "tools.local_init", coll
+        root / "common/core/local_init.py", "common.core.local_init", coll
     ):
         ns.add_collection(coll, name="local")
-        success("tools/local")
 
     coll = Collection()
     if _load_tasks_into_collection(
         tools_dir / "vault_audit.py", "tools.vault_audit", coll
     ):
         ns.add_collection(coll, name="vault-audit")
-        success("tools/vault-audit")
 
     coll = Collection()
     _load_tasks_into_collection(
-        tools_dir / "service_onboard.py", "tools.service_onboard", coll
+        root / "common/core/service_onboard.py", "common.core.service_onboard", coll
     )
     _load_tasks_into_collection(
-        tools_dir / "service_offboard.py", "tools.service_offboard", coll
+        root / "common/core/service_offboard.py", "common.core.service_offboard", coll
     )
     if coll.tasks:
         ns.add_collection(coll, name="service")
-        success("tools/service")
 
 
 def load_all():

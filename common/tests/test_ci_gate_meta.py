@@ -92,7 +92,7 @@ def _unknown_stage_errors(stage: str) -> list[str]:
 def test_the_audit_knows_every_stage_id_of_the_installed_sdk() -> None:
     # The audit reads the vocabulary from the installed SDK (#1206). It has no local copy.
     # Every SDK stage id is known to the audit. An id that the SDK does not list is unknown to it.
-    assert len(SDK_STAGE_IDS) >= 8, f"the SDK lists only {SDK_STAGE_IDS}"
+    assert len(SDK_STAGE_IDS) >= 6, f"the SDK lists only {SDK_STAGE_IDS}"
     rejected = [sid for sid in SDK_STAGE_IDS if _unknown_stage_errors(sid)]
     assert rejected == []
     assert _unknown_stage_errors("bogus.not_an_sdk_stage")

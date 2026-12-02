@@ -5,12 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from infra2_sdk.config import EnvironmentTier
+from infra2_sdk.config import EnvironmentTier, resolve_tier
 
 CANARY_SLOT = "canary-preview"
-_LOCAL_DEV_ALIASES = frozenset({"dev", "development", "local", "local_dev"})
-_LOCAL_TEST_ALIASES = frozenset({"test", "testing", "ci", "local_ci", "local_test"})
-_PRODUCTION_ALIASES = frozenset({"prod", "production"})
 _PREVIEW_ALIAS_RE = re.compile(
     r"\A(?:branch-[a-z0-9][a-z0-9_-]*|pr-[1-9][0-9]*|commit-[0-9a-f]{7,40}|tag-v[0-9]+-[0-9]+-[0-9]+)\Z"
 )
@@ -43,32 +40,9 @@ def is_preview_alias(value: str) -> bool:
 
 
 def to_environment_tier(value: str | EnvironmentTier) -> EnvironmentTier:
-    if isinstance(value, EnvironmentTier):
-        return value
-    if isinstance(value, str):
-        cleaned = value.strip().lower()
-        if cleaned in ("pr", "canary") or cleaned.startswith("preview/"):
-            return EnvironmentTier.PREVIEW
-        normalized = cleaned.replace("-", "_")
-        if normalized in _LOCAL_DEV_ALIASES:
-            return EnvironmentTier.LOCAL_DEV
-        if normalized in _LOCAL_TEST_ALIASES:
-            return EnvironmentTier.LOCAL_TEST
-        if normalized == EnvironmentTier.GITHUB_CI.value:
-            return EnvironmentTier.GITHUB_CI
-        alias = _canonicalize_preview_alias(cleaned)
-        if (
-            normalized == EnvironmentTier.PREVIEW.value
-            or alias == CANARY_SLOT
-            or _PREVIEW_ALIAS_RE.match(alias)
-        ):
-            return EnvironmentTier.PREVIEW
-        if normalized == EnvironmentTier.STAGING.value:
-            return EnvironmentTier.STAGING
-        if normalized in _PRODUCTION_ALIASES:
-            return EnvironmentTier.PRODUCTION
-        raise ValueError(f"unknown environment: {value!r}")
-    raise TypeError(f"cannot convert {type(value).__name__} to EnvironmentTier")
+    if isinstance(value, str) and value.strip().lower().startswith("preview/"):
+        return EnvironmentTier.PREVIEW
+    return resolve_tier(value, github_actions=False)
 
 
 _DEFAULT_BASE_DOMAIN = "zitian.party"

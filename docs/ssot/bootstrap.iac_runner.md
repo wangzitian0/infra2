@@ -777,7 +777,6 @@ flowchart LR
 **所有配置文件纳入 Git**:
 - ✅ `compose.yaml`
 - ✅ `deploy.py`
-- ✅ `shared_tasks.py`
 - ❌ 密钥（存于 Vault，不进 Git）
 
 ### 11.3 运行时漂移检查

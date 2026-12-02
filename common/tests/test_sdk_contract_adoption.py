@@ -18,7 +18,7 @@ OPS_CHECKS = ROOT / ".github/workflows/ops-checks.yml"
 
 
 ALLOWED_SDK_MODULES = frozenset(
-    {"config", "telemetry", "service", "storage", "llm", "delivery"}
+    {"config", "telemetry", "http", "service", "storage", "llm", "delivery"}
 )
 
 DEPRECATED_SDK_MODULES = {

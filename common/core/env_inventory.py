@@ -2924,7 +2924,12 @@ def sdk_vocabulary() -> dict[str, dict]:
     vocabulary reports no SDK finding and looks green (infra2#1857).
     """
     data = _shared_env_contract()
-    entries = (data.get("groups") or {}).get("runtime") or ()
+    groups = data.get("groups") or {}
+    entries = [
+        item
+        for group_name in ("runtime", "runtime_identity", "telemetry")
+        for item in (groups.get(group_name) or ())
+    ]
     vocab: dict[str, dict] = {}
     for item in entries:
         canon = item.get("name")

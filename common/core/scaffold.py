@@ -207,10 +207,6 @@ class {cls_name}(Deployer):
 if shared_tasks:
     _tasks = make_tasks({cls_name}, shared_tasks)
     status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
     sync = _tasks["sync"]
 '''
 
@@ -339,22 +335,21 @@ def _generate_fastapi_app(
     if db == "postgres":
         imports = (
             "import os\n\nfrom fastapi import FastAPI\n"
-            "from infra2_sdk.service import CallableCheck, init_service\n"
-            "from infra2_sdk.storage import PostgresSettings, probe_postgres"
+            "from infra2_sdk.service import ProbeResult, init_service\n"
+            "from infra2_sdk.storage import Postgres"
         )
         db_blk = """
 database_url = os.environ.get("DATABASE_URL", "").strip()
 if not database_url:
     raise RuntimeError("DATABASE_URL is required")
 
-db_settings = PostgresSettings(url=database_url)
+db_settings = Postgres(url=database_url)
 
 
-def check_db() -> tuple[bool, str]:
-    res = probe_postgres(db_settings.url)
-    return (res.status.value == "present", res.detail or "ok")
+def check_db() -> ProbeResult:
+    return db_settings.probe(name="db")
 """
-        db_kw = ', checks=(CallableCheck("db", check_db),)'
+        db_kw = ', checks={"db": check_db}'
     else:
         imports = (
             "from fastapi import FastAPI\nfrom infra2_sdk.service import init_service"

@@ -274,8 +274,4 @@ class OpenPanelDeployer(Deployer):
 if shared_tasks:
     _tasks = make_tasks(OpenPanelDeployer, shared_tasks)
     status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
     sync = _tasks["sync"]

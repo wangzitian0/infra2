@@ -94,31 +94,37 @@ class DokployClient:
             **kwargs.pop("headers", {}),
         }
         url = f"{self.base_url}/{endpoint}"
-        from infra2_sdk.service import (
-            HttpClientSettings,
-            create_http_client as _sdk_create_http_client,
-            request_with_retry,
-        )
+        from infra2_sdk.http import create_http_client as _sdk_create_http_client
 
         client_factory = create_http_client or _sdk_create_http_client
-        with client_factory(
-            HttpClientSettings(timeout_seconds=30.0), propagate_trace=False
-        ) as client:
+        can_retry = idempotent or method.strip().upper() in {
+            "GET",
+            "HEAD",
+            "PUT",
+            "DELETE",
+            "OPTIONS",
+        }
+        attempts = (_retries + 1) if can_retry else 1
+        with client_factory(timeout=30.0, propagate_trace=False) as client:
             try:
-                resp = request_with_retry(
-                    client,
-                    method,
-                    url,
-                    headers=headers,
-                    max_attempts=_retries + 1,
-                    retry_statuses=self._TRANSIENT_STATUS,
-                    retry_non_idempotent=idempotent,
-                    backoff_base=2.0,
-                    sleep=_sleep,
-                    **kwargs,
-                )
-                resp.raise_for_status()
-                return resp.json() if resp.content else {}
+                for attempt in range(attempts):
+                    last = attempt + 1 >= attempts
+                    try:
+                        resp = client.request(method, url, headers=headers, **kwargs)
+                    except (httpx.TimeoutException, httpx.TransportError):
+                        if last:
+                            raise
+                        _sleep(2.0 * (2**attempt))
+                        continue
+                    if resp.status_code in self._TRANSIENT_STATUS and not last:
+                        close_fn = getattr(resp, "close", None)
+                        if callable(close_fn):
+                            close_fn()
+                        _sleep(2.0 * (2**attempt))
+                        continue
+                    resp.raise_for_status()
+                    return resp.json() if resp.content else {}
+                raise AssertionError("unreachable")
             except httpx.HTTPStatusError as exc:
                 raise httpx.HTTPStatusError(
                     f"Dokploy API request failed for {method} {url}: "

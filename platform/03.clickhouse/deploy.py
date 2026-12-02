@@ -1,16 +1,15 @@
 """ClickHouse deployment (simplified - no vault initially)"""
 
 import os
-import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 
+from common.common import check_service
 from common.deploy.config_hash import prepare_delivered_mounts
 from common.deploy.deployer import Deployer, make_tasks
 from common.console import success, info, run_with_status, error
 from common.core.facets import BackupFacet, Exemption
-
-shared_tasks = sys.modules.get("platform.03.clickhouse.shared")
 
 
 class ClickHouseDeployer(Deployer):
@@ -160,11 +159,17 @@ class ClickHouseDeployer(Deployer):
         return cls.compose_env_base(e)
 
 
-if shared_tasks:
-    _tasks = make_tasks(ClickHouseDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check ClickHouse health via the WRITE path, not a read-only /ping."""
+    return check_service(
+        c,
+        "clickhouse",
+        "clickhouse-client -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) "
+        "ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc "
+        "VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1' && echo 'ClickHouse write-path OK'",
+    )
+
+
+_tasks = make_tasks(ClickHouseDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

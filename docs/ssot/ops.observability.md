@@ -379,16 +379,12 @@ SigNoz dashboards (#1464). `common/observability_dashboards.py::DASHBOARD_FILES`
    - 目标：检测容器进程与核心事件循环是否存活。
    - 判据：进程无死锁即返回 HTTP 200。**严禁在 `/livez` 内部检查外部下游依赖（如远程数据库或外部 API）**，防止外部故障引发容器级联驱逐与无限重启风暴。
 
-2. **`/readyz`（就绪探针 - Readiness）**：
-   - 目标：检测服务是否具备对外处理流量的完整业务能力。
-   - 判据：检查本服务必需的核心运行时依赖（Postgres 连接握手、Redis 可写、S3 连通、本地配置加载完成）。
-   - **失败即阻断**：任一必需依赖不可达时，**必须返回 HTTP 503 (Service Unavailable)**，并在响应体 JSON 中明确列出未就绪的具体原因。**严禁使用 `try...except pass` 吞咽异常并假装 200 返回**。
+2. **`/health`（就绪与聚合探针 - Readiness & Health）**：
+   - 目标：检测服务是否具备对外处理流量的完整业务能力（当前锁定 SDK 的 `init_service` 仅注册 `/livez` 与 `/health`，不再单独暴露 `/readyz`；旧槽位镜像仍可保留 `/readyz`）。
+   - 判据：检查本服务必需的核心运行时依赖（Postgres 连接握手、Redis 可写、S3 连通、本地配置加载完成），响应格式必须为结构化 JSON：`{"status": "healthy"|"degraded"|"unhealthy", "checks": {...}}`。
+   - **失败即阻断**：任一必需依赖不可达时，**必须返回 HTTP 503 (Service Unavailable)**，并在响应体 JSON 中明确列出未就绪的具体原因，供上层 Ingress / Load Balancer 安全切断流量。**严禁使用 `try...except pass` 吞咽异常并假装 200 返回**。
 
-3. **`/health`（向后兼容聚合探针）**：
-   - 响应格式必须为结构化 JSON：`{"status": "healthy"|"degraded"|"unhealthy", "checks": {...}}`。
-   - 当关键依赖挂掉时，HTTP 状态码必须对齐整体健康状态（非 200），供上层 Ingress / Load Balancer 安全切断流量。
-
-4. **探针级联依赖抑制 (`depends_on`)**：
+3. **探针级联依赖抑制 (`depends_on`)**：
    - 当上游服务（如 Web/LLM）依赖下游基础组件（如 Postgres/Redis）时，上游探针在 `ProbeFacet` 中必须显式声明 `depends_on="<下游探针名>"`。
    - 当下游基础组件挂掉引发告警时，探针引擎自动抑制上游级联失效探针，只向值班人员投递根因告警，从物理层消除告警风暴。
 

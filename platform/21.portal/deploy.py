@@ -1,20 +1,18 @@
 """Homer portal deployment"""
 
 import os
-import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from invoke import task
 from invoke.exceptions import Exit
 
+from common.common import check_service
 from common.deploy.config_hash import prepare_delivered_mounts
 from common.deploy.deployer import Deployer, make_tasks
 from common.console import env_vars, error, run_with_status, success, header
 from common.core.facets import BackupFacet, Exemption
 from common.observability.portal_apps import application_items, render_items_yaml
-
-# Get shared_tasks from sys.modules (loaded by tools/loader.py)
-shared_tasks = sys.modules.get("platform.21.portal.shared")
 
 # A YAML comment in the template, so the raw template stays valid YAML. The line is
 # replaced by the registry-derived list items of the Applications group (#1467).
@@ -226,11 +224,11 @@ def sso_setup(c):
 
 
 # Generate tasks
-if shared_tasks:
-    _tasks = make_tasks(PortalDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check local Homer portal status (localhost health check)."""
+    return check_service(c, "portal", "wget -q --spider http://127.0.0.1:8080/")
+
+
+_tasks = make_tasks(PortalDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]
