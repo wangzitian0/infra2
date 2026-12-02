@@ -7,6 +7,7 @@ tested offline here.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from common.deploy.config_hash import config_hash_from_items
@@ -192,6 +193,36 @@ def test_scan_omits_iac_runner_when_env_unconfigured(monkeypatch) -> None:
     rows = m.scan("v1.2.3")
     assert rows == []
     assert not called
+
+
+def test_iac_runner_install_layers_come_before_the_per_commit_build_arguments() -> None:
+    """Staging v3.2.96 rebuilt the runner and ran apt-get (19.8 s), the Vault CLI download
+    (8.4 s) and pip install (27.3 s) again: `ARG GIT_SHA` stood above them, and its value
+    changes with each commit (#2194).
+
+    ### Mutation evidence
+    - `ARG GIT_SHA` or `ARG RUNNER_INPUT_SHA256` above any install `RUN` fails this test.
+    """
+    text = (ROOT / "bootstrap/06.iac_runner/Dockerfile").read_text(encoding="utf-8")
+    instructions = [
+        " ".join(part.strip() for part in block.split("\\\n"))
+        for block in re.split(r"\n(?=[A-Z]+ )", re.sub(r"(?m)^#.*\n", "", text))
+    ]
+    first_arg = min(
+        i
+        for i, line in enumerate(instructions)
+        if line.startswith(("ARG GIT_SHA", "ARG RUNNER_INPUT_SHA256"))
+    )
+    installs = [
+        i
+        for i, line in enumerate(instructions)
+        if line.startswith("RUN ")
+        and any(word in line for word in ("apt-get install", "pip install", "curl "))
+    ]
+    assert len(installs) >= 5, instructions
+    assert max(installs) < first_arg, (
+        "each install layer must come before the per-commit build arguments"
+    )
 
 
 def test_iac_runner_dockerfile_and_webhook_expose_git_sha() -> None:
