@@ -784,7 +784,7 @@ git fetch --tags && git tag -l "v*.*.*" | sort -V | tail -5
 
 **拆除归 infra2**(app 不碰 Dokploy):通过统一前门 `deploy_v2 --type preview/{pr,branch} --version-ref <val> --down`(幂等)做权威拆除。
 
-**泄露 = 告警,不是静默清理。** 每小时的 `ops-checks` job `preview-leak-check`(`47 * * * *`)只**检测**:列出 `finance_report/preview` 与 `truealpha/preview` 下的 compose,把三类无歧义的孤儿判为泄露——
+**泄露 = 告警,不是静默清理。** 每 6 小时的 `ops-checks` job `preview-leak-check`(`47 */6 * * *`)只**检测**:列出 `finance_report/preview` 与 `truealpha/preview` 下的 compose,把三类无歧义的孤儿判为泄露——
 
 1. **无有效当前前缀的孤儿别名**(无 `branch-` 或 `pr-` 前缀,如遗留的裸 `main` 或已退役的槽位);
 2. **已关闭 PR 的 `pr-<n>`**(1:1 teardown 漏了);

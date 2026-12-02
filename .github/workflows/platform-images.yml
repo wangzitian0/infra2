@@ -52,7 +52,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
       # The install has its own step with 3 attempts (#2166). The next step runs with `--no-sync`.
       - name: Install Python dependencies
-        run: scripts/ci_retry.sh uv sync --locked
+        run: scripts/ci_retry.sh uv sync --locked --no-dev
       - name: Compute the image tags from the input files
         id: matrix
         env:

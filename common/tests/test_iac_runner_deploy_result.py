@@ -1258,10 +1258,14 @@ def test_deploy_platform_triggers_on_iac_runner_bootstrap_changes() -> None:
         for s in reconcile_spec["jobs"]["operation"]["steps"]
         if s.get("name") == "Operation phase"
     )["run"]
+    bootstrap_helper = (ROOT / "scripts/ci/bootstrap_remote.sh").read_text(
+        encoding="utf-8"
+    )
     assert "bootstrap/06.iac_runner/*" in reconcile_step
     assert "scripts/deploy_iac_runner_bootstrap.sh" in reconcile_step
     assert "Deploy IaC Runner bootstrap changes" in reconcile_step
-    assert "Check IaC Runner health" in reconcile_step
+    assert "scripts/ci/bootstrap_remote.sh" in reconcile_step
+    assert "Check IaC Runner health" in bootstrap_helper
     assert reconcile_step.index(
         "Deploy IaC Runner bootstrap changes"
     ) < reconcile_step.index('python -m tools.reconcile_iac_inputs "${args[@]}"')

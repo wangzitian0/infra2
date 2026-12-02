@@ -3818,6 +3818,74 @@ def run_operation(
     )
 
 
+def _skipped_services_for_post(
+    args: argparse.Namespace,
+    repo_root: Path,
+    stage: StageRun,
+    train: TrainPlan,
+    *,
+    promote_prod: bool,
+) -> list[str]:
+    """Services whose Staging deploy was hash-skipped and whose pins stayed unchanged."""
+    if promote_prod:
+        return []
+    op_record = _load_operation_stage_record(stage)
+    op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
+    return sorted(
+        svc
+        for svc in applied_services(train.applied)
+        if _service_hash_skip_allowed(
+            svc,
+            outcomes=op_outcomes,
+            train=train,
+            after=args.after,
+            repo_root=repo_root,
+        )
+    )
+
+
+def _post_needs_app_caches(
+    args: argparse.Namespace,
+    repo_root: Path,
+    *,
+    promote_prod: bool,
+    target_env: str,
+) -> bool:
+    """Return True when ``post`` will run at least one App hook requiring Bun/Playwright."""
+    if promote_prod:
+        return False
+    assert_release_ref(args, repo_root, target_env)
+    before = plan_base(
+        args.after,
+        args.before,
+        promote_prod=promote_prod,
+        repo_root=repo_root,
+        previous_tag=not args.changed_file,
+    )
+    train = plan_train(
+        args, repo_root, before=before, promote_prod=promote_prod, target_env=target_env
+    )
+    _, post_slots = split_hook_slots(train.slots, target_env)
+    if not train.applied or not post_slots:
+        return False
+    stage = StageRun(
+        env=stage_hook_plan(target_env).stage_id,
+        subject=f"tag:{args.after}",
+        dry_run=args.dry_run,
+    )
+    skipped = set(
+        _skipped_services_for_post(
+            args, repo_root, stage, train, promote_prod=promote_prod
+        )
+    )
+    active = applied_services(train.applied) - skipped
+    return any(
+        svc.startswith(("finance_report/", "truealpha/"))
+        or hook_prover(svc).startswith(("finance_report/", "truealpha/"))
+        for svc in active
+    )
+
+
 def run_post(
     args: argparse.Namespace,
     repo_root: Path,
@@ -3837,20 +3905,9 @@ def run_post(
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
     hook_results: list[dict[str, object]] = []
-    op_record = _load_operation_stage_record(stage) if not promote_prod else None
-    op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
     all_applied = applied_services(train.applied)
-    skipped_services = sorted(
-        svc
-        for svc in all_applied
-        if not promote_prod
-        and _service_hash_skip_allowed(
-            svc,
-            outcomes=op_outcomes,
-            train=train,
-            after=args.after,
-            repo_root=repo_root,
-        )
+    skipped_services = _skipped_services_for_post(
+        args, repo_root, stage, train, promote_prod=promote_prod
     )
     active_services = all_applied - set(skipped_services)
     if train.applied and not args.dry_run and post_slots:
@@ -4079,6 +4136,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--check-post-caches",
+        action="store_true",
+        help=(
+            "print true when post will run App hooks requiring Bun/Playwright caches, "
+            "or false when every App unit was hash-skipped"
+        ),
+    )
+    parser.add_argument(
         "--phase",
         choices=("all", *PHASES),
         default="all",
@@ -4302,6 +4367,15 @@ def main(argv: list[str] | None = None) -> int:
         from common.deploy.config_hash import iac_runner_input_hash
 
         print(iac_runner_input_hash(repo_root, ref=args.after or None))
+        return 0
+    if args.check_post_caches:
+        print(
+            "true"
+            if _post_needs_app_caches(
+                args, repo_root, promote_prod=promote_prod, target_env=target_env
+            )
+            else "false"
+        )
         return 0
     if args.print_changed_files:
         base = plan_base(
