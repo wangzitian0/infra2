@@ -14,6 +14,8 @@ from rich.table import Table
 if TYPE_CHECKING:
     from invoke import Context, Result
 
+# A verdict line (✅ ❌ ⚠️ ℹ️ 🛑) is one line whatever the width: the IaC runner keeps only
+# the lines that start with a marker, so a wrapped tail is lost (#2194).
 console = Console()
 
 __all__ = [
@@ -41,39 +43,39 @@ def header(title: str, subtitle: str | None = None) -> None:
 
 def success(msg: str) -> None:
     """Print success message"""
-    console.print(f"[green]✅ {msg}[/]")
+    console.print(f"[green]✅ {msg}[/]", soft_wrap=True)
 
 
 def error(msg: str, detail: str | None = None) -> None:
     """Print error message (non-fatal)"""
-    console.print(f"[red]❌ {msg}[/]")
+    console.print(f"[red]❌ {msg}[/]", soft_wrap=True)
     if detail:
-        console.print(f"[dim]   {detail}[/]")
+        console.print(f"[dim]   {detail}[/]", soft_wrap=True)
 
 
 def fatal(msg: str, detail: str | None = None) -> None:
     """Print fatal error and exit"""
-    console.print(f"[bold red]🛑 FATAL: {msg}[/]")
+    console.print(f"[bold red]🛑 FATAL: {msg}[/]", soft_wrap=True)
     if detail:
-        console.print(f"[dim]   {detail}[/]")
+        console.print(f"[dim]   {detail}[/]", soft_wrap=True)
     raise SystemExit(1)
 
 
 def check_failed(msg: str, detail: str | None = None) -> None:
     """Print check failure (can continue with caution)"""
-    console.print(f"[yellow]⚠️  CHECK FAILED: {msg}[/]")
+    console.print(f"[yellow]⚠️  CHECK FAILED: {msg}[/]", soft_wrap=True)
     if detail:
-        console.print(f"[dim]   {detail}[/]")
+        console.print(f"[dim]   {detail}[/]", soft_wrap=True)
 
 
 def warning(msg: str) -> None:
     """Print warning message"""
-    console.print(f"[yellow]⚠️  {msg}[/]")
+    console.print(f"[yellow]⚠️  {msg}[/]", soft_wrap=True)
 
 
 def info(msg: str) -> None:
     """Print info message"""
-    console.print(f"[blue]ℹ️  {msg}[/]")
+    console.print(f"[blue]ℹ️  {msg}[/]", soft_wrap=True)
 
 
 def prompt_action(title: str, instructions: list[str]) -> None:
