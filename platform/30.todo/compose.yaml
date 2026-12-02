@@ -51,6 +51,7 @@ services:
       timeout: 10s
       retries: 6
       start_period: 45s
+      start_interval: 2s
     x-routes:
       service: platform-todo-v4-14
       port: 8000
@@ -113,6 +114,7 @@ services:
       timeout: 10s
       retries: 6
       start_period: 45s
+      start_interval: 2s
     x-routes:
       service: platform-todo
       port: 8000

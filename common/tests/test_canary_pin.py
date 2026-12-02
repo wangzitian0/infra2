@@ -538,3 +538,6 @@ def test_canary_todo_cold_start_window() -> None:
             assert interval <= 10, rel
             assert retries >= 6, rel
             assert start_period + interval * retries >= 105, rel
+            # Docker runs the first check one interval after the start, unless
+            # start_interval is set; the deploy then waits for that check (#2194).
+            assert str(hc.get("start_interval", "")) == "2s", rel
