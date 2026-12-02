@@ -1,0 +1,28 @@
+name: diag canary reach series (temporary, do not merge, #2194)
+on:
+  pull_request:
+    paths: [".github/workflows/diag-canary-series.yml"]
+permissions:
+  contents: read
+jobs:
+  series:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    steps:
+      - name: Probe both Canary domains every 20 s for 10 minutes
+        shell: bash
+        run: |
+          set +e
+          for i in $(seq 1 30); do
+            for d in todo.zitian.party todo-staging.zitian.party; do
+              out=$(curl -4 -s -D - -o /dev/null --max-time 8 "https://$d/api/health" -w 'http=%{http_code} s=%{time_total}')
+              ray=$(printf '%s' "$out" | tr -d '\r' | awk -F': ' 'tolower($1)=="cf-ray"{print $2}' | sed -E 's/^[0-9a-f]+-//')
+              res=$(printf '%s' "$out" | grep -oE 'http=[0-9]+ s=[0-9.]+$')
+              echo "$(date -u +%H:%M:%SZ) $d $res colo=${ray:-none}"
+            done
+            sleep 20
+          done
