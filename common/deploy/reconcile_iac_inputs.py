@@ -731,6 +731,11 @@ def locked_sdk_version_for_app_ref(
     return sdk_version_from_lock_text(res.stdout, label=label)
 
 
+def default_github_repository() -> str:
+    """Return ``GITHUB_REPOSITORY`` or the default ``wangzitian0/infra2`` slug."""
+    return os.environ.get("GITHUB_REPOSITORY", "wangzitian0/infra2")
+
+
 def assert_app_sdk_version_verified(
     service: str,
     app_tag: str,
@@ -769,7 +774,7 @@ def assert_app_sdk_version_verified(
         set(verified_versions)
         if verified_versions is not None
         else verified_sdk_versions(
-            repo=os.environ.get("GITHUB_REPOSITORY", "wangzitian0/infra2"),
+            repo=default_github_repository(),
             wanted={sdk_ver},
         )
     )
@@ -813,7 +818,7 @@ def assert_app_sdk_versions_verified(
                     f"Canary slots in platform/30.todo/slots.yaml (max={max_canary})"
                 )
     verified = verified_sdk_versions(
-        repo=os.environ.get("GITHUB_REPOSITORY", "wangzitian0/infra2"),
+        repo=default_github_repository(),
         wanted=set(locked.values()),
     )
     return {

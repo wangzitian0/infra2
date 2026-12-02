@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from common.core.constants import APP_SOURCES, REPO_ROOT
+from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
 from common.deploy.canary_pin import (
@@ -32,6 +32,7 @@ from common.deploy.reconcile_iac_inputs import (
     SERVICE_TO_APP_REPO_ID,
     UnverifiedSdkError,
     assert_app_sdk_version_verified,
+    default_github_repository,
     load_app_release_tags,
 )
 from common.deploy.release_markers import (
@@ -481,7 +482,7 @@ def sync_sdk_pins(
         verified = set()
     else:
         verified = verified_sdk_versions(
-            repo=os.environ.get("GITHUB_REPOSITORY", "wangzitian0/infra2"),
+            repo=default_github_repository(),
             wanted={target_sdk},
         )
     canary_verified = bool(target_sdk and target_sdk in verified)
@@ -548,9 +549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="sync App release pins and Canary infra2-sdk pins via PR"
     )
     parser.add_argument("--repo-root", default=".", help="git repository root")
-    parser.add_argument(
-        "--domain", default=os.environ.get("INTERNAL_DOMAIN", "zitian.party")
-    )
+    parser.add_argument("--domain", default=infra_domain())
     parser.add_argument(
         "--sync-app-releases",
         action="store_true",
