@@ -1537,3 +1537,31 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     ]
     alert = next(p["alert_text"] for p in payloads if p.get("phase") == "operation")
     assert "public_ingress" in alert and "502" in alert, alert
+
+
+def test_the_reads_of_one_record_run_at_the_same_time() -> None:
+    """#2194: the App pins scan of `pre` took 68.1 s on Staging v3.2.102. The run, the
+    archive and the commit of a tag record are independent reads; they run at the same
+    time, and each record still reads its run once.
+
+    ### Mutation evidence
+    - The old reads one after the other take 5 calls x 1.0 s and fail the bound.
+    """
+    import time as _time
+
+    class _Slow(_CountingGitHub):
+        def __call__(self, request, timeout=0):
+            _time.sleep(1.0)
+            return super().__call__(request, timeout)
+
+    gh = _Slow()
+    gh.add(
+        _sdk_record("4.4.0", "v1.0.4", run=104), run=104, created="2026-11-04T00:00:00Z"
+    )
+    began = _time.monotonic()
+    assert _verified(gh, wanted={"4.4.0"}) == {"4.4.0"}
+    seconds = _time.monotonic() - began
+    assert gh.run_reads == 1
+    # A listing call, then the run, the commit and the archive (an API call and its
+    # signed 302 target) at once: about 3.0 s; one after the other: about 5.0 s.
+    assert seconds < 4.0, seconds
