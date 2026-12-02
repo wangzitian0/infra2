@@ -1620,6 +1620,164 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
     assert forced_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
 
 
+def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
+    import common.deploy.config_drift as config_drift
+
+    real = config_drift.contents_at_ref
+    monkeypatch.setattr(
+        config_drift,
+        "contents_at_ref",
+        lambda ref, paths: real("b" * 40 if ref == "a" * 40 else ref, paths),
+    )
+    first = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="a" * 40),
+        deps=PromoteDeps(client=FakeDokploy(), domain="zitian.party"),
+    )
+    expected_hash = first.env_vars["CONFIGURATION_SHA256"]
+    remote_env = (
+        f"VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s\nVAULT_ADDR=https://vault.zitian.party\n"
+        f"IMAGE_TAG={SHORT_SHA}\nCONFIGURATION_SHA256={expected_hash}\n"
+    )
+
+    # Newest deployment record is error (even with an older done record) -> must deploy.
+    failed_client = FakeDokploy(
+        env_str=remote_env,
+        deployments=[
+            {
+                "deploymentId": "d-old",
+                "status": "done",
+                "createdAt": "2026-12-01T00:00:00Z",
+            },
+            {
+                "deploymentId": "d-new",
+                "status": "error",
+                "createdAt": "2026-12-01T01:00:00Z",
+            },
+        ],
+    )
+    plan_failed = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40, wait=False),
+        deps=PromoteDeps(
+            client=failed_client,
+            domain="zitian.party",
+            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+        ),
+    )
+    assert plan_failed.skipped is False
+    assert failed_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+
+    # Newest deployment record is done -> skips cleanly.
+    ok_client = FakeDokploy(
+        env_str=remote_env,
+        deployments=[
+            {
+                "deploymentId": "d-old",
+                "status": "error",
+                "createdAt": "2026-12-01T00:00:00Z",
+            },
+            {
+                "deploymentId": "d-new",
+                "status": "done",
+                "createdAt": "2026-12-01T01:00:00Z",
+            },
+        ],
+    )
+    plan_ok = dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40, wait=False),
+        deps=PromoteDeps(
+            client=ok_client,
+            domain="zitian.party",
+            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+        ),
+    )
+    assert plan_ok.skipped is True
+    assert ok_client.deployed == []
+
+
+def test_same_tag_failed_rollout_restores_previous_config_hash_preventing_false_skip(
+    monkeypatch,
+):
+    monkeypatch.setattr(dp.time, "sleep", lambda _s: None)
+    state = {
+        "env_str": (
+            f"VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s\nVAULT_ADDR=https://vault.zitian.party\n"
+            f"IMAGE_TAG={SHORT_SHA}\nCONFIGURATION_SHA256=prev-hash-000\n"
+        )
+    }
+
+    class FailingDeployDokploy(FakeDokploy):
+        def update_compose_env(
+            self, compose_id, env_vars=None, env_str=None, *, replace=False
+        ):
+            super().update_compose_env(
+                compose_id, env_vars=env_vars, env_str=env_str, replace=replace
+            )
+            merged = dict(env_vars or {})
+            merged.setdefault("VAULT_ROLE_ID", "r")
+            merged.setdefault("VAULT_SECRET_ID", "s")
+            merged.setdefault("VAULT_ADDR", "https://vault.zitian.party")
+            state["env_str"] = "\n".join(f"{k}={v}" for k, v in merged.items())
+            return {}
+
+        def deploy_compose(self, compose_id):
+            super().deploy_compose(compose_id)
+            raise RuntimeError("boom on deploy_compose")
+
+    client = FailingDeployDokploy(env_str=lambda _self: state["env_str"])
+    with pytest.raises(RuntimeError, match="boom on deploy_compose"):
+        dp.execute_fixed_rollout(
+            "staging",
+            FULL_SHA,
+            options=PromoteOptions(service="truealpha/app", wait=False),
+            deps=PromoteDeps(client=client, domain="zitian.party"),
+        )
+    assert len(client.updated) == 2
+    assert client.updated[1][1]["CONFIGURATION_SHA256"] == "prev-hash-000"
+    assert len(client.deployed) == 1
+
+    # Re-running the same config must NOT falsely skip after the failed rollout.
+    with pytest.raises(RuntimeError, match="boom on deploy_compose"):
+        dp.execute_fixed_rollout(
+            "staging",
+            FULL_SHA,
+            options=PromoteOptions(service="truealpha/app", wait=False),
+            deps=PromoteDeps(client=client, domain="zitian.party"),
+        )
+    assert len(client.deployed) == 2
+
+
+def test_automatic_rollback_restores_previous_config_hash(monkeypatch):
+    monkeypatch.setattr(dp.time, "sleep", lambda _s: None)
+    client = FakeDokploy(
+        deployments=_rollout_done,
+        env_str=(
+            "VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s\n"
+            "VAULT_ADDR=https://vault.zitian.party\n"
+            "IMAGE_TAG=v0.1.40\nCONFIGURATION_SHA256=old-hash-123\n"
+        ),
+    )
+    with pytest.raises(RuntimeError, match="still reporting version 'v0.1.40'"):
+        dp.execute_fixed_rollout(
+            "staging",
+            FULL_SHA,
+            options=PromoteOptions(image_ref="v0.1.41", wait=True, timeout=5),
+            deps=PromoteDeps(
+                client=client,
+                domain="zitian.party",
+                http_get=lambda _u: (200, '{"status": "ok", "version": "v0.1.40"}'),
+            ),
+        )
+    assert len(client.updated) == 2
+    assert client.updated[1][1]["IMAGE_TAG"] == "v0.1.40"
+    assert client.updated[1][1]["CONFIGURATION_SHA256"] == "old-hash-123"
+
+
 # --- public /api/health version-identity smoke gate (#569) ------------------------
 
 
@@ -1832,7 +1990,9 @@ def test_pause_rollback_suppresses_automatic_rollback_with_audit_trail(
 
     err = capsys.readouterr().err
     assert "[AUDIT] pause_rollback=True" in err
-    assert len(client.updated) == 1
+    assert len(client.updated) == 2
+    assert client.updated[1][1]["IMAGE_TAG"] == "v0.1.41"
+    assert "CONFIGURATION_SHA256" not in client.updated[1][1]
     assert len(client.deployed) == 1
     assert len(notifications) == 1
     assert notifications[0]["action"] == "paused"

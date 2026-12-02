@@ -438,7 +438,10 @@ class Deployer:
         if service is None:
             return True
 
+        observed_changed: set[str] = set()
+
         def restart(changed: tuple[str, ...]) -> None:
+            observed_changed.update(changed)
             names = cls._secret_consumer_containers(e)
             if not names:
                 return
@@ -497,7 +500,19 @@ class Deployer:
                 f"{cls.service}: Vault still lacks required values: {', '.join(report.missing)}"
             )
             return False
+        observed_changed.update(getattr(report, "changed", ()) or ())
+        if not cls._after_secret_supply(
+            c, tuple(sorted(observed_changed)), env=env_name
+        ):
+            return False
         success(f"{cls.service}: secret supply ok ({report.summary()})")
+        return True
+
+    @classmethod
+    def _after_secret_supply(
+        cls, c: "Context", changed: tuple[str, ...], *, env: str | None = None
+    ) -> bool:
+        """Hook called after apply_secret_supply updates the secret store."""
         return True
 
     @classmethod

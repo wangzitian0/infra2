@@ -707,6 +707,16 @@ def scan_iac_runner(
     )
 
 
+def _is_fixed_app_service(sid: str) -> bool:
+    """Return True for fixed-app services (iac_pinned=False) tracked via deploy_v2."""
+    from common.deploy.contract import service_spec
+
+    try:
+        return not service_spec(sid).iac_pinned
+    except ValueError:
+        return False
+
+
 def scan(tag: str) -> list[Row]:
     c = Context()
     _set_env("production")
@@ -723,7 +733,9 @@ def scan(tag: str) -> list[Row]:
         if identity is None:
             rows.append(Row(sid, "not_deployed"))
             continue
-        if (identity.runtime_hash or "").startswith("deploy-"):
+        if _is_fixed_app_service(sid) or (identity.runtime_hash or "").startswith(
+            "deploy-"
+        ):
             rows.append(
                 Row(
                     sid,

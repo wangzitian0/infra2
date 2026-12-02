@@ -52,6 +52,8 @@ class TodoDeployer(Deployer):
     service_port = 8000
     canary_slot = CANARY_SLOT
     secret_key = ""
+    # Canary proves live git_sha on every main push (#1635).
+    redeploy_on_ref_change = True
 
     backups = ()
 
@@ -235,6 +237,16 @@ class TodoDeployer(Deployer):
             return False
         info(f"{cls.service}: Postgres role {cls.TODO_PG_ROLE} is present and current")
         return True
+
+    @classmethod
+    def _after_secret_supply(
+        cls, c, changed: tuple[str, ...], *, env: str | None = None
+    ) -> bool:
+        """Provision Postgres role when TODO_POSTGRES_PASSWORD changes (#2193)."""
+        if "TODO_POSTGRES_PASSWORD" not in changed:
+            return True
+        with timed_step("secrets.postgres_role"):
+            return cls._ensure_todo_postgres_role(c, env=env)
 
     @classmethod
     def composing(cls, c, env_vars: dict[str, str]) -> str:

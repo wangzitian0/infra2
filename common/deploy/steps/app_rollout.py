@@ -628,6 +628,27 @@ def _notify_rollback_event(
         warning(f"out-of-band rollback alert delivery skipped/failed: {exc}")
 
 
+def _restore_config_hash(
+    client: Any,
+    compose_id: str,
+    env_vars: dict[str, str],
+    previous_config_hash: str | None,
+) -> None:
+    """Restore previous CONFIGURATION_SHA256 after a failed deploy does not roll back."""
+    restored_env = dict(env_vars)
+    if previous_config_hash is None:
+        restored_env.pop("CONFIGURATION_SHA256", None)
+    else:
+        restored_env["CONFIGURATION_SHA256"] = previous_config_hash
+    try:
+        client.update_compose_env(compose_id, env_vars=restored_env, replace=True)
+    except Exception as restore_exc:  # noqa: BLE001 - best-effort cleanup before re-raise
+        print(
+            f"[WARN] failed to restore CONFIGURATION_SHA256 for {compose_id}: {restore_exc}",
+            file=sys.stderr,
+        )
+
+
 def _handle_post_deploy_failure(
     *,
     exc: Exception,
@@ -637,6 +658,7 @@ def _handle_post_deploy_failure(
     deploy_environment: str,
     image_tag: str,
     previous_image_tag: str | None,
+    previous_config_hash: str | None,
     previous_rollback_attempts: int,
     env_vars: dict[str, str],
     rollback_class: str | None,
@@ -647,6 +669,7 @@ def _handle_post_deploy_failure(
     """Apply rollback safety brake, Class C gate, circuit breaker, and notification."""
     reason = str(exc)
     if pause_rollback:
+        _restore_config_hash(client, compose_id, env_vars, previous_config_hash)
         print(
             f"[AUDIT] pause_rollback=True: suppressing automatic rollback for "
             f"{service} ({deploy_environment}) after failure: {reason}",
@@ -668,6 +691,7 @@ def _handle_post_deploy_failure(
         )
         return
     if rollback_class == "C":
+        _restore_config_hash(client, compose_id, env_vars, previous_config_hash)
         _notify_rollback_event(
             {
                 "service": service,
@@ -683,9 +707,11 @@ def _handle_post_deploy_failure(
         )
         return
     if not previous_image_tag or previous_image_tag == image_tag:
+        _restore_config_hash(client, compose_id, env_vars, previous_config_hash)
         return
     attempt = previous_rollback_attempts + 1
     if attempt > max_rollback_attempts:
+        _restore_config_hash(client, compose_id, env_vars, previous_config_hash)
         _notify_rollback_event(
             {
                 "service": service,
@@ -716,6 +742,10 @@ def _handle_post_deploy_failure(
     rollback_env["GIT_COMMIT_SHA"] = previous_image_tag
     rollback_env["INFRA_SERVICE_VERSION"] = previous_image_tag
     rollback_env["ROLLBACK_ATTEMPTS"] = str(attempt)
+    if previous_config_hash is None:
+        rollback_env.pop("CONFIGURATION_SHA256", None)
+    else:
+        rollback_env["CONFIGURATION_SHA256"] = previous_config_hash
     rollback_action = "rolled_back"
     manual_required = False
     try:
@@ -810,6 +840,18 @@ def execute_fixed_rollout(
             and existing_env.get("CONFIGURATION_SHA256") == config_hash
         ):
             try:
+                deployments = dep.client.get_compose_deployments(compose_id) or []
+                if deployments:
+                    from common.deploy.rollout import TERMINAL_SUCCESS_STATUSES
+
+                    newest = max(
+                        deployments, key=lambda r: str(r.get("createdAt") or "")
+                    )
+                    status = str(newest.get("status") or "").lower()
+                    if status not in TERMINAL_SUCCESS_STATUSES:
+                        raise RuntimeError(
+                            f"newest deployment status is {status!r}, not terminal success"
+                        )
                 verify_in_service(
                     dep.client, opt.service, cfg.env_suffix, timeout=0, interval=1
                 )
@@ -846,6 +888,7 @@ def execute_fixed_rollout(
                     skipped=True,
                 )
         previous_image_tag = existing_env.get("IMAGE_TAG")
+        previous_config_hash = existing_env.get("CONFIGURATION_SHA256")
         try:
             previous_rollback_attempts = int(
                 existing_env.get("ROLLBACK_ATTEMPTS") or "0"
@@ -918,6 +961,7 @@ def execute_fixed_rollout(
                 deploy_environment=deploy_environment,
                 image_tag=image_tag,
                 previous_image_tag=previous_image_tag,
+                previous_config_hash=previous_config_hash,
                 previous_rollback_attempts=previous_rollback_attempts,
                 env_vars=env_vars,
                 rollback_class=rollback_class,

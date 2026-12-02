@@ -6844,6 +6844,7 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
 ) -> None:
     """build_plan passes before/after refs so non-SDK uv.lock bumps and non-affecting registry edits do not fan out."""
     from common.deploy import config_drift
+    from common.deploy import dependencies as deps_mod
 
     same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
     monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
@@ -6855,14 +6856,9 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
     assert "truealpha/data_engine" not in plan_lock.selected
 
     monkeypatch.setattr(
-        config_drift,
-        "contents_at_ref",
-        lambda _ref, paths: {p: b"services: {}\n" for p in paths},
-    )
-    monkeypatch.setattr(
-        config_drift,
-        "compiled_at_ref",
-        lambda path, _text, _ref: f"compiled:{path}",
+        deps_mod,
+        "_compiled_hashes_at_ref",
+        lambda _ref, rels, **_kw: {rel: f"hash:{rel}" for rel in rels},
     )
     plan_reg = build_plan(
         ["common/security/registry.py"], before="1" * 40, after="2" * 40

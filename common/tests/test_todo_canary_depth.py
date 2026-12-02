@@ -491,7 +491,7 @@ def test_composing_provisions_role_before_super_and_skip_skips_psql(
     from common.deploy.deployer import Deployer
 
     deployer = deploy.TodoDeployer
-    assert deployer.redeploy_on_ref_change is False
+    assert deployer.redeploy_on_ref_change is True
     order: list[str] = []
 
     def supply(cls, c, *, env=None):
@@ -557,45 +557,67 @@ def test_composing_and_pre_compose_fail_closed_when_role_provisioning_fails(
     assert deployer.pre_compose(object()) is None
 
 
-def test_first_sync_runs_secret_supply_without_psql_and_composing_creates_role(
+def test_secret_supply_skips_psql_on_steady_state_and_provisions_on_password_change(
     deploy, monkeypatch
 ) -> None:
-    """Secret supply writes the generated password without SSH psql; composing creates the role."""
+    """Steady-state sync runs no SSH psql; TODO_POSTGRES_PASSWORD rotation/creation and composing both provision the role."""
+    from types import SimpleNamespace
     from common.deploy.deployer import Deployer
     from common.security import supply as supply_module
 
     deployer = deploy.TodoDeployer
     _stub_role_env(monkeypatch, deployer, {"TODO_POSTGRES_PASSWORD": PG_PASSWORD})
 
-    def apply(service, env_name, restart=None, resolver=None):
-        restart(("TODO_POSTGRES_PASSWORD",))
-        from types import SimpleNamespace
+    changed_ref: dict[str, tuple[str, ...]] = {"keys": ()}
 
+    def apply(service, env_name, restart=None, resolver=None):
+        if changed_ref["keys"] and restart is not None:
+            restart(changed_ref["keys"])
         return SimpleNamespace(
-            ok=True, notes=(), missing=(), summary=lambda: "generated the password"
+            ok=True,
+            changed=changed_ref["keys"],
+            notes=(),
+            missing=(),
+            summary=lambda: "ok",
         )
 
     monkeypatch.setattr(supply_module, "apply", apply)
     host = DockerHost(containers={"platform-postgres-staging"})
 
+    # 1. Steady-state sync (no changes) -> zero SSH psql calls.
     assert deployer.apply_secret_supply(host, env="staging") is True
+    assert [cmd for cmd in host.commands if "psql" in DockerHost.remote(cmd)] == []
 
-    assert host.restart_commands == []
-    assert [
-        command for command in host.commands if "psql" in DockerHost.remote(command)
-    ] == []
-
-    monkeypatch.setattr(
-        Deployer, "composing", classmethod(lambda cls, c, env_vars: "cmp-todo")
-    )
-    assert deployer.composing(host, {"ENV": "staging"}) == "cmp-todo"
-    psql = [
+    # 2. Password creation/rotation -> apply_secret_supply runs psql once.
+    changed_ref["keys"] = ("TODO_POSTGRES_PASSWORD",)
+    assert deployer.apply_secret_supply(host, env="staging") is True
+    psql_after_rotate = [
         (command, stdin)
         for command, stdin in zip(host.commands, host.stdin)
         if "psql" in DockerHost.remote(command)
     ]
-    assert len(psql) == 1, "the role is created during composing"
-    assert psql[0][1] == deployer.todos_storage_sql(PG_PASSWORD)
+    assert len(psql_after_rotate) == 1
+    assert psql_after_rotate[0][1] == deployer.todos_storage_sql(PG_PASSWORD)
+
+    # 3. composing() also ensures the role on deploy.
+    monkeypatch.setattr(
+        Deployer, "composing", classmethod(lambda cls, c, env_vars: "cmp-todo")
+    )
+    assert deployer.composing(host, {"ENV": "staging"}) == "cmp-todo"
+    psql_total = [
+        (command, stdin)
+        for command, stdin in zip(host.commands, host.stdin)
+        if "psql" in DockerHost.remote(command)
+    ]
+    assert len(psql_total) == 2
+
+    # 4. Password rotation fails closed when role provisioning fails.
+    monkeypatch.setattr(
+        deployer,
+        "_ensure_todo_postgres_role",
+        classmethod(lambda cls, c, env=None: False),
+    )
+    assert deployer.apply_secret_supply(host, env="staging") is False
 
 
 def test_role_sql_keeps_the_password_out_of_the_server_log(deploy) -> None:
