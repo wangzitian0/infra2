@@ -3403,6 +3403,11 @@ def run_pre(
         if not args.dry_run:
             with timed_check(checks, "provenance"):
                 assert_after_on_main(args.after, repo_root)
+            # A fixed check of code outside infra2 before each deploy: the Cloudflare edge
+            # of the environment answers. A 5xx of a broken Canary passes, so a repair
+            # deploy is not stopped; the result is checked after the deploy (#2194).
+            with timed_check(checks, "public_edge"):
+                check_public_edge(target_env)
         train = plan_train(
             args,
             repo_root,
@@ -3625,6 +3630,28 @@ def _expected_canary_sdk_at_ref(after: str, repo_root: Path) -> str:
     if shown_compose.returncode == 0:
         return canary_image_from_compose_text(shown_compose.stdout)[1]
     return canary_sdk_version(repo_root)
+
+
+def check_public_edge(target_env: str) -> str:
+    """Raise when the Cloudflare edge of the target environment gives no answer."""
+    from common.observability.canary_verify import probe_public_edge
+
+    env_name = "production" if target_env in ("prod", "production") else "staging"
+    ok, detail = probe_public_edge(env_name)
+    if not ok:
+        raise SystemExit(f"::error::public edge check failed: {detail}")
+    return detail
+
+
+def check_public_ingress(target_env: str) -> str:
+    """Raise when the public path of the target environment is red (`probe_public_ingress`)."""
+    from common.observability.canary_verify import probe_public_ingress
+
+    env_name = "production" if target_env in ("prod", "production") else "staging"
+    ok, detail = probe_public_ingress(env_name)
+    if not ok:
+        raise SystemExit(f"::error::public ingress check failed: {detail}")
+    return detail
 
 
 def run_canary_reality_gate(
@@ -4007,6 +4034,37 @@ def run_operation(
             "summary": cv_detail,
         }
         (green_results if cv_ok else hook_results).append(canary_result)
+    # The result of each deploy on the public path, through Cloudflare: the Canary health
+    # answers 200 and its summary needs a login. Red keeps the production marker (#2194).
+    if train.applied and not args.dry_run and not deploy_failed and not hooks_failed:
+        ingress_began = time.monotonic()
+        try:
+            ingress_detail, ingress_ok = check_public_ingress(target_env), True
+        except SystemExit as exc:
+            ingress_detail, ingress_ok = str(exc), False
+        ingress_seconds = round(time.monotonic() - ingress_began, 3)
+        canary_verify_checks.append(
+            CheckVerdict(
+                "public_ingress",
+                ingress_ok,
+                ingress_detail[:300],
+                seconds=ingress_seconds,
+            )
+        )
+        hooks_failed = not ingress_ok
+        # As a hook result, the alert names it, and a green run clears its page key.
+        (green_results if ingress_ok else hook_results).append(
+            {
+                "service": "platform/todo",
+                "slot": "public_ingress",
+                "environment": "production" if promote_prod else "staging",
+                "version_ref": args.after,
+                "status": "pass" if ingress_ok else "fail",
+                "ok": ingress_ok,
+                "duration_seconds": ingress_seconds,
+                "summary": ingress_detail,
+            }
+        )
     facts: dict[str, object] = {
         "plan": train.plan.to_dict(),
         "commands": [command.to_dict() for command in train.commands],

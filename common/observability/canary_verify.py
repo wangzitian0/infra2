@@ -32,6 +32,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -148,6 +149,111 @@ def _probe_public_summary_sso(
         return err.code in SSO_PROTECTED_STATUSES, int(err.code)
     except Exception as err:
         return False, str(err)
+
+
+def primary_public_domain(environment: str) -> str:
+    """The public domain of the primary Canary slot in `environment`.
+
+    Only "production" and "staging" exist; any other name is an error, so a wrong name
+    cannot send a probe to the other environment.
+    """
+    domains = {
+        "production": "todo.zitian.party",
+        "staging": "todo-staging.zitian.party",
+    }
+    if environment not in domains:
+        raise ValueError(f"unknown Canary environment: {environment!r}")
+    return domains[environment]
+
+
+def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
+    """The status of the public `GET /api/health` (the route that needs no login)."""
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    req = urllib.request.Request(
+        f"https://{domain}/api/health",
+        headers={"User-Agent": "tools.canary_verify/1.0"},
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as err:
+        return int(err.code)
+    except Exception as err:
+        return str(err)
+
+
+def _public_edge_status(domain: str, timeout: float = 5.0) -> int | str:
+    """The status of `GET /cdn-cgi/trace`: the Cloudflare edge answers it itself, and the
+    request never reaches the origin."""
+    req = urllib.request.Request(
+        f"https://{domain}/cdn-cgi/trace",
+        headers={"User-Agent": "tools.canary_verify/1.0"},
+    )
+    try:
+        with urllib.request.build_opener(_NoRedirectHandler()).open(
+            req, timeout=timeout
+        ) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as err:
+        return int(err.code)
+    except Exception as err:
+        return str(err)
+
+
+def probe_public_edge(
+    environment: str,
+    *,
+    attempts: int = 4,
+    pause_seconds: float = 3.0,
+    sleep=time.sleep,
+) -> tuple[bool, str]:
+    """Prove that the Cloudflare edge of `environment` answers (#2194). Code outside infra2.
+
+    The edge answers `GET /cdn-cgi/trace` itself, so a broken or hung Canary cannot make
+    this check red and stop the deploy that repairs it. Any HTTP status passes; no status
+    (DNS, TLS, timeout) fails after `attempts` tries.
+    """
+    domain = primary_public_domain(environment)
+    answer: int | str = ""
+    for attempt in range(1, attempts + 1):
+        answer = _public_edge_status(domain)
+        if isinstance(answer, int):
+            return (
+                True,
+                f"{domain}: edge answered {answer} (attempt {attempt} of {attempts})",
+            )
+        if attempt < attempts:
+            sleep(pause_seconds)
+    return (
+        False,
+        f"external: no HTTP answer from the edge of {domain}: {answer}; red after {attempts} attempts",
+    )
+
+
+def probe_public_ingress(
+    environment: str,
+    *,
+    attempts: int = 4,
+    pause_seconds: float = 3.0,
+    sleep=time.sleep,
+) -> tuple[bool, str]:
+    """Prove the result of a deploy on the public path of `environment` (#2194).
+
+    Through Cloudflare, `GET /api/health` must answer 200, and a `POST /api/todos/summary`
+    with no login must get an SSO answer. A try that fails is made again after `pause_seconds`: on
+    2026-12-02 a hosted runner got no answer for a few minutes, then 302 again.
+    """
+    domain = primary_public_domain(environment)
+    detail = ""
+    for attempt in range(1, attempts + 1):
+        health = _public_health_status(domain)
+        sso_ok, sso = _probe_public_summary_sso(domain)
+        detail = f"{domain}: GET /api/health {health}, summary without login {sso}"
+        if health == 200 and sso_ok:
+            return True, f"{detail} (attempt {attempt} of {attempts})"
+        if attempt < attempts:
+            sleep(pause_seconds)
+    return False, f"{detail}; red after {attempts} attempts"
 
 
 def _parse_int_tuple(raw: str, expected_len: int) -> list[int]:
@@ -1071,8 +1177,11 @@ def _format_slot_runtime_target(
     domain_suffix = "" if environment == "production" else "-staging"
     container = f"{selected.container_prefix}{suffix}"
     telem_service = selected.otel_service_name
-    host_label = "todo" if selected.primary else f"todo-{selected.slot}"
-    domain = f"{host_label}{domain_suffix}.zitian.party"
+    domain = (
+        primary_public_domain(environment)
+        if selected.primary
+        else f"todo-{selected.slot}{domain_suffix}.zitian.party"
+    )
     signal_id = (
         f"{environment}:todo-canary-status"
         if selected.primary
@@ -1107,7 +1216,6 @@ def _slot_runtime_target(
 ) -> tuple[str, str, str, str, str, str]:
     """Return ``(container, telemetry_service_name, domain, signal_id, pg_role, pg_db)``."""
     suffix = "" if environment == "production" else "-staging"
-    domain_suffix = "" if environment == "production" else "-staging"
     root = repo_root or Path(__file__).resolve().parents[2]
     from common.deploy.canary_pin import load_canary_slots
 
@@ -1121,7 +1229,7 @@ def _slot_runtime_target(
             return (
                 f"platform-todo{suffix}",
                 TELEMETRY_SERVICE_NAME,
-                f"todo{domain_suffix}.zitian.party",
+                primary_public_domain(environment),
                 f"{environment}:todo-canary-status",
                 "",
                 "",
@@ -1136,7 +1244,7 @@ def _slot_runtime_target(
     return (
         f"platform-todo{suffix}",
         TELEMETRY_SERVICE_NAME,
-        f"todo{domain_suffix}.zitian.party",
+        primary_public_domain(environment),
         f"{environment}:todo-canary-status",
         "",
         "",

@@ -2714,3 +2714,84 @@ def test_the_guard_refuses_a_socket_and_the_remote_marker_read() -> None:
 
     with pytest.raises(AssertionError, match="network connection"):
         socket.create_connection(("todo.zitian.party", 443), timeout=1)
+
+
+def test_public_ingress_names_the_domain_of_each_environment() -> None:
+    from common.observability.canary_verify import primary_public_domain
+
+    assert primary_public_domain("production") == "todo.zitian.party"
+    assert primary_public_domain("staging") == "todo-staging.zitian.party"
+    for wrong in ("prod", "Production", "", "preview"):
+        with pytest.raises(ValueError, match="unknown Canary environment"):
+            primary_public_domain(wrong)
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_ok", "tries"),
+    [
+        ([(200, (True, 302))], True, 1),
+        ([("timed out", (False, "timed out")), (200, (True, 302))], True, 2),
+        ([(200, (False, 200))] * 4, False, 4),
+        ([(502, (True, 302))] * 4, False, 4),
+    ],
+)
+def test_public_ingress_needs_health_200_and_a_protected_summary(
+    monkeypatch, answers, expected_ok, tries
+) -> None:
+    """#2194: a blip gets another try; an open summary or a dead health route stays red."""
+    import common.observability.canary_verify as cv
+
+    queue = list(answers)
+    current: list[tuple] = []
+
+    def health(_domain, timeout=5.0):
+        current[:] = [queue.pop(0)]
+        return current[0][0]
+
+    monkeypatch.setattr(cv, "_public_health_status", health)
+    monkeypatch.setattr(
+        cv, "_probe_public_summary_sso", lambda _d, timeout=5.0: current[0][1]
+    )
+    pauses: list[float] = []
+    ok, detail = cv.probe_public_ingress("production", sleep=pauses.append)
+    assert ok is expected_ok, detail
+    assert len(answers) - len(queue) == tries
+    assert pauses == [3.0] * (tries - 1)
+    assert detail.startswith("todo.zitian.party: GET /api/health ")
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_ok", "tries"),
+    [
+        ([200], True, 1),
+        ([502], True, 1),
+        (["timed out", 302], True, 2),
+        (
+            ["timed out", "Name or service not known", "timed out", "timed out"],
+            False,
+            4,
+        ),
+    ],
+)
+def test_public_edge_passes_any_http_answer_and_fails_none(
+    monkeypatch, answers, expected_ok, tries
+) -> None:
+    """#2194: a 5xx of a broken Canary passes, so a repair deploy is not stopped; no
+    answer at all is a fault outside infra2."""
+    import common.observability.canary_verify as cv
+
+    queue = list(answers)
+    monkeypatch.setattr(cv, "_public_edge_status", lambda _d, timeout=5.0: queue.pop(0))
+    # The edge check must not read `/api/health`: a hung Canary would make it red.
+    monkeypatch.setattr(
+        cv, "_public_health_status", lambda *_a, **_k: pytest.fail("health is the app")
+    )
+    pauses: list[float] = []
+    ok, detail = cv.probe_public_edge("staging", sleep=pauses.append)
+    assert ok is expected_ok, detail
+    assert len(answers) - len(queue) == tries
+    assert pauses == [3.0] * (tries - 1)
+    if not ok:
+        assert detail.startswith(
+            "external: no HTTP answer from the edge of todo-staging"
+        )

@@ -26,7 +26,9 @@ TAG_COMMIT = "c" * 40
 # -- the writer ---------------------------------------------------------------------------
 
 
-def _drive_staging_reconcile(monkeypatch, tmp_path, *, returncode=0) -> Path:
+def _drive_staging_reconcile(
+    monkeypatch, tmp_path, *, returncode=0, expect_rc=None
+) -> Path:
     """Run `main` for a staging soak of v3.1.23 with fake deploys and one fake hook."""
     records = tmp_path / "records"
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
@@ -85,7 +87,7 @@ def _drive_staging_reconcile(monkeypatch, tmp_path, *, returncode=0) -> Path:
             "platform/12.alerting/compose.yaml",
         ]
     )
-    assert rc == (1 if returncode else 0)
+    assert rc == (expect_rc if expect_rc is not None else (1 if returncode else 0))
     return records
 
 
@@ -108,15 +110,19 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [c.name for c in loaded["pre"].checks] == [
         "contract",
         "provenance",
+        "public_edge",
         "app_pins",
     ]
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)
-    assert [(c.name, c.seconds) for c in loaded["operation"].checks][2:-1] == [
+    assert [(c.name, c.seconds) for c in loaded["operation"].checks][2:-2] == [
         ("staging:platform/alerting,platform/todo", 12.5),
         ("platform/alerting:smoke", 3.0),
         ("platform/todo:smoke", 3.0),
     ]
-    assert loaded["operation"].checks[-1].name == "canary_verify"
+    assert loaded["operation"].checks[-2].name == "canary_verify"
+    assert loaded["operation"].checks[-2].ok is True
+    # the result of the deploy on the public path comes last (#2194)
+    assert loaded["operation"].checks[-1].name == "public_ingress"
     assert loaded["operation"].checks[-1].ok is True
     assert loaded["operation"].checks[0].name == "hook_env"
     # the runner SDK check runs before the first deploy unit (#1822)
@@ -1501,3 +1507,33 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
         _first_diagnostic_line(stderr, stdout, "run exited with code 1")
         == "E   Failed: PDF fixture generation failed"
     )
+
+
+def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """#2194: the result check on the public path runs after the deploy and stops the
+    run when it is red; the edge check of `pre` passed.
+
+    ### Mutation evidence
+    - An operation that records `public_ingress` red but still returns 0 fails this test.
+    """
+
+    def red(_env):
+        raise SystemExit("::error::public ingress check failed: todo-staging: 502")
+
+    monkeypatch.setattr(reconcile, "check_public_ingress", red)
+    records = _drive_staging_reconcile(monkeypatch, tmp_path, expect_rc=1)
+    operation = next(p for p in records.iterdir() if "-operation-" in p.name)
+    loaded = StageRecord.from_dict(json.loads(operation.read_text()))
+    last = loaded.checks[-1]
+    assert (last.name, last.ok) == ("public_ingress", False)
+    assert "502" in last.detail
+    # The alert names the red check, not a crash before any deploy result.
+    payloads = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith('{"alert_text"')
+    ]
+    alert = next(p["alert_text"] for p in payloads if p.get("phase") == "operation")
+    assert "public_ingress" in alert and "502" in alert, alert

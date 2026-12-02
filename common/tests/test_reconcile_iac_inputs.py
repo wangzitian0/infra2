@@ -1544,7 +1544,12 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
             ),
         ]
     )
-    assert len(out["hook_results"]) == 4
+    app_hooks = [h for h in out["hook_results"] if h.get("slot") != "public_ingress"]
+    assert len(app_hooks) == 4
+    # Each deploy adds the result check on the public path (#2194).
+    assert [
+        h["status"] for h in out["hook_results"] if h.get("slot") == "public_ingress"
+    ] == ["pass"]
 
 
 def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(
@@ -3261,7 +3266,10 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert deploy_calls == []
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
-    ] == [("pre", ["provenance", "app_pins"]), ("operation", ["hook_env"])]
+    ] == [
+        ("pre", ["provenance", "public_edge", "app_pins"]),
+        ("operation", ["hook_env"]),
+    ]
 
 
 def _hook_env_run(monkeypatch, tmp_path, *, slot: str, promote: bool) -> list[object]:
@@ -6898,3 +6906,33 @@ def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent
     assert "platform/redis" not in plan_rules.selected
     assert "truealpha/data_engine" not in plan_rules.selected
     assert "truealpha/app" not in plan_rules.selected
+
+
+def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
+    monkeypatch,
+) -> None:
+    """#2194: `pre` checks only the Cloudflare edge, code outside infra2; the result on
+    the public path is checked after the deploy. Each check raises on a red probe.
+
+    ### Mutation evidence
+    - A check that ignores a red probe fails this test.
+    """
+    import common.observability.canary_verify as cv
+
+    seen: list[str] = []
+
+    def red(env, **_k):
+        seen.append(env)
+        return False, "external: no HTTP answer from the edge of todo.zitian.party"
+
+    monkeypatch.setattr(cv, "probe_public_edge", red)
+    monkeypatch.setattr(cv, "probe_public_ingress", red)
+    with pytest.raises(SystemExit, match="public edge check failed"):
+        reconcile.check_public_edge("prod")
+    with pytest.raises(SystemExit, match="public ingress check failed"):
+        reconcile.check_public_ingress("staging")
+    monkeypatch.setattr(cv, "probe_public_edge", lambda env, **_k: (True, env))
+    assert reconcile.check_public_edge("staging") == "staging"
+    assert seen == ["production", "staging"]
+    # The place of `public_edge` in `pre` and of `public_ingress` after the deploy is
+    # pinned by the stage record tests.
