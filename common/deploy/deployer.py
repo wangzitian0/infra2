@@ -1575,7 +1575,7 @@ class Deployer:
 
 
 def make_tasks(deployer_cls: type[Deployer], shared_tasks: Any) -> dict:
-    """Generate standard invoke tasks for a deployer"""
+    """Generate live invoke tasks (status and sync) for a deployer."""
 
     @task
     def status(c):
@@ -1583,50 +1583,12 @@ def make_tasks(deployer_cls: type[Deployer], shared_tasks: Any) -> dict:
         return shared_tasks.status(c)
 
     @task
-    def pre_compose(c):
-        return deployer_cls.pre_compose(c)
-
-    @task
-    def composing(c, env_vars=None):
-        if env_vars is None:
-            warning("Running composing manually - fetching secrets first")
-            env_vars = deployer_cls.pre_compose(c)
-        if env_vars:
-            return deployer_cls.composing(c, env_vars)
-        return None
-
-    @task
-    def post_compose(c):
-        return deployer_cls.post_compose(c, shared_tasks)
-
-    @task
-    def setup(c):
-        """Full setup - skips if healthy"""
-        try:
-            result = shared_tasks.status(c)
-            if result.get("is_ready"):
-                success(f"{deployer_cls.service} already healthy - skipping")
-                return
-        except Exception as exc:
-            warning(f"Status check failed: {exc}")
-
-        warning(f"{deployer_cls.service} not healthy - starting install")
-        env_vars = deployer_cls.pre_compose(c)
-        if env_vars is None:
-            error("pre_compose failed")
-            return
-        deployer_cls.composing(c, env_vars)
-        deployer_cls.post_compose(c, shared_tasks)
-        success(f"{deployer_cls.service} setup complete!")
-
-    @task
     def sync(c, force=False):
         """Sync IaC state - deploy only if config changed.
 
-        A FAILED action exits non-zero so the caller (the iac-runner) sees a real
-        failure instead of a green "✅ sync completed". A 'skipped' action — incl.
-        the deliberate fail-closed skip when the remote hash is unreadable — stays
-        a success (exit 0): that safety net is preserved unchanged.
+        A FAILED action exits non-zero so the caller sees a real failure instead of a green
+        "✅ sync completed". A 'skipped' action — incl. the deliberate fail-closed skip when
+        the remote hash is unreadable — stays a success (exit 0).
         """
         result = deployer_cls.sync(c, force=force)
         if isinstance(result, dict) and result.get("action") == "failed":
@@ -1641,9 +1603,5 @@ def make_tasks(deployer_cls: type[Deployer], shared_tasks: Any) -> dict:
 
     return {
         "status": status,
-        "pre_compose": pre_compose,
-        "composing": composing,
-        "post_compose": post_compose,
-        "setup": setup,
         "sync": sync,
     }

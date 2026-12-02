@@ -8,7 +8,6 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -355,13 +354,9 @@ def write_github_output(
 
 @lru_cache(maxsize=1)
 def _default_delivery_stages() -> dict[str, dict]:
-    source = files("infra2_sdk").joinpath("data/stages.yaml")
-    with source.open(encoding="utf-8") as handle:
-        data = _yaml().safe_load(handle) or {}
-    mapping = data.get("stages")
-    if not isinstance(mapping, dict):
-        raise ValueError("stages.yaml: 'stages' must be a mapping")
-    return mapping
+    from infra2_sdk.delivery import STAGE_METADATA
+
+    return {str(k): dict(v) for k, v in STAGE_METADATA["stages"].items()}
 
 
 def load_delivery_stages(path: str | Path | None = None) -> dict[str, dict]:

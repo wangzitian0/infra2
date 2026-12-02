@@ -28,11 +28,12 @@ from common.tests.ambient_env import clear_telemetry_env, load_shared_env_contra
 
 
 def _declared() -> dict[str, tuple[str, ...]]:
-    """Each variable of the SDK contract with its aliases."""
+    """Each runtime/telemetry variable of the SDK contract with its aliases."""
+    groups = load_shared_env_contract().get("groups") or {}
     return {
         variable["name"]: tuple(variable.get("aliases") or ())
-        for variable in (load_shared_env_contract().get("groups") or {}).get("runtime")
-        or ()
+        for group_name in ("runtime", "runtime_identity", "telemetry")
+        for variable in (groups.get(group_name) or ())
     }
 
 
@@ -116,7 +117,9 @@ def test_a_retired_shell_alias_cannot_change_the_tier_a_test_sets(
     app = FastAPI()
     init_service(app, "ambient-env-tier-test", strict_otel=False)
     try:
-        assert {"/livez", "/readyz", "/health"} <= {route.path for route in app.routes}
+        routes = {route.path for route in app.routes}
+        assert {"/livez", "/health"} <= routes
+        assert "/readyz" not in routes
     finally:
         providers = getattr(app.state, "telemetry_providers", None)
         if providers is not None:
@@ -145,7 +148,9 @@ def test_a_retired_shell_version_alias_cannot_stop_a_strict_start(
     app = FastAPI()
     init_service(app, "ambient-env-test", strict_otel=True)
     try:
-        assert {"/livez", "/readyz", "/health"} <= {route.path for route in app.routes}
+        routes = {route.path for route in app.routes}
+        assert {"/livez", "/health"} <= routes
+        assert "/readyz" not in routes
     finally:
         providers = getattr(app.state, "telemetry_providers", None)
         if providers is not None:

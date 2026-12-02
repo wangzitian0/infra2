@@ -27,7 +27,7 @@ from typing import Any, Dict, List
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from infra2_sdk.service import CallableCheck, init_service, serve
+from infra2_sdk.service import ProbeResult, init_service, serve
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
@@ -892,19 +892,21 @@ def _runner_checks() -> dict[str, bool]:
     return checks
 
 
-def _runner_readiness_checker() -> tuple[bool, str]:
+def _runner_readiness_checker() -> ProbeResult:
     checks = _runner_checks()
     failing = [name for name, ok in checks.items() if not ok]
     if failing:
-        return False, f"failing={','.join(failing)}"
-    return True, "runner ready"
+        return ProbeResult(
+            name="runner", ok=False, detail=f"failing={','.join(failing)}"
+        )
+    return ProbeResult(name="runner", ok=True, detail="runner ready")
 
 
 init_service(
     app,
     name="iac-runner",
-    checks=(CallableCheck("runner", _runner_readiness_checker),),
-    enable_otel=False,
+    checks={"runner": _runner_readiness_checker},
+    strict_otel=False,
 )
 # Replace SDK generic /health with runner's flat boolean checks + in_flight_deploys contract.
 app.router.routes[:] = [

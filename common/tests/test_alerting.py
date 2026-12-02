@@ -1054,10 +1054,9 @@ def test_alerting_fastapi_endpoints_contract(monkeypatch: pytest.MonkeyPatch) ->
     assert live_res.status_code == 200
     assert live_res.json() == {"status": "alive", "service": "platform-alerting"}
 
-    # 2. /readyz
+    # 2. /readyz removed in infra2-sdk#327
     ready_res = client.get("/readyz")
-    assert ready_res.status_code == 200
-    assert ready_res.json()["status"] == "ready"
+    assert ready_res.status_code == 404
 
     # 3. /health is the SDK report (#1209); the delivery config is its one check
     health_res = client.get("/health")
@@ -1066,7 +1065,7 @@ def test_alerting_fastapi_endpoints_contract(monkeypatch: pytest.MonkeyPatch) ->
     assert health["status"] == "healthy"
     assert health["service"] == "platform-alerting"
     assert health["reasons"] == []
-    assert health["checks"]["delivery"]["status"] == "present"
+    assert health["checks"]["delivery"]["ok"] is True
     assert health["checks"]["delivery"]["detail"] == "delivery config valid"
 
     # 4. /health/feishu
@@ -1172,14 +1171,13 @@ def test_alerting_health_and_readyz_fail_on_a_bad_delivery_config(
     assert health_res.status_code == 503
     health = health_res.json()
     assert health["status"] == "unhealthy"
-    assert health["checks"]["delivery"]["status"] == "absent"
+    assert health["checks"]["delivery"]["ok"] is False
     assert health["reasons"] == [
         "delivery: Unsupported ALERT_DELIVERY_MODE: no-such-mode"
     ]
 
     ready_res = client.get("/readyz")
-    assert ready_res.status_code == 503
-    assert ready_res.json()["status"] == "not_ready"
+    assert ready_res.status_code == 404
 
 
 def test_alerting_health_route_is_the_sdk_route(

@@ -2146,8 +2146,7 @@ _REAL_TA_HOOKS_MANIFEST_JSON = r"""{
         "ENVIRONMENT",
         "TA_EMAIL",
         "TA_MEMBER_EMAIL",
-        "TA_PASSWORD",
-        "TA_MCP_TOKEN"
+        "TA_PASSWORD"
       ],
       "cells": {
         "remove": {
@@ -3419,12 +3418,11 @@ _SCHEDULED_AUDIT_FLAG = "--run-scheduled-audit"
 def _slot_checks(manifest: reconcile.RuntimeHooksManifest):
     """Yield ``(slot, check)`` for each active check in a cell of a train slot."""
     from common.deploy import app_contract
-    from infra2_sdk.delivery import resolve_check_cells
 
     for slot in HOOK_SLOTS:
         cells = set(app_contract._SLOT_CELLS[slot])
         for check in manifest.checks:
-            if cells & set(resolve_check_cells(check)):
+            if cells & set(check.resolve_cells()):
                 yield slot, check
 
 

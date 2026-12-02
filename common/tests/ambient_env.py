@@ -34,13 +34,13 @@ def load_shared_env_contract() -> dict:
 
 
 def _contract_names() -> set[str]:
-    """Every variable and every alias that the SDK contract declares."""
+    """Every runtime/telemetry variable and alias that the SDK contract declares."""
     names: set[str] = set()
-    for variable in (load_shared_env_contract().get("groups") or {}).get(
-        "runtime"
-    ) or ():
-        names.add(variable["name"])
-        names.update(variable.get("aliases") or ())
+    groups = load_shared_env_contract().get("groups") or {}
+    for group_name in ("runtime", "runtime_identity", "telemetry"):
+        for variable in groups.get(group_name) or ():
+            names.add(variable["name"])
+            names.update(variable.get("aliases") or ())
     return names
 
 

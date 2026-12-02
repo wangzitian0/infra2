@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import re
-import sys
 import time
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from invoke import task
 from invoke.exceptions import Exit
+from common.common import check_service
 from common.deploy.routing import CANARY_SLOT
 
 from common.console import error, header, info, run_with_status, success
@@ -23,8 +24,6 @@ from common.deploy.canary_pin import (
 from common.deploy.deployer import Deployer, make_tasks
 from common.deploy.step_timing import timed_step
 from common.core.facets import SignalFacet
-
-shared_tasks = sys.modules.get("platform.30.todo.shared")
 
 
 class _WholeText(io.StringIO):
@@ -329,11 +328,15 @@ def sso_setup(c):
     success("Todo SSO setup complete")
 
 
-if shared_tasks:
-    _tasks = make_tasks(TodoDeployer, shared_tasks)
-    status = _tasks["status"]
-    pre_compose = _tasks["pre_compose"]
-    composing = _tasks["composing"]
-    post_compose = _tasks["post_compose"]
-    setup = _tasks["setup"]
-    sync = _tasks["sync"]
+def _check_status(c):
+    """Check local todo canary status."""
+    return check_service(
+        c,
+        primary_canary_slot().container_prefix,
+        "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\"",
+    )
+
+
+_tasks = make_tasks(TodoDeployer, SimpleNamespace(status=_check_status))
+status = _tasks["status"]
+sync = _tasks["sync"]

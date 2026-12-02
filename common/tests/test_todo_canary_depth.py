@@ -760,14 +760,13 @@ def test_todo_runtime_hooks_manifest_declares_all_five_slots(tmp_path) -> None:
         load_hooks_manifest,
         schema3_empty_cells,
     )
-    from infra2_sdk.delivery import resolve_check_cells
 
     manifest = load_hooks_manifest(SERVICE_DIR / "runtime-hooks.manifest.json")
     assert manifest.schema_version == 3
     assert manifest.service == "platform/todo"
     checks = {check.id: check for check in manifest.checks}
     assert set(checks) == set(HOOK_SLOTS)
-    assert {cid: resolve_check_cells(check) for cid, check in checks.items()} == {
+    assert {cid: check.resolve_cells() for cid, check in checks.items()} == {
         "smoke": ("preview.operation", "staging.operation", "prod.operation"),
         "preview_gate": ("preview.post",),
         "staging_gate": ("staging.post",),

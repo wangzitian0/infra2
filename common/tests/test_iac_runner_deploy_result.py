@@ -840,10 +840,10 @@ assert hasattr(tools.vault_audit, "self_refresh")
     assert result.returncode == 0, result.stderr
 
 
-def test_run_invoke_task_preloads_stdlib_platform_before_repo_path(
+def test_run_invoke_task_dispatches_sync_pipeline_directly_without_invoke(
     monkeypatch, tmp_path
 ) -> None:
-    """Infra-011.1: repo platform/ must not shadow stdlib platform in invoke."""
+    """#2193: service sync runs common.deploy.sync_pipeline directly under -P without invoke."""
     monkeypatch.delenv("PYTHONPATH", raising=False)
     sync_runner = _load_module(
         "sync_runner_platform_shadow_under_test",
@@ -865,15 +865,15 @@ def test_run_invoke_task_preloads_stdlib_platform_before_repo_path(
     assert captured["args"] == [
         sys.executable,
         "-P",
-        "-c",
-        sync_runner.INVOKE_BOOTSTRAP,
+        "-m",
+        "common.deploy.sync_pipeline",
+        "--service",
         "postgres.sync",
     ]
-    assert "import platform" in sync_runner.INVOKE_BOOTSTRAP
-    assert "sys.path.insert(0, '.')" in sync_runner.INVOKE_BOOTSTRAP
+    assert not hasattr(sync_runner, "INVOKE_BOOTSTRAP")
     assert captured["kwargs"]["cwd"] == tmp_path
     assert captured["kwargs"]["env"]["DEPLOY_ENV"] == "staging"
-    assert "PYTHONPATH" not in captured["kwargs"]["env"]
+    assert captured["kwargs"]["env"]["PYTHONPATH"] == str(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -1058,7 +1058,14 @@ def test_run_invoke_task_keeps_existing_vault_root_token(monkeypatch, tmp_path) 
 
     assert result["success"] is True
     assert captured["calls"] == [
-        [sys.executable, "-P", "-c", sync_runner.INVOKE_BOOTSTRAP, "postgres.sync"]
+        [
+            sys.executable,
+            "-P",
+            "-m",
+            "common.deploy.sync_pipeline",
+            "--service",
+            "postgres.sync",
+        ]
     ]
     assert captured["kwargs"]["env"]["VAULT_ROOT_TOKEN"] == "existing-root"
 
@@ -1225,7 +1232,14 @@ def test_run_invoke_task_does_not_resolve_vault_root_token_from_1password(
 
     assert result["success"] is True
     assert captured["calls"] == [
-        [sys.executable, "-P", "-c", sync_runner.INVOKE_BOOTSTRAP, "postgres.sync"],
+        [
+            sys.executable,
+            "-P",
+            "-m",
+            "common.deploy.sync_pipeline",
+            "--service",
+            "postgres.sync",
+        ],
     ]
     assert "VAULT_ROOT_TOKEN" not in captured["invoke_env"]
 
@@ -1639,10 +1653,10 @@ def test_removed_github_webhook_and_openapi_contract(monkeypatch) -> None:
     spec = openapi.json()
     paths = spec["paths"]
     assert "/webhook" not in paths
+    assert "/readyz" not in paths
     for expected_path in (
         "/health",
         "/livez",
-        "/readyz",
         "/deploy",
         "/deploy/status",
         "/deploy/status/{deployment_id}",

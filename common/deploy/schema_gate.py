@@ -1,6 +1,7 @@
-"""Pre-deploy schema gate: runs ``python -m infra2_sdk.storage check-schema`` inside the
-app's own published image, against the target env's live database (#698, #1824, SSOT
-``ops.standards.md`` Rule 7 / Infra-022 TODOWRITE:20).
+"""Pre-deploy schema gate: runs ``python -m infra2_sdk.delivery check-schema`` (or
+``infra2_sdk.storage check-schema`` on v4.10-v4.14) inside the app's own published image,
+against the target env's live database (#698, #1824, SSOT ``ops.standards.md`` Rule 7 /
+Infra-022 TODOWRITE:20).
 
 Why this needs SSH to the VPS rather than running in-process: the check imports the
 app's own SQLAlchemy metadata (``src.database:Base.metadata``). A real answer requires
@@ -50,7 +51,7 @@ from dataclasses import dataclass
 
 from common.deploy.in_service import container_names
 
-# The SDK schema check exit codes (infra2_sdk.storage check-schema). 2 is argparse's
+# The SDK schema check exit codes (infra2_sdk.delivery check-schema). 2 is argparse's
 # usage error. Every code except EXIT_OK blocks the deploy.
 EXIT_OK = 0
 EXIT_BLOCKED = 1

@@ -16,8 +16,7 @@ Time-series database for observability data storage (logs, metrics, traces).
 | `compose.yaml` | Docker Compose (init + zookeeper + clickhouse) |
 | `config.xml` | ClickHouse server config template (rendered per env) |
 | `users.xml` | User and permissions configuration |
-| `deploy.py` | ClickHouseDeployer |
-| `shared_tasks.py` | Health check status() |
+| `deploy.py` | ClickHouseDeployer and health status check |
 
 ## Architecture
 
@@ -42,9 +41,7 @@ Time-series database for observability data storage (logs, metrics, traces).
 python -m tools.deploy_v2 --service platform/clickhouse --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
 
 # Repair/debug only
-invoke clickhouse.pre-compose
-invoke clickhouse.composing
-invoke clickhouse.post-compose
+invoke clickhouse.sync --force
 
 # Check status
 invoke clickhouse.status

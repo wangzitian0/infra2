@@ -44,11 +44,7 @@ if _CHECKOUT_PATH not in sys.path:
 
 WORKSPACE_LOCK_FILE = Path("/tmp/workspace.lock")
 DEPLOYMENT_LOCK_FILE = Path("/tmp/deployment.lock")
-INVOKE_BOOTSTRAP = (
-    "import platform, runpy, sys; "
-    "sys.path.insert(0, '.'); "
-    "runpy.run_module('invoke', run_name='__main__')"
-)
+SYNC_PIPELINE_MODULE = "common.deploy.sync_pipeline"
 
 # A deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of the
 # checked-out ref, so the task imports the infra2-sdk that the ref locks, not the SDK of
@@ -867,12 +863,12 @@ def run_invoke_task(
     action: str | None = None,
     python: str | None = None,
 ) -> dict:
-    """Run an invoke task with timeout and return result.
+    """Run direct SyncPipeline service sync in the ref venv with timeout and return result.
 
     ``python`` is the interpreter of the ref venv (``prepare_ref_env``).
     """
     logger.info(
-        f"Running: invoke {task_name} (env={deploy_env}, timeout={DEPLOY_TIMEOUT}s)"
+        f"Running: SyncPipeline {task_name} (env={deploy_env}, timeout={DEPLOY_TIMEOUT}s)"
     )
 
     env_vars = {
@@ -890,14 +886,24 @@ def run_invoke_task(
         # name is kept for one release so a child at an older iac_ref still finds it.
         env_vars["VAULT_TOKEN"] = vault_root_token
         env_vars["VAULT_ROOT_TOKEN"] = vault_root_token
+    repo_root = str(Path(repo_path).resolve())
+    existing_pp = env_vars.get("PYTHONPATH", "").strip()
+    env_vars["PYTHONPATH"] = f"{repo_root}:{existing_pp}" if existing_pp else repo_root
     # The child prints through rich, which wraps at 80 columns when stdout is a pipe;
     # a wrapped verdict line is a fragment. Give it room.
     env_vars.setdefault("COLUMNS", "200")
-    logger.info("Invoke child env: %s", safe_invoke_env_summary(env_vars))
+    logger.info("Sync child env: %s", safe_invoke_env_summary(env_vars))
 
     try:
         result = subprocess.run(
-            [python or sys.executable, "-P", "-c", INVOKE_BOOTSTRAP, task_name],
+            [
+                python or sys.executable,
+                "-P",
+                "-m",
+                SYNC_PIPELINE_MODULE,
+                "--service",
+                task_name,
+            ],
             cwd=repo_path,
             capture_output=True,
             text=True,
@@ -959,10 +965,9 @@ def run_sync_pipeline_spec(
     if vault_root_token := resolve_vault_token(env_vars):
         env_vars["VAULT_TOKEN"] = vault_root_token
         env_vars["VAULT_ROOT_TOKEN"] = vault_root_token
+    repo_root = str(Path(repo_path).resolve())
     existing_pp = env_vars.get("PYTHONPATH", "").strip()
-    env_vars["PYTHONPATH"] = (
-        f"{repo_path}:{existing_pp}" if existing_pp else str(repo_path)
-    )
+    env_vars["PYTHONPATH"] = f"{repo_root}:{existing_pp}" if existing_pp else repo_root
     env_vars.setdefault("COLUMNS", "200")
     try:
         result = subprocess.run(

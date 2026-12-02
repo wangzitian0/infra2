@@ -479,7 +479,7 @@ def test_active_docs_imports_dotted_refs_and_test_paths_resolve() -> None:
 
 def test_sdk_dotted_reference_resolver_rejects_hyphen_and_missing_attr() -> None:
     assert _resolve_dotted("infra2_sdk.config", sdk=True) is None
-    assert _resolve_dotted("infra2_sdk.delivery.resolve_check_cells", sdk=True) is None
+    assert _resolve_dotted("infra2_sdk.delivery.STAGE_METADATA", sdk=True) is None
     assert "hyphenated" in (_resolve_dotted("infra2-sdk.config", sdk=True) or "")
     assert _resolve_dotted("infra2_sdk.config.nonexistent_attr", sdk=True) is not None
 

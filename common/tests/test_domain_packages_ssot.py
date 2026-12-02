@@ -174,7 +174,7 @@ def test_truealpha_deploy_s3_fails_closed(monkeypatch) -> None:
     def broken_probe_s3(*args, **kwargs):
         raise ConnectionRefusedError("S3 connection failed")
 
-    monkeypatch.setattr("infra2_sdk.storage.probe_s3", broken_probe_s3)
+    monkeypatch.setattr("infra2_sdk.storage.S3.probe", broken_probe_s3)
 
     with pytest.raises(RuntimeError, match="unreachable; failing deploy closed"):
         AppDeployer._ensure_s3_bucket(MagicMock())

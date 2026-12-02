@@ -448,7 +448,7 @@ def test_exit_codes_equal_the_sdk_schema_check_codes():
         [
             sys.executable,
             "-m",
-            "infra2_sdk.storage",
+            "infra2_sdk.delivery",
             "check-schema",
             "--metadata",
             "src.database:Base.metadata",

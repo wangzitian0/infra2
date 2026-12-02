@@ -18,12 +18,6 @@ def _load_deploy_module():
     return load_repo_module(SERVICE_DIR / "deploy.py", "truealpha_app_deploy")
 
 
-def _load_shared_tasks_module():
-    return load_repo_module(
-        SERVICE_DIR / "shared_tasks.py", "truealpha_app_shared_tasks"
-    )
-
-
 def test_api_router_does_not_claim_the_bare_api_prefix() -> None:
     """truealpha#463: a bare PathPrefix(`/api`) on the llm router claims every
     /api/* path on the shared Host, including web's own Next.js API routes
@@ -134,7 +128,7 @@ def test_app_host_is_bare_domain_in_production_and_prefixed_elsewhere() -> None:
 
 
 def test_status_combines_boolean_readiness_instead_of_truthy_result_dicts(monkeypatch):
-    module = _load_shared_tasks_module()
+    module = _load_deploy_module()
     results = iter(
         [
             {"is_ready": False, "details": "Unhealthy"},

@@ -36,14 +36,12 @@ def hook_budget_from_manifest(manifest: Any, cell_id: str) -> int | None:
     Equals the smaller of ``CELL_POLICIES[cell_id].budget_seconds`` and the sum of
     active check ``timeout_seconds`` in that cell, or ``None`` when no active check runs.
     """
-    from infra2_sdk.delivery import CELL_POLICIES, resolve_check_cells
+    from infra2_sdk.delivery import CELL_POLICIES
 
     policy = CELL_POLICIES.get(cell_id)
     if policy is None:
         return None
-    active = [
-        check for check in manifest.checks if cell_id in resolve_check_cells(check)
-    ]
+    active = [check for check in manifest.checks if cell_id in check.resolve_cells()]
     if not active:
         return None
     timeout_sum = sum(check.timeout_seconds for check in active)

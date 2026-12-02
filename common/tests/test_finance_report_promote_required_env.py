@@ -13,10 +13,10 @@ import re
 from pathlib import Path
 
 import pytest
-from infra2_sdk.config import EnvironmentManifest, assert_env
 
 from common.deploy.steps import app_rollout
 from common.deploy.env_config import app_compose_env_config
+from common.security.manifest_model import EnvironmentManifest, assert_env
 from common.tests.compose_env import compiled_vault_template, container_env
 
 APP = Path(__file__).resolve().parents[2] / "finance_report/finance_report/10.app"

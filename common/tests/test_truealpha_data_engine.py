@@ -23,12 +23,6 @@ def _load_deploy_module():
     return load_repo_module(SERVICE_DIR / "deploy.py", "truealpha_data_engine_deploy")
 
 
-def _load_shared_tasks_module():
-    return load_repo_module(
-        SERVICE_DIR / "shared_tasks.py", "truealpha_data_engine_shared_tasks"
-    )
-
-
 class _Secrets:
     def __init__(self, values):
         self.values = values
@@ -58,7 +52,7 @@ def test_service_is_registry_discovered_and_not_public():
 
 
 def test_status_health_commands_are_safe_for_remote_single_quote_wrapper():
-    module = _load_shared_tasks_module()
+    module = _load_deploy_module()
 
     assert not hasattr(module, "WEBSERVER_HEALTH_COMMAND")
     assert "'" not in module.DAEMON_HEALTH_COMMAND

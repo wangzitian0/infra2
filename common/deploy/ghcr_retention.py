@@ -26,11 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import httpx
-from infra2_sdk.service import (
-    HttpClientSettings,
-    create_http_client,
-    request_with_retry,
-)
+from infra2_sdk.http import create_http_client
 
 OWNER = "wangzitian0"
 # The App packages that publish one version set per commit. Small packages
@@ -157,9 +153,7 @@ class Ghcr:
     ):
         self.owner = owner
         self.sleep = sleep
-        self.client = client or create_http_client(
-            HttpClientSettings(timeout_seconds=30.0), propagate_trace=False
-        )
+        self.client = client or create_http_client(timeout=30.0, propagate_trace=False)
         self.api_headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -168,16 +162,22 @@ class Ghcr:
 
     def _get(self, url: str, **kwargs) -> httpx.Response:
         """GET with 3 attempts on a timeout, a connection error or a 5xx. A read changes nothing."""
-        return request_with_retry(
-            self.client,
-            "GET",
-            url,
-            max_attempts=3,
-            retry_statuses=(500, 502, 503, 504),
-            backoff_base=0.25,
-            sleep=self.sleep,
-            **kwargs,
-        )
+        attempts = 3
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            if attempt:
+                self.sleep(0.25 * (2 ** (attempt - 1)))
+            try:
+                reply = self.client.request("GET", url, **kwargs)
+            except (httpx.TimeoutException, httpx.TransportError):
+                if last:
+                    raise
+                continue
+            if reply.status_code in (500, 502, 503, 504) and not last:
+                reply.close()
+                continue
+            return reply
+        raise AssertionError("unreachable")
 
     def versions(self, package: str, attempts: int = 3) -> list[Version]:
         """List twice and require the same ids. A deletion during a paged list skips a version."""

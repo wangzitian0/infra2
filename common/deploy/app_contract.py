@@ -41,10 +41,7 @@ from common.deploy.stage_hooks import (
     parse_hooks_manifest,
     run_cell,
 )
-from infra2_sdk.delivery import (
-    RuntimeHooksManifest,
-    resolve_check_cells,
-)
+from infra2_sdk.delivery import RuntimeHooksManifest
 from common.deploy.git_refs import next_patch_tag
 from common.security.manifest_merge import merge_manifests
 from common.security.manifest_model import (
@@ -78,7 +75,6 @@ HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = (
     "TA_EMAIL",
     "TA_MEMBER_EMAIL",
     "TA_PASSWORD",
-    "TA_MCP_TOKEN",
 )
 
 
@@ -758,7 +754,7 @@ def schema3_empty_cells(manifest: RuntimeHooksManifest, slot: str) -> tuple[str,
 
     ``run_cell`` fails a cell with 0 active checks, so an empty cell would fail its stage.
     """
-    filled = {cell for check in manifest.checks for cell in resolve_check_cells(check)}
+    filled = {cell for check in manifest.checks for cell in check.resolve_cells()}
     return tuple(cell for cell in _SLOT_CELLS.get(slot, ()) if cell not in filled)
 
 
@@ -766,7 +762,7 @@ def slot_checkout_lineage(manifest: RuntimeHooksManifest, slot: str) -> bool:
     """True when an active check in a cell of ``slot`` sets ``checkout_lineage``."""
     cells = set(_SLOT_CELLS.get(slot, ()))
     return any(
-        check.checkout_lineage and cells & set(resolve_check_cells(check))
+        check.checkout_lineage and cells & set(check.resolve_cells())
         for check in manifest.checks
     )
 
@@ -777,7 +773,7 @@ def schema3_required_env(manifest: RuntimeHooksManifest, slot: str) -> tuple[str
     cells = set(_SLOT_CELLS.get(slot, ()))
     names = list(manifest.required_env)
     for check in manifest.checks:
-        if cells & set(resolve_check_cells(check)):
+        if cells & set(check.resolve_cells()):
             names.extend(check.required_env)
     return tuple(dict.fromkeys(names))
 
