@@ -11,7 +11,7 @@ name: Ops Checks
 "on":
   schedule:
     - cron: "37 2 * * *"
-    - cron: "47 * * * *" # hourly Dokploy preview leak detection
+    - cron: "47 */6 * * *" # every 6h Dokploy preview leak detection
     - cron: "27 4 * * *" # daily re-ensure of the VPS host-hygiene Dokploy schedule
     - cron: "17 7 * * *" # daily facet reconcile: compose_id + config-hash + dns drift (#542)
     - cron: "17 8 * * *" # daily Vault self-refresh audit (#531)
@@ -50,7 +50,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.event_name == 'schedule' && github.event.schedule == '37 2 * * *' && 'infra2-scheduled-app-audit' || github.event_name == 'schedule' && github.event.schedule == '47 * * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && github.event.schedule == '7 6 * * *' && 'infra2-hook-duration-report' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
+  group: ${{ github.event_name == 'schedule' && github.event.schedule == '37 2 * * *' && 'infra2-scheduled-app-audit' || github.event_name == 'schedule' && github.event.schedule == '47 */6 * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && github.event.schedule == '7 6 * * *' && 'infra2-hook-duration-report' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
   cancel-in-progress: false
 
 env:
@@ -97,6 +97,7 @@ jobs:
           # checkout carries no tags and would report "production IaC state is unknown"
           # every night.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -257,6 +258,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -285,7 +287,6 @@ jobs:
           TA_EMAIL: ${{ secrets.TA_EMAIL }}
           TA_MEMBER_EMAIL: ${{ secrets.TA_MEMBER_EMAIL }}
           TA_PASSWORD: ${{ secrets.TA_PASSWORD }}
-          TA_MCP_TOKEN: ${{ secrets.TA_MCP_TOKEN }}
           WAIT_FOR_STAGING_READY: "1"
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -394,7 +395,7 @@ jobs:
   preview-leak-check:
     # signal: preview-leak-check
     name: Detect leaked Dokploy previews
-    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '47 * * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'preview-leak-check' || inputs.task == 'all')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '47 */6 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'preview-leak-check' || inputs.task == 'all')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -770,6 +771,7 @@ jobs:
           # The deployed-template check reads the stack at the production/v* marker;
           # a shallow checkout has no tags and no tag trees.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6

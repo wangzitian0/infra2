@@ -1967,3 +1967,116 @@ def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> Non
         repo="o/r", token="tok", wanted={"4.15.2"}, opener=gh
     )
     assert found == {"4.15.2"}
+
+
+def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwise(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+) -> None:
+    """#2193: --check-post-caches prints false when App units are hash-skipped or absent, and true otherwise."""
+    records = tmp_path / "records"
+    records.mkdir()
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/v9.9.2")
+    monkeypatch.setattr(reconcile, "assert_release_ref", lambda *_a, **_k: None)
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda _root, rev=None, **_k: {"truealpha/app": "v0.3.41"},
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "build_plan",
+        lambda *_a, **_k: reconcile.ReconcilePlan(
+            changed_files=["harness/repos.yaml"],
+            selected={"truealpha/app": "test"},
+            ignored={},
+            dropped=[],
+            staging_services=["truealpha/app"],
+            prod_services=["truealpha/app"],
+            not_yet_in_production=[],
+            app_release_tags={"truealpha/app": "v0.3.41"},
+        ),
+    )
+
+    # 1. No operation StageRecord -> fail open (true)
+    assert (
+        reconcile.main(
+            [
+                "--check-post-caches",
+                "--before",
+                "v9.9.1",
+                "--after",
+                "v9.9.2",
+                "--env",
+                "staging",
+                "--changed-file",
+                "harness/repos.yaml",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "true"
+
+    # 2. operation StageRecord says all truealpha services skipped & pin unchanged -> false
+    writer.write_stage_record(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v9.9.2",
+        ref="refs/tags/v9.9.2",
+        event="tag",
+        run_url=RUN_URL,
+        started_at="2026-12-01T00:00:00Z",
+        checks=[writer.CheckVerdict("staging:truealpha/app", True)],
+        deploy_outcomes={
+            "truealpha/app": "skipped",
+            "truealpha/data_engine": "skipped",
+        },
+        directory=records,
+    )
+    assert (
+        reconcile.main(
+            [
+                "--check-post-caches",
+                "--before",
+                "v9.9.1",
+                "--after",
+                "v9.9.2",
+                "--env",
+                "staging",
+                "--changed-file",
+                "harness/repos.yaml",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "false"
+
+    # 3. Pin advanced since before -> true even if operation StageRecord said skipped
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda _root, rev=None, **_k: (
+            {"truealpha/app": "v0.3.40"}
+            if rev == "v9.9.1"
+            else {"truealpha/app": "v0.3.41"}
+        ),
+    )
+    assert (
+        reconcile.main(
+            [
+                "--check-post-caches",
+                "--before",
+                "v9.9.1",
+                "--after",
+                "v9.9.2",
+                "--env",
+                "staging",
+                "--changed-file",
+                "harness/repos.yaml",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "true"

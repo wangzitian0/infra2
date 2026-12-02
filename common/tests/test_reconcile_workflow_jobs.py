@@ -321,7 +321,6 @@ BEFORE_SECRETS = frozenset(
         "TA_EMAIL",
         "TA_MEMBER_EMAIL",
         "TA_PASSWORD",
-        "TA_MCP_TOKEN",
         "INFRA2_OUT_OF_BAND_ALERT_DELIVERY_MODE",
         "INFRA2_OUT_OF_BAND_FEISHU_WEBHOOK_URL",
         "INFRA2_OUT_OF_BAND_FEISHU_APP_ID",
@@ -440,9 +439,26 @@ def test_a_production_run_passes_post_no_hook_secret() -> None:
     each hook secret of `post` is the empty string when `promote_prod` is true."""
     env = _load()["jobs"]["post"]["env"]
     hook = {k: v for k, v in env.items() if "secrets." in str(v)}
-    assert set(hook) == {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD", "TA_MCP_TOKEN"}
+    assert set(hook) == {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"}
     for name, value in hook.items():
         assert value == "${{ !inputs.promote_prod && secrets.%s || '' }}" % name
+
+
+def test_post_gates_bun_and_app_caches_on_post_plan_after_downloading_operation_record() -> (
+    None
+):
+    """#2193: post downloads the operation StageRecord before deciding whether Bun and
+    App tool caches need restoring (so hash-skip trains skip ~400MB cache work)."""
+    post_steps = _load()["jobs"]["post"]["steps"]
+    names = [s.get("name") for s in post_steps]
+    dl_idx = names.index("Download operation stage record")
+    plan_idx = names.index("Check whether post needs App tool caches")
+    bun_idx = names.index("Install bun")
+    cache_idx = names.index("Restore App tool caches")
+    assert dl_idx < plan_idx < bun_idx < cache_idx
+    cond = "${{ steps.post-plan.outputs.needs_app_caches != 'false' }}"
+    assert post_steps[bun_idx]["if"] == cond
+    assert post_steps[cache_idx]["if"] == cond
 
 
 def test_every_job_has_its_own_permissions_and_the_workflow_default_is_read_only() -> (

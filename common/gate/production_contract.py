@@ -77,7 +77,7 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
 # UNGATED_JOBS declares its exact minimal secret boundary so adding an unrelated deploy
 # or runtime secret to any scheduled/ungated job fails closed.
 _TA_HOOK_SECRETS: frozenset[str] = frozenset(
-    {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD", "TA_MCP_TOKEN"}
+    {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"}
 )
 _OOB_ALERT_SECRETS: frozenset[str] = frozenset(
     {

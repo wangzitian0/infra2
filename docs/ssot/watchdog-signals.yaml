@@ -859,7 +859,7 @@ signals:
     failure_class: config-drift
     layer: github
     severity: warning
-    cadence: 1h
+    cadence: 6h
     tier: hour
     type: alert
     consecutive_failures: 1
