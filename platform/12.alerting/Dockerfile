@@ -19,7 +19,7 @@ COPY uv.lock tools/sdk_requirement.py /tmp/sdk/
 RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
     && for attempt in 1 2 3; do \
         pip install --no-cache-dir "pyyaml>=6,<7" "$sdk" && exit 0; \
-        sleep $((attempt * 5)); \
+        [ "$attempt" = 3 ] || sleep $((attempt * 5)); \
     done; exit 1
 
 COPY platform/12.alerting/app.py /app/app.py

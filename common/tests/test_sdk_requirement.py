@@ -166,7 +166,7 @@ _IMAGE_ASSIGN_RE = re.compile(
 )
 _IMAGE_RETRY_RE = re.compile(
     r" && for attempt in 1 2 3; do pip install (?P<args>[^;]+) && exit 0;"
-    r" sleep \$\(\(attempt \* 5\)\); done; exit 1"
+    r' \[ "\$attempt" = 3 \] \|\| sleep \$\(\(attempt \* 5\)\); done; exit 1'
 )
 
 
@@ -200,8 +200,8 @@ def test_each_image_installs_the_locked_requirement(rel: str) -> None:
     assert "tomllib" not in text, f"{rel} holds its own copy of the lock reader"
     assign_line, extras = _image_assign_line(text, rel)
     run = _run_instruction(text, assign_line)
-    # The install makes at most 3 attempts (#2166). A failed assignment skips the loop
-    # and the instruction exits 1.
+    # The install makes at most 3 attempts, with a wait only between two attempts, as
+    # scripts/ci_retry.sh (#2166). A failed assignment skips the loop and exits 1.
     retry = _IMAGE_RETRY_RE.fullmatch(run[len(assign_line) :])
     assert run.startswith(assign_line) and retry is not None, (
         f"{rel}: the SDK install is not the 3-attempt loop: {run}"

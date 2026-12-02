@@ -43,7 +43,7 @@ COPY uv.lock tools/sdk_requirement.py /tmp/sdk/
 RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
     && for attempt in 1 2 3; do \
         pip install --no-cache-dir -r requirements.txt "$sdk" && exit 0; \
-        sleep $((attempt * 5)); \
+        [ "$attempt" = 3 ] || sleep $((attempt * 5)); \
     done; exit 1
 # Each deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of its
 # ref, so it imports the SDK that the ref locks, not the SDK above (#1822).
