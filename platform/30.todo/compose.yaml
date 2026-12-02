@@ -15,7 +15,7 @@ services:
     command:
     - sh
     - -c
-    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_4_14_app:|; s|/postgres$|/todo_4_14|')" && export SERVICE_VERSION="v4.14.4" && exec python /app/app.py
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_4_14_app:|; s|/postgres$|/todo_4_14|')" && export SERVICE_VERSION="v4.14.4" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
     x-vault: {}
     x-capabilities:
       s3: {}
@@ -77,7 +77,7 @@ services:
     command:
     - sh
     - -c
-    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.3" && exec python /app/app.py
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.3" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
     x-vault: {}
     x-capabilities:
       s3: {}

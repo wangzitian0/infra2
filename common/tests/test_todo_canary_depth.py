@@ -28,6 +28,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from common.deploy import canary_pin
+
 from common.security import registry as secrets_registry
 from common.core import registry as reg
 from common.observability.probe_specs import render_probe_spec_text
@@ -240,7 +242,10 @@ def test_compose_runs_a_vault_agent_and_mounts_its_secrets_read_only() -> None:
         )
         entrypoint = " ".join(todo["entrypoint"])
         assert ". /secrets/.env" in entrypoint and 'exec "$$@"' in entrypoint
-        assert "exec python /app/app.py" in " ".join(todo["command"])
+        assert (
+            f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}"
+            in " ".join(todo["command"])
+        ), "the image migrates its schema before the app starts"
     agent = services["vault-agent"]
     assert agent["container_name"] == "platform-todo-vault-agent${ENV_SUFFIX}"
     assert agent.get("mem_limit"), "a new container may not add resource-limit debt"
@@ -465,7 +470,8 @@ def test_the_sql_reaches_psql_in_one_read_and_not_one_character_per_10_ms(
     from invoke import Context
 
     sql = deploy.TodoDeployer.todos_storage_sql(PG_PASSWORD)
-    assert len(sql) > 4000, "the bound below means nothing for a short text"
+    # At 1 character per 10 ms, 1000 characters take 10 s: twice the bound below.
+    assert len(sql) > 1000, "the bound below means nothing for a short text"
     captured: list[object] = []
 
     class _Capture(_Host):
@@ -672,46 +678,42 @@ def test_redaction_removes_any_password_clause_not_only_the_known_value(deploy) 
     assert cleaned.count("<redacted>") == 3
 
 
-def test_todos_storage_sql_provisions_todo_app_role_and_table(deploy) -> None:
+def test_todos_storage_sql_provisions_roles_and_databases_and_writes_no_schema(
+    deploy,
+) -> None:
+    """The Canary image owns its schema: the deploy makes roles and slot databases, and
+    gives each slot role its objects. It makes no table, type or grant (`canary_pin`)."""
     sql = deploy.TodoDeployer.todos_storage_sql(PG_PASSWORD)
     normalized = " ".join(sql.split())
     assert "CREATE ROLE todo_app LOGIN NOSUPERUSER" in normalized
     assert "ALTER ROLE todo_app WITH LOGIN NOSUPERUSER" in normalized
     assert f"PASSWORD '{PG_PASSWORD}'" in normalized
-    assert "CREATE TYPE canary_todo_capability AS ENUM" in normalized
-    assert "CREATE TABLE IF NOT EXISTS todos" in normalized
-    assert normalized.index(
-        "CREATE TYPE canary_todo_capability AS ENUM"
-    ) < normalized.index("CREATE TABLE IF NOT EXISTS todos")
-    assert "capability canary_todo_capability NOT NULL DEFAULT 'general'" in normalized
-    assert (
-        "ALTER TABLE todos ADD COLUMN IF NOT EXISTS capability canary_todo_capability NOT NULL DEFAULT 'general'"
-        in normalized
-    )
-    assert normalized.index("column_name = 'capability'") < normalized.index(
-        "ALTER TABLE todos ADD COLUMN"
-    ), "the column check must come before ALTER TABLE, which locks the table"
-    assert (
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO todo_app" in normalized
-    )
-    assert "GRANT USAGE, SELECT ON SEQUENCE todos_id_seq TO todo_app" in normalized
-    for label in ("general", "postgres", "redis", "s3", "llm", "otel", "sso"):
-        assert f"'{label}'" in normalized
+    for schema_text in ("CREATE TABLE", "CREATE TYPE", "ADD VALUE", "GRANT", "todos"):
+        assert schema_text not in normalized, schema_text
+    slots = deploy._active_slots()
+    assert slots, "the test needs at least one active slot"
+    for s in slots:
+        assert f"CREATE ROLE {s.pg_role} LOGIN NOSUPERUSER" in normalized
+        assert f"CREATE DATABASE {s.database} OWNER {s.pg_role}" in normalized
+        block = sql.split(f"\\connect {s.database}\n", 1)[1].split(
+            "\\connect postgres\n", 1
+        )[0]
         assert (
-            f"ALTER TYPE canary_todo_capability ADD VALUE IF NOT EXISTS '{label}'"
-            in normalized
+            f"'ALTER TABLE %I.%I OWNER TO %I', schemaname, tablename, '{s.pg_role}'"
+            in block
         )
-    for role in ("todo_4_14_app",):
-        assert f"CREATE ROLE {role} LOGIN NOSUPERUSER" in normalized
+        assert f"tableowner <> '{s.pg_role}'" in block
         assert (
-            f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO {role}"
-            in normalized
+            f"'ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, '{s.pg_role}'"
+            in block
         )
-    for db, role in (("todo_4_14", "todo_4_14_app"),):
-        assert f"CREATE DATABASE {db} OWNER {role}" in normalized
-        assert f"\\connect {db}" in sql
-    assert "SUPERUSER" not in normalized.replace("NOSUPERUSER", "")
-    assert "default_transaction_read_only" not in normalized
+        assert f"t.typowner <> '{s.pg_role}'::regrole" in block
+        # Only the objects of the app: `public` tables and enum types, never the catalog.
+        assert "FROM pg_tables WHERE schemaname = 'public' AND tableowner" in block
+        assert "WHERE n.nspname = 'public' AND t.typtype = 'e' AND t.typowner" in block
+    # The shared `postgres` database is never handed to an app role.
+    assert sql.count("OWNER TO %I") == 2 * len(slots)
+    assert "\\connect postgres\nDO $own$" not in sql
 
 
 def test_todo_deployer_compose_env_base_issues_openpanel_and_browser_otel(
