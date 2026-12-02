@@ -120,7 +120,7 @@ Item kinds and fields are listed in [`tools/README.md`](../../tools/README.md#ha
 
 ### Guard Hook (Owner-Wired)
 
-`tools/orchestrator_guard_hook.py` enforces rules 1 and 2 in the main conversation. It
+`common/core/orchestrator_guard_hook.py` enforces rules 1 and 2 in the main conversation. It
 denies a foreground Bash call with a timeout above 4 minutes or a foreground wait loop
 (`until`/`while` with `sleep`, `gh run watch`, `gh pr checks --watch`), and blocks the
 turn's end once when `<scratchpad>/sweep/watch.json` lists items and no
@@ -137,7 +137,7 @@ review. To enable it, the owner adds:
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/orchestrator_guard_hook.py\""
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/common/core/orchestrator_guard_hook.py\""
           }
         ]
       }
@@ -147,7 +147,7 @@ review. To enable it, the owner adds:
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/orchestrator_guard_hook.py\""
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/common/core/orchestrator_guard_hook.py\""
           }
         ]
       }

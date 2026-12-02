@@ -398,6 +398,17 @@ __all__ = [
     "discover_deployer_data_paths",
     "inventory_data_paths",
     "load_backup_inventory",
+    "main",
     "validate_backup_inventory",
     "verify_backup_manifest",
 ]
+
+
+def main() -> int:
+    ids = validate_backup_inventory()
+    print(f"✅ Backup inventory covers {len(ids)} services")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

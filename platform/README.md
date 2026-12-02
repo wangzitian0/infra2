@@ -121,10 +121,10 @@ clickhouse ──► signoz ──► alerting
 
 ## Adding New Service
 
-Follow [`docs/onboarding/07.new-service-sop.md`](../docs/onboarding/07.new-service-sop.md) and scaffold the service via `tools.scaffold` (moved out of `infra2-sdk`):
+Follow [`docs/onboarding/07.new-service-sop.md`](../docs/onboarding/07.new-service-sop.md) and scaffold the service via `common.core.scaffold` (moved out of `infra2-sdk`):
 
 ```bash
-uv run python -m tools.scaffold \
+uv run python -m common.core.scaffold \
   <service> \
   --project platform \
   --port 8000 \

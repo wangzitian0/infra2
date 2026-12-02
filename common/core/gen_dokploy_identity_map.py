@@ -9,8 +9,8 @@ raises labelled `infra/unregistered` instead of a real service (#608).
 
 Baking the derivation (not the tree) keeps the image small and the identity real.
 
-    python3 tools/gen_dokploy_identity_map.py            # rewrite common/dokploy_identity_map.json
-    python3 tools/gen_dokploy_identity_map.py --check    # fail if it has drifted (CI)
+    python3 -m common.core.gen_dokploy_identity_map            # rewrite common/dokploy_identity_map.json
+    python3 -m common.core.gen_dokploy_identity_map --check    # fail if it has drifted (CI)
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(
             f"{path.name} has drifted from the deploy.py tree; "
-            "run `python tools/gen_dokploy_identity_map.py`",
+            "run `python -m common.core.gen_dokploy_identity_map`",
             file=sys.stderr,
         )
         return 1

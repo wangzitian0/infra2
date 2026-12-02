@@ -1,6 +1,6 @@
 """The production promotion guard: it reads stage records and refuses on any doubt (#1646).
 
-``tools/stage_records.py`` is the generic record reader. This module applies it to one
+``common/deploy/stage_record_reader.py`` is the generic record reader. This module applies it to one
 question: may this tag go to production? The `pre` job of the release train calls
 ``require_upstream_post`` through ``tools/reconcile_iac_inputs.py``.
 """

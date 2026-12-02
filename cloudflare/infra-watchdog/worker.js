@@ -16,7 +16,7 @@
 // the Healthchecks.io ping, and on an alert run one Feishu delivery.
 
 // Fail-closed: WATCHDOG_TARGETS_JSON and WATCHDOG_HEARTBEATS_JSON come solely
-// from wrangler.toml / Worker env (synced by tools/watchdog_wrangler_sync.py).
+// from wrangler.toml / Worker env (synced by common/observability/watchdog_wrangler_sync.py).
 const DEFAULT_TARGETS = [];
 const DEFAULT_HEARTBEATS = [];
 

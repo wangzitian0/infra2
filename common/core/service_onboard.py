@@ -4,7 +4,7 @@ Consolidates manual onboarding steps (1Password, Vault KV, PostgreSQL, Vault App
 Dokploy env) into a single idempotent saga that runs in ~10 seconds.
 
 Usage:
-    python -m tools.service_onboard <service> [--project apps] [--env production] [--db postgres]
+    python -m common.core.service_onboard <service> [--project apps] [--env production] [--db postgres]
     invoke service.onboard <service> [--project apps] [--env production] [--db postgres]
 """
 

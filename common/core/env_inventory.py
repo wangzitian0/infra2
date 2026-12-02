@@ -3553,7 +3553,7 @@ def doc_only(inv, repos, vocab=None):
     for _, root in repos.items():
         for f in list_files(root):
             if route(f) in (None, "docs") or f in (
-                "tools/env_inventory.py",
+                "common/core/env_inventory.py",
                 "common/tests/test_env_inventory.py",
             ):
                 continue

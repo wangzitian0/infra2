@@ -437,7 +437,7 @@ def service_id_for_component(component: str, *, signal: str = "") -> str:
 #: so every compose the deploy-queue guard swept resolved to None, it logged one warning
 #: per compose per sweep (32,236 lines in 24 h), and every alert it raised carried
 #: `infra/unregistered` instead of a real service_id (#608). Regenerate with
-#: `python tools/gen_dokploy_identity_map.py`; a test fails if it drifts from the tree.
+#: `python -m common.core.gen_dokploy_identity_map`; a test fails if it drifts from the tree.
 DOKPLOY_IDENTITY_MAP_PATH = REPO_ROOT / "common" / "dokploy_identity_map.json"
 
 

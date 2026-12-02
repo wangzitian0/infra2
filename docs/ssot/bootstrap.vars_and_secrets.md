@@ -86,7 +86,7 @@ Cloudflare 免费额度（KV 写入 1,000/天等；以昨日判定，并附 `clo
 finance_report 生产库里留着应用早已不读的 `PRIMARY_MODEL`，模板停止渲染它的那天，Dokploy 里的
 陈旧副本顶替了上去（#649）。
 
-`python3 tools/secrets_prune.py` 列出每个 service × env 的孤儿（只报名字），`--apply` 用不含孤儿
+`python3 -m common.security.secrets_prune` 列出每个 service × env 的孤儿（只报名字），`--apply` 用不含孤儿
 的文档整份重写该路径（KV v2 没有按键删除；用的是 create/update，不需要 `delete` 权限，旧版本留在
 Vault 历史里，`vault kv rollback` 可回退）。**不要**手工 `env.set` 清理。
 
@@ -100,7 +100,7 @@ Vault 历史里，`vault kv rollback` 可回退）。**不要**手工 `env.set` 
 
 ### 1.5 模板由 manifest 生成（infra2-sdk contract v2）
 
-每个服务的 `secrets.ctmpl` 与 `vault-policy.hcl` 不再手写，而是由 `tools/secrets_render.py`
+每个服务的 `secrets.ctmpl` 与 `vault-policy.hcl` 不再手写，而是由 `common/security/secrets_render.py`
 从环境 manifest 生成。`x-infra2` 栈（`compose.yaml` 带 `x-infra2`，例如 `platform/30.todo`）
 在 git 里只保留 `vault-policy.hcl`：部署时渲染模板，并把模板和 `vault-agent.hcl` 编译进 sidecar
 （`common/deploy/compose_compile.py`）。
@@ -112,7 +112,7 @@ manifest 里每个变量都声明了"谁产生它"
 `provided_by`、`composed_from` 四类；`code` 类默认值留在应用里，`release` / `decision` 由部署
 写进 compose 环境，不进 Vault。`empty_ok` 的变量在 Vault 没有值时整行省略，模板里不再出现
 `{{ else }}""`。`common/tests/test_secrets_render.py` 断言提交的文件与生成结果一致；改 manifest 后
-运行 `uv run python tools/secrets_render.py --write`。iac-runner 的 policy 是写身份（跨项目
+运行 `uv run python -m common.security.secrets_render --write`。iac-runner 的 policy 是写身份（跨项目
 create/update），不由 manifest 描述，仍然手写。app 栈（truealpha app / data_engine / preview，finance_report app / preview）也已迁移：
 模板里原来的环境默认值（S3 端点、限流阈值、Prefect 与 OTel 地址等）改由 compose 文件与
 Deployer 的 `compose_env_overrides` 提供，manifest 只描述"谁产生这个值"。
@@ -125,7 +125,7 @@ At deploy time, the receiver fetches the upstream App release manifests (`APP_UP
 1. A release of contract version 2 that adds or tightens a Vault variable (`human` or `runtime`, such as `SEC_USER_AGENT`) renders that variable directly into the Vault Agent template at deploy time without a manual sync step in `infra2`. For a release of contract version 3, see item 6.
 2. Every Vault path in the rendered policy must be granted by the stack's committed `vault-policy.hcl` at `iac_ref`; a release that requests an ungranted Vault path fails closed before deploy.
 3. Non-Vault fields that the image requires at start (`release`, `decision`, or `required`/`injected` `code` fields) must be supplied by the stack `compose.yaml` and `env.manifest.json` at `iac_ref`. Plain `code` defaults (`required=False`, `injected=False`), descriptions, `has_default`, `sensitive`, and `ci` are ignored.
-4. When a release needs a new non-Vault compose variable or a new Vault policy path, add it to the stack `compose.yaml` in `infra2`. For an App stack, run `uv run python tools/app_manifest_sync.py --write` (it regenerates `env.manifest.json` and the `secrets_render` files); for another stack, edit `env.manifest.json` and run `uv run python tools/secrets_render.py --write`. Cut an `infra2` release, and promote it to production when needed.
+4. When a release needs a new non-Vault compose variable or a new Vault policy path, add it to the stack `compose.yaml` in `infra2`. For an App stack, run `uv run python tools/app_manifest_sync.py --write` (it regenerates `env.manifest.json` and the `secrets_render` files); for another stack, edit `env.manifest.json` and run `uv run python -m common.security.secrets_render --write`. Cut an `infra2` release, and promote it to production when needed.
 5. The `env.manifest.json` of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` is generated (#1822, #1823). It is the merge of the App manifests at the `release_tag` in `harness/repos.yaml`: `APP_UPSTREAM_MANIFESTS`, plus `COMPOSE_ONLY_MANIFESTS` in `common/deploy/app_manifest_sync.py` (the finance_report frontend manifest). Do not edit these copies. `uv run python tools/app_manifest_sync.py --check` compares each copy with the projection. `--write` rewrites each copy and its `secrets_render` files. When the train PR advances an App tag, `sync_app_releases` runs the writer, and the PR carries the regenerated files. `infra-ci` runs `--check` (shard 1). `test_the_stack_supplies_every_contract_field_of_the_generated_copy` checks, independently of the release, that the compose file or the Vault template sets each contract field of each copy. A projection drops a field that a newer release dropped, so a rollback to an older App release on a newer `infra2` can fail closed with a gap.
 6. Each of these three stacks also holds `env.binding.json` (#2167). It states how infra2 supplies each variable: `source`, `provided_by`, `composed_from`, `store_key`, `scope`, `ci`, `injected` and `aliases`. It is the second output of the projection: `--write` rewrites it and `--check` compares it, as for the copy. An App manifest of contract version 2 (SDK 4.14 line) states these facts itself, so the entries of its variables follow the App. An App manifest of contract version 3 (SDK 4.15 line) states the application facts only. The projection then joins the manifest with the binding file of the working tree, so the entries of its variables stay as infra2 wrote them. `verify_app_manifests` joins a version 3 release with the binding of the infra2 release (`iac_ref`). For such a release, the `source` and `injected` of items 1 and 3 come from that binding. A version 3 variable with no entry gets the default of the application. The join fails, in `--check`, in `--write` and in the deploy preflight, in two cases: a variable that is required or has no default has no entry, or a variable of the joined manifest breaks a supply rule of the model (`supply_errors`; for example, a secret whose only source is a code default). The join reads one manifest. The rule that each `composed_from` name is a declared variable runs on the merged copy (`secrets_render`), as for version 2. An empty entry (`{}`) states that the compose file of the stack supplies the value of a required variable. To change the supply of a variable that only version 3 manifests declare, edit its entry and run `--write`. For a variable that a version 2 manifest and a version 3 manifest declare, the first manifest in the merge order decides. `--write` removes an entry that no manifest at the pinned release declares: add the entry of a new variable in the change that advances the App tag. A lost entry of an optional variable that is not a secret fails no check; the diff of the copy in the pull request shows it. The model and the join are in `common/security/manifest_model.py`.
 

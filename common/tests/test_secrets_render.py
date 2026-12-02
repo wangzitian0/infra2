@@ -1,4 +1,4 @@
-"""tools/secrets_render.py: every Vault Agent template and policy is what its manifest says (#PR-D)."""
+"""common/security/secrets_render.py: every Vault Agent template and policy is what its manifest says (#PR-D)."""
 
 from __future__ import annotations
 

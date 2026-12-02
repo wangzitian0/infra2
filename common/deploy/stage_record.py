@@ -4,7 +4,7 @@ Every stage task writes one ``infra2_sdk.stage_record.StageRecord`` after each p
 (``pre``, ``operation``, ``post``). The reconcile run (``tools.reconcile_iac_inputs``) and the
 ``record`` job of ``infra-ci.yml`` call ``write_stage_record`` and no other code builds a
 record. A workflow step uploads each file as the artifact ``stage-<env>-<phase>-<subject>``;
-``tools/stage_records.py`` (the reader, ``common/deploy/stage_record_reader.py``) reads them back.
+``common/deploy/stage_record_reader.py`` reads them back.
 
 Running the module writes the post record of one commit on main from the ``needs``
 context of the ``record`` job.

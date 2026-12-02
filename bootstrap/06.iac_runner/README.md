@@ -92,7 +92,7 @@ promotion).
 ### 4. Deploy
 
 ```bash
-invoke iac-runner.setup
+invoke iac-runner.sync --force
 ```
 
 ## Version-Based Deployment

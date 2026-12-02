@@ -193,6 +193,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(
         "ERROR: cloudflare/infra-watchdog/wrangler.toml drifted from watchdog-signals.yaml; "
-        "run python -m tools.watchdog_wrangler_sync --write"
+        "run python -m common.observability.watchdog_wrangler_sync --write"
     )
     return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
