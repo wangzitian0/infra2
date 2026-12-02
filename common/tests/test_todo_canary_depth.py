@@ -455,8 +455,9 @@ def test_ensure_role_waits_for_a_postgres_that_the_same_batch_recreated(
 def test_the_sql_reaches_psql_in_one_read_and_not_one_character_per_10_ms(
     deploy, monkeypatch
 ) -> None:
-    """Staging v3.2.95 spent 75.1 s in `secrets.postgres_role` (#2194). invoke read the
-    SQL 1 character per 10 ms. A real invoke run of `wc -c` gets each character fast.
+    """Staging v3.2.95 spent 75.1 s in `secrets.postgres_role` (#2194). invoke reads a
+    stream that is not a TTY 1 character per 10 ms. A real invoke run of `wc -c` must
+    get each character fast.
 
     ### Mutation evidence
     - `in_stream=io.StringIO(sql)` takes about 64 s here and fails the time bound.

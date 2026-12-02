@@ -31,10 +31,11 @@ class _WholeText(io.StringIO):
     """Give invoke the whole text on its first read.
 
     invoke reads a stream that is not a TTY 1 character at a time, with a 10 ms sleep
-    after each read. The 5.7 kB SQL then took about 64 s to reach psql (#2194).
+    after each read. The 5.7 kB SQL then took 75.1 s on Staging v3.2.95 (#2194).
+    The requested size is ignored on purpose.
     """
 
-    def read(self, size: int | None = -1) -> str:
+    def read(self, _size: int | None = -1, /) -> str:
         return super().read(-1)
 
 
