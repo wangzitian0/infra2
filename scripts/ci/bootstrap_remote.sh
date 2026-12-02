@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Remote IaC Runner bootstrap deploy and public /health wait loop.
-# Reused by reconcile-iac-inputs.yml (Wave 0) and deploy.yml (bootstrap).
+# Called by reconcile-iac-inputs.yml (Wave 0); shared with deploy.yml (bootstrap) separately.
 
 key_path="${INFRA2_WATCHDOG_SSH_KEY_PATH:-}"
 if [[ -z "$key_path" && -z "${INFRA2_WATCHDOG_SSH_PRIVATE_KEY:-}" ]]; then
