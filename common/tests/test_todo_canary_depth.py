@@ -452,6 +452,38 @@ def test_ensure_role_waits_for_a_postgres_that_the_same_batch_recreated(
     assert deployer.PG_ATTEMPTS * deployer.PG_RETRY_SECONDS <= 30
 
 
+def test_the_sql_reaches_psql_in_one_read_and_not_one_character_per_10_ms(
+    deploy, monkeypatch
+) -> None:
+    """Staging v3.2.95 spent 75.1 s in `secrets.postgres_role` (#2194). invoke read the
+    SQL 1 character per 10 ms. A real invoke run of `wc -c` gets each character fast.
+
+    ### Mutation evidence
+    - `in_stream=io.StringIO(sql)` takes about 64 s here and fails the time bound.
+    """
+    from invoke import Context
+
+    sql = deploy.TodoDeployer.todos_storage_sql(PG_PASSWORD)
+    assert len(sql) > 4000, "the bound below means nothing for a short text"
+    captured: list[object] = []
+
+    class _Capture(_Host):
+        def run(self, command, in_stream=None, hide=True, warn=True, **kwargs):
+            captured.append(in_stream)
+            return _Run(True, stderr="")
+
+    _stub_role_env(
+        monkeypatch, deploy.TodoDeployer, {"TODO_POSTGRES_PASSWORD": PG_PASSWORD}
+    )
+    assert deploy.TodoDeployer._ensure_todo_postgres_role(_Capture()) is True
+    (stream,) = captured
+    began = time.monotonic()
+    result = Context().run("wc -c", in_stream=stream, hide=True, warn=True)
+    seconds = time.monotonic() - began
+    assert result.ok and int(result.stdout.split()[0]) == len(sql.encode())
+    assert seconds < 5, f"invoke took {seconds:.1f} s to send {len(sql)} characters"
+
+
 def test_supply_hook_provisions_the_role_only_after_the_supply_succeeded(
     deploy, monkeypatch
 ) -> None:
@@ -602,7 +634,7 @@ def test_todos_storage_sql_provisions_todo_app_role_and_table(deploy) -> None:
     )
     assert normalized.index("column_name = 'capability'") < normalized.index(
         "ALTER TABLE todos ADD COLUMN"
-    ), "the column check must come before ALTER TABLE, which locks the table (#2194)"
+    ), "the column check must come before ALTER TABLE, which locks the table"
     assert (
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE todos TO todo_app" in normalized
     )

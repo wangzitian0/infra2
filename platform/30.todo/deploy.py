@@ -27,6 +27,17 @@ from common.core.facets import SignalFacet
 shared_tasks = sys.modules.get("platform.30.todo.shared")
 
 
+class _WholeText(io.StringIO):
+    """Give invoke the whole text on its first read.
+
+    invoke reads a stream that is not a TTY 1 character at a time, with a 10 ms sleep
+    after each read. The 5.7 kB SQL then took about 64 s to reach psql (#2194).
+    """
+
+    def read(self, size: int | None = -1) -> str:
+        return super().read(-1)
+
+
 def _active_slots() -> tuple[CanarySlot, ...]:
     return load_canary_slots()
 
@@ -145,8 +156,8 @@ class TodoDeployer(Deployer):
                 "  capability canary_todo_capability NOT NULL DEFAULT 'general',\n"
                 "  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n"
                 ");\n"
-                # ALTER TABLE takes an exclusive lock before it checks the column, and the
-                # Canary probe holds the table each 60 s. Ask the catalog first (#2194).
+                # ALTER TABLE takes an exclusive lock on todos before it checks the column.
+                # Ask the catalog first, so a deploy locks the table only to add the column.
                 "DO $col$\nBEGIN\n"
                 "  IF NOT EXISTS (SELECT 1 FROM information_schema.columns "
                 "WHERE table_schema = current_schema() AND table_name = 'todos' "
@@ -204,7 +215,7 @@ class TodoDeployer(Deployer):
             result = c.run(
                 f"ssh root@{e['VPS_HOST']} "
                 f"'docker exec -i {container} psql -U postgres -v ON_ERROR_STOP=1 -q'",
-                in_stream=io.StringIO(sql),
+                in_stream=_WholeText(sql),
                 hide=True,
                 warn=True,
             )
