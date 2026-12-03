@@ -90,20 +90,23 @@ def redact_text(text: str, env: Mapping[str, str], env_re: re.Pattern[str]) -> s
     return text
 
 
+#: The failed task names of one alert line take at most this many characters, so the
+#: error line stays in the 200-character line (#2180).
+_FAILED_TASK_NAMES_BUDGET = 90
+
+
 def failed_hook_detail(item: Mapping[str, Any]) -> str:
     """The failed tasks of one hook result and one error line (#2180).
 
     A task is a failed, not skipped check whose name is not the slot. Its form is
-    ``failed=[a, b]; <error line>``; the error line is the first failed check detail.
-    A check with the slot name is a step before each task (``env`` or ``bootstrap``):
-    then the hook summary names the step, and the check detail follows it.
+    ``failed=[a, b, +2 more]; <error line>``; the error line is the first failed check
+    detail. A check with the slot name is a step before each task (``env`` or
+    ``bootstrap``): then the hook summary names the step, and the check detail follows it.
+    The runner redacts the summary and each check detail; it does not redact
+    ``stderr_tail``, so this text never reads it.
     """
     slot = str(item.get("slot") or "")
-    raw = (
-        str(item.get("summary") or "").strip()
-        or str(item.get("stderr_tail") or "").strip()
-        or "hook failed"
-    )
+    raw = str(item.get("summary") or "").strip() or "hook failed"
     summary = raw.splitlines()[0]
     failed = [
         c
@@ -118,7 +121,15 @@ def failed_hook_detail(item: Mapping[str, Any]) -> str:
     error = next((d.splitlines()[0] for d in details if d), "")
     if not tasks:
         return summary if not error or error in summary else f"{summary}; {error}"
-    return f"failed=[{', '.join(tasks)}]; {error or summary}"
+    shown: list[str] = []
+    for i, name in enumerate(tasks):
+        rest = len(tasks) - i - 1
+        more = f", +{rest} more" if rest else ""
+        if shown and len(", ".join([*shown, name]) + more) > _FAILED_TASK_NAMES_BUDGET:
+            shown.append(f"+{len(tasks) - i} more")
+            break
+        shown.append(name)
+    return f"failed=[{', '.join(shown)}]; {error or summary}"
 
 
 def failed_hook_line(

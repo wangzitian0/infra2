@@ -1568,6 +1568,68 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
             "E   AssertionError: Version mismatch! Expected: v0.2.92, Got: v0.2.91",
             id="error-statement-before-test-id",
         ),
+        pytest.param(
+            "2026-12-03T10:15:30\nE   Failed: db down\n",
+            "",
+            "E   Failed: db down",
+            id="time-is-no-location",
+        ),
+        pytest.param(
+            "http://localhost:8080\nError: connect ECONNREFUSED\n",
+            "",
+            "Error: connect ECONNREFUSED",
+            id="url-is-no-location",
+        ),
+        pytest.param(
+            "Error:123\nUpload rejected\n",
+            "done\n",
+            "Error:123",
+            id="error-code-is-no-location",
+        ),
+        pytest.param(
+            "src/app.py:12\n✗ API health failed\n",
+            "",
+            "✗ API health failed",
+            id="diagnostic-after-location-is-no-source-line",
+        ),
+        pytest.param(
+            "",
+            "tests/conftest.py:206: in fixture\n    page.goto(url)\nSome tests failed\n",
+            "Some tests failed",
+            id="pytest-frame-head-without-error",
+        ),
+        pytest.param(
+            "at gotoStable (file:///x.mjs:92:9)\nat new Promise (<anonymous>)\n"
+            "backend unreachable\n",
+            "",
+            "backend unreachable",
+            id="node-stack-frames",
+        ),
+        pytest.param(
+            "at least one route failed\nok\n",
+            "",
+            "at least one route failed",
+            id="prose-that-starts-with-at",
+        ),
+        pytest.param(
+            "ConnectionError: retrying (1/3)\n",
+            "E   AssertionError: final status 500\n",
+            "E   AssertionError: final status 500",
+            id="pytest-error-before-retry-log",
+        ),
+        pytest.param(
+            "requests.exceptions.HTTPError: 502 Server Error, retrying\n",
+            "E       assert 500 == 200\nFAILED tests/a.py::test_health\n",
+            "E       assert 500 == 200",
+            id="pytest-long-assert",
+        ),
+        pytest.param(
+            "Using Python 3.12.3 environment at: .hook-venv\n"
+            "  × No solution found when resolving dependencies:\n",
+            "",
+            "× No solution found when resolving dependencies:",
+            id="uv-resolution-error",
+        ),
     ],
 )
 def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
@@ -1577,16 +1639,43 @@ def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
     separator. The chooser returns the line that states the error.
 
     ### Mutation evidence
-    - Without the location rule, ``node-internal-location`` returns
-      ``node:internal/modules/run_main:123``.
-    - Without the separator rule, ``node-internal-location`` returns the caret line
-      ``^`` and ``separator-first`` returns ``====``.
-    - Without the rank of error statements, ``error-statement-before-test-id`` returns
-      the ``FAILED`` line.
+    - The first location rule ``\\S+:\\d+`` fails ``error-code-is-no-location``. With
+      it, a skip of each next line (the first version) also fails
+      ``time-is-no-location`` and ``url-is-no-location``.
+    - A location that also drops a diagnostic next line fails
+      ``diagnostic-after-location-is-no-source-line``.
+    - Without the pytest frame head, ``pytest-frame-head-without-error`` returns it.
+    - Without the stack frame rule, ``node-stack-frames`` returns the first frame; with
+      ``at \\S.*`` as that rule, ``prose-that-starts-with-at`` returns ``ok``.
+    - Exception lines in rank 0 fail ``pytest-error-before-retry-log``.
+    - ``E {3}\\S`` in place of ``E {3,}\\S`` fails ``pytest-long-assert``; without
+      ``×``, ``uv-resolution-error`` returns the ``Using Python`` line.
+    - Without the separator rule, ``node-internal-location`` returns the caret line.
     """
     from common.deploy.stage_hooks import _first_diagnostic_line
 
     assert _first_diagnostic_line(stderr, stdout, "run exited with code 1") == expected
+
+
+def test_the_runner_redacts_each_env_name_that_a_github_secret_fills() -> None:
+    """#2180: a check detail goes to the post ``StageRecord``, an artifact of a public
+    repository. The runner redacts it by env name; each name of
+    ``HOOK_RUNNER_SECRET_NAMES`` must match that name rule.
+
+    ### Mutation evidence
+    - Without ``EMAIL`` in ``_SECRET_ENV_NAME``, ``TA_EMAIL`` and ``TA_MEMBER_EMAIL``
+      do not match and the value stays in the detail.
+    """
+    from common.core._sdk_wire import redact_text
+    from common.deploy.app_contract import HOOK_RUNNER_SECRET_NAMES
+    from common.deploy.stage_hooks import _SECRET_ENV_NAME
+
+    assert [n for n in HOOK_RUNNER_SECRET_NAMES if not _SECRET_ENV_NAME.search(n)] == []
+    env = {"TA_EMAIL": "member@example.test", "HOOK_SLOT": "staging_gate"}
+    assert (
+        redact_text("login failed for member@example.test", env, _SECRET_ENV_NAME)
+        == "login failed for ***"
+    )
 
 
 def test_a_red_public_ingress_after_the_deploy_fails_the_operation(

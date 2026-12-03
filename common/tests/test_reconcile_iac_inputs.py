@@ -3730,7 +3730,8 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
         "Run: https://x/runs/2"
     )
 
-    # State 2 (prod promotion + blank summary falling back to stderr_tail)
+    # State 2 (prod promotion + blank summary): the alert never reads the unredacted
+    # stderr_tail (#2180)
     state2_prod = reconcile.failure_alert_text(
         after="v3.1.46",
         results=deploy_ok,
@@ -3749,7 +3750,7 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
     )
     assert state2_prod == (
         "⚠️ Post-deploy hook FAILED for v3.1.46 (PRODUCTION promotion; container deploys succeeded).\n"
-        "- finance_report/app [smoke @ v3.1.46]: HTTP 502 Bad Gateway\n"
+        "- finance_report/app [smoke @ v3.1.46]: hook failed\n"
         "Run: https://x/runs/3"
     )
 
@@ -3775,7 +3776,10 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
     ### Mutation evidence
     - An alert that prints only the hook summary fails: ``run exited with code 1``
       names no task (0 of 28 replayed alerts named a task before #2180).
-    - A row detail without the ``[v0.3.17]`` prefix fails ``staging_gates_verdict``.
+    - A cap on the whole line instead of on the task names fails: with 7 failed tasks
+      the error line falls out of the 200 characters.
+    - A pass row without its ``[v0.3.17]`` prefix fails; ``staging_gates_verdict`` reads
+      that prefix.
     """
     e2e_error = (
         "E   playwright._impl._errors.TimeoutError: Page.expect_response: "
@@ -3843,6 +3847,25 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
         [{**failed_tasks, "status": "pass", "summary": "ok"}]
     )
     assert ok_row[0].detail == "[v0.3.17] ok"
+
+    many = {
+        **failed_tasks,
+        "checks": [
+            {"name": f"task_{i:02d}_with_a_long_name", "ok": False, "detail": "E   x"}
+            for i in range(7)
+        ],
+    }
+    many_line = reconcile.failure_alert_text(
+        after="v3.2.84",
+        results=[],
+        hook_results=[many],
+        run_url="https://x/runs/6",
+        promote_prod=False,
+    ).splitlines()[1]
+    assert many_line == (
+        "- finance_report/app [staging_gate @ v0.3.17]: failed=[task_00_with_a_long_name, "
+        "task_01_with_a_long_name, task_02_with_a_long_name, +4 more]; E   x"
+    )
 
 
 def test_resolve_stage_failure_alert_and_scheduled_audit_stage_record_contract(

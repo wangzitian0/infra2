@@ -88,7 +88,7 @@ _HOOK_PASSTHROUGH_KEYS = frozenset(
     }
 )
 _SECRET_ENV_NAME = re.compile(
-    r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|WEBHOOK|DSN)(?:_URL)?$"
+    r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|WEBHOOK|DSN|EMAIL)(?:_URL)?$"
     r"|^(?:DATABASE|REDIS)_URL$",
     re.I,
 )
@@ -247,17 +247,38 @@ _DIAGNOSTIC_PREFIXES = (
     "AssertionError",
     "RuntimeError",
 )
-#: A line that states the error: a pytest ``E`` line, ``<Name>Error: <text>`` or a
-#: ``✗`` line of a shell smoke script (#2180).
+#: Rank 0, a line that states the error: a pytest ``E`` line, a ``✗`` line of a shell
+#: smoke script, uv's ``×`` line, or ``error:``/``fatal:`` (#2180).
 _ERROR_STATEMENT_RE = re.compile(
-    r"^(?:E {3}\S|[\w.]*(?:Error|Exception)\b[^:]*:\s*\S|✗ )"
+    r"^(?:E {3,}\S|[✗×] |(?:error|fatal)(?:\[\w+\])?:\s*\S)", re.I
 )
-#: A line that is only a source location: ``file:///x.mjs:92``, ``node:internal/a:123``
-#: or the pytest frame head ``tests/conftest.py:206: in fixture``. The next line is the
+#: Rank 1, an exception line: ``<Name>Error: <text>`` or ``<Name>Exception: <text>``.
+_EXCEPTION_LINE_RE = re.compile(r"^[\w.]*(?:Error|Exception)(?:\[[^\]]*\])?:\s*\S")
+#: A line that is only a source location: ``file:///x.mjs:92``, ``node:internal/a:123``,
+#: ``src/a.py:12`` or the pytest frame head ``tests/conftest.py:206: in fixture``. A URL
+#: (``http://host:8080``), a time or ``Error:123`` is no location. The next line is the
 #: source line of that location.
-_LOCATION_LINE_RE = re.compile(r"^(?:\S+:\d+(?::\d+)?|\S+\.\w+:\d+: in \S+)$")
-#: A separator (``====``), a caret marker (``^^^^``) or a stack frame (``at f (x.js:1)``).
-_NOISE_LINE_RE = re.compile(r"^(?:[=\-_*#~^+|. ]{3,}|\^+|at \S.*)$")
+_LOCATION_LINE_RE = re.compile(
+    r"^(?!https?://)(?:"
+    r"(?:(?:file://|node:)\S+|\S*/\S*|\S+\.[A-Za-z]\w*):\d+(?::\d+)?"
+    r"|\S+\.[A-Za-z]\w*:\d+: in \S+"
+    r")$"
+)
+#: A separator (``====``), a caret marker (``^^^^``) or a stack frame:
+#: ``at f (x.js:1:2)``, ``at async x.js:3:4``, ``at new Promise (<anonymous>)``.
+_NOISE_LINE_RE = re.compile(
+    r"^(?:[=\-_*#~^+|. ]{3,}|\^+"
+    r"|at (?:async )?(?:[\w.$<>\[\] ]+ )?\(?(?:\S+:\d+(?::\d+)?|<anonymous>|native)\)?)$"
+)
+
+
+def _diagnostic_rank(line: str) -> int:
+    """0: an error statement; 1: an exception line; 2: a test result line; 3: other."""
+    if _ERROR_STATEMENT_RE.match(line):
+        return 0
+    if _EXCEPTION_LINE_RE.match(line):
+        return 1
+    return 2 if line.startswith(_DIAGNOSTIC_PREFIXES) else 3
 
 
 def _first_diagnostic_line(
@@ -265,11 +286,11 @@ def _first_diagnostic_line(
 ) -> str:
     """Return the line that states the error, for ``CheckVerdict.detail``.
 
-    The order is: an error statement (``_ERROR_STATEMENT_RE``), then a pytest
-    ``FAILED``/``ERROR`` line, then the first other line. Warning blocks, source
-    locations with their source line, separators and stack frames are not candidates.
+    The first line of the best rank wins (``_diagnostic_rank``); stderr comes before
+    stdout. Warning blocks, source locations with their source line, separators and stack
+    frames are not candidates. A diagnostic line after a location is no source line.
     """
-    ranked: list[list[str]] = [[], [], []]
+    ranked: list[list[str]] = [[], [], [], []]
     all_lines: list[str] = []
     for stream in (stderr, stdout):
         text = _strip_stream(stream)
@@ -280,16 +301,16 @@ def _first_diagnostic_line(
             if not line:
                 continue
             all_lines.append(line)
+            rank = _diagnostic_rank(line)
             if skip_source_line:
                 skip_source_line = False
-                continue
+                if rank == 3:
+                    continue
             if any(marker in line for marker in _WARNING_LINE_MARKERS):
                 in_warning = "warnings.warn(" not in line
                 continue
-            statement = bool(_ERROR_STATEMENT_RE.match(line))
-            diagnostic = statement or line.startswith(_DIAGNOSTIC_PREFIXES)
             if in_warning:
-                if diagnostic or line.startswith("Traceback"):
+                if rank < 3 or line.startswith("Traceback"):
                     in_warning = False
                 else:
                     continue
@@ -298,7 +319,7 @@ def _first_diagnostic_line(
                 continue
             if _NOISE_LINE_RE.match(line):
                 continue
-            ranked[0 if statement else 1 if diagnostic else 2].append(line)
+            ranked[rank].append(line)
     for lines in ranked:
         if lines:
             return lines[0]
