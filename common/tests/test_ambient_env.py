@@ -115,15 +115,10 @@ def test_a_retired_shell_alias_cannot_change_the_tier_a_test_sets(
     from fastapi import FastAPI
 
     app = FastAPI()
-    init_service(app, "ambient-env-tier-test", strict_otel=False)
-    try:
-        routes = {route.path for route in app.routes}
-        assert {"/livez", "/health"} <= routes
-        assert "/readyz" not in routes
-    finally:
-        providers = getattr(app.state, "telemetry_providers", None)
-        if providers is not None:
-            providers.shutdown()
+    init_service(app, "ambient-env-tier-test")
+    routes = {route.path for route in app.routes}
+    assert "/health" in routes
+    assert not {"/livez", "/readyz"} & routes
 
 
 @pytest.mark.parametrize(
@@ -131,11 +126,11 @@ def test_a_retired_shell_alias_cannot_change_the_tier_a_test_sets(
     [{}, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}],
     ids=["no-endpoint", "endpoint"],
 )
-def test_a_retired_shell_version_alias_cannot_stop_a_strict_start(
+def test_a_retired_shell_version_alias_cannot_stop_the_start(
     monkeypatch: pytest.MonkeyPatch, settings: dict[str, str]
 ) -> None:
-    """`SERVICE_VERSION` and the retired `IMAGE_TAG` with different values do not stop a
-    strict start, with or without an endpoint: the SDK does not read `IMAGE_TAG`."""
+    """`SERVICE_VERSION` and the retired `IMAGE_TAG` with different values do not stop the
+    start, with or without an endpoint: the SDK does not read `IMAGE_TAG`."""
     clear_telemetry_env(monkeypatch)
     monkeypatch.setenv("IMAGE_TAG", "2.0.0")
     monkeypatch.setenv("SERVICE_VERSION", "1.0.0")
@@ -146,12 +141,7 @@ def test_a_retired_shell_version_alias_cannot_stop_a_strict_start(
     from fastapi import FastAPI
 
     app = FastAPI()
-    init_service(app, "ambient-env-test", strict_otel=True)
-    try:
-        routes = {route.path for route in app.routes}
-        assert {"/livez", "/health"} <= routes
-        assert "/readyz" not in routes
-    finally:
-        providers = getattr(app.state, "telemetry_providers", None)
-        if providers is not None:
-            providers.shutdown()
+    init_service(app, "ambient-env-test")
+    routes = {route.path for route in app.routes}
+    assert "/health" in routes
+    assert not {"/livez", "/readyz"} & routes

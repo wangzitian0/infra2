@@ -906,7 +906,6 @@ init_service(
     app,
     name="iac-runner",
     checks={"runner": _runner_readiness_checker},
-    strict_otel=False,
 )
 # Replace SDK generic /health with runner's flat boolean checks + in_flight_deploys contract.
 app.router.routes[:] = [

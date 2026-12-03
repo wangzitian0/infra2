@@ -156,7 +156,7 @@ authoritative version of all three.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/health`, `/livez` | GET | Runner dependency health and Kubernetes/Docker probes |
+| `/health` | GET | Runner dependency health and Kubernetes/Docker probes |
 | `/openapi.json` | GET | Auto-generated OpenAPI 3.1 schema |
 | `/deploy` | POST | SHA-based deployment (GitOps) |
 | `/deploy/status/{deployment_id}` | GET | Poll deployment status by deployment ID |

@@ -157,7 +157,7 @@ result in a Feishu group message.
 
 ### Health and telemetry (#1209)
 
-`init_service` of `infra2-sdk` serves `/livez` and `/health`. The bridge adds
+`init_service` of `infra2-sdk` serves one health route, `/health`. The bridge adds
 no `/health` of its own. `/health` answers with the SDK report
 (`{"status": "healthy", "checks": {...}, "reasons": [], "service": "platform-alerting"}`)
 and 200 when the delivery config is valid. It answers 503 with `"status": "unhealthy"` and
