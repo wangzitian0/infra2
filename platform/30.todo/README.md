@@ -1,6 +1,6 @@
 # Canary Todo (Infrastructure Verification Tool)
 
-Canary service at `todo.zitian.party` (with per-slot domain `todo-<slot>.zitian.party` declared in `platform/30.todo/slots.yaml`: `v4-15` primary, `v4-14` secondary). It proves the platform's real runtime paths. The full contract is in [`docs/ssot/platform.canary_todo.md`](../../docs/ssot/platform.canary_todo.md); its section 1A is the move of this stack to the App path (#2239).
+Canary service at `todo.zitian.party` (with per-slot domain `todo-<slot>.zitian.party` declared in `platform/30.todo/slots.yaml`: `v4-15` primary, `v4-14` secondary). It proves the platform's real runtime paths. The full contract is in [`docs/ssot/platform.canary_todo.md`](../../docs/ssot/platform.canary_todo.md); its section 1A is the deploy path decision (#2239).
 
 ## Overview
 

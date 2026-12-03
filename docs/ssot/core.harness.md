@@ -97,27 +97,6 @@ This section is the one definition of the code layers of `infra2` and `infra2-sd
 
 There is no `lib` layer. "Libs" is the retired name of `common/` (#1301). In infra2, a wrapper that only renames or re-exports an SDK name is not a layer: infra2#1823 Step 4.3 replaces each one with a direct SDK import. An app decides about its own wrappers (§4).
 
-### 5.4 App units
-
-An entry of `harness/repos.yaml` is a repository. An App is a deploy unit: one stack, one release line, one served release. A repository can hold more than one App (#2239).
-
-**Target shape.** A repository entry has a list `apps:`. Each item is one App:
-
-| Key | Meaning | Default |
-|---|---|---|
-| `name` | The App project name: the stack directory `<name>/<name>/` and the service ids `<name>/<service>` | none (required) |
-| `subdir` | The folder of the App in the repository. infra2 reads the hooks manifest and the environment manifests there, and runs the hooks there | the repository root |
-| `line` | `MAJOR.MINOR`. The release sync takes only the tags of this line | each `vX.Y.Z` tag of the repository |
-| `release_tag` | The `vX.Y.Z` release that infra2 deploys | none (required) |
-| `sdk_lock` | The `uv.lock` that pins the SDK of the App, from the repository root | none (required) |
-| `health` | The public health URLs, keys `staging` and `production` | none (required) |
-
-- One function reads the App units. Each other reader of an App name, release, lock or health URL calls it.
-- Two Apps of one repository have different names. Two Apps with the same `subdir` have different `line` values.
-- The Canary Todo is two Apps of the `infra2-sdk` entry: one for each SDK minor line that it proves (`platform.canary_todo.md` §1).
-
-**Status (2026-12-03).** Not built. Each `external-application` entry is one App: its name is the last part of `path`, and `release_tag`, `sdk_lock` and `health` are keys of the entry. #2239 slice 2 moves finance_report and truealpha to `apps:` with the same values, and moves each reader to the one function.
-
 ## 6. Workspace Operation
 
 ```bash
