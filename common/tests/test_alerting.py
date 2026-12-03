@@ -1026,7 +1026,7 @@ def test_the_bridge_budgets_the_card_for_its_delivery_mode(monkeypatch) -> None:
 
 
 def test_alerting_fastapi_endpoints_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify alerting service FastAPI endpoints (/livez, /readyz, /health, /signoz/webhook)."""
+    """Verify alerting service FastAPI endpoints (/health, /signoz/webhook); /livez and /readyz are gone."""
     import importlib.util
     from starlette.testclient import TestClient
 
@@ -1049,10 +1049,8 @@ def test_alerting_fastapi_endpoints_contract(monkeypatch: pytest.MonkeyPatch) ->
 
     client = TestClient(module.fastapi_app)
 
-    # 1. /livez
-    live_res = client.get("/livez")
-    assert live_res.status_code == 200
-    assert live_res.json() == {"status": "alive", "service": "platform-alerting"}
+    # 1. /livez removed in SDK 4.15.3: /health is the one health route
+    assert client.get("/livez").status_code == 404
 
     # 2. /readyz removed in infra2-sdk#327
     ready_res = client.get("/readyz")
@@ -1278,9 +1276,8 @@ def test_alerting_webhook_delivery_does_not_block_the_event_loop(
     assert webhook_response.json() == {"status": "accepted", "feishu": {"code": 0}}
 
 
-# The bridge pages people. A bad OTEL value must be logged and must never stop it (#1209).
-# `strict_otel=True` would raise while the module loads, so the test loads it in a child
-# process, the way the container does, with values the SDK refuses in strict mode.
+# The bridge pages people. A bad OTEL value must never stop it (#1209). The test loads the
+# module in a child process, the way the container does: OpenTelemetry keeps global state.
 _FAIL_OPEN_SCRIPT = textwrap.dedent(
     """
     import importlib.util, json, os, sys
@@ -1295,7 +1292,7 @@ _FAIL_OPEN_SCRIPT = textwrap.dedent(
     client = TestClient(module.fastapi_app)
     answers = {
         path: client.get(path).status_code
-        for path in ("/livez", "/health", "/health/feishu")
+        for path in ("/health", "/health/feishu")
     }
     sys.stdout.write(json.dumps(answers) + "\\n")
     sys.stdout.flush()
@@ -1307,16 +1304,21 @@ _FAIL_OPEN_SCRIPT = textwrap.dedent(
 
 
 @pytest.mark.parametrize(
-    ("environment", "attributes", "logged"),
+    ("environment", "attributes", "endpoint", "logged"),
     [
-        ("bogus", "service.name=platform-alerting", True),
-        ("staging", "this-is-not-a-pair", False),
-        ("bogus", "this-is-not-a-pair", True),
+        ("bogus", "service.name=platform-alerting", "http://127.0.0.1:1", ""),
+        ("staging", "this-is-not-a-pair", "http://127.0.0.1:1", ""),
+        (
+            "staging",
+            "service.name=platform-alerting",
+            "not-a-url",
+            "no export, the OTLP endpoint is not an http(s) URL",
+        ),
     ],
-    ids=["unknown-env", "malformed-attributes", "both"],
+    ids=["unknown-env", "malformed-attributes", "bad-endpoint"],
 )
 def test_alerting_bridge_serves_with_a_bad_otel_value(
-    environment: str, attributes: str, logged: bool
+    environment: str, attributes: str, endpoint: str, logged: str
 ) -> None:
     env = {
         key: value
@@ -1326,7 +1328,7 @@ def test_alerting_bridge_serves_with_a_bad_otel_value(
     env.update(
         {
             "ENVIRONMENT": environment,
-            "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint,
             "OTEL_SERVICE_NAME": "platform-alerting",
             "OTEL_RESOURCE_ATTRIBUTES": attributes,
             "ALERT_DELIVERY_MODE": "feishu_app",
@@ -1356,19 +1358,19 @@ def test_alerting_bridge_serves_with_a_bad_otel_value(
     )
     lines = [line for line in result.stdout.splitlines() if line.startswith("{")]
     assert json.loads(lines[-1]) == {
-        "/livez": 200,
         "/health": 200,
         "/health/feishu": 200,
     }
     if logged:
-        assert "Could not initialize OpenTelemetry" in result.stderr, result.stderr
+        # The SDK writes its JSON logs to stdout.
+        assert logged in result.stdout + result.stderr, result.stdout
 
 
 def test_alerting_bridge_health_timeout_is_below_the_container_healthcheck(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The SDK default of 10 s is above the 3 s the container healthcheck waits. A slow
-    check would then make the healthcheck fail on its own timeout, with no reason (#1209)."""
+    """The check timeout of the bridge stays below the 3 s the container healthcheck waits.
+    A slower check would make the healthcheck fail on its own timeout, with no reason (#1209)."""
     import infra2_sdk.service as sdk_fastapi
 
     seen: list[dict] = []

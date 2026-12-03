@@ -375,12 +375,13 @@ SigNoz dashboards (#1464). `common/observability_dashboards.py::DASHBOARD_FILES`
 
 为杜绝组件假绿（GREEN-WHILE-EMPTY / 吞异常返回 200），所有接入 infra2 的应用服务统一遵循分级探针协议：
 
-1. **`/livez`（存活探针 - Liveness）**：
+1. **`/livez`（存活探针 - Liveness，只在锁定 SDK 4.14 的 App）**：
+   - SDK 4.15.3 起 `init_service` 只注册 `/health`，不注册 `/livez`；原先读 `/livez` 的容器健康检查和 `ProbeFacet` 改读 `/health`。
    - 目标：检测容器进程与核心事件循环是否存活。
    - 判据：进程无死锁即返回 HTTP 200。**严禁在 `/livez` 内部检查外部下游依赖（如远程数据库或外部 API）**，防止外部故障引发容器级联驱逐与无限重启风暴。
 
 2. **`/health`（就绪与聚合探针 - Readiness & Health）**：
-   - 目标：检测服务是否具备对外处理流量的完整业务能力（当前锁定 SDK 的 `init_service` 仅注册 `/livez` 与 `/health`，不再单独暴露 `/readyz`；旧槽位镜像仍可保留 `/readyz`）。
+   - 目标：检测服务是否具备对外处理流量的完整业务能力（SDK 4.15.3 起 `init_service` 只注册 `/health`；锁定 4.14 的 App 仍注册 `/livez` 与 `/health`；旧槽位镜像仍可保留 `/readyz`）。
    - 判据：检查本服务必需的核心运行时依赖（Postgres 连接握手、Redis 可写、S3 连通、本地配置加载完成），响应格式必须为结构化 JSON：`{"status": "healthy"|"degraded"|"unhealthy", "checks": {...}}`。
    - **失败即阻断**：任一必需依赖不可达时，**必须返回 HTTP 503 (Service Unavailable)**，并在响应体 JSON 中明确列出未就绪的具体原因，供上层 Ingress / Load Balancer 安全切断流量。**严禁使用 `try...except pass` 吞咽异常并假装 200 返回**。
 
@@ -616,7 +617,7 @@ Runbook 入库仅交付操作路径；#723 要求的一次现场演练、完整�
 | truealpha 端点与身份签发(llm 容器拿到 collector 端点 + 各入口签发的身份;端点不无身份出现、不进 host 网络、不进 web;sync 与 promote/preview 同名)(#906) | `common/tests/test_truealpha_app.py`, `test_deploy_primitive.py`, `test_preview_lifecycle.py` | ✅ |
 | Canary Todo depth: real Redis/Postgres/S3 write paths fail on NOAUTH, `E`, denied write; the probe consumer, the SSO-only routing, the telemetry bootstrap and the issued identity (#991, #1242) | `common/tests/test_todo_canary_depth.py`, `common/tests/test_todo_service.py`, infra2-sdk canary/todo/tests/test_issued_identity.py | ✅ |
 | Every `init_service` caller under `platform/` ships OpenTelemetry end to end: the Deployer issues the identity, the compose passes it with the endpoint, the image installs the packages, the app has one bootstrap (#1209) | `common/tests/test_platform_otel_adoption.py` | ✅ |
-| Every `init_service` caller passes the literal `strict_otel` value its service needs: alerting `False`, todo `True` (#1238) | `common/tests/test_platform_otel_adoption.py` | ✅ |
+| A bad `OTEL_*` value never stops the alerting bridge: from SDK 4.15.3 a bad endpoint gives a warning and no export (#1209) | `common/tests/test_alerting.py` | ✅ |
 | `clear_telemetry_env` removes every SDK contract variable, every alias and every `OTEL_*` name from the environment of a test (#1238) | `common/tests/test_ambient_env.py` | ✅ |
 | 告警通道手动连通 | `uv run invoke alerting.test-feishu` | Manual gate |
 

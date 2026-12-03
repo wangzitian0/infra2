@@ -319,19 +319,8 @@ def _generate_env_example(service_name: str, port: int, db: str = "postgres") ->
     return "\n".join(lines) + "\n"
 
 
-def _generate_fastapi_app(
-    service_name: str, db: str = "postgres", profile: str = "infra2"
-) -> str:
+def _generate_fastapi_app(service_name: str, db: str = "postgres") -> str:
     svc = _clean_ident(service_name)
-    if profile == "standalone":
-        note = (
-            "# A laptop sets no ENVIRONMENT, so strict_otel=False lets the service start.\n"
-            "# For a deployment, remove it and set ENV to the real tier.\n"
-            "# The compose file defaults ENV to local_dev: removing the keyword is not enough.\n"
-        )
-        opt = ", strict_otel=False"
-    else:
-        note = opt = ""
     if db == "postgres":
         imports = (
             "import os\n\nfrom fastapi import FastAPI\n"
@@ -362,7 +351,7 @@ def check_db() -> ProbeResult:
 app = FastAPI(title="{svc}")
 {db_blk}
 
-{note}init_service(app, name="{svc}"{db_kw}{opt})
+init_service(app, name="{svc}"{db_kw})
 
 
 @app.get("/")
@@ -428,7 +417,7 @@ def scaffold_service(
         "entrypoint.sh": _generate_entrypoint_sh(port, profile=profile),
         "Dockerfile": _generate_dockerfile(port),
         "requirements.txt": _generate_requirements_txt(template=template, db=db),
-        "app.py": _generate_fastapi_app(name, db=db, profile=profile),
+        "app.py": _generate_fastapi_app(name, db=db),
     }
     if profile == "infra2":
         mf = _scaffold_manifest(name, project, db)

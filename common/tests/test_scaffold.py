@@ -439,31 +439,23 @@ def _init_service_call(app_text: str) -> ast.Call:
     return calls[0]
 
 
+@pytest.mark.parametrize("profile", ["standalone", "infra2"])
 @pytest.mark.parametrize("db", ["postgres", "none"])
-def test_standalone_app_passes_strict_otel_false_and_says_why(tmp_path: Path, db: str):
-    scaffold_service("demo-service", tmp_path / "app", profile="standalone", db=db)
+def test_each_profile_calls_init_service_with_the_name_and_no_otel_option(
+    tmp_path: Path, profile: str, db: str
+):
+    """SDK 4.15.3 removed ``strict_otel``: the standard OTEL_* variables configure the export,
+    and an App with no endpoint exports nothing. A generated app that passes it fails at import.
+    """
+    scaffold_service("demo-service", tmp_path / "app", profile=profile, db=db)
 
     app_text = (tmp_path / "app" / "app.py").read_text(encoding="utf-8")
 
     options = {
         keyword.arg: keyword.value for keyword in _init_service_call(app_text).keywords
     }
-    assert ast.literal_eval(options["strict_otel"]) is False
-    assert "# A laptop sets no ENVIRONMENT, so strict_otel=False lets" in app_text
-    # The compose file defaults ENV to local_dev, so the comment says what a deployment must do.
-    assert "set ENV to the real tier" in app_text
-    assert "removing the keyword is not enough" in app_text
-
-
-@pytest.mark.parametrize("db", ["postgres", "none"])
-def test_infra2_app_keeps_the_strict_default(tmp_path: Path, db: str):
-    scaffold_service("demo-service", tmp_path / "app", profile="infra2", db=db)
-
-    app_text = (tmp_path / "app" / "app.py").read_text(encoding="utf-8")
-
-    assert "strict_otel" not in {
-        keyword.arg for keyword in _init_service_call(app_text).keywords
-    }
+    assert ast.literal_eval(options["name"]) == "demo_service"
+    assert ("checks" in options) is (db == "postgres")
     assert "strict_otel" not in app_text
 
 
@@ -489,45 +481,23 @@ def _run_generated_app(
     )
 
 
-def test_standalone_app_starts_and_answers_livez_without_a_tier(tmp_path: Path):
+@pytest.mark.parametrize("profile", ["standalone", "infra2"])
+def test_each_profile_app_starts_without_a_tier_and_answers_health(
+    tmp_path: Path, profile: str
+):
+    """From SDK 4.15.3 an export needs no tier, and with no endpoint nothing is exported, so
+    an app of each profile starts with no variable. ``/health`` is the one health route."""
     code = (
         "from starlette.testclient import TestClient\n"
         "import app\n"
-        "response = TestClient(app.app).get('/livez')\n"
-        "print(response.status_code, response.json()['service'])\n"
+        "client = TestClient(app.app)\n"
+        "print(client.get('/health').status_code, client.get('/livez').status_code)\n"
     )
 
-    result = _run_generated_app(tmp_path, "standalone", code)
+    result = _run_generated_app(tmp_path, profile, code)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "200 demo_service"
-
-
-def test_infra2_app_stops_at_import_without_a_tier(tmp_path: Path):
-    code = (
-        "import os\n"
-        "os.environ['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://127.0.0.1:4318'\n"
-        "import app\n"
-    )
-    result = _run_generated_app(tmp_path, "infra2", code)
-
-    assert result.returncode != 0
-    assert "ENVIRONMENT or deployment.environment.name is required" in result.stderr
-
-
-def test_infra2_app_starts_with_a_known_tier(tmp_path: Path):
-    code = (
-        "import os\n"
-        "os.environ['ENVIRONMENT'] = 'local_dev'\n"
-        "from starlette.testclient import TestClient\n"
-        "import app\n"
-        "print(TestClient(app.app).get('/livez').status_code)\n"
-    )
-
-    result = _run_generated_app(tmp_path, "infra2", code)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "200"
+    assert result.stdout.strip().splitlines()[-1] == "200 404"
 
 
 def test_scaffold_manifest_declares_the_database_url_as_a_required_sensitive_human_secret():

@@ -157,7 +157,7 @@ result in a Feishu group message.
 
 ### Health and telemetry (#1209)
 
-`init_service` of `infra2-sdk` serves `/livez` and `/health`. The bridge adds
+`init_service` of `infra2-sdk` serves one health route, `/health`. The bridge adds
 no `/health` of its own. `/health` answers with the SDK report
 (`{"status": "healthy", "checks": {...}, "reasons": [], "service": "platform-alerting"}`)
 and 200 when the delivery config is valid. It answers 503 with `"status": "unhealthy"` and
@@ -169,7 +169,8 @@ the delivery mode and the Feishu reachability.
 `AlertingDeployer.telemetry_service_name = "platform-alerting"` makes the deploy issue
 `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The compose passes them to the bridge
 with `OTEL_EXPORTER_OTLP_ENDPOINT` and `ENV`, and the image installs the OpenTelemetry
-packages. The bridge pages people, so a bad `OTEL_*` value is logged and never stops it.
+packages. The bridge pages people, so a bad `OTEL_*` value never stops it. A bad endpoint
+logs a warning and turns the export off.
 
 ## Reading an alert
 

@@ -153,7 +153,7 @@ class NewDeployer(Deployer):
         ),
     )
     probes = (
-        ProbeFacet(name="http", kind="http", target="http://127.0.0.1:8000/livez"),
+        ProbeFacet(name="http", kind="http", target="http://127.0.0.1:8000/health"),
     )
 
 _tasks = make_tasks(NewDeployer, shared_tasks)

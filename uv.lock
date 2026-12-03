@@ -756,7 +756,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=41.0.0" },
     { name = "fastapi", specifier = ">=0.162.0,<1" },
     { name = "httpx", specifier = ">=0.25.0" },
-    { name = "infra2-sdk", url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.2/infra2_sdk-4.15.2-py3-none-any.whl" },
+    { name = "infra2-sdk", url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.5/infra2_sdk-4.15.5-py3-none-any.whl" },
     { name = "invoke", specifier = ">=2.2.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.7,<3" },
@@ -784,15 +784,15 @@ e2e = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.15.2"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.2/infra2_sdk-4.15.2-py3-none-any.whl" }
+version = "4.15.5"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.5/infra2_sdk-4.15.5-py3-none-any.whl" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.2/infra2_sdk-4.15.2-py3-none-any.whl", hash = "sha256:217356eec86422c22e5542137f29abc380ca1f53793180d226c79746d1fcfab5" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.5/infra2_sdk-4.15.5-py3-none-any.whl", hash = "sha256:b742eb8db9b2a9ca47ecb35468a12c9c5a98b94b2fa263c429ac1b81ea2f09d6" },
 ]
 
 [package.metadata]
@@ -804,7 +804,6 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'all'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'fastapi'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'http'", specifier = ">=0.27,<1" },
-    { name = "httpx", marker = "extra == 'llm'", specifier = ">=0.27,<1" },
     { name = "opentelemetry-api", specifier = ">=1.24,<2" },
     { name = "opentelemetry-api", marker = "extra == 'all'", specifier = ">=1.24,<2" },
     { name = "opentelemetry-api", marker = "extra == 'fastapi'", specifier = ">=1.24,<2" },

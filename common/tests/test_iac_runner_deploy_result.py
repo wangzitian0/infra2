@@ -1620,7 +1620,10 @@ def test_iac_runner_bootstrap_deploy_script_uses_confirmed_dokploy_env() -> None
 
 
 def test_removed_github_webhook_and_openapi_contract(monkeypatch) -> None:
-    """#1647 AC13/AC14: /webhook is removed; FastAPI /openapi.json, /livez, /readyz, and GET /deploy/status/{id} are active."""
+    """#1647 AC13/AC14: /webhook is removed; FastAPI /openapi.json, /health and GET /deploy/status/{id} are active.
+
+    SDK 4.15.3 removed /livez: /health is the one health route.
+    """
     from starlette.testclient import TestClient
 
     monkeypatch.setenv("WEBHOOK_SECRET", "test-webhook-secret")
@@ -1635,8 +1638,7 @@ def test_removed_github_webhook_and_openapi_contract(monkeypatch) -> None:
     assert not hasattr(webhook_server, "webhook")
     assert client.post("/webhook", json={"ref": "refs/heads/main"}).status_code == 404
 
-    assert client.get("/livez").status_code == 200
-    assert client.get("/livez").json() == {"status": "alive", "service": "iac-runner"}
+    assert client.get("/livez").status_code == 404
 
     # GET /deploy/status/{deployment_id} auth + validation + 404
     assert client.get(f"/deploy/status/{'a' * 16}").status_code == 401
@@ -1658,9 +1660,9 @@ def test_removed_github_webhook_and_openapi_contract(monkeypatch) -> None:
     paths = spec["paths"]
     assert "/webhook" not in paths
     assert "/readyz" not in paths
+    assert "/livez" not in paths
     for expected_path in (
         "/health",
-        "/livez",
         "/deploy",
         "/deploy/status",
         "/deploy/status/{deployment_id}",
@@ -1765,7 +1767,7 @@ async def test_wait_deploy_does_not_block_event_loop_and_enforces_body_limit(
 
         try:
             # While slow_sync is blocked inside wait=True /deploy, the asyncio event loop remains responsive
-            live_resp = await asyncio.wait_for(client.get("/livez"), timeout=1.0)
+            live_resp = await asyncio.wait_for(client.get("/openapi.json"), timeout=1.0)
             assert live_resp.status_code == 200
         finally:
             release.set()

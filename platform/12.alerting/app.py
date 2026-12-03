@@ -32,8 +32,8 @@ from common.alerting import (
 HOST = "0.0.0.0"
 PORT = int(os.getenv("PORT", "8080"))
 MAX_BODY_BYTES = 512 * 1024
-# The container healthcheck waits 3 s for /health (compose.yaml). The SDK default of 10 s is
-# above that. The delivery config check is local, so 2 s is long enough.
+# The container healthcheck waits 3 s for /health (compose.yaml). The delivery config check
+# is local, so 2 s is long enough.
 READINESS_TIMEOUT_SECONDS = 2.0
 
 
@@ -111,18 +111,15 @@ _basic_security = HTTPBasic(auto_error=False)
 
 
 # FastAPI service with the infra2_sdk standard runtime.
-# init_service mounts /livez and /health. /health is the SDK report.
+# init_service mounts one health route, /health: the SDK report.
 # _alerting_readiness_checker is its one check: a bad delivery config gives 503.
-# init_service starts OpenTelemetry when the deploy issued the endpoint (#1209).
-# The bridge pages people. A bad OTEL_* value is logged and never stops it.
-# For that reason the call passes strict_otel=False.
-# The SDK default is strict from 3.4.0, so the call must not rely on the default.
+# The standard OTEL_* variables of compose.yaml configure the export (#1209). From SDK
+# 4.15.3, a bad endpoint gives a warning and no export; it never stops the bridge.
 fastapi_app = FastAPI(title="platform-alerting")
 init_service(
     fastapi_app,
     name="platform-alerting",
     checks={"delivery": _alerting_readiness_checker},
-    strict_otel=False,
     check_timeout_seconds=READINESS_TIMEOUT_SECONDS,
     cache_seconds=0.0,
 )
