@@ -441,8 +441,8 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 
 1. The id pattern is `[a-z][a-z0-9_]*`.
 2. No App id is a prefix of another App id at a `_` boundary. This stops these collisions: App `x_staging` in production and App `x` on staging (same host and bucket); App `x_pr_7` and the preview `pr-7` of App `x`; App `finance` with component `report-backend` and App `finance_report` with component `backend` (same telemetry, probe and router names). It also stops an App `todo` next to the Canary Apps `todo_v4_14` and `todo_v4_15`.
-3. An App id is not `platform` or `bootstrap` (the Dokploy and Vault projects of infra2) and does not start with `platform_` or `bootstrap_` (for example `platform_canary` would get the bucket `platform-canary` of `platform/todo`). It is not the name of a database of a platform service. `<id-dash>` is not a host label of a platform service (`SERVICE_SUBDOMAINS` in `common/core/environ.py`: `vault`, `sso` and others).
-4. Each host label is unique: a `host` label of one row is not the label or `<id-dash>` of another row.
+3. An App id is not `platform` or `bootstrap` (the Dokploy and Vault projects of infra2) and does not start with `platform_` or `bootstrap_` (for example `platform_canary` would get the bucket `platform-canary` of `platform/todo`). It is not the name of a database of a platform service.
+4. A host label (the `host` label of the row, else `<id-dash>`) does not end in `-staging` and does not contain `-pr-` or `-branch-`. So no label plus an environment suffix equals another label plus a suffix: App `report_staging` (production host `report-staging`) is refused. Each label is unique, and is not a label that a platform service routes on any environment (its `subdomain` in `common/core/registry.py`, `SERVICE_SUBDOMAINS` in `common/core/environ.py`, and the `Host()` rules of `platform/*/compose.yaml`; for example `openpanel`, `prefect`, and `todo-v4-15` while the slot of `platform/todo` routes it).
 5. A companion is not `app`, `postgres`, `redis` or `preview`. A component is not `postgres`, `redis` or `preview-db`, and does not end in `vault-agent`.
 
 #### 4.8.2 The name table
@@ -455,14 +455,14 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 | Dokploy project, environment, compose | project `<id>`, environment `production`, `staging` or `preview` (`PREVIEW_ENVIRONMENT`), compose `<service>`; infra2 looks up the compose id | compose id `A6V-hbJlgHMwgPDoTDnhH` | lookup | hard-coded (`common/deploy/env_config.py` `_ENVIRONMENTS`, `_APP_COMPOSE_OVERRIDES`) |
 | Preview compose | `<id-dash>-preview-<alias>` | `finance-report-preview-pr-<N>` | `todo-v4-15-preview-pr-<N>` | hand (`slug_prefix` in `env_config.py` `_PREVIEW_SERVICE_CONFIGS`) |
 | Container | `<id>-<component><sfx>` | `finance_report-backend-staging` | `todo_v4_15-app-staging` | hard-coded (each `compose.yaml`; `common/deploy/host_hygiene_schedule.py`) |
-| Vault Agent container | `<id>-<service>-vault-agent<sfx>`; for an `own` store `<id>-<store>-vault-agent<sfx>` | `finance_report-app-vault-agent-staging`, `finance_report-postgres-vault-agent-staging` | `todo_v4_15-app-vault-agent-staging` | hand (`SecretsFacet` in each `deploy.py`), derived for stores (`stack_preset_facts.py`) |
+| Vault Agent container | `<id>-<service>-vault-agent<sfx>`; for an `own` store `<id>-<store>-vault-agent<sfx>` | `finance_report-app-vault-agent-staging`, `finance_report-postgres-vault-agent-staging` | `todo_v4_15-app-vault-agent-staging` | hard-coded (`x-infra2.vault.name` of each App `compose.yaml`), hand copy (`SecretsFacet` in each `deploy.py`); derived for stores (`stack_preset_facts.py`) |
 | Preview database container | `<id>-preview-db<sfx>` (a named volume; §4.6) | `finance_report-preview-db-pr-<N>` | `todo_v4_15-preview-db-pr-<N>` | hard-coded (`x-infra2` preview `db_container` of each App `compose.yaml`) |
 | Host | `<label><sfx>.<domain>` | `report-staging.zitian.party` | `todo-v4-15-staging.zitian.party` | hard-coded (each compose `Host()` rule); hand (`base_subdomain`, `PublicRouteFacet`, `_PREVIEW_SERVICE_CONFIGS`, `env_config.py` URLs, `harness/repos.yaml` `health`) |
 | Traefik router | `<id-dash>-<route><sfx>` | `finance-report-api-staging` | `todo-v4-15-web-staging` | hard-coded (each `compose.yaml`) |
 | Store service key, Vault path, probe (`own`; staging and production only) | `<id>/<store>`; `<id>/<venv>/<store>`; `<id-dash>-<store>-tcp` | `finance_report/postgres`; `finance_report/staging/postgres`; `finance-report-postgres-tcp` | none (`shared`) | derived (`common/core/stack_preset_facts.py`) |
 | Data path (`own` store, or a companion with its own data; staging and production only) | `/data/<id>/<store><sfx>`; `/data/<id>/<service><sfx>` | `/data/finance_report/postgres-staging` | none (`shared`) | derived (`stack_preset_facts.py`, `Deployer.data_path_for_env`; a `DATA_PATH` in the environment wins) |
-| Database, role | `own`: database `<id>` in container `<id>-postgres<sfx>`; `shared`: database `<id>` and role `<id>_app` on the platform Postgres of the environment | `finance_report` | `todo_v4_15`, `todo_v4_15_app` | hard-coded (`01.postgres/compose.yaml`), hand (`platform/30.todo/slots.yaml`) |
-| Redis | `own`: container `<id>-redis<sfx>`; `shared`: key prefix `<id>:` | `finance_report-redis-staging` | prefix `todo_v4_15:` | hard-coded |
+| Database, role (staging and production only) | `own`: database `<id>` in container `<id>-postgres<sfx>`; the role is in the App manifest (`DATABASE_URL`), not a name of infra2. `shared`: database `<id>` and role `<id>_app` on the platform Postgres of the environment | `finance_report` | `todo_v4_15`, `todo_v4_15_app` | hard-coded (`01.postgres/compose.yaml`), hand (`platform/30.todo/slots.yaml`) |
+| Redis (staging and production only) | `own`: container `<id>-redis<sfx>`; `shared`: key prefix `<id>:` | `finance_report-redis-staging` | prefix `todo_v4_15:` | hard-coded |
 | Vault path | `<id>/<venv>/<service>` | `finance_report/staging/app` | `todo_v4_15/staging/app` | derived (`vault_path`, `common/security/backends.py`) |
 | Vault policy, AppRole | `<id>-<venv>-<service>` | `finance_report-staging-app` | `todo_v4_15-staging-app` | derived (`policy_name`), hand (`common/security/registry.py` `SERVICES`) |
 | Preview secrets identity | `<id>/preview` | `finance_report/preview` | `todo_v4_15/preview` | hand (`SecretsFacet` in each `deploy.py`) |
@@ -491,7 +491,6 @@ A live name that differs from its formula is an exception. The exception table p
 | `truealpha` | telemetry `service.name` of companion `data_engine` | `truealpha-data-engine` | `truealpha-dagster-daemon`, `truealpha-dagster-code-server` |
 | `truealpha` | data path of companion `data_engine` | `/data/truealpha/dagster<sfx>` | `/data/truealpha/data_engine<sfx>` |
 | `truealpha` | Vault Agent container of companion `data_engine` | `truealpha-data-engine-vault-agent<sfx>` | `truealpha-data_engine-vault-agent<sfx>` |
-| `truealpha` | Postgres role of the App (`own` store) | `app_service_login` | `truealpha_app` |
 
 Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` in each file that holds it, and adds each difference to this table.
 
@@ -501,7 +500,7 @@ Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealp
 |---|---|---|
 | `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today. | slice 2 of #2245 | not built |
 | The test fails when one exception row is removed, and when an exception equals its formula value. | slice 2 of #2245 | not built |
-| The App table refuses an id that breaks a rule of §4.8.1 (a prefix id, `platform`, a platform database name). | slice 2 of #2245 | not built |
+| The App table refuses a row that breaks a rule of §4.8.1. Each of the five rules has one test case that fails it (for example `finance`, `platform_canary`, `report_staging`, `openpanel`, a companion `postgres`). | slice 2 of #2245 | not built |
 | A test adds one App row and gets all its names with no other edit. The compose file of an App stays a file until #1822 compiles it. | slice 3 of #2245 | not built |
 | The App path makes the `shared` stores of a row: database, role and its password in Vault, Redis key prefix, bucket and its credentials. | slice 5 of #2239 | not built |
 
