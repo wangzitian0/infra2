@@ -2,8 +2,7 @@
 
 > **SSOT Key**: `platform.canary_todo`
 > **Definition**: Canary Todo (`platform/30.todo`) is a standard application deployed at `todo.zitian.party` whose source code lives in `infra2-sdk` (`canary/todo/`). It proves that the platform's real runtime paths work: authenticated writes to Redis, a Postgres login of the app role with a session temporary-table write/read/delete roundtrip, an S3 write, and telemetry export. The probe runner reads its status document, so a broken path pages or reports.
-> **Scope**: Canary Todo is the one Canary of infra2 (#1477): no CI job, schedule or deploy step deploys an App to prove infra2.
-> **Target (#2239)**: one Canary App for each supported SDK line, on the App path (§1A).
+> **Scope**: Canary Todo is the one Canary of infra2 (#1477): no other CI job, schedule or deploy step deploys an App to prove infra2. Today it is one platform service, `platform/todo`, with one slot for each SDK line. Target (#2239): one Canary App for each supported SDK line, on the App path (§1A).
 
 ---
 
@@ -32,9 +31,9 @@
 **Model.**
 
 - Each supported SDK minor line `X.Y` has one Canary App, `todo_vX_Y`: today `todo_v4_14` and `todo_v4_15`. A Canary App is a normal App. It has one row in the App table (`core.environments` §4.8) and uses the deploy path, the gates and the stage records of `finance_report` and `truealpha`.
-- Its App row: repository `infra2-sdk`, path `canary/todo`, backing `shared`, image `infra2-canary-todo`, release line `vX.Y`. The App deploys the newest SDK release tag of its line.
-- `instance_names()` gives each name. Example for `todo_v4_15`: host `todo-v4-15.zitian.party` (staging `todo-v4-15-staging.zitian.party`), database and role `todo_v4_15` and `todo_v4_15_app`, Vault path `todo_v4_15/<env>/app`.
-- infra2 reads the hooks and environment manifests from infra2-sdk `canary/todo/` at the release tag, the same as for each App. infra2 keeps no hand copy.
+- Its App row: repository `infra2-sdk`, path `canary/todo`, stores `postgres: shared` and `redis: shared`, image `infra2-canary-todo`, release line `vX.Y`. The App deploys the newest SDK release tag of its line.
+- `instance_names()` gives each name. Example for `todo_v4_15`: host `todo-v4-15.zitian.party` (staging `todo-v4-15-staging.zitian.party`), database and role `todo_v4_15` and `todo_v4_15_app`, Vault path `todo_v4_15/<env>/app`, check name `todo_v4_15/app:staging_gate`.
+- infra2 reads the hooks and environment manifests from infra2-sdk `canary/todo/` at the release tag, the same as for each App. infra2 keeps no hand copy. The manifest `service` is `todo/app`, and the Canary reads its own key from the issued `INFRA_SERVICE_ID` (`core.environments` §4.8.2).
 
 **What a green deploy proves.** The SDK gates `staging_gate` and `prod_gate` (`canary/todo/gate.py`, rows of `canary/todo/runtime-hooks.manifest.json`) check that the served `version` equals the release tag and that `sdk_version` equals the SDK version of that tag. They also check the status document (§2). A Canary App deploy with each gate green proves that SDK release `vX.Y.Z` works on the infra of that environment.
 
@@ -51,18 +50,19 @@ The rule reads the present state. A patch release of a line holds the fixes of t
 
 **Supported lines.** A line is supported while it is the newest line or an App pins it. When neither is true, the line is retired: its Canary App row and its instances are deleted.
 
+**No parallel run.** The App `todo_v4_15` gets the names that the slot `v4-15` of `platform/todo` holds today: host `todo-v4-15` (`platform/30.todo/compose.yaml`), database `todo_v4_15` and role `todo_v4_15_app` (`platform/30.todo/slots.yaml`). Two owners of one host or of one role are not permitted: two routers would match one host, and two Vault paths would set the password of one role. So a line moves in one change: the change deletes the slot and adds the App row. In that Staging train, `platform/todo` deploys before the Canary App.
+
 **Order** (slices of #2239):
 
 1. This SSOT text, and `core.environments` §4.8.
-2. infra2-sdk#350: maintenance branches; SDK `4.15.6` carries the Canary App files on `main`.
+2. infra2-sdk#350: maintenance branches. SDK `4.15.6` carries the Canary App files on `main`; the Canary reads its key from `INFRA_SERVICE_ID`, and its manifest `service` is `todo/app`.
 3. #2245: one App row and `instance_names()` give each name of an instance.
-4. The proof rule above replaces `verified_sdk_versions`, the `sdk:` unit (`canary_sdk_unit`), the check names fixed to `platform/todo`, and the revocation across lines.
-5. `todo_v4_15` on Staging, next to `platform/todo`.
-6. The platform `depends_on` and the probes move to the Canary Apps.
-7. `release/4.14`, tag `v4.14.5` with the Canary App files, and `todo_v4_14` on Staging.
-8. Delete `platform/30.todo`, `slots.yaml`, `common/deploy/canary_pin.py`, `probe_health.py` and the slot code of `sync_sdk_pins`.
+4. One reader, `canary_lines()`, gives for each supported line the service key, the hosts and the check names of its Canary. The proof rule above, `canary_verify`, `public_edge`, `public_ingress`, the production promotion check and the smoke prover read it. Today it returns the slots of `platform/todo`. This slice deletes `verified_sdk_versions`, the `sdk:` unit (`canary_sdk_unit`), the check names fixed to `platform/todo`, the revocation across lines and each reader of the primary slot.
+5. Line 4.15 moves: one change deletes the slot `v4-15` and the alias `todo.zitian.party`, and adds the row `todo_v4_15`. The App keeps the database `todo_v4_15` and the role `todo_v4_15_app`. Its deploy sets a new password of the role in `todo_v4_15/<env>/app`. `canary_lines()` returns the App for line 4.15.
+6. Line 4.14 moves: `release/4.14` and tag `v4.14.5` with the Canary App files; one change deletes the slot `v4-14` and adds the row `todo_v4_14`. Its database is `todo_v4_14`, a new empty database: the slot database `todo_4_14` holds only probe data.
+7. Delete `platform/30.todo`, `slots.yaml`, `common/deploy/canary_pin.py`, `probe_health.py`, the slot code of `sync_sdk_pins`, the database `todo_4_14`, the role `todo_4_14_app` and the Vault path `platform/<env>/todo`.
 
-**Production scope.** Slices 5 and 7 add Staging instances only. The production instance of each Canary App (production routes, Vault paths, AppRoles) and the removal of production `platform/todo` in slice 8 are production changes. The owner approves the release tag of each, as the Root section `Production reservation` states.
+**Production scope.** Slices 5 to 7 change production when a release tag that holds them is promoted. The owner approves each such release tag, as the Root section `Production reservation` states. Before that promotion, production keeps the slots of `platform/todo`, on its own Postgres and Vault paths.
 
 ## 2. What Each Check Proves
 
