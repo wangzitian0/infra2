@@ -376,7 +376,7 @@ SigNoz dashboards (#1464). `common/observability_dashboards.py::DASHBOARD_FILES`
 为杜绝组件假绿（GREEN-WHILE-EMPTY / 吞异常返回 200），所有接入 infra2 的应用服务统一遵循分级探针协议：
 
 1. **`/livez`（存活探针 - Liveness，只在锁定 SDK 4.14 的 App）**：
-   - SDK 4.15.3 起 `init_service` 不注册 `/livez`：4.15 线的服务只有 `/health`，容器健康检查和 `ProbeFacet` 都读 `/health`。
+   - SDK 4.15.3 起 `init_service` 只注册 `/health`，不注册 `/livez`；原先读 `/livez` 的容器健康检查和 `ProbeFacet` 改读 `/health`。
    - 目标：检测容器进程与核心事件循环是否存活。
    - 判据：进程无死锁即返回 HTTP 200。**严禁在 `/livez` 内部检查外部下游依赖（如远程数据库或外部 API）**，防止外部故障引发容器级联驱逐与无限重启风暴。
 

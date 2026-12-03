@@ -144,16 +144,22 @@ os._exit(0)
 """
 
 
+@pytest.mark.parametrize(
+    ("service_version", "expected"),
+    [("1.0.0", "1.0.0"), (None, "unknown")],
+    ids=["service-version-set", "service-version-unset"],
+)
 def test_a_retired_shell_version_alias_cannot_change_the_version(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, service_version: str | None, expected: str
 ) -> None:
-    """With `SERVICE_VERSION=1.0.0` and the retired `IMAGE_TAG=2.0.0` in the shell, the
-    telemetry resource states `service.version` 1.0.0: the SDK does not read `IMAGE_TAG`.
-    OpenTelemetry sets the global providers once per process, so the start runs in a child
-    process that exits with no flush."""
+    """With the retired `IMAGE_TAG=2.0.0` in the shell, the telemetry resource states
+    `service.version` from `SERVICE_VERSION`, or `unknown` without it: the SDK does not read
+    `IMAGE_TAG`, not even as a fallback. OpenTelemetry sets the global providers once per
+    process, so the start runs in a child process that exits with no flush."""
     clear_telemetry_env(monkeypatch)
     monkeypatch.setenv("IMAGE_TAG", "2.0.0")
-    monkeypatch.setenv("SERVICE_VERSION", "1.0.0")
+    if service_version is not None:
+        monkeypatch.setenv("SERVICE_VERSION", service_version)
     monkeypatch.setenv("ENVIRONMENT", "local_test")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
     result = subprocess.run(
@@ -170,6 +176,6 @@ def test_a_retired_shell_version_alias_cannot_change_the_version(
         line for line in result.stdout.splitlines() if line.startswith('{"routes"')
     ]
     started = json.loads(lines[-1])
-    assert started["service.version"] == "1.0.0"
+    assert started["service.version"] == expected
     assert "/health" in started["routes"]
     assert not {"/livez", "/readyz"} & set(started["routes"])
