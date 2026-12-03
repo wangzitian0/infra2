@@ -43,6 +43,22 @@ from common.deploy.release_markers import (
 from common.deploy.stage_record_reader import verified_sdk_versions
 
 
+_TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_][\w-]*:", re.MULTILINE)
+
+
+def _repositories_block(text: str) -> tuple[int, int]:
+    """Return the span of the top-level ``repositories:`` block of ``harness/repos.yaml``.
+
+    Other top-level tables (for example ``apps:``) can hold an ``- id:`` line with the
+    same id. The writer must not change them.
+    """
+    start = re.search(r"^repositories:[ \t]*$", text, re.MULTILINE)
+    if start is None:
+        raise ValueError(f"no top-level 'repositories:' block in {HARNESS_REPOS_PATH}")
+    end = _TOP_LEVEL_KEY.search(text, start.end())
+    return start.end(), end.start() if end else len(text)
+
+
 def update_repos_yaml_release_tags(
     repo_root: Path,
     updates: Mapping[str, str],
@@ -59,11 +75,16 @@ def update_repos_yaml_release_tags(
         repo_id = SERVICE_TO_APP_REPO_ID.get(service)
         if not repo_id:
             raise ValueError(f"unknown app service {service!r}")
+        # One entry only: the match stops before the next `- id:` line.
         pattern = re.compile(
-            rf"(^\s*-\s+id:\s+{re.escape(repo_id)}\b[\s\S]*?^\s*release_tag:\s*)(v[0-9]+\.[0-9]+\.[0-9]+)",
+            rf"(^[ \t]*-[ \t]+id:[ \t]+{re.escape(repo_id)}[ \t]*$"
+            rf"(?:(?!^[ \t]*-[ \t]+id:)[\s\S])*?^[ \t]*release_tag:[ \t]*)"
+            rf"(v[0-9]+\.[0-9]+\.[0-9]+)",
             re.MULTILINE,
         )
-        new_text, count = pattern.subn(rf"\g<1>{new_tag}", new_text, count=1)
+        lo, hi = _repositories_block(new_text)
+        block, count = pattern.subn(rf"\g<1>{new_tag}", new_text[lo:hi], count=1)
+        new_text = new_text[:lo] + block + new_text[hi:]
         if count != 1:
             raise ValueError(
                 f"could not locate release_tag for {repo_id!r} in {HARNESS_REPOS_PATH}"

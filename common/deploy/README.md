@@ -24,6 +24,7 @@
 | `step_timing.py` | Seconds of each step of one service deploy | `record_steps()`, `timed_step()`, `format_steps()` |
 | `failure_snapshot.py` | Dokploy failure diagnosis & GitHub summary snapshot | `emit_failure_snapshot()`, `build_snapshot()`, `classify()` |
 | `contract.py` | Deploy target contract per service | `service_spec()`, `ServiceSpec`, `validate_deploy_target()` |
+| `instance_names.py` | App rows of `harness/repos.yaml` and the names of an instance (SSOT `core.environments` §4.8) | `load_app_rows()`, `validate_rows()`, `instance_names()`, `InstanceNames` |
 | `env_config.py` | Compose environment for fixed and preview stacks | `app_compose_env_config()`, `preview_service_config()`, `otel_env()` |
 | `queue.py` | Dokploy deploy-queue facts | `deployment_start_epoch()`, `find_stuck_deploys()` |
 | `dependencies.py` | Deploy fan-out from `docs/ssot/deploy-dependencies.yaml` | `extra_dependency_globs()`, `service_key_from_path()` |
