@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 from common.deploy.facet_reconcile import (  # noqa: E402, F401
     confirmed_finding_pairs,
     main,
+    read_confirmed_pairs,
     read_unevaluated,
     run_all,
     unevaluated_prefixes,
