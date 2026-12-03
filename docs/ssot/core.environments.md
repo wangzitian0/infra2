@@ -282,7 +282,7 @@ An `app` service never receives a 40-hex SHA in `GIT_COMMIT_SHA`. The deploy set
 
 **preview 关键特性**：
 1. **多别名共存**：`branch-<name>` / `pr-<N>` 各自一套独立 compose 栈，互不冲突，也不与 staging/prod 撞容器名或 Host() 规则（靠唯一的 `ENV_SUFFIX`）。
-2. **临时数据库**：preview compose 模板（`finance_report/finance_report/preview/compose.yaml`）内置自己的 `db`（postgres）服务，数据落在**命名卷**（无 host bind mount）。`DATABASE_URL` 在 backend entrypoint 中、source 完 Vault 渲染的 `/secrets/.env` 之后被覆盖指向这个本地库——因此 preview **绝不读写**共享的 staging/prod 数据库；其它 app secret（AI keys、S3）仍由 Vault 提供，preview 完整可用。迁移在 backend 启动时对新库执行（`alembic upgrade head`）。
+2. **临时数据库**：App compose（`finance_report/finance_report/10.app/compose.yaml`）的 `x-infra2` preview 段声明自己的 `db`（postgres）服务（容器 `finance_report-preview-db${ENV_SUFFIX}`，`common/deploy/compose_rules.py` 编译），数据落在**命名卷**（无 host bind mount）。`DATABASE_URL` 在 backend entrypoint 中、source 完 Vault 渲染的 `/secrets/.env` 之后被覆盖指向这个本地库——因此 preview **绝不读写**共享的 staging/prod 数据库；其它 app secret（AI keys、S3）仍由 Vault 提供，preview 完整可用。迁移在 backend 启动时对新库执行（`alembic upgrade head`）。
 3. **生命周期长于 CI**：preview 栈在显式 teardown 前一直存活。`deploy_v2 --type preview/* --down` 通过 `delete_compose(delete_volumes=True)` 销毁该别名的 compose **并删除其临时 DB 命名卷**，不留残余。
 4. **路由零额外工作**：`*.zitian.party` 通配 DNS + 通配证书已就绪；任何 `report-<alias>` 主机只要 compose 里有对应 Traefik router label 就自动路由，无需新建 DNS/证书。
 
@@ -396,7 +396,7 @@ compose、env、secret 路径、**外部镜像 tag**、Traefik 路由 label、�
 | 担心的「gap」 | 实际归属（非坐标轴）|
 |---------------|--------------------|
 | 平台服务无 code version | `version_ref` 为空；制品由 `iac_ref` 钉死 |
-| `secret_key` / vault 路径 | 路径名由 §4.8 `instance_names()` 从 `(app, env)` 派生；内容由 IaC（`iac_ref`）+ per-service deployer 定 |
+| `secret_key` / vault 路径 | 内容由 IaC（`iac_ref`）+ per-service deployer 定；路径名的目标（§4.8，#2245）是由 `instance_names()` 从 `(app, env)` 或 `(app, alias)` 派生 |
 | openpanel 自带 op-ch，版本 ≠ 平台 clickhouse | 两个镜像 tag 各 pin 在各自 compose（`iac_ref`）；坐标只选「部署 openpanel 这个服务」|
 | s3 双端点 / SSO 路由 label | compose 里的 Traefik label（`iac_ref`）|
 | 多容器编排 | 服务 compose（`iac_ref`）|
@@ -437,11 +437,13 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 
 `<id-dash>` is the App id with each `_` replaced by `-`. The coordinate adds two values: `env` (from the deploy type) and `alias` (preview only). The function needs no other information.
 
-**Rules for an App id.** They make each name in §4.8.2 unique:
+**Rules for an App row.** They make each name in §4.8.2 unique:
 
-1. The pattern is `[a-z][a-z0-9_]*`.
-2. No App id is a prefix of another App id at a `_` boundary. This stops these collisions: App `x_staging` in production and App `x` on staging (same host and bucket); App `x_pr_7` and the preview `pr-7` of App `x`; App `finance` with component `report-backend` and App `finance_report` with component `backend` (same container and telemetry name).
-3. An App id is not `platform` or `bootstrap` (the Dokploy and Vault projects of infra2), and not the name of a database on the platform Postgres.
+1. The id pattern is `[a-z][a-z0-9_]*`.
+2. No App id is a prefix of another App id at a `_` boundary. This stops these collisions: App `x_staging` in production and App `x` on staging (same host and bucket); App `x_pr_7` and the preview `pr-7` of App `x`; App `finance` with component `report-backend` and App `finance_report` with component `backend` (same telemetry, probe and router names). It also stops an App `todo` next to the Canary Apps `todo_v4_14` and `todo_v4_15`.
+3. An App id is not `platform` or `bootstrap` (the Dokploy and Vault projects of infra2) and does not start with `platform_` or `bootstrap_` (for example `platform_canary` would get the bucket `platform-canary` of `platform/todo`). It is not the name of a database of a platform service. `<id-dash>` is not a host label of a platform service (`SERVICE_SUBDOMAINS` in `common/core/environ.py`: `vault`, `sso` and others).
+4. Each host label is unique: a `host` label of one row is not the label or `<id-dash>` of another row.
+5. A companion is not `app`, `postgres`, `redis` or `preview`. A component is not `postgres`, `redis` or `preview-db`, and does not end in `vault-agent`.
 
 #### 4.8.2 The name table
 
@@ -452,18 +454,20 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 | Service key | `<id>/<service>` | `finance_report/app` | `todo_v4_15/app` | hand (`SERVICES`, `common/deploy/contract.py`) |
 | Dokploy project, environment, compose | project `<id>`, environment `production`, `staging` or `preview` (`PREVIEW_ENVIRONMENT`), compose `<service>`; infra2 looks up the compose id | compose id `A6V-hbJlgHMwgPDoTDnhH` | lookup | hard-coded (`common/deploy/env_config.py` `_ENVIRONMENTS`, `_APP_COMPOSE_OVERRIDES`) |
 | Preview compose | `<id-dash>-preview-<alias>` | `finance-report-preview-pr-<N>` | `todo-v4-15-preview-pr-<N>` | hand (`slug_prefix` in `env_config.py` `_PREVIEW_SERVICE_CONFIGS`) |
-| Container | `<id>-<component><sfx>` | `finance_report-backend-staging` | `todo_v4_15-app-staging` | hard-coded (each `compose.yaml`) |
+| Container | `<id>-<component><sfx>` | `finance_report-backend-staging` | `todo_v4_15-app-staging` | hard-coded (each `compose.yaml`; `common/deploy/host_hygiene_schedule.py`) |
+| Vault Agent container | `<id>-<service>-vault-agent<sfx>`; for an `own` store `<id>-<store>-vault-agent<sfx>` | `finance_report-app-vault-agent-staging`, `finance_report-postgres-vault-agent-staging` | `todo_v4_15-app-vault-agent-staging` | hand (`SecretsFacet` in each `deploy.py`), derived for stores (`stack_preset_facts.py`) |
+| Preview database container | `<id>-preview-db<sfx>` (a named volume; §4.6) | `finance_report-preview-db-pr-<N>` | `todo_v4_15-preview-db-pr-<N>` | hard-coded (`x-infra2` preview `db_container` of each App `compose.yaml`) |
 | Host | `<label><sfx>.<domain>` | `report-staging.zitian.party` | `todo-v4-15-staging.zitian.party` | hard-coded (each compose `Host()` rule); hand (`base_subdomain`, `PublicRouteFacet`, `_PREVIEW_SERVICE_CONFIGS`, `env_config.py` URLs, `harness/repos.yaml` `health`) |
 | Traefik router | `<id-dash>-<route><sfx>` | `finance-report-api-staging` | `todo-v4-15-web-staging` | hard-coded (each `compose.yaml`) |
-| Store service key, Vault path, probe (`own`) | `<id>/<store>`; `<id>/<venv>/<store>`; `<id-dash>-<store>-tcp` | `finance_report/postgres`; `finance_report/staging/postgres`; `finance-report-postgres-tcp` | none (`shared`) | derived (`common/core/stack_preset_facts.py`) |
-| Data path (`own` store) | `/data/<id>/<store><sfx>` | `/data/finance_report/postgres-staging` | none (`shared`) | derived (`stack_preset_facts.py`, `Deployer.data_path_for_env`; a `DATA_PATH` in the environment wins) |
+| Store service key, Vault path, probe (`own`; staging and production only) | `<id>/<store>`; `<id>/<venv>/<store>`; `<id-dash>-<store>-tcp` | `finance_report/postgres`; `finance_report/staging/postgres`; `finance-report-postgres-tcp` | none (`shared`) | derived (`common/core/stack_preset_facts.py`) |
+| Data path (`own` store, or a companion with its own data; staging and production only) | `/data/<id>/<store><sfx>`; `/data/<id>/<service><sfx>` | `/data/finance_report/postgres-staging` | none (`shared`) | derived (`stack_preset_facts.py`, `Deployer.data_path_for_env`; a `DATA_PATH` in the environment wins) |
 | Database, role | `own`: database `<id>` in container `<id>-postgres<sfx>`; `shared`: database `<id>` and role `<id>_app` on the platform Postgres of the environment | `finance_report` | `todo_v4_15`, `todo_v4_15_app` | hard-coded (`01.postgres/compose.yaml`), hand (`platform/30.todo/slots.yaml`) |
 | Redis | `own`: container `<id>-redis<sfx>`; `shared`: key prefix `<id>:` | `finance_report-redis-staging` | prefix `todo_v4_15:` | hard-coded |
 | Vault path | `<id>/<venv>/<service>` | `finance_report/staging/app` | `todo_v4_15/staging/app` | derived (`vault_path`, `common/security/backends.py`) |
 | Vault policy, AppRole | `<id>-<venv>-<service>` | `finance_report-staging-app` | `todo_v4_15-staging-app` | derived (`policy_name`), hand (`common/security/registry.py` `SERVICES`) |
 | Preview secrets identity | `<id>/preview` | `finance_report/preview` | `todo_v4_15/preview` | hand (`SecretsFacet` in each `deploy.py`) |
 | S3 bucket | `<id-dash><sfx>`; a preview uses the staging bucket | `finance-report-staging` | `todo-v4-15-staging` | hand (each `deploy.py`) |
-| Telemetry `service.name` | `<id-dash>-<component>`, for each component that exports | `finance-report-backend`, `finance-report-worker` | `todo-v4-15-app` | hand (`identity_service_name`, `worker_identity_service_name`) |
+| Telemetry `service.name` | `<id-dash>-<component>`, for each component that exports | `finance-report-backend`, `finance-report-worker`, `finance-report-frontend` | `todo-v4-15-app` | hand (`identity_service_name`, `worker_identity_service_name`) |
 | Telemetry `infra.service.id`, `deployment.environment.name` | `<id>/<service>`; `<venv>` or `<alias>` | `finance_report/app`, `staging` | `todo_v4_15/app`, `staging` | derived (`ServiceIdentity`, §4.5) |
 | Alert match, dashboard filter | generated from `service.name` | `finance-report-backend` | `todo-v4-15-app` | hard-coded (`alert_rules.json`, `dashboard.json`) |
 | Probe | `<id-dash>-<component>-<kind>` | `finance-report-backend-http` | `todo-v4-15-app-status` | hand (probe facets in each `deploy.py`; `todo-canary-status`) |
@@ -471,7 +475,7 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 | Check name in a stage record | `<id>/<service>:<check>` | `finance_report/app:staging_gate` | `todo_v4_15/app:staging_gate` | hand (the `service` field of the App manifest, `common/deploy/stage_hooks.py`) |
 | App manifests | `<path>/runtime-hooks.manifest.json`, `<path>/env.manifest.json` at the release tag | `runtime-hooks.manifest.json` | `canary/todo/runtime-hooks.manifest.json` | hard-coded at the repository root (`common/deploy/app_contract.py` `APP_HOOKS_MANIFEST_PATH`) |
 
-**Check names and the manifest `service` field.** infra2 names a check from the App row, not from the `service` field of the App manifest. infra2 refuses a manifest whose `service` differs from the key of the row. One exception: a row with id `<family>_vX_Y` and release line `vX.Y` also accepts `<family>/app`, because one manifest serves each line of that family. A running service reads its own key from the issued `INFRA_SERVICE_ID` (§4.5), not from a literal.
+**Check names and the manifest `service` field (target).** infra2 names a check from the App row, not from the `service` field of the App manifest. infra2 refuses a manifest whose `service` differs from the key of the row. One exception: a row with id `<family>_vX_Y` and release line `vX.Y` also accepts `<family>/app`, because one manifest serves each line of that family (rule 2 forbids an App id `<family>`). The service key reaches the code as `INFRA_SERVICE_ID`: infra2 puts it in the environment of each App container and of each hook row, as it puts `APP_VERSION_REF`. Today `ServiceIdentity.deploy_env()` (`common/core/service_identity.py`) sets it in the compose environment only; no container and no hook row gets it, and the SDK Canary reads `CANARY_SERVICE_ID` and passes the literal `--service platform/todo` to its gates.
 
 #### 4.8.3 Exceptions
 
@@ -485,7 +489,9 @@ A live name that differs from its formula is an exception. The exception table p
 | `truealpha` | S3 bucket | `truealpha-raw` | `truealpha<sfx>` |
 | `truealpha` | telemetry `service.name` of component `llm` (the only component that exports) | `truealpha-app` | `truealpha-llm` |
 | `truealpha` | telemetry `service.name` of companion `data_engine` | `truealpha-data-engine` | `truealpha-dagster-daemon`, `truealpha-dagster-code-server` |
-| `truealpha` | data path of companion `data_engine` | `/data/truealpha/dagster` | `/data/truealpha/data_engine` |
+| `truealpha` | data path of companion `data_engine` | `/data/truealpha/dagster<sfx>` | `/data/truealpha/data_engine<sfx>` |
+| `truealpha` | Vault Agent container of companion `data_engine` | `truealpha-data-engine-vault-agent<sfx>` | `truealpha-data_engine-vault-agent<sfx>` |
+| `truealpha` | Postgres role of the App (`own` store) | `app_service_login` | `truealpha_app` |
 
 Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` in each file that holds it, and adds each difference to this table.
 
@@ -496,7 +502,8 @@ Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealp
 | `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today. | slice 2 of #2245 | not built |
 | The test fails when one exception row is removed, and when an exception equals its formula value. | slice 2 of #2245 | not built |
 | The App table refuses an id that breaks a rule of §4.8.1 (a prefix id, `platform`, a platform database name). | slice 2 of #2245 | not built |
-| A test adds one App row and gets all its names with no other edit. | slice 3 of #2245 | not built |
+| A test adds one App row and gets all its names with no other edit. The compose file of an App stays a file until #1822 compiles it. | slice 3 of #2245 | not built |
+| The App path makes the `shared` stores of a row: database, role and its password in Vault, Redis key prefix, bucket and its credentials. | slice 5 of #2239 | not built |
 
 ---
 
