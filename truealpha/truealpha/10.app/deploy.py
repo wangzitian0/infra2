@@ -9,9 +9,10 @@ import urllib.request
 from types import SimpleNamespace
 
 from common.common import check_service
-from common.core.environ import get_env
+from common.core.environ import get_env, infra_domain
 from common.console import error, header, info, success, warning
 from common.deploy.deployer import Deployer, make_tasks
+from common.observability.openpanel import openpanel_env
 from common.security.store import VaultSecrets, generate_password
 from common.core.facets import (
     ProbeFacet,
@@ -181,9 +182,11 @@ class AppDeployer(Deployer):
         """
         base = super().compose_env_base(env)
         e = env or cls.env()
+        deploy_env = e.get("ENV", "production")
+        base.update(openpanel_env(deploy_env, app="truealpha", domain=infra_domain()))
         base.update(
             cls.compose_env_overrides(
-                env=e.get("ENV", "production"),
+                env=deploy_env,
                 domain=base.get("INTERNAL_DOMAIN") or "",
                 env_suffix=base.get("ENV_DOMAIN_SUFFIX") or "",
             )
