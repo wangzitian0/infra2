@@ -1630,6 +1630,18 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
             "× No solution found when resolving dependencies:",
             id="uv-resolution-error",
         ),
+        pytest.param(
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright'\n",
+            "ConnectionError: retrying (1/3)\n",
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright'",
+            id="node-coded-error",
+        ),
+        pytest.param(
+            "ERROR:root:retrying upload (1/3)\n",
+            "E   AssertionError: final status 500\n",
+            "E   AssertionError: final status 500",
+            id="pytest-error-before-python-log",
+        ),
     ],
 )
 def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
@@ -1651,6 +1663,9 @@ def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
     - ``E {3}\\S`` in place of ``E {3,}\\S`` fails ``pytest-long-assert``; without
       ``×``, ``uv-resolution-error`` returns the ``Using Python`` line.
     - Without the separator rule, ``node-internal-location`` returns the caret line.
+    - Without the space before Node's ``[ERR_CODE]``, ``node-coded-error`` returns the
+      retry line; with ``re.I`` on ``error:``, ``pytest-error-before-python-log`` returns
+      the ``ERROR:root:`` line.
     """
     from common.deploy.stage_hooks import _first_diagnostic_line
 

@@ -248,12 +248,14 @@ _DIAGNOSTIC_PREFIXES = (
     "RuntimeError",
 )
 #: Rank 0, a line that states the error: a pytest ``E`` line, a ``✗`` line of a shell
-#: smoke script, uv's ``×`` line, or ``error:``/``fatal:`` (#2180).
+#: smoke script, uv's ``×`` line, or a lower-case ``error:``/``fatal:`` of a tool (uv,
+#: git, cargo). The upper-case ``ERROR:root:`` of Python logging is no statement (#2180).
 _ERROR_STATEMENT_RE = re.compile(
-    r"^(?:E {3,}\S|[✗×] |(?:error|fatal)(?:\[\w+\])?:\s*\S)", re.I
+    r"^(?:E {3,}\S|[✗×] |(?:error|fatal)(?:\[\w+\])?:\s*\S)"
 )
-#: Rank 1, an exception line: ``<Name>Error: <text>`` or ``<Name>Exception: <text>``.
-_EXCEPTION_LINE_RE = re.compile(r"^[\w.]*(?:Error|Exception)(?:\[[^\]]*\])?:\s*\S")
+#: Rank 1, an exception line: ``<Name>Error: <text>``, ``<Name>Exception: <text>`` or
+#: Node's ``Error [ERR_CODE]: <text>``.
+_EXCEPTION_LINE_RE = re.compile(r"^[\w.]*(?:Error|Exception)(?:\s*\[[^\]]*\])?:\s*\S")
 #: A line that is only a source location: ``file:///x.mjs:92``, ``node:internal/a:123``,
 #: ``src/a.py:12`` or the pytest frame head ``tests/conftest.py:206: in fixture``. A URL
 #: (``http://host:8080``), a time or ``Error:123`` is no location. The next line is the

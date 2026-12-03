@@ -102,8 +102,8 @@ def failed_hook_detail(item: Mapping[str, Any]) -> str:
     ``failed=[a, b, +2 more]; <error line>``; the error line is the first failed check
     detail. A check with the slot name is a step before each task (``env`` or
     ``bootstrap``): then the hook summary names the step, and the check detail follows it.
-    The runner redacts the summary and each check detail; it does not redact
-    ``stderr_tail``, so this text never reads it.
+    The runner redacts each check detail; it does not redact ``stderr_tail``, so this
+    text never reads it.
     """
     slot = str(item.get("slot") or "")
     raw = str(item.get("summary") or "").strip() or "hook failed"
