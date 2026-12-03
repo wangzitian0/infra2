@@ -110,7 +110,7 @@ Owner direction of 2026-11-27: thin gates; make each dependency explicit early a
 | Version-only PRs | the merged PRs of the last 7 days | Share of the PRs whose every changed path is `harness/repos.yaml`, `pyproject.toml`, `uv.lock` or a path under `repos/`. |
 | Test lines divided by code lines | the tracked `*.py` files outside `repos/` | Lines of the test files divided by lines of the other files. |
 
-`GOALS` in `common/observability/delivery_board.py` holds the goal of each number. The card prints each goal next to its number. Section 4.2 describes the daily card and the SigNoz record.
+The SDK board (`infra2_sdk.delivery.BOARD_METRICS`, from `board.yaml` of infra2-sdk) holds the goal, the direction and the window of each number; `BoardMetric.meets` gives the mark. The card prints each goal next to its number. The merge-to-production number above does not follow the SDK formula yet: it counts a PR by the end of its promotion, and a PR that waits is only in the queue (#2234 slice 2). Section 4.2 describes the daily card and the SigNoz record.
 
 Rules 10 to 13 are the frame of that direction. Rules 10, 11 and 13 are targets; slices Q2 to Q4 of #1644 make them true. Rule 12 states the present behaviour.
 

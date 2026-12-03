@@ -130,6 +130,9 @@ def test_the_sdk_board_gives_each_goal_and_window_of_the_card() -> None:
         "new_app_hours",
     ):
         assert BOARD_METRICS[metric_id].goal is not None, metric_id
+    # a board metric with no goal reports the trend only
+    assert BOARD_METRICS["production_queue_prs"].goal is None
+    assert db._row("production_queue_prs", 3, "3 个 PR") == "❔ 3 个 PR · 只看趋势"
 
 
 def test_the_card_names_each_number_its_goal_and_the_signoz_state() -> None:
