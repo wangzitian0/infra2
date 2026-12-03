@@ -413,7 +413,7 @@ compose、env、secret 路径、**外部镜像 tag**、Traefik 路由 label、�
 <a id="instance-names"></a>
 ### 4.8 Instance names: one App row, one function (#2245)
 
-**Status (2026-12-03): target.** This section is slice 1 of #2245. Slices 2 to 4 build it. Until slice 3 merges, each name keeps the source that the column "Source today" names.
+**Status (2026-12-03): partly built.** Slice 1 of #2245 wrote this section. Slice 2 adds the table `apps:` and `common/deploy/instance_names.py`, and proves that each derived name equals the live name. Slices 3 and 4 move the readers. Until slice 3 merges, each name keeps the source that the column "Source today" names.
 
 **Rule.** On staging and production, `(app, env)` names one instance. On preview, `(app, alias)` names one instance (`alias` is `pr-<N>` or `branch-<name>`, §4.6). `version_ref` selects only the image tag, and `iac_ref` selects only the IaC commit (§4.7). Neither is part of a name. Thus two SDK lines are two Apps (`todo_v4_14`, `todo_v4_15`), not two versions of one App (`platform.canary_todo` §1A).
 
@@ -498,9 +498,9 @@ Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealp
 
 | Behavior | Test | State |
 |---|---|---|
-| `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today. | slice 2 of #2245 | not built |
-| The test fails when one exception row is removed, and when an exception equals its formula value. | slice 2 of #2245 | not built |
-| The App table refuses a row that breaks a rule of §4.8.1. Each of the five rules has one test case that fails it (for example `finance`, `platform_canary`, `report_staging`, `openpanel`, a companion `postgres`). | slice 2 of #2245 | not built |
+| `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today. | `common/tests/test_instance_names.py::test_each_derived_name_equals_the_live_name` | built |
+| The test fails when one exception row is removed, and when an exception equals its formula value. | `common/tests/test_instance_names.py::test_each_exception_is_needed` | built |
+| The App table refuses a row that breaks a rule of §4.8.1. Each of the five rules has one test case that fails it (for example `finance`, `platform_canary`, `report_staging`, `openpanel`, a companion `postgres`). | `common/tests/test_instance_names.py::test_a_row_that_breaks_a_rule_is_refused` | built |
 | A test adds one App row and gets all its names with no other edit. The compose file of an App stays a file until #1822 compiles it. | slice 3 of #2245 | not built |
 | The App path makes the `shared` stores of a row: database, role and its password in Vault, Redis key prefix, bucket and its credentials. | slice 5 of #2239 | not built |
 

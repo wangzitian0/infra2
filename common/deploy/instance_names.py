@@ -1,0 +1,405 @@
+"""Every name of a deployed App instance, from one App row (core.environments §4.8, #2245).
+
+The App table is ``apps:`` in ``harness/repos.yaml``. ``instance_names(row, env, alias)``
+gives each name of the instance ``(app, env)``, or ``(app, alias)`` on preview. A live
+name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
+
+Slice 2 adds the table, this module and its test. The readers still use their own
+sources; slice 3 moves them here.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from common.security.backends import policy_name, vault_path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
+
+ENVIRONMENTS = ("production", "staging", "preview")
+STORES = ("postgres", "redis")
+PLACES = ("own", "shared")
+HOOKS_MANIFEST = "runtime-hooks.manifest.json"
+ENV_MANIFEST = "env.manifest.json"
+
+_ID = re.compile(r"[a-z][a-z0-9_]*\Z")
+_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
+_RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+_ALIAS = re.compile(r"(pr|branch)-[a-z0-9][a-z0-9-]*\Z")
+_RESERVED_IDS = ("platform", "bootstrap")
+_RESERVED_COMPANIONS = frozenset({"app", "postgres", "redis", "preview"})
+_RESERVED_COMPONENTS = frozenset({"postgres", "redis", "preview-db"})
+
+# core.environments §4.8.3. Key: (App id, name, qualifier); the qualifier is an
+# environment, a component, a service or "*" (each environment). Each value is the live
+# value. A container, data path or Vault Agent value is the part before the suffix.
+EXCEPTIONS: dict[tuple[str, str, str], str] = {
+    ("finance_report", "bucket", "production"): "statements",
+    ("finance_report", "container", "worker"): "finance_report-prefect-worker",
+    ("truealpha", "host", "production"): "truealpha.club",
+    # The code default of truealpha/truealpha/10.app/deploy.py; S3_BUCKET in Vault wins.
+    ("truealpha", "bucket", "*"): "truealpha-raw",
+    ("truealpha", "telemetry", "llm"): "truealpha-app",
+    ("truealpha", "telemetry", "data_engine"): "truealpha-data-engine",
+    ("truealpha", "data_path", "data_engine"): "/data/truealpha/dagster",
+    ("truealpha", "vault_agent", "data_engine"): "truealpha-data-engine-vault-agent",
+}
+
+
+@dataclass(frozen=True)
+class AppRow:
+    """One row of the App table: the only inputs of ``instance_names``."""
+
+    id: str
+    repository: str
+    path: str
+    stores: Mapping[str, str]
+    images: tuple[str, ...]
+    companions: tuple[str, ...] = ()
+    release_line: str | None = None
+    host_label: str | None = None
+    domain: str | None = None
+
+    @property
+    def dash(self) -> str:
+        return self.id.replace("_", "-")
+
+    @property
+    def label(self) -> str:
+        return self.host_label or self.dash
+
+    @property
+    def services(self) -> tuple[str, ...]:
+        return ("app", *self.companions)
+
+
+def _row(raw: Mapping[str, Any]) -> AppRow:
+    host = raw.get("host") or {}
+    return AppRow(
+        id=str(raw["id"]),
+        repository=str(raw["repository"]),
+        path=str(raw["path"]),
+        stores={str(k): str(v) for k, v in (raw.get("stores") or {}).items()},
+        images=tuple(str(i) for i in raw["images"]),
+        companions=tuple(str(c) for c in raw.get("companions") or ()),
+        release_line=raw.get("release_line"),
+        host_label=host.get("label"),
+        domain=host.get("domain"),
+    )
+
+
+def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return tuple(_row(raw) for raw in data.get("apps") or ())
+
+
+def app_row(app: str, path: Path = REPOS_YAML) -> AppRow:
+    """The row of App id ``app``, or of the service key ``<app>/<service>``."""
+    app_id = app.split("/", 1)[0]
+    for row in load_app_rows(path):
+        if row.id == app_id:
+            return row
+    raise KeyError(f"no App row with id {app_id!r} in {path}")
+
+
+def _ends_or_contains_env_suffix(label: str) -> bool:
+    return (
+        label.endswith(("-staging", "-branch"))
+        or "-pr-" in label
+        or "-branch-" in label
+    )
+
+
+def validate_rows(
+    rows: Iterable[AppRow],
+    *,
+    repositories: Iterable[str],
+    platform_labels: Iterable[str],
+    platform_databases: Iterable[str],
+) -> list[str]:
+    """The problems of the App table: one line for each broken rule of §4.8.1."""
+    rows = tuple(rows)
+    repositories = set(repositories)
+    platform_labels = set(platform_labels)
+    platform_databases = set(platform_databases)
+    problems: list[str] = []
+    ids = [row.id for row in rows]
+    labels: dict[str, str] = {}
+    for row in rows:
+        where = f"App row {row.id!r}"
+        if not _ID.match(row.id):
+            problems.append(f"{where}: rule 1: the id does not match [a-z][a-z0-9_]*")
+        for other in ids:
+            if other != row.id and other.startswith(row.id + "_"):
+                problems.append(f"{where}: rule 2: the id is a prefix of {other!r}")
+        if row.id in _RESERVED_IDS or row.id.startswith(
+            tuple(f"{r}_" for r in _RESERVED_IDS)
+        ):
+            problems.append(
+                f"{where}: rule 3: the id is or starts with a project of infra2"
+            )
+        if row.id in platform_databases:
+            problems.append(
+                f"{where}: rule 3: the id is a database of a platform service"
+            )
+        label = row.label
+        if not _LABEL.match(label) or _ends_or_contains_env_suffix(label):
+            problems.append(
+                f"{where}: rule 4: the host label {label!r} ends in -staging or -branch, "
+                "contains -pr- or -branch-, or is not a DNS label"
+            )
+        if label in labels:
+            problems.append(
+                f"{where}: rule 4: the host label {label!r} is also the label of {labels[label]!r}"
+            )
+        labels[label] = row.id
+        if label in platform_labels:
+            problems.append(
+                f"{where}: rule 4: a platform service routes the host label {label!r}"
+            )
+        for companion in row.companions:
+            if companion in _RESERVED_COMPANIONS:
+                problems.append(
+                    f"{where}: rule 5: the companion {companion!r} is a reserved name"
+                )
+        if row.repository not in repositories:
+            problems.append(
+                f"{where}: the repository {row.repository!r} is not a row of repositories:"
+            )
+        for store, place in row.stores.items():
+            if store not in STORES or place not in PLACES:
+                problems.append(
+                    f"{where}: the store {store}: {place} is not one of {STORES} x {PLACES}"
+                )
+        if row.release_line is not None and not _RELEASE_LINE.match(row.release_line):
+            problems.append(
+                f"{where}: the release line {row.release_line!r} is not vX.Y"
+            )
+        if not row.images:
+            problems.append(f"{where}: the row has no image")
+    return problems
+
+
+@dataclass(frozen=True)
+class InstanceNames:
+    """The names of one instance. Use ``instance_names()`` to make one."""
+
+    row: AppRow
+    env: str
+    alias: str | None
+    platform_domain: str
+
+    def _exception(self, name: str, qualifier: str) -> str | None:
+        for key in ((self.row.id, name, qualifier), (self.row.id, name, "*")):
+            if key in EXCEPTIONS:
+                return EXCEPTIONS[key]
+        return None
+
+    def _fixed_env_only(self, what: str) -> None:
+        if self.env == "preview":
+            raise ValueError(f"{what} has no preview form (core.environments §4.8.2)")
+
+    @property
+    def suffix(self) -> str:
+        if self.env == "production":
+            return ""
+        if self.env == "staging":
+            return "-staging"
+        return f"-{self.alias}"
+
+    @property
+    def vault_env(self) -> str:
+        return "production" if self.env == "production" else "staging"
+
+    def service_key(self, service: str = "app") -> str:
+        return f"{self.row.id}/{service}"
+
+    @property
+    def dokploy_project(self) -> str:
+        return self.row.id
+
+    @property
+    def dokploy_environment(self) -> str:
+        return self.env
+
+    def dokploy_compose(self, service: str = "app") -> str:
+        if self.env == "preview":
+            return f"{self.row.dash}-preview-{self.alias}"
+        return service
+
+    @property
+    def host(self) -> str:
+        live = self._exception("host", self.env)
+        if live is not None:
+            return live
+        return (
+            f"{self.row.label}{self.suffix}.{self.row.domain or self.platform_domain}"
+        )
+
+    def container(self, component: str) -> str:
+        if component in _RESERVED_COMPONENTS or component.endswith("vault-agent"):
+            raise ValueError(
+                f"component {component!r} is reserved: use the store or Vault Agent names"
+            )
+        base = self._exception("container", component) or f"{self.row.id}-{component}"
+        return base + self.suffix
+
+    def router(self, route: str) -> str:
+        return f"{self.row.dash}-{route}{self.suffix}"
+
+    def vault_agent_container(self, owner: str = "app") -> str:
+        """``owner`` is a service of the App or an ``own`` store."""
+        base = (
+            self._exception("vault_agent", owner)
+            or f"{self.row.id}-{owner}-vault-agent"
+        )
+        return base + self.suffix
+
+    @property
+    def preview_db_container(self) -> str:
+        if self.env != "preview":
+            raise ValueError("only a preview has a preview database")
+        return f"{self.row.id}-preview-db{self.suffix}"
+
+    @property
+    def preview_secrets_id(self) -> str:
+        return f"{self.row.id}/preview"
+
+    def store_service_key(self, store: str) -> str:
+        self._own(store)
+        return f"{self.row.id}/{store}"
+
+    def store_container(self, store: str) -> str:
+        self._own(store)
+        self._fixed_env_only("an own store")
+        return f"{self.row.id}-{store}{self.suffix}"
+
+    def store_probe(self, store: str) -> str:
+        self._own(store)
+        return f"{self.row.dash}-{store}-tcp"
+
+    def _own(self, store: str) -> None:
+        if self.row.stores.get(store) != "own":
+            raise ValueError(f"App {self.row.id!r} has no own {store}")
+
+    def data_path(self, owner: str) -> str:
+        """``owner`` is an ``own`` store or a service with its own data."""
+        self._fixed_env_only("a data path")
+        base = self._exception("data_path", owner) or f"/data/{self.row.id}/{owner}"
+        return base + self.suffix
+
+    def vault_path(self, service: str = "app") -> str:
+        return vault_path(self.row.id, self.vault_env, service)
+
+    def vault_policy(self, service: str = "app") -> str:
+        return policy_name(self.row.id, self.vault_env, service)
+
+    @property
+    def database(self) -> str:
+        self._fixed_env_only("a database")
+        return self.row.id
+
+    @property
+    def database_role(self) -> str:
+        """The role of a ``shared`` Postgres; an own Postgres role is an App fact."""
+        if self.row.stores.get("postgres") != "shared":
+            raise ValueError(f"App {self.row.id!r} has no shared postgres")
+        return f"{self.row.id}_app"
+
+    @property
+    def redis_prefix(self) -> str:
+        if self.row.stores.get("redis") != "shared":
+            raise ValueError(f"App {self.row.id!r} has no shared redis")
+        return f"{self.row.id}:"
+
+    @property
+    def bucket(self) -> str:
+        env = "staging" if self.env == "preview" else self.env
+        live = self._exception("bucket", env)
+        if live is not None:
+            return live
+        return self.row.dash + ("" if env == "production" else "-staging")
+
+    def telemetry_name(self, component: str) -> str:
+        return self._exception("telemetry", component) or f"{self.row.dash}-{component}"
+
+    def probe(self, component: str, kind: str) -> str:
+        return f"{self.row.dash}-{component}-{kind}"
+
+    def public_route_probe(self, route: str) -> str:
+        return f"{self.row.dash}-{route}-public-route"
+
+    def watchdog_signal(self, route: str) -> str:
+        self._fixed_env_only("a watchdog signal")
+        return f"{self.vault_env}.{self.row.dash}-{route}.public-route"
+
+    def check_name(self, check: str, service: str = "app") -> str:
+        return f"{self.service_key(service)}:{check}"
+
+    @property
+    def hooks_manifest_path(self) -> str:
+        return (Path(self.row.path) / HOOKS_MANIFEST).as_posix()
+
+    @property
+    def env_manifest_path(self) -> str:
+        return (Path(self.row.path) / ENV_MANIFEST).as_posix()
+
+
+def instance_names(
+    row: AppRow,
+    env: str,
+    alias: str | None = None,
+    *,
+    platform_domain: str | None = None,
+) -> InstanceNames:
+    """The names of the instance ``(row, env)``, or ``(row, alias)`` on preview."""
+    env = "production" if env == "prod" else env
+    if env not in ENVIRONMENTS:
+        raise ValueError(f"unknown environment {env!r}: expected one of {ENVIRONMENTS}")
+    if (env == "preview") != (alias is not None):
+        raise ValueError("an alias is required on preview and refused elsewhere")
+    if alias is not None and not _ALIAS.match(alias):
+        raise ValueError(f"alias {alias!r} is not pr-<N> or branch-<name>")
+    if platform_domain is None:
+        from common.core.environ import infra_domain
+
+        platform_domain = infra_domain()
+    return InstanceNames(row=row, env=env, alias=alias, platform_domain=platform_domain)
+
+
+def platform_host_labels(root: Path = REPO_ROOT) -> frozenset[str]:
+    """Each host label that a platform service routes (rule 4 of §4.8.1)."""
+    from common.core.environ import OTEL_INGEST_SUBDOMAIN, SERVICE_SUBDOMAINS
+    from common.core.registry import subdomains
+
+    labels = {
+        sub
+        for service, sub in subdomains().items()
+        if service.startswith(("platform/", "bootstrap/"))
+    }
+    labels |= set(SERVICE_SUBDOMAINS.values())
+    labels.add(OTEL_INGEST_SUBDOMAIN)
+    host = re.compile(r"Host\(`([a-z0-9-]+)(?:\$\{ENV_DOMAIN_SUFFIX\})?\.")
+    for compose in sorted((root / "platform").glob("*/compose.yaml")):
+        labels |= set(host.findall(compose.read_text(encoding="utf-8")))
+    return frozenset(labels)
+
+
+def platform_database_names(root: Path = REPO_ROOT) -> frozenset[str]:
+    """Each database of a platform service (rule 3 of §4.8.1)."""
+    literal = re.compile(r"CREATE DATABASE ([a-z_][a-z0-9_]*)")
+    names: set[str] = set()
+    for source in sorted((root / "platform").glob("*/*.py")):
+        names |= set(literal.findall(source.read_text(encoding="utf-8")))
+    slots = root / "platform" / "30.todo" / "slots.yaml"
+    if slots.is_file():
+        data = yaml.safe_load(slots.read_text(encoding="utf-8")) or {}
+        names |= {str(slot["database"]) for slot in data.get("slots") or ()}
+    return frozenset(names)
