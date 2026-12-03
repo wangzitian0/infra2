@@ -114,13 +114,42 @@ def test_lead_times_cover_the_promotions_of_the_window_and_the_queue() -> None:
     assert none["queue_oldest_hours"] == 500.0
 
 
+def test_the_sdk_board_gives_each_goal_and_window_of_the_card() -> None:
+    """The card has no goal or window of its own: each comes from `BOARD_METRICS`."""
+    from infra2_sdk.delivery import BOARD_METRICS
+
+    assert not hasattr(db, "GOALS")
+    assert db.LAST_TRAINS == BOARD_METRICS["staging_pass_rate"].window_runs == 20
+    for metric_id in ("merge_to_production_p90_hours", "version_only_share"):
+        assert BOARD_METRICS[metric_id].window_days == db.WINDOW_DAYS == 7
+    for metric_id in (
+        "staging_pass_rate",
+        "merge_to_production_p90_hours",
+        "version_only_share",
+        "test_code_ratio",
+        "new_app_hours",
+    ):
+        assert BOARD_METRICS[metric_id].goal is not None, metric_id
+    # a board metric with no goal reports the trend only
+    assert BOARD_METRICS["production_queue_prs"].goal is None
+    assert db._row("production_queue_prs", 3, "3 个 PR") == "❔ 3 个 PR · 只看趋势"
+
+
 def test_the_card_names_each_number_its_goal_and_the_signoz_state() -> None:
     rows = dict(db.board_rows(_board()))
-    assert rows["Staging 通过率（近 20 趟）"] == "❌ 25%（5/20） · 目标 ≥67%"
+    assert rows["Staging 通过率（近 20 趟）"] == "❌ 25%（5/20） · 目标 ≥70%"
+    assert rows["合并到上线 P90（近 7 天）"] == (
+        "❌ 28.4 小时（中位 6.2，161 个 PR） · 目标 ≤24 小时"
+    )
+    assert rows["只改版本号的 PR（近 7 天）"] == "❌ 24%（52/216） · 目标 ≤10%"
+    assert rows["测试行数 ÷ 代码行数"] == "❌ 1.28（128/100） · 目标 ≤0.6"
     assert rows["等待上线"] == "79 个 PR · 最久 47.0 小时"
     assert rows["新应用从零到 Staging 绿"] == "❔ 未实测 · 目标 ≤4 小时"
     green = dict(db.board_rows(_board(staging_passed=14)))
     assert green["Staging 通过率（近 20 趟）"].startswith("✅ 70%")
+    # #2184: of the newest 20 trains, at least 14 are green. 13 of 20 is 65 %.
+    red = dict(db.board_rows(_board(staging_passed=13)))
+    assert red["Staging 通过率（近 20 趟）"].startswith("❌ 65%")
     empty = dict(db.board_rows(_board(staging_runs=0, staging_passed=0)))
     assert empty["Staging 通过率（近 20 趟）"].startswith("❔ 没有发车记录")
 
