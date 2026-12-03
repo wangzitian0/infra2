@@ -40,6 +40,8 @@ import httpx
 import yaml
 
 from common.core._sdk_wire import (
+    failed_hook_detail,
+    failed_hook_line,
     sdk_requirement_from_lock_text,
     sdk_version_from_lock_text,
 )
@@ -2348,17 +2350,9 @@ def failure_alert_text(
     if failed_hooks:
         head = f"⚠️ Post-deploy hook FAILED for {after} ({kind}; container deploys succeeded)."
         lines = [head[:-1] + f": {ALERT_STATE_BY_JOB['post']}." if failed_job else head]
-        for item in failed_hooks:
-            svc = str(item.get("service") or "?")
-            slot = str(item.get("slot") or "?")
-            vref = str(item.get("version_ref") or after or "?")
-            raw_summary = (
-                str(item.get("summary") or "").strip()
-                or str(item.get("stderr_tail") or "").strip()
-                or "hook failed"
-            )
-            summary_line = raw_summary.splitlines()[0][:200]
-            lines.append(f"- {svc} [{slot} @ {vref}]: {summary_line}")
+        lines += [
+            failed_hook_line(item, default_vref=after or "?") for item in failed_hooks
+        ]
         lines.append(f"Run: {run_url}")
         return "\n".join(lines)
 
@@ -2573,7 +2567,8 @@ def post_checks(hook_results: Sequence[dict]) -> list[CheckVerdict]:
     """One check for each hook slot that ran. No hook ran: one green post_plan check.
 
     The detail starts with ``[<version_ref>]`` when the hook has a version: the guard of a
-    production promotion reads it back (``staging_gates_verdict``, #1563).
+    production promotion reads it back (``staging_gates_verdict``, #1563). A failed hook
+    then names its failed tasks and one error line (``failed_hook_detail``, #2180).
     """
     if not hook_results:
         return [
@@ -2587,7 +2582,11 @@ def post_checks(hook_results: Sequence[dict]) -> list[CheckVerdict]:
             item.get("status") == "pass",
             (
                 (f"[{item['version_ref']}] " if item.get("version_ref") else "")
-                + str(item.get("summary") or "")
+                + (
+                    str(item.get("summary") or "")
+                    if item.get("status") == "pass"
+                    else failed_hook_detail(item)
+                )
             )[:300],
             seconds=float(item.get("duration_seconds") or 0.0),
         )

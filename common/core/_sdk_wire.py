@@ -90,6 +90,58 @@ def redact_text(text: str, env: Mapping[str, str], env_re: re.Pattern[str]) -> s
     return text
 
 
+#: The failed task names of one alert line take at most this many characters, so the
+#: error line stays in the 200-character line (#2180).
+_FAILED_TASK_NAMES_BUDGET = 90
+
+
+def failed_hook_detail(item: Mapping[str, Any]) -> str:
+    """The failed tasks of one hook result and one error line (#2180).
+
+    A task is a failed, not skipped check whose name is not the slot. Its form is
+    ``failed=[a, b, +2 more]; <error line>``; the error line is the first failed check
+    detail. A check with the slot name is a step before each task (``env`` or
+    ``bootstrap``): then the hook summary names the step, and the check detail follows it.
+    The runner redacts each check detail; it does not redact ``stderr_tail``, so this
+    text never reads it.
+    """
+    slot = str(item.get("slot") or "")
+    raw = str(item.get("summary") or "").strip() or "hook failed"
+    summary = raw.splitlines()[0]
+    failed = [
+        c
+        for c in (item.get("checks") or ())
+        if isinstance(c, Mapping)
+        and c.get("name")
+        and not c.get("skipped")
+        and not c.get("ok")
+    ]
+    tasks = [str(c["name"]) for c in failed if str(c["name"]) != slot]
+    details = (str(c.get("detail") or "").strip() for c in failed)
+    error = next((d.splitlines()[0] for d in details if d), "")
+    if not tasks:
+        return summary if not error or error in summary else f"{summary}; {error}"
+    shown: list[str] = []
+    for i, name in enumerate(tasks):
+        rest = len(tasks) - i - 1
+        more = f", +{rest} more" if rest else ""
+        if shown and len(", ".join([*shown, name]) + more) > _FAILED_TASK_NAMES_BUDGET:
+            shown.append(f"+{len(tasks) - i} more")
+            break
+        shown.append(name)
+    return f"failed=[{', '.join(shown)}]; {error or summary}"
+
+
+def failed_hook_line(
+    item: Mapping[str, Any], *, default_slot: str = "?", default_vref: str = "?"
+) -> str:
+    """One alert line of a failed hook result, at most 200 characters (#2180)."""
+    svc = str(item.get("service") or "?")
+    slot = str(item.get("slot") or default_slot)
+    vref = str(item.get("version_ref") or default_vref)
+    return f"- {svc} [{slot} @ {vref}]: {failed_hook_detail(item)}"[:200]
+
+
 def _yaml() -> Any:
     import yaml
 
@@ -330,6 +382,8 @@ __all__ = [
     "_yaml",
     "canonical_json_bytes",
     "canonical_sha256",
+    "failed_hook_detail",
+    "failed_hook_line",
     "field_rendered",
     "field_store_key",
     "parse_contract_version",

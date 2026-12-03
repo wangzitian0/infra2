@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
 from common.core._sdk_wire import (  # noqa: E402
     APP_HOOK_KEY_PREFIX,
     StageRecord,
+    failed_hook_line,
 )
 from common.deploy.config_hash import (  # noqa: E402
     _compose_artifact_files,
@@ -582,28 +583,9 @@ def app_hook_pair(item: Mapping[str, Any]) -> tuple[str, str]:
         if str(item.get("environment") or "staging") in ("prod", "production")
         else "staging"
     )
-    vref = str(item.get("version_ref") or "?")
-    raw_summary = (
-        str(item.get("summary") or "").strip()
-        or str(item.get("stderr_tail") or "").strip()
-        or "hook failed"
-    )
-    failed_checks = [
-        str(c.get("name") or "")
-        for c in (item.get("checks") or ())
-        if isinstance(c, Mapping)
-        and not c.get("skipped")
-        and not c.get("ok")
-        and c.get("name")
-    ]
-    summary_line = raw_summary.splitlines()[0][:200]
-    if len(failed_checks) > 1 or (
-        len(failed_checks) == 1 and failed_checks[0] not in summary_line
-    ):
-        summary_line = f"failed=[{', '.join(failed_checks)}]; {summary_line}"[:200]
     return (
         f"{APP_HOOK_KEY_PREFIX}{svc}:{slot}:{norm_env}",
-        f"- {svc} [{slot} @ {vref}]: {summary_line}",
+        failed_hook_line(item, default_slot="scheduled_audit"),
     )
 
 

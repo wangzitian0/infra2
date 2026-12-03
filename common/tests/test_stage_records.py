@@ -1509,6 +1509,190 @@ def test_first_diagnostic_line_skips_multiline_warning_block() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "expected"),
+    [
+        pytest.param(
+            "file:///tmp/hook/e2e/navigation.mjs:92\n"
+            "  throw new Error(`gotoStable: ${route} failed twice.`);\n"
+            "        ^\n\n"
+            "Error: gotoStable: /research failed twice. attempt 1: page.goto: Timeout\n"
+            "    at gotoStable (file:///tmp/hook/e2e/navigation.mjs:92:9)\n"
+            "Node.js v22.23.4\n",
+            "ok   [administrator] /login\n",
+            "Error: gotoStable: /research failed twice. attempt 1: page.goto: Timeout",
+            id="node-uncaught-error",
+        ),
+        pytest.param(
+            "node:internal/modules/run_main:123\n"
+            "    triggerUncaughtException(\n"
+            "    ^\n\n"
+            "apiRequestContext.post: Timeout 30000ms exceeded.\n"
+            "Call log:\n"
+            "    at /tmp/hook/e2e/walk-tree.mjs:272:43\n",
+            "",
+            "apiRequestContext.post: Timeout 30000ms exceeded.",
+            id="node-internal-location",
+        ),
+        pytest.param(
+            "",
+            "========================================\n"
+            "Running smoke tests against https://staging.example\n"
+            "✓ Ready: API Health (200)\n"
+            "✗ Git SHA Mismatch!\n"
+            "========================================\n"
+            "Some smoke tests failed!\n",
+            "✗ Git SHA Mismatch!",
+            id="shell-smoke-separator",
+        ),
+        pytest.param(
+            "",
+            "========================================\nSome smoke tests failed!\n",
+            "Some smoke tests failed!",
+            id="separator-first",
+        ),
+        pytest.param(
+            "",
+            "tests/e2e/conftest.py:206: in authenticated_page\n"
+            "    except httpx.RequestError as e: pytest.fail(str(e))\n"
+            "                                    ^^^^^^^^^^^^^^^^^^^\n"
+            "E   Failed: Failed to connect to backend for user registration:\n"
+            "FAILED tests/e2e/test_upload.py::test_upload[chromium]\n",
+            "E   Failed: Failed to connect to backend for user registration:",
+            id="pytest-frame-then-error",
+        ),
+        pytest.param(
+            "",
+            "FAILED tests/e2e/test_version_check.py::test_deployed_version\n"
+            "E   AssertionError: Version mismatch! Expected: v0.2.92, Got: v0.2.91\n",
+            "E   AssertionError: Version mismatch! Expected: v0.2.92, Got: v0.2.91",
+            id="error-statement-before-test-id",
+        ),
+        pytest.param(
+            "2026-12-03T10:15:30\nE   Failed: db down\n",
+            "",
+            "E   Failed: db down",
+            id="time-is-no-location",
+        ),
+        pytest.param(
+            "http://localhost:8080\nError: connect ECONNREFUSED\n",
+            "",
+            "Error: connect ECONNREFUSED",
+            id="url-is-no-location",
+        ),
+        pytest.param(
+            "Error:123\nUpload rejected\n",
+            "done\n",
+            "Error:123",
+            id="error-code-is-no-location",
+        ),
+        pytest.param(
+            "src/app.py:12\n✗ API health failed\n",
+            "",
+            "✗ API health failed",
+            id="diagnostic-after-location-is-no-source-line",
+        ),
+        pytest.param(
+            "",
+            "tests/conftest.py:206: in fixture\n    page.goto(url)\nSome tests failed\n",
+            "Some tests failed",
+            id="pytest-frame-head-without-error",
+        ),
+        pytest.param(
+            "at gotoStable (file:///x.mjs:92:9)\nat new Promise (<anonymous>)\n"
+            "backend unreachable\n",
+            "",
+            "backend unreachable",
+            id="node-stack-frames",
+        ),
+        pytest.param(
+            "at least one route failed\nok\n",
+            "",
+            "at least one route failed",
+            id="prose-that-starts-with-at",
+        ),
+        pytest.param(
+            "ConnectionError: retrying (1/3)\n",
+            "E   AssertionError: final status 500\n",
+            "E   AssertionError: final status 500",
+            id="pytest-error-before-retry-log",
+        ),
+        pytest.param(
+            "requests.exceptions.HTTPError: 502 Server Error, retrying\n",
+            "E       assert 500 == 200\nFAILED tests/a.py::test_health\n",
+            "E       assert 500 == 200",
+            id="pytest-long-assert",
+        ),
+        pytest.param(
+            "Using Python 3.12.3 environment at: .hook-venv\n"
+            "  × No solution found when resolving dependencies:\n",
+            "",
+            "× No solution found when resolving dependencies:",
+            id="uv-resolution-error",
+        ),
+        pytest.param(
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright'\n",
+            "ConnectionError: retrying (1/3)\n",
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright'",
+            id="node-coded-error",
+        ),
+        pytest.param(
+            "ERROR:root:retrying upload (1/3)\n",
+            "E   AssertionError: final status 500\n",
+            "E   AssertionError: final status 500",
+            id="pytest-error-before-python-log",
+        ),
+    ],
+)
+def test_first_diagnostic_line_names_the_error_not_a_location_or_separator(
+    stderr: str, stdout: str, expected: str
+) -> None:
+    """#2180: 13 of 32 stored check details were a warning, a source location or a
+    separator. The chooser returns the line that states the error.
+
+    ### Mutation evidence
+    - The first location rule ``\\S+:\\d+`` fails ``error-code-is-no-location``. With
+      it, a skip of each next line (the first version) also fails
+      ``time-is-no-location`` and ``url-is-no-location``.
+    - A location that also drops a diagnostic next line fails
+      ``diagnostic-after-location-is-no-source-line``.
+    - Without the pytest frame head, ``pytest-frame-head-without-error`` returns it.
+    - Without the stack frame rule, ``node-stack-frames`` returns the first frame; with
+      ``at \\S.*`` as that rule, ``prose-that-starts-with-at`` returns ``ok``.
+    - Exception lines in rank 0 fail ``pytest-error-before-retry-log``.
+    - ``E {3}\\S`` in place of ``E {3,}\\S`` fails ``pytest-long-assert``; without
+      ``×``, ``uv-resolution-error`` returns the ``Using Python`` line.
+    - Without the separator rule, ``node-internal-location`` returns the caret line.
+    - Without the space before Node's ``[ERR_CODE]``, ``node-coded-error`` returns the
+      retry line; with ``re.I`` on ``error:``, ``pytest-error-before-python-log`` returns
+      the ``ERROR:root:`` line.
+    """
+    from common.deploy.stage_hooks import _first_diagnostic_line
+
+    assert _first_diagnostic_line(stderr, stdout, "run exited with code 1") == expected
+
+
+def test_the_runner_redacts_each_env_name_that_a_github_secret_fills() -> None:
+    """#2180: a check detail goes to the post ``StageRecord``, an artifact of a public
+    repository. The runner redacts it by env name; each name of
+    ``HOOK_RUNNER_SECRET_NAMES`` must match that name rule.
+
+    ### Mutation evidence
+    - Without ``EMAIL`` in ``_SECRET_ENV_NAME``, ``TA_EMAIL`` and ``TA_MEMBER_EMAIL``
+      do not match and the value stays in the detail.
+    """
+    from common.core._sdk_wire import redact_text
+    from common.deploy.app_contract import HOOK_RUNNER_SECRET_NAMES
+    from common.deploy.stage_hooks import _SECRET_ENV_NAME
+
+    assert [n for n in HOOK_RUNNER_SECRET_NAMES if not _SECRET_ENV_NAME.search(n)] == []
+    env = {"TA_EMAIL": "member@example.test", "HOOK_SLOT": "staging_gate"}
+    assert (
+        redact_text("login failed for member@example.test", env, _SECRET_ENV_NAME)
+        == "login failed for ***"
+    )
+
+
 def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     monkeypatch, tmp_path, capsys
 ) -> None:

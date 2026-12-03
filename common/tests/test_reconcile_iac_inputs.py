@@ -3730,7 +3730,8 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
         "Run: https://x/runs/2"
     )
 
-    # State 2 (prod promotion + blank summary falling back to stderr_tail)
+    # State 2 (prod promotion + blank summary): the alert never reads the unredacted
+    # stderr_tail (#2180)
     state2_prod = reconcile.failure_alert_text(
         after="v3.1.46",
         results=deploy_ok,
@@ -3749,7 +3750,7 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
     )
     assert state2_prod == (
         "⚠️ Post-deploy hook FAILED for v3.1.46 (PRODUCTION promotion; container deploys succeeded).\n"
-        "- finance_report/app [smoke @ v3.1.46]: HTTP 502 Bad Gateway\n"
+        "- finance_report/app [smoke @ v3.1.46]: hook failed\n"
         "Run: https://x/runs/3"
     )
 
@@ -3763,6 +3764,107 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
             promote_prod=False,
         )
         is None
+    )
+
+
+def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
+    """#2180: a failed hook alert names each failed task and its first error line.
+
+    A step before each task (``bootstrap``) has the slot name: the summary names the step.
+    The post record row of the hook carries the same detail after its version tag.
+
+    ### Mutation evidence
+    - An alert that prints only the hook summary fails: ``run exited with code 1``
+      names no task (0 of 28 replayed alerts named a task before #2180).
+    - A cap on the whole line instead of on the task names fails: with 7 failed tasks
+      the error line falls out of the 200 characters.
+    - A pass row without its ``[v0.3.17]`` prefix fails; ``staging_gates_verdict`` reads
+      that prefix.
+    """
+    e2e_error = (
+        "E   playwright._impl._errors.TimeoutError: Page.expect_response: "
+        "Timeout 30000ms exceeded while waiting for event " + '"response"' * 8
+    )
+    failed_tasks = {
+        "service": "finance_report/app",
+        "slot": "staging_gate",
+        "version_ref": "v0.3.17",
+        "status": "fail",
+        "summary": "run exited with code 1",
+        "stderr_tail": "FAILED tests/e2e/test_upload.py::test_upload[chromium]",
+        "checks": [
+            {"name": "staging_core_e2e", "ok": False, "detail": e2e_error},
+            {"name": "ai_provider_connectivity", "ok": True, "detail": ""},
+            {"name": "staging_ai_ocr", "ok": False, "detail": "E   Failed: ocr"},
+            {"name": "prod_only", "ok": False, "skipped": True, "detail": ""},
+        ],
+    }
+    failed_bootstrap = {
+        "service": "truealpha/app",
+        "slot": "staging_gate",
+        "version_ref": "v0.3.30",
+        "status": "fail",
+        "summary": "bootstrap exited with code 1",
+        "checks": [
+            {
+                "name": "staging_gate",
+                "ok": False,
+                "detail": "error: No solution found when resolving dependencies",
+            }
+        ],
+    }
+    text = reconcile.failure_alert_text(
+        after="v3.2.84",
+        results=[{"service": "finance_report/app", "type": "staging", "returncode": 0}],
+        hook_results=[failed_tasks, failed_bootstrap],
+        run_url="https://x/runs/5",
+        promote_prod=False,
+        failed_job="post",
+    )
+    assert text is not None
+    lines = text.splitlines()
+    assert (
+        lines[1]
+        == (
+            "- finance_report/app [staging_gate @ v0.3.17]: "
+            "failed=[staging_core_e2e, staging_ai_ocr]; " + e2e_error
+        )[:200]
+    )
+    assert lines[2] == (
+        "- truealpha/app [staging_gate @ v0.3.30]: bootstrap exited with code 1; "
+        "error: No solution found when resolving dependencies"
+    )
+    assert lines[3] == "Run: https://x/runs/5"
+    assert all(len(line) <= 200 for line in lines[1:3])
+
+    rows = {c.name: c for c in reconcile.post_checks([failed_tasks])}
+    row = rows["finance_report/app:staging_gate"]
+    assert not row.ok
+    assert row.detail.startswith(
+        "[v0.3.17] failed=[staging_core_e2e, staging_ai_ocr]; E   playwright"
+    )
+    ok_row = reconcile.post_checks(
+        [{**failed_tasks, "status": "pass", "summary": "ok"}]
+    )
+    assert ok_row[0].detail == "[v0.3.17] ok"
+
+    many = {
+        **failed_tasks,
+        "checks": [
+            {"name": f"task_{i:02d}_with_a_long_name", "ok": False, "detail": "E   x"}
+            for i in range(7)
+        ],
+    }
+    many_line = reconcile.failure_alert_text(
+        after="v3.2.84",
+        results=[],
+        hook_results=[many],
+        run_url="https://x/runs/6",
+        promote_prod=False,
+    ).splitlines()[1]
+    assert many_line == (
+        "- finance_report/app [staging_gate @ v0.3.17]: failed=[task_00_with_a_long_name, "
+        "task_01_with_a_long_name, task_02_with_a_long_name, +4 more]; E   x"
     )
 
 
