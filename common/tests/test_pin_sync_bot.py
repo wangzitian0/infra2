@@ -695,3 +695,51 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
     remote_fr_tag["tag"] = "v0.3.21"
     res2 = pin_sync_bot.sync_app_releases(tmp_path, apply_repos_yaml=True)
     assert res2["updates"] == {"finance_report/app": "v0.3.21"}
+
+
+@pytest.mark.parametrize("service", sorted(reconcile.SERVICE_TO_APP_REPO_ID))
+def test_update_repos_yaml_release_tags_changes_only_the_repository_of_the_service(
+    tmp_path: Path, service: str
+) -> None:
+    """The real file has an `apps:` row with the same id before `repositories:` (#2245)."""
+    import yaml
+
+    (tmp_path / "harness").mkdir()
+    before = (ROOT / reconcile.HARNESS_REPOS_PATH).read_text(encoding="utf-8")
+    (tmp_path / reconcile.HARNESS_REPOS_PATH).write_text(before, encoding="utf-8")
+
+    assert pin_sync_bot.update_repos_yaml_release_tags(tmp_path, {service: "v9.9.9"})
+
+    old = yaml.safe_load(before)
+    new = yaml.safe_load(
+        (tmp_path / reconcile.HARNESS_REPOS_PATH).read_text(encoding="utf-8")
+    )
+    repo_id = reconcile.SERVICE_TO_APP_REPO_ID[service]
+    for entry in old["repositories"]:
+        if entry["id"] == repo_id:
+            entry["release_tag"] = "v9.9.9"
+    assert new == old
+
+
+def test_update_repos_yaml_release_tags_never_reads_a_tag_of_the_next_entry(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "harness").mkdir()
+    path = tmp_path / reconcile.HARNESS_REPOS_PATH
+    path.write_text(
+        "apps:\n"
+        "  - id: truealpha\n"
+        "repositories:\n"
+        "  - id: truealpha\n"
+        "    path: repos/truealpha\n"
+        "  - id: finance-report\n"
+        "    release_tag: v0.1.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError, match="could not locate release_tag for 'truealpha'"
+    ):
+        pin_sync_bot.update_repos_yaml_release_tags(
+            tmp_path, {"truealpha/app": "v0.2.0"}
+        )
+    assert "release_tag: v0.1.0" in path.read_text(encoding="utf-8")

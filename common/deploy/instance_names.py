@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from common.deploy.yaml_text import safe_load_text
 from common.security.backends import policy_name, vault_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,22 +33,29 @@ ENV_MANIFEST = "env.manifest.json"
 _ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
 _RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
-_ALIAS = re.compile(r"(pr|branch)-[a-z0-9][a-z0-9-]*\Z")
+# The canonical aliases of common.deploy.env_config.preview_alias().
+_ALIAS = re.compile(r"(pr-[1-9][0-9]*|branch-[a-z0-9_-]+)\Z")
 _RESERVED_IDS = ("platform", "bootstrap")
 _RESERVED_COMPANIONS = frozenset({"app", "postgres", "redis", "preview"})
 _RESERVED_COMPONENTS = frozenset({"postgres", "redis", "preview-db"})
+_REQUIRED_KEYS = frozenset({"id", "repository", "path", "stores", "images"})
+_OPTIONAL_KEYS = frozenset({"companions", "release_line", "host"})
+# The databases that each Postgres server has (rule 3 of §4.8.1).
+_BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 
 # core.environments §4.8.3. Key: (App id, name, qualifier); the qualifier is an
-# environment, a component, a service or "*" (each environment). Each value is the live
-# value. A container, data path or Vault Agent value is the part before the suffix.
+# environment, a component (a service of a compose file), a service of the App or "*"
+# (each environment). Each value is the live value. A data path or Vault Agent value is
+# the part before the suffix.
 EXCEPTIONS: dict[tuple[str, str, str], str] = {
     ("finance_report", "bucket", "production"): "statements",
-    ("finance_report", "container", "worker"): "finance_report-prefect-worker",
+    ("finance_report", "telemetry", "prefect-worker"): "finance-report-worker",
     ("truealpha", "host", "production"): "truealpha.club",
     # The code default of truealpha/truealpha/10.app/deploy.py; S3_BUCKET in Vault wins.
     ("truealpha", "bucket", "*"): "truealpha-raw",
     ("truealpha", "telemetry", "llm"): "truealpha-app",
-    ("truealpha", "telemetry", "data_engine"): "truealpha-data-engine",
+    ("truealpha", "telemetry", "dagster-daemon"): "truealpha-data-engine",
+    ("truealpha", "telemetry", "dagster-code-server"): "truealpha-data-engine",
     ("truealpha", "data_path", "data_engine"): "/data/truealpha/dagster",
     ("truealpha", "vault_agent", "data_engine"): "truealpha-data-engine-vault-agent",
 }
@@ -81,7 +89,18 @@ class AppRow:
 
 
 def _row(raw: Mapping[str, Any]) -> AppRow:
+    """One App row. A row holds the inputs of §4.8.1 and nothing more."""
+    keys = set(raw)
+    missing = sorted(_REQUIRED_KEYS - keys)
+    unknown = sorted(keys - _REQUIRED_KEYS - _OPTIONAL_KEYS)
+    if missing or unknown:
+        raise ValueError(
+            f"App row {raw.get('id')!r}: missing inputs {missing}, unknown inputs {unknown}"
+        )
     host = raw.get("host") or {}
+    unknown_host = sorted(set(host) - {"label", "domain"})
+    if unknown_host:
+        raise ValueError(f"App row {raw['id']!r}: unknown host inputs {unknown_host}")
     return AppRow(
         id=str(raw["id"]),
         repository=str(raw["repository"]),
@@ -96,8 +115,11 @@ def _row(raw: Mapping[str, Any]) -> AppRow:
 
 
 def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return tuple(_row(raw) for raw in data.get("apps") or ())
+    data = safe_load_text(yaml, path.read_text(encoding="utf-8")) or {}
+    raws = data.get("apps") or ()
+    if not raws:
+        raise ValueError(f"{path} has no App row in the table 'apps'")
+    return tuple(_row(raw) for raw in raws)
 
 
 def app_row(app: str, path: Path = REPOS_YAML) -> AppRow:
@@ -139,6 +161,8 @@ def validate_rows(
         for other in ids:
             if other != row.id and other.startswith(row.id + "_"):
                 problems.append(f"{where}: rule 2: the id is a prefix of {other!r}")
+        if ids.count(row.id) > 1:
+            problems.append(f"{where}: rule 2: the id is the id of another row")
         if row.id in _RESERVED_IDS or row.id.startswith(
             tuple(f"{r}_" for r in _RESERVED_IDS)
         ):
@@ -274,6 +298,7 @@ class InstanceNames:
 
     def store_service_key(self, store: str) -> str:
         self._own(store)
+        self._fixed_env_only("an own store")
         return f"{self.row.id}/{store}"
 
     def store_container(self, store: str) -> str:
@@ -283,6 +308,7 @@ class InstanceNames:
 
     def store_probe(self, store: str) -> str:
         self._own(store)
+        self._fixed_env_only("an own store")
         return f"{self.row.dash}-{store}-tcp"
 
     def _own(self, store: str) -> None:
@@ -311,12 +337,14 @@ class InstanceNames:
         """The role of a ``shared`` Postgres; an own Postgres role is an App fact."""
         if self.row.stores.get("postgres") != "shared":
             raise ValueError(f"App {self.row.id!r} has no shared postgres")
+        self._fixed_env_only("a database role")
         return f"{self.row.id}_app"
 
     @property
     def redis_prefix(self) -> str:
         if self.row.stores.get("redis") != "shared":
             raise ValueError(f"App {self.row.id!r} has no shared redis")
+        self._fixed_env_only("a Redis key prefix")
         return f"{self.row.id}:"
 
     @property
@@ -326,6 +354,11 @@ class InstanceNames:
         if live is not None:
             return live
         return self.row.dash + ("" if env == "production" else "-staging")
+
+    @property
+    def telemetry_environment(self) -> str:
+        """The value of ``deployment.environment.name``: ``<venv>`` or the alias."""
+        return self.alias if self.env == "preview" else self.vault_env
 
     def telemetry_name(self, component: str) -> str:
         return self._exception("telemetry", component) or f"{self.row.dash}-{component}"
@@ -393,13 +426,18 @@ def platform_host_labels(root: Path = REPO_ROOT) -> frozenset[str]:
 
 
 def platform_database_names(root: Path = REPO_ROOT) -> frozenset[str]:
-    """Each database of a platform service (rule 3 of §4.8.1)."""
+    """Each database of a platform service (rule 3 of §4.8.1).
+
+    The onboarding database ``<project>_<service>_db`` (``common/core/service_onboard.py``)
+    needs no entry: rule 3 refuses the prefix ``platform_`` and rule 2 refuses an App id
+    that starts with another App id and ``_``.
+    """
     literal = re.compile(r"CREATE DATABASE ([a-z_][a-z0-9_]*)")
-    names: set[str] = set()
+    names: set[str] = set(_BUILT_IN_DATABASES)
     for source in sorted((root / "platform").glob("*/*.py")):
         names |= set(literal.findall(source.read_text(encoding="utf-8")))
     slots = root / "platform" / "30.todo" / "slots.yaml"
     if slots.is_file():
-        data = yaml.safe_load(slots.read_text(encoding="utf-8")) or {}
+        data = safe_load_text(yaml, slots.read_text(encoding="utf-8")) or {}
         names |= {str(slot["database"]) for slot in data.get("slots") or ()}
     return frozenset(names)

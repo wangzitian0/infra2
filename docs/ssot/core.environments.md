@@ -447,7 +447,7 @@ The table `apps:` in `harness/repos.yaml` holds one row for each App. A row hold
 
 #### 4.8.2 The name table
 
-`<sfx>` is the environment suffix: empty on production, `-staging` on staging, `-<alias>` on preview. `<venv>` is `production` or `staging`; a preview reads the `staging` Vault path (§4.4). `<service>` is `app` or a companion. `<store>` is `postgres` or `redis`.
+`<sfx>` is the environment suffix: empty on production, `-staging` on staging, `-<alias>` on preview. `<component>` is a service of a compose file of the App. `<venv>` is `production` or `staging`; a preview reads the `staging` Vault path (§4.4). `<service>` is `app` or a companion. `<store>` is `postgres` or `redis`.
 
 | Name | Formula | `finance_report`, staging, today | `todo_v4_15`, staging, target | Source today |
 |---|---|---|---|---|
@@ -484,11 +484,11 @@ A live name that differs from its formula is an exception. The exception table p
 | App | Name | Live value | Formula value |
 |---|---|---|---|
 | `finance_report` | S3 bucket, production | `statements` | `finance-report` |
-| `finance_report` | container of the worker component | `finance_report-prefect-worker` | `finance_report-worker` |
+| `finance_report` | telemetry `service.name` of component `prefect-worker` | `finance-report-worker` | `finance-report-prefect-worker` |
 | `truealpha` | host, production | `truealpha.club` (the bare product domain) | `truealpha.truealpha.club` |
 | `truealpha` | S3 bucket | `truealpha-raw` | `truealpha<sfx>` |
 | `truealpha` | telemetry `service.name` of component `llm` (the only component that exports) | `truealpha-app` | `truealpha-llm` |
-| `truealpha` | telemetry `service.name` of companion `data_engine` | `truealpha-data-engine` | `truealpha-dagster-daemon`, `truealpha-dagster-code-server` |
+| `truealpha` | telemetry `service.name` of components `dagster-daemon` and `dagster-code-server` (companion `data_engine`) | `truealpha-data-engine` | `truealpha-dagster-daemon`, `truealpha-dagster-code-server` |
 | `truealpha` | data path of companion `data_engine` | `/data/truealpha/dagster<sfx>` | `/data/truealpha/data_engine<sfx>` |
 | `truealpha` | Vault Agent container of companion `data_engine` | `truealpha-data-engine-vault-agent<sfx>` | `truealpha-data_engine-vault-agent<sfx>` |
 
@@ -498,7 +498,7 @@ Slice 2 measures each name of `finance_report/app`, `truealpha/app` and `truealp
 
 | Behavior | Test | State |
 |---|---|---|
-| `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today. | `common/tests/test_instance_names.py::test_each_derived_name_equals_the_live_name` | built |
+| `instance_names()` gives each name of `finance_report/app`, `truealpha/app` and `truealpha/data_engine` equal to the value in each file that holds it today, on staging, production and preview. Four names have no second holder today: the Vault path and policy (`instance_names()` calls `vault_path` and `policy_name`), the check name (the App manifest holds it), and `env.manifest.json` (no reader in infra2). Slice 3 makes the readers use these names. | `common/tests/test_instance_names.py::test_each_derived_name_equals_the_live_name` | built |
 | The test fails when one exception row is removed, and when an exception equals its formula value. | `common/tests/test_instance_names.py::test_each_exception_is_needed` | built |
 | The App table refuses a row that breaks a rule of §4.8.1. Each of the five rules has one test case that fails it (for example `finance`, `platform_canary`, `report_staging`, `openpanel`, a companion `postgres`). | `common/tests/test_instance_names.py::test_a_row_that_breaks_a_rule_is_refused` | built |
 | A test adds one App row and gets all its names with no other edit. The compose file of an App stays a file until #1822 compiles it. | slice 3 of #2245 | not built |
