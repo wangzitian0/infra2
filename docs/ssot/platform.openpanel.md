@@ -98,15 +98,16 @@ graph TD
     2. 连接到专属 `op-ch` 重置 `openpanel` 数据库（或删除 `op-ch-data` 卷）。
     3. 重跑容器，`op-api` 会在启动时自动重新应用迁移。
 
-### SOP-003: 应用接入 — 按环境 client-id（Model B，Infra-014）
+### SOP-003: 应用接入 — 按应用与环境 client-id（Model B，Infra-014）
 
-OpenPanel 是**单实例**；环境隔离靠**每个环境一个 project / client-id**（Model B），而非每环境一套实例。finance_report 在 `finance_report/finance_report/10.app/deploy.py` 的 `openpanel_clients` 映射中按 `ENV` 选取 client-id，并以运行时 env `OPENPANEL_CLIENT_ID` 注入（app + preview compose）：
+OpenPanel 是**单实例**；环境隔离靠**每个应用、每个环境一个 project / client-id**（Model B），而非每环境一套实例。`common/observability/openpanel.py` 的 `APP_OPENPANEL_CLIENTS` 映射维护各应用按 `ENV` 选取的 client-id，并以运行时 env `OPENPANEL_CLIENT_ID`、`OPENPANEL_ENVIRONMENT`、`OPENPANEL_API_URL` 和 `OPENPANEL_SCRIPT_URL` 注入（`app_rollout`、`preview_slot` 与 `Deployer`）：其中 URL 由 `infra_domain()` 解析为平台域 `https://openpanel.<infra_domain>/api`，避免自定义产品域名（如 `truealpha.club`）误连自身域名。
 
-| 环境 | OpenPanel project / client-id | 状态 |
-|------|-------------------------------|------|
-| `production` | `28bfa625-…f77550` | 已签发 |
-| `staging` | `62d5cfe0-…af698f` | 已签发 |
-| `preview`（所有 preview 别名共用一个 project） | `6e8f9d85-…f22dd` | 已签发（project `finance-preview` / client "preview web"，`#375`） |
+| 应用 | 环境 | OpenPanel project / client-id | 状态 |
+|------|------|-------------------------------|------|
+| `finance_report` | `production` | `28bfa625-…f77550` | 已签发 |
+| `finance_report` | `staging` | `62d5cfe0-…af698f` | 已签发 |
+| `finance_report` | `preview`（所有 preview 别名共用一个 project） | `6e8f9d85-…f22dd` | 已签发（project `finance-preview` / client "preview web"，`#375`） |
+| `truealpha` | `production` / `staging` / `preview` | 待在 OpenPanel UI 创建 project 与 write client | 未签发（空串保持 SDK 静默） |
 
 > preview 各别名（`main` / `pr-<N>` / `commit-<sha7>`）共用同一个 `preview` project；别名维度的区分依赖事件属性 / `deployment.environment`，不再拆分 project。
 

@@ -450,13 +450,13 @@ def _capability_env(name: str, options: dict[str, Any], where: str) -> dict[str,
     if name == "openpanel":
         env = {
             "OPENPANEL_CLIENT_ID": "${OPENPANEL_CLIENT_ID:-}",
-            "OPENPANEL_API_URL": "https://openpanel.${INTERNAL_DOMAIN}/api",
+            "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}",
             "OPENPANEL_ENVIRONMENT": "${OPENPANEL_ENVIRONMENT:-${ENV}}",
         }
         if _flag(options, "script", where):
             env = {
                 **env,
-                "OPENPANEL_SCRIPT_URL": "https://openpanel.${INTERNAL_DOMAIN}/op1.js",
+                "OPENPANEL_SCRIPT_URL": "${OPENPANEL_SCRIPT_URL:-https://openpanel.${INTERNAL_DOMAIN}/op1.js}",
             }
         return env
     if name == "otel":

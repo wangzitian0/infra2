@@ -154,7 +154,7 @@ def build_preview_env_vars(
             domain=domain, base_subdomain=config.base_subdomain
         ),
         **otel_env(domain=infra_domain()),
-        **openpanel_env("preview"),
+        **openpanel_env("preview", app=service, domain=infra_domain()),
         "TIER_CPU_SHARES": str(coords.cpu_shares),
         "ENV_SUFFIX": coords.env_suffix,
         "ENV_DOMAIN_SUFFIX": coords.env_domain_suffix,
