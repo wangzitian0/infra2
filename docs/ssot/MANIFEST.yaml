@@ -54,8 +54,9 @@ entries:
     summary: 环境分类、隔离与命名
     description: >-
       Environment DEFINITIONS — taxonomy, isolation, naming, preview-alias model,
-      telemetry identity, the commit identity contract (§4.5.1), and the deploy_v2
-      four-axis coordinate contract (§4.7).
+      telemetry identity, the commit identity contract (§4.5.1), the deploy_v2
+      four-axis coordinate contract (§4.7), and the instance names of an App
+      row (§4.8).
       Deploy TRIGGERS / what-is-live / release model are owned by ops.pipeline.
     proofs:
       - common/tests/test_deploy_contract.py
