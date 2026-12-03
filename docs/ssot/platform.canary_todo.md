@@ -12,17 +12,35 @@
 
 | Feature | Location | Role |
 |---|---|---|
-| Slot manifest | `platform/30.todo/slots.yaml` | Active SDK minor-series Canary slots (`v4-15` primary `4.15.2`, `v4-14` secondary `4.14.4`), primary flag, isolated DB/role/prefix metadata |
+| Slot manifest | `platform/30.todo/slots.yaml` | Active SDK minor-series Canary slots (`v4-15` primary, `v4-14` secondary; the file holds the version and the image digest of each), primary flag, isolated DB/role/prefix metadata |
 | Service code, probes and UI | infra2-sdk `canary/todo/app.py`, `canary/todo/ui.py`, `worker.py`, `canary_schema.py` | Probes, status document, startup `validate_startup_environment`, background worker (`worker_run`), schema enum (`canary_todo_capability`), custom OTel metrics, telemetry bootstrap, HTML UI. Their tests are in infra2-sdk `canary/todo/tests/` (infra2-sdk#247). |
 | Container topology | `platform/30.todo/compose.yaml` | `x-infra2` source (#1822 Slice 2): one `128m` `vault-agent` sidecar shared across `256m` slot containers (`todo-v4-14`, `todo-v4-15`) with `x-vault`, `x-routes` (`todo-<slot>.zitian.party` plus primary `todo.zitian.party`), and all four `x-capabilities` (`s3`, `otel`, `openpanel`, `browser_otel`). `preview.compose.yaml` validates single-slot throwaway previews. |
 | Image | `ghcr.io/wangzitian0/infra2-canary-todo:vX.Y.Z@sha256:...` | infra2-sdk `release.yml` builds it from `canary/todo` at tag `vX.Y.Z`. `common/deploy/canary_pin.py` (`load_canary_slots`, `can_retire_canary_slot`, `retire_canary_slot`, `retire_unused_canary_slots`) is the single reader/writer of `slots.yaml` and `compose.yaml` pins. |
 | Deployer and facets | `platform/30.todo/deploy.py` | `TodoDeployer`: probe, signal, secrets, telemetry identity, and per-slot Postgres roles/databases |
-| Secret & env contract | `platform/30.todo/env.manifest.json` | Enforced at startup via `infra2_sdk.config.assert_env` against `CanarySettings` (`canary/todo/canary_settings.py`). `common/security/secrets_render.py` renders the Vault Agent template from `env.manifest.json` at deploy time and generates the committed `vault-policy.hcl` |
+| Secret & env contract | `platform/30.todo/env.manifest.json` | Hand-written in infra2. `common/security/secrets_render.py` renders the Vault Agent template from it at deploy time and generates the committed `vault-policy.hcl`. The app does not read this file: at start it checks its environment with `assert_env` on the manifest of `CanarySettings` (infra2-sdk `canary/todo/canary_settings.py`) |
 | Runtime verification hooks | `platform/30.todo/runtime-hooks.manifest.json` | schema v3 runtime verification hooks (5 checks: `smoke`, `preview_gate`, `staging_gate`, `prod_gate`, `scheduled_audit`), executed by `tools/reconcile_iac_inputs.py` |
 | Observability alerts | `platform/30.todo/alert_rules.json` | SigNoz v5 PromQL alert rule (`CanaryTodoTelemetryAbsent`), discovered by `common/observability_dashboards.py` |
 | Observability dashboard | `platform/30.todo/dashboard.json` | SigNoz v5 dashboard definition discovered by `common/observability_dashboards.py` |
 | Reality verification & promotion gate | `tools/canary_verify.py`, `common/deploy/promotion_guard.py`, `.github/workflows/ops-checks.yml` | `reconcile-iac-inputs.yml` `operation` runs `canary_verify` with platform dependencies when it deploys `platform/todo`. On Staging this check makes the real LLM calls of the primary slot; on Production it makes none (#2181). `ops-checks.yml` `scheduled-app-audit` runs daily `canary_verify --env staging --require-platform-deps --deep --all-slots`, and each red part of each slot is one finding: `guard:canary-verify-staging:<slot>:<pillar>`, `:<slot>:monitoring:<dependency>` for a red dependency, or `:<slot>:remote:<section>` when the remote script stopped in a section; production promotion fails closed unless `post` `staging_gate` and `operation` `canary_verify` verified the target Canary SDK version without later revocation |
 | Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_app_ssot_centralization.py`, `common/tests/test_platform_otel_adoption.py` | Behaviour, deep probe contracts, SSOT centralization, routing, deployer contracts, and the telemetry links of every `init_service` caller |
+
+## 1A. Deploy path: the Canary becomes two Apps (#2239)
+
+**Target.** The Canary deploys through the App path, as finance_report and truealpha do. Each SDK minor line that it proves is one App of the `infra2-sdk` entry of `harness/repos.yaml` (`core.harness.md` §5.4):
+
+| App | `subdir` | `line` | Database and login role |
+|---|---|---|---|
+| `todo_v4_15` | `canary/todo` | `4.15` | `todo_v4_15`, `todo_v4_15_app` |
+| `todo_v4_14` | `canary/todo` | `4.14` | `todo_4_14`, `todo_4_14_app` |
+
+- **Release:** the release sync takes the newest SDK tag of the line of each App. The App release is the SDK release, and the image is `ghcr.io/wangzitian0/infra2-canary-todo:<release>`.
+- **Hooks and environment:** infra2 reads `canary/todo/runtime-hooks.manifest.json` and `canary/todo/env.manifest.json` of infra2-sdk at the release, as it reads the files of an App. infra2 keeps no copy.
+- **Identity:** the deploy issues the release of the App, as for each App. The slot command sets no `SERVICE_VERSION`.
+- **Database:** an App stack option gives the App its own database and a login role with no other privilege on the shared platform Postgres. The names stay as they are, so no row moves. `DATABASE_URL` comes from `env.binding.json` and Vault, with no rewrite in the command.
+- **What stays in infra2:** `canary_verify`; the rule that an App SDK upgrade waits for a Canary-verified version (`verified_sdk_versions`, `assert_app_sdk_version_verified`, `sync_sdk_pins`, `app_pin_check`); the watchdog probes; `alert_rules.json`; `dashboard.json`.
+- **What goes:** `deploy.py`, `compose.yaml`, `slots.yaml`, `preview.compose.yaml`, `env.manifest.json`, `runtime-hooks.manifest.json` and `probe_health.py` of `platform/30.todo`; the deploy parts of `common/deploy/canary_pin.py`; the `platform/todo` branches of the general deploy code; `LOCAL_SERVICE_HOOK_MANIFESTS`.
+
+**Status (2026-12-03).** Not built. Sections 1 to 5A describe the platform service that runs today. #2239 lists the slices; a production move needs the owner's approval of the release tag.
 
 ## 2. What Each Check Proves
 
@@ -92,7 +110,7 @@ A deploy restart therefore clears as soon as subsequent healthy probe ticks land
 
 ## 3A. Runtime Hooks & Mount Fingerprints
 
-- **Startup environment validation**: `validate_startup_environment()` in infra2-sdk `canary/todo/app.py` calls `assert_env(EnvironmentManifest.from_model(CanarySettings, source="canary/todo"), environ=environ, require_injected=True)` during `main()` startup so missing required variables fail closed before Uvicorn binds.
+- **Startup environment validation**: `validate_startup_environment()` in infra2-sdk `canary/todo/app.py` calls `assert_env(EnvironmentManifest.from_model(CanarySettings, source="canary/todo"), environ=environ)` during `main()` startup so missing required variables fail closed before Uvicorn binds.
 - **Template fingerprint** (#1822 Slice 2): `platform/30.todo/compose.yaml` is an `x-infra2` source. The compiled `vault-agent` sidecar holds the config and the template inline (`VAULT_AGENT_HCL`, `VAULT_SECRETS_TEMPLATE`) and labels them `infra2.vault.config.sha256` and `infra2.vault.template.sha256`. `CONFIGURATION_SHA256` hashes the compiled text, so a template change recreates the sidecar. Git holds no `secrets.ctmpl` or `vault-agent.hcl` for this stack: the deploy renders the template from `env.manifest.json` and compiles both into the sidecar. `vault-policy.hcl` stays committed. A rollback redeploys an older release tag with its own files.
 - **Runtime verification hooks**: `platform/30.todo/runtime-hooks.manifest.json` declares the schema v3 verification contract: 5 checks, each in the cells of its train slot (`smoke` in the three `*.operation` cells; `preview_gate` in `preview.post`; `staging_gate` in `staging.post`; `prod_gate` in `prod.post`; `scheduled_audit` in `scheduled_audit`). `staging_gate` and `prod_gate` pass only when the `/api/health` body has `canary.ok` true and `git_sha` equal to the commit of `APP_VERSION_REF`. A verdict older than 180 s fails the gate. `smoke` needs HTTP 200 and `ok: true`; it checks no version and no verdict age. The manifest is registered in `tools/reconcile_iac_inputs.py` (`LOCAL_SERVICE_HOOK_MANIFESTS`).
 - **Dashboard & custom OTel metrics**: `platform/30.todo/dashboard.json` defines the SigNoz v5 dashboard discovered by `common/observability_dashboards.py`, charting `canary.probe.duration_ms` and `canary.probe.outcomes`, plus four LLM panels: `todo-llm-token-usage` (`gen_ai.client.token.usage.sum`), `todo-llm-operation-duration` (`gen_ai.client.operation.duration.bucket`), `todo-llm-cost-by-call-site` (`chat` span `operation.cost`) and `todo-llm-tokens-by-call-site` (`chat` span `gen_ai.usage.*_tokens`). `common/tests/test_observability_dashboards.py` pins the panel list.
@@ -168,7 +186,7 @@ Each run emits one `canary.run` span with one `canary.check.<name>` child span p
 - Put metered external capabilities on dedicated SSO-protected endpoints exercised at low frequency by `tools/canary_verify.py` (never inside the 60 s probe loop).
 - Bound LLM summary runs with `UsageLimits`, `create_llm_agent` default retry wiring (vendor `max_retries=0`), and `redact_llm_error`.
 - Keep the probe target, the compose container name, and the app route equal. `test_probe_target_matches_the_compose_container_port_and_app_route` guards this.
-- Keep the `infra2-sdk` `canary/todo` Dockerfile installing `infra2-sdk` with explicit capability extras (`--extra fastapi --extra postgres --extra s3 --extra llm`) from `uv.lock`.
+- Keep the `infra2-sdk` `canary/todo` Dockerfile installing the released `infra2-sdk` wheel, with the dependencies of the extras `fastapi`, `postgres`, `redis`, `s3` and `llm` from `uv.lock`.
 
 ### Do not
 - Do not route `/api/canary/status` without SSO. `test_only_the_health_path_is_served_without_sso` evaluates the real Traefik rules.
