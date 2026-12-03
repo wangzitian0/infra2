@@ -394,7 +394,7 @@ compose、env、secret 路径、**外部镜像 tag**、Traefik 路由 label、�
 | 担心的「gap」 | 实际归属（非坐标轴）|
 |---------------|--------------------|
 | 平台服务无 code version | `version_ref` 为空；制品由 `iac_ref` 钉死 |
-| `secret_key` / vault 路径 | IaC（`iac_ref`）+ per-service deployer |
+| `secret_key` / vault 路径 | 路径名由 §4.8 `instance_names()` 从 `(app, env)` 派生；内容由 IaC（`iac_ref`）+ per-service deployer 定 |
 | openpanel 自带 op-ch，版本 ≠ 平台 clickhouse | 两个镜像 tag 各 pin 在各自 compose（`iac_ref`）；坐标只选「部署 openpanel 这个服务」|
 | s3 双端点 / SSO 路由 label | compose 里的 Traefik label（`iac_ref`）|
 | 多容器编排 | 服务 compose（`iac_ref`）|
@@ -407,6 +407,78 @@ compose、env、secret 路径、**外部镜像 tag**、Traefik 路由 label、�
 2. **routing**：`deploy_v2` 按 `service` 分派后端——app → `deploy_primitive` / `preview_lifecycle`；
    `iac_pinned` → iac_runner `/deploy`。
 3. **execution**：平台后端复用现有 iac_runner/Deployer 路径，不在 deploy_v2 里重写 Context-coupled sync 逻辑。
+
+<a id="instance-names"></a>
+### 4.8 Instance names: one App row, one function (#2245)
+
+**Status (2026-12-03): target.** This section is slice 1 of #2245. Slices 2 to 4 build it. Until slice 3 merges, each name keeps the source that the column "Source today" names.
+
+**Rule.** On staging and production, `(app, env)` names one instance. On preview, `(app, alias)` names one instance (`alias` is `pr-<N>` or `branch-<name>`, §4.6). `version_ref` selects only the image tag, and `iac_ref` selects only the IaC commit (§4.7). Neither is part of a name. Thus two SDK lines are two Apps (`todo_v4_14`, `todo_v4_15`), not two versions of one App (`platform.canary_todo` §1A).
+
+One function, `instance_names(app, env, alias)`, gives every name of an instance from its App row. No other code writes an instance name. §4.7.2 places names in `iac_ref` and the deployer of each service. That stays true for what a deploy runs. The name of each thing comes from this function.
+
+**Measured state** at `origin/main` ee006fd2 (2026-12-03T16:25:34+08:00): one instance has 31 names. Nine names come from nine different functions. Eleven names are registered by hand. Eleven names are hard-coded. A new App needs entries in nine places (#2245 lists them).
+
+#### 4.8.1 The App row
+
+The table `apps:` in `harness/repos.yaml` holds one row for each App. A row holds these inputs and nothing more:
+
+| Input | Required | Meaning | `finance_report` | `todo_v4_15` |
+|---|---|---|---|---|
+| `id` | yes | The App id. Pattern `[a-z][a-z0-9_]*`, unique. The service key is `<id>/app`. | `finance_report` | `todo_v4_15` |
+| `repository`, `path` | yes | The id of a row of `repositories:`, and the App directory in that repository. infra2 reads the App manifests in this directory at the release tag. | `finance-report`, `.` | `infra2-sdk`, `canary/todo` |
+| `backing` | yes | `own`: the App has its own Postgres and Redis containers. `shared`: the App has one database and one role on the platform Postgres of the environment, and a key prefix on the platform Redis. | `own` | `shared` |
+| `images` | yes | The image repositories that the App release builds. The App repository owns these names, so infra2 reads them and does not derive them. | `finance_report-backend`, `finance_report-frontend` | `infra2-canary-todo` |
+| `release_line` | no | The release tags that the App deploys. Default: each tag `vX.Y.Z`. A value `vX.Y` accepts only tags `vX.Y.Z`. | default | `v4.15` |
+| `host` | no | The host label and the domain. Default: label `<id-dash>`, domain the platform domain. | label `report` | default |
+
+`<id-dash>` is the App id with each `_` replaced by `-`. The coordinate adds two values: `env` (from the deploy type) and `alias` (preview only). The function needs no other information.
+
+#### 4.8.2 The name table
+
+`<sfx>` is the environment suffix: empty on production, `-staging` on staging, `-<alias>` on preview. `<venv>` is `production` or `staging`; a preview reads the `staging` Vault path (§4.4).
+
+| Name | Formula | `finance_report`, staging, today | `todo_v4_15`, staging, target | Source today |
+|---|---|---|---|---|
+| Service key | `<id>/app` | `finance_report/app` | `todo_v4_15/app` | hand (`SERVICES`, `common/deploy/contract.py`) |
+| Dokploy project, environment, compose | project `<id>`, environment `<venv>`, compose `app`; infra2 looks up the compose id | compose id `A6V-hbJlgHMwgPDoTDnhH` | lookup | hard-coded (`common/deploy/env_config.py` `_ENVIRONMENTS`, `_APP_COMPOSE_OVERRIDES`) |
+| Preview compose | `<id-dash>-preview-<alias>` | `finance-report-preview-pr-<N>` | `todo-v4-15-preview-pr-<N>` | derived (`preview_alias`) |
+| Container | `<id>-<component><sfx>` | `finance_report-backend-staging` | `todo_v4_15-app-staging` | hard-coded (each `compose.yaml`) |
+| Host | `<label><sfx>.<domain>` | `report-staging.zitian.party` | `todo-v4-15-staging.zitian.party` | hand (`env_config.py`, `harness/repos.yaml` `health`) |
+| Traefik router | `<id-dash>-<route><sfx>` | `finance-report-api-staging` | `todo-v4-15-web-staging` | hard-coded (each `compose.yaml`) |
+| Data path (`own`) | `/data/<id>/staging`; `/data/<id>` on production | `/data/finance_report/staging` | none (`shared`) | hand (`DATA_PATH` in the Dokploy environment, §6) |
+| Database, role | `own`: database `<id>` in container `<id>-postgres<sfx>`; `shared`: database `<id>` and role `<id>_app` on the platform Postgres of the environment | `finance_report` | `todo_v4_15`, `todo_v4_15_app` | hard-coded (`01.postgres/compose.yaml`), hand (`platform/30.todo/slots.yaml`) |
+| Redis | `own`: container `<id>-redis<sfx>`; `shared`: key prefix `<id>:` | `finance_report-redis-staging` | prefix `todo_v4_15:` | hard-coded |
+| Vault path | `<id>/<venv>/app` | `finance_report/staging/app` | `todo_v4_15/staging/app` | derived (`vault_path`, `common/security/backends.py`) |
+| Vault policy, AppRole | `<id>-<venv>-app` | `finance_report-staging-app` | `todo_v4_15-staging-app` | derived (`policy_name`), hand (`common/security/registry.py` `SERVICES`) |
+| S3 bucket | `<id-dash><sfx>`; a preview uses the staging bucket | `finance-report-staging` | `todo-v4-15-staging` | hand (each `deploy.py`) |
+| Telemetry `service.name` | `<id-dash>-<component>` | `finance-report-backend` | `todo-v4-15-app` | hand (`identity_service_name`) |
+| Telemetry `infra.service.id`, `deployment.environment.name` | `<id>/app`; `<venv>` or `<alias>` | `finance_report/app`, `staging` | `todo_v4_15/app`, `staging` | derived (`ServiceIdentity`, §4.5) |
+| Alert match, dashboard filter | generated from `service.name` | `finance-report-backend` | `todo-v4-15-app` | hard-coded (`alert_rules.json`, `dashboard.json`) |
+| Probe and watchdog signal | `<id-dash>-<probe>` | none | `todo-v4-15-status` | hard-coded (`todo-canary-status`) |
+| Check name in a stage record | `<id>/app:<check>` | `finance_report/app:staging_gate` | `todo_v4_15/app:staging_gate` | derived (`<service>:<check>`) |
+| App manifests | `<path>/runtime-hooks.manifest.json`, `<path>/env.manifest.json` at the release tag | `runtime-hooks.manifest.json` | `canary/todo/runtime-hooks.manifest.json` | hard-coded at the repository root (`common/deploy/app_contract.py` `APP_HOOKS_MANIFEST_PATH`) |
+
+#### 4.8.3 Exceptions
+
+A live name that differs from its formula is an exception. The exception table pins the live value. Slice 2 adds the table and its test. A new App has no exception, and the Canary Apps have none.
+
+| App | Name | Live value | Formula value |
+|---|---|---|---|
+| `finance_report` | S3 bucket, production | `statements` | `finance-report` |
+| `truealpha` | host, production | `truealpha.club` (the bare product domain) | `truealpha.truealpha.club` |
+| `truealpha` | S3 bucket | `truealpha-raw` | `truealpha<sfx>` |
+| `truealpha` | telemetry `service.name` of component `web` | `truealpha-app` | `truealpha-web` |
+
+Slice 2 measures each name of `finance_report/app` and `truealpha/app` in each file that holds it, and adds each difference to this table.
+
+#### 4.8.4 Proof
+
+| Behavior | Test | State |
+|---|---|---|
+| `instance_names()` gives each name of `finance_report/app` and `truealpha/app` equal to the value in each file that holds it today. | slice 2 of #2245 | not built |
+| The test fails when one exception row is removed, and when an exception equals its formula value. | slice 2 of #2245 | not built |
+| A test adds one App row and gets all its names with no other edit. | slice 3 of #2245 | not built |
 
 ---
 
