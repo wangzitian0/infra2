@@ -24,26 +24,26 @@
 | Reality verification & promotion gate | `tools/canary_verify.py`, `common/deploy/promotion_guard.py`, `.github/workflows/ops-checks.yml` | `reconcile-iac-inputs.yml` `operation` runs `canary_verify` with platform dependencies when it deploys `platform/todo`. On Staging this check makes the real LLM calls of the primary slot; on Production it makes none (#2181). `ops-checks.yml` `scheduled-app-audit` runs daily `canary_verify --env staging --require-platform-deps --deep --all-slots`, and each red part of each slot is one finding: `guard:canary-verify-staging:<slot>:<pillar>`, `:<slot>:monitoring:<dependency>` for a red dependency, or `:<slot>:remote:<section>` when the remote script stopped in a section; production promotion fails closed unless `post` `staging_gate` and `operation` `canary_verify` verified the target Canary SDK version without later revocation |
 | Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_app_ssot_centralization.py`, `common/tests/test_platform_otel_adoption.py` | Behaviour, deep probe contracts, SSOT centralization, routing, deployer contracts, and the telemetry links of every `init_service` caller |
 
-## 1A. Deploy path: one service that uses the App mechanisms (#2239)
+## 1A. Deploy path: one service that reads its manifests from the SDK release (#2239)
 
 **Decision.** The Canary stays one platform service, `platform/todo`, with one slot for each SDK minor line that it proves. It does not become an App unit of `harness/repos.yaml`:
 
 - Its release is the SDK release. An App SDK upgrade waits until the Canary verifies that SDK version (`assert_app_sdk_version_verified`, `verified_sdk_versions`). An App unit for the Canary would wait for its own verification.
-- The SDK proof reads the check names `platform/todo:staging_gate` and `platform/todo:canary_verify` and the versions of `slots.yaml` (`common/deploy/stage_record_reader.py`, `reconcile_iac_inputs.py` `plan_units`). The infra2-sdk hooks manifest names the one service `platform/todo`.
+- The SDK proof reads the check names `platform/todo:staging_gate` and `platform/todo:canary_verify`, and the `sdk:` unit that `plan_units` records from the primary slot of `slots.yaml` (`common/deploy/stage_record_reader.py`, `common/deploy/canary_pin.py` `canary_sdk_unit`). The infra2-sdk hooks manifest names the one service `platform/todo`.
 - The routes (`todo.zitian.party`, `todo-<slot>.zitian.party`), the probes and signals (`todo-canary-status`), the alert rule, the dashboard and the Vault path `platform/<env>/todo` use this service. A new service id would change each of them in production.
 
-**Target.** The Canary uses each App mechanism that does not need an App release:
+**Target.** infra2 keeps no hand-written copy of a Canary manifest:
 
-| Mechanism | App path | Canary today | Canary target |
+| Manifest | App path | Canary today | Canary target |
 |---|---|---|---|
-| Hooks manifest | read from the App repository at the release | hand-written copy `platform/30.todo/runtime-hooks.manifest.json`, gates in `probe_health.py` | infra2-sdk `canary/todo/runtime-hooks.manifest.json` and `canary/todo/gate.py` at the release of the primary slot |
-| Environment manifest | generated copy, projected from the App manifest at the release (`app_manifest_sync`) | hand-written `platform/30.todo/env.manifest.json` | generated copy, projected from infra2-sdk `canary/todo/env.manifest.json` |
-| `DATABASE_URL` | from the Vault template | the template gives `todo_app` on `postgres`; each slot command rewrites it with `sed` (#2173) | one URL for each slot from the Vault template; no rewrite |
-| Schema gate before the deploy | `common/deploy/schema_gate.py` | none | one check for each slot with a migrated schema |
+| Hooks manifest and gates | read from the App repository at the release | hand-written copy `platform/30.todo/runtime-hooks.manifest.json`; the gates run `probe_health.py` | infra2-sdk `canary/todo/runtime-hooks.manifest.json` and `canary/todo/gate.py` at the release of the primary slot |
+| Environment manifest | generated copy, projected from the App manifest at the release (`app_manifest_sync`) | hand-written `platform/30.todo/env.manifest.json` | generated copy, projected from infra2-sdk `canary/todo/env.manifest.json` at the release of the primary slot |
 
-**What stays Canary-only, as its job:** the slots and their image pins (`slots.yaml`, `canary_pin.py`); the role and database of each slot (`TodoDeployer`); `canary_verify`; the SDK proof rules (`verified_sdk_versions`, `assert_app_sdk_version_verified`, `sync_sdk_pins`, `app_pin_check`); the probes; `alert_rules.json`; `dashboard.json`.
+The two slots share one Vault Agent sidecar and one template (`common/deploy/compose_rules.py`), so one manifest governs both slots, and each slot command rewrites `DATABASE_URL` to its own role and database. A template for each slot needs a change of the compose compiler, and that compiler also builds the App stacks: not in this target. Each slot runs its migrations at start, and `canary_verify` checks the schema after the deploy, so the Canary has no schema gate before the deploy.
 
-**Status (2026-12-03).** Not built. Sections 1 to 5B describe the service that runs today. #2239 lists the slices.
+**What stays Canary-only, as its job:** the slots and their image pins (`slots.yaml`, `canary_pin.py`); the role and database of each slot (`TodoDeployer`); the `DATABASE_URL` rewrite of each slot; `canary_verify`; the SDK proof rules (`verified_sdk_versions`, `assert_app_sdk_version_verified`, `sync_sdk_pins`, `app_pin_check`); the probes; `alert_rules.json`; `dashboard.json`.
+
+**Status (2026-12-03).** Not built. Sections 1, 2 to 5B describe the service that runs today. #2239 lists the slices.
 
 ## 2. What Each Check Proves
 
