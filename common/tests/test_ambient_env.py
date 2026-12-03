@@ -1,8 +1,9 @@
 """`clear_telemetry_env` keeps the telemetry variables of a developer shell out of the app tests.
 
-In its default mode, `init_service` reads the tier, the service name and the version.
+`init_service` reads the tier, the service name and the version.
 The infra2-sdk retires the aliases `ENV`, `APP_ENV` and `IMAGE_TAG` (infra2#1823 N1): the SDK
-does not read them, so a value of a retired name in the shell cannot stop a strict start.
+does not read them, so a value of a retired name in the shell cannot change the tier or the
+version.
 The helper removes every variable and alias that the SDK contract declares, and every name
 that starts with `OTEL_`.
 It does not touch other variables, such as `REDIS_HOST` (#1209, #1238).
@@ -13,7 +14,10 @@ here. A release that drops a name checked by
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 
 import pytest
 from infra2_sdk.config import (
@@ -121,27 +125,51 @@ def test_a_retired_shell_alias_cannot_change_the_tier_a_test_sets(
     assert not {"/livez", "/readyz"} & routes
 
 
-@pytest.mark.parametrize(
-    "settings",
-    [{}, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}],
-    ids=["no-endpoint", "endpoint"],
-)
-def test_a_retired_shell_version_alias_cannot_stop_the_start(
-    monkeypatch: pytest.MonkeyPatch, settings: dict[str, str]
+_VERSION_SCRIPT = """
+import json, os, sys
+
+from fastapi import FastAPI
+from infra2_sdk.service import init_service
+from opentelemetry import trace
+
+app = FastAPI()
+init_service(app, "ambient-env-test")
+resource = getattr(trace.get_tracer_provider(), "resource", None)
+version = resource.attributes.get("service.version") if resource is not None else None
+routes = sorted(route.path for route in app.routes)
+sys.stdout.write(json.dumps({"routes": routes, "service.version": version}) + "\\n")
+sys.stdout.flush()
+# the OTLP exporter points at a closed port: exit with no flush
+os._exit(0)
+"""
+
+
+def test_a_retired_shell_version_alias_cannot_change_the_version(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`SERVICE_VERSION` and the retired `IMAGE_TAG` with different values do not stop the
-    start, with or without an endpoint: the SDK does not read `IMAGE_TAG`."""
+    """With `SERVICE_VERSION=1.0.0` and the retired `IMAGE_TAG=2.0.0` in the shell, the
+    telemetry resource states `service.version` 1.0.0: the SDK does not read `IMAGE_TAG`.
+    OpenTelemetry sets the global providers once per process, so the start runs in a child
+    process that exits with no flush."""
     clear_telemetry_env(monkeypatch)
     monkeypatch.setenv("IMAGE_TAG", "2.0.0")
     monkeypatch.setenv("SERVICE_VERSION", "1.0.0")
     monkeypatch.setenv("ENVIRONMENT", "local_test")
-    for key, value in settings.items():
-        monkeypatch.setenv(key, value)
-    # FastAPI reads OTEL_PROPAGATORS when it is imported, so the import follows the helper.
-    from fastapi import FastAPI
-
-    app = FastAPI()
-    init_service(app, "ambient-env-test")
-    routes = {route.path for route in app.routes}
-    assert "/health" in routes
-    assert not {"/livez", "/readyz"} & routes
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+    result = subprocess.run(
+        [sys.executable, "-c", _VERSION_SCRIPT],
+        env=dict(os.environ),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = [
+        line for line in result.stdout.splitlines() if line.startswith('{"routes"')
+    ]
+    started = json.loads(lines[-1])
+    assert started["service.version"] == "1.0.0"
+    assert "/health" in started["routes"]
+    assert not {"/livez", "/readyz"} & set(started["routes"])

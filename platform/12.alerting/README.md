@@ -169,7 +169,8 @@ the delivery mode and the Feishu reachability.
 `AlertingDeployer.telemetry_service_name = "platform-alerting"` makes the deploy issue
 `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The compose passes them to the bridge
 with `OTEL_EXPORTER_OTLP_ENDPOINT` and `ENV`, and the image installs the OpenTelemetry
-packages. The bridge pages people, so a bad `OTEL_*` value is logged and never stops it.
+packages. The bridge pages people, so a bad `OTEL_*` value never stops it. A bad endpoint
+logs a warning and turns the export off.
 
 ## Reading an alert
 
