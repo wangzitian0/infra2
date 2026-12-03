@@ -17,7 +17,9 @@ The board reports. It gates nothing. Each number has one source:
 
 The board reads no stage record: one record is one artifact download, and a daily read of
 three weeks does not fit a 10-minute job. A run makes about 40 API calls (37 measured on
-2026-11-27): the run list, the markers, one commit for each promoted tag, and the PR pages. ``GOALS`` holds the goal of each number.
+2026-11-27): the run list, the markers, one commit for each promoted tag, and the PR pages.
+The SDK board (``infra2_sdk.delivery.BOARD_METRICS``) holds the goal, the direction and
+the window of each number; ``BoardMetric.meets`` compares a value with its goal.
 ``docs/ssot/ops.pipeline.md`` section 2.0 names the board; ``tools/delivery_board.py`` is
 the entry point.
 """
@@ -34,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from infra2_sdk.delivery import BOARD_METRICS
+
 from common.alerting import build_feishu_report_card
 from common.core.service_identity import ServiceIdentity
 from common.deploy.github_api import API, get_json, github_headers, with_retry
@@ -47,8 +51,8 @@ AGENT = "infra2-delivery-board/1.0"
 TRAIN_WORKFLOW = "reconcile-iac-inputs.yml"
 #: The ``run-name`` of the train workflow names a production promotion this way.
 PROD_TITLE = re.compile(r"\(PROD (v[0-9]+\.[0-9]+\.[0-9]+)\)")
-LAST_TRAINS = 20
-WINDOW_DAYS = 7
+LAST_TRAINS = BOARD_METRICS["staging_pass_rate"].window_runs
+WINDOW_DAYS = BOARD_METRICS["merge_to_production_p90_hours"].window_days
 #: A promotion can contain a PR that is older than the window. The longest measured wait
 #: is 5 days (2026-11); a PR that waits longer than the lookback is in no number.
 LOOKBACK_DAYS = 14
@@ -60,13 +64,6 @@ PIN_PATHS = frozenset({"harness/repos.yaml", "pyproject.toml", "uv.lock"})
 PIN_PREFIX = "repos/"
 #: Set by the PR that records the first timed run of a new App (#1644 Q4).
 NEW_APP_HOURS: float | None = None
-GOALS = {
-    "staging_pass_rate": 0.67,
-    "lead_p90_hours": 24.0,
-    "new_app_hours": 4.0,
-    "version_only_share": 0.10,
-    "test_code_ratio": 0.6,
-}
 BOARD_SERVICE_ID = "harness/delivery_board"
 BOARD_SERVICE_NAME = "infra2-delivery-board"
 BOARD_ENVIRONMENT = "ci"
@@ -378,10 +375,21 @@ def collect_board(
     )
 
 
-def _mark(value: float | None, goal: float, *, at_least: bool = False) -> str:
-    if value is None:
-        return "❔"
-    return "✅" if (value >= goal if at_least else value <= goal) else "❌"
+def _row(metric_id: str, value: float | None, text: str) -> str:
+    """``<mark> <text> · 目标 <goal>``: the SDK board metric gives the goal and the mark."""
+    metric = BOARD_METRICS[metric_id]
+    met = metric.meets(value)
+    mark = "❔" if met is None else "✅" if met else "❌"
+    if metric.goal is None:
+        return f"{mark} {text} · 只看趋势"
+    sign = "≥" if metric.direction == "at_least" else "≤"
+    if metric_id.endswith(("_rate", "_share")):
+        goal = f"{metric.goal * 100:.0f}%"
+    elif metric.unit == "hours":
+        goal = f"{metric.goal:g} 小时"
+    else:
+        goal = f"{metric.goal:g}"
+    return f"{mark} {text} · 目标 {sign}{goal}"
 
 
 def board_rows(board: Board) -> list[tuple[str, str]]:
@@ -416,13 +424,11 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
     return [
         (
             f"Staging 通过率（近 {LAST_TRAINS} 趟）",
-            f"{_mark(rate, GOALS['staging_pass_rate'], at_least=True)} {staging} · "
-            f"目标 ≥{GOALS['staging_pass_rate'] * 100:.0f}%",
+            _row("staging_pass_rate", rate, staging),
         ),
         (
             f"合并到上线 P90（近 {WINDOW_DAYS} 天）",
-            f"{_mark(board.lead_p90_hours, GOALS['lead_p90_hours'])} {lead} · "
-            f"目标 ≤{GOALS['lead_p90_hours']:.0f} 小时",
+            _row("merge_to_production_p90_hours", board.lead_p90_hours, lead),
         ),
         (
             "等待上线",
@@ -430,19 +436,20 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
         ),
         (
             f"只改版本号的 PR（近 {WINDOW_DAYS} 天）",
-            f"{_mark(share, GOALS['version_only_share'])} {versions} · "
-            f"目标 ≤{GOALS['version_only_share'] * 100:.0f}%",
+            _row("version_only_share", share, versions),
         ),
         (
             "测试行数 ÷ 代码行数",
-            f"{_mark(ratio, GOALS['test_code_ratio'])} "
-            f"{f'{ratio:.2f}' if ratio is not None else '无代码'}"
-            f"（{board.test_lines}/{board.code_lines}）· 目标 ≤{GOALS['test_code_ratio']}",
+            _row(
+                "test_code_ratio",
+                ratio,
+                f"{f'{ratio:.2f}' if ratio is not None else '无代码'}"
+                f"（{board.test_lines}/{board.code_lines}）",
+            ),
         ),
         (
             "新应用从零到 Staging 绿",
-            f"{_mark(board.new_app_hours, GOALS['new_app_hours'])} {new_app} · "
-            f"目标 ≤{GOALS['new_app_hours']:.0f} 小时",
+            _row("new_app_hours", board.new_app_hours, new_app),
         ),
     ]
 
