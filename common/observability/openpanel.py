@@ -29,6 +29,7 @@ OPENPANEL_CLIENTS: dict[str, str] = APP_OPENPANEL_CLIENTS["finance_report"]
 # The two deploy paths name prod differently: deploy_v2/deploy_primitive uses
 # `prod`, the legacy `ENV` uses `production`. Normalize to the map's canonical keys.
 _ENV_ALIASES = {"prod": "production"}
+_APP_ALIASES = {"platform": "finance_report"}
 
 
 def openpanel_env(
@@ -47,7 +48,8 @@ def openpanel_env(
     ``truealpha.club`` do not resolve OpenPanel against their own product domain.
     """
     canonical = _ENV_ALIASES.get(env_name, env_name)
-    app_key = app.split("/", 1)[0].strip().lower() or "finance_report"
+    raw_app = app.split("/", 1)[0].strip().lower() or "finance_report"
+    app_key = _APP_ALIASES.get(raw_app, raw_app)
     client_id = APP_OPENPANEL_CLIENTS.get(app_key, {}).get(canonical, "")
     env_vars = {
         "OPENPANEL_CLIENT_ID": client_id,
