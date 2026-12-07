@@ -113,7 +113,7 @@ services:
     # Built and published by infra2-sdk release.yml from canary/todo at the same tag, so the
     # tag is the SDK version the Canary proves (infra2-sdk#247). common/deploy/canary_pin.py
     # is the one reader of this line.
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.5@sha256:86b37b82213076b393fc7fd624b2b2b8c92b1db366d69e4b7b9e4a068f600fe4
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.6@sha256:52a5cb6f83e9e37d1b5a7494a7370a54263bc44fc186d7797bc62187e414339d
     container_name: platform-todo${ENV_SUFFIX}
     mem_limit: 256m
     cpu_shares: 512
