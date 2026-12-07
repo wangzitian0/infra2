@@ -93,7 +93,9 @@ def _build_rehearsal_invariants(service_id: str, db: str) -> tuple[str, ...]:
             "DO $$ BEGIN IF (SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('raw', 'staging', 'mart', 'app')) < 50 THEN RAISE EXCEPTION 'table count below threshold (<50)'; END IF; END $$;",
             (
                 "DO $$ DECLARE cnt bigint; BEGIN "
-                "IF to_regclass('mart.capture_status') IS NOT NULL THEN "
+                "IF to_regclass('ops.capture_status') IS NOT NULL THEN "
+                "SELECT count(*) INTO cnt FROM ops.capture_status WHERE complete = true; "
+                "ELSIF to_regclass('mart.capture_status') IS NOT NULL THEN "
                 "SELECT count(*) INTO cnt FROM mart.capture_status WHERE complete = true; "
                 "ELSE "
                 "SELECT count(*) INTO cnt FROM mart.topt_capture_status WHERE complete = true; "
@@ -161,11 +163,18 @@ def _collect_rehearsal_evidence(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('raw', 'staging', 'mart', 'app')"
             )
         )
-        capture_sql = (
-            "SELECT count(*) FROM mart.capture_status WHERE complete = true"
-            if query_val("SELECT to_regclass('mart.capture_status') IS NOT NULL") == "t"
-            else "SELECT count(*) FROM mart.topt_capture_status WHERE complete = true"
-        )
+        if query_val("SELECT to_regclass('ops.capture_status') IS NOT NULL") == "t":
+            capture_sql = (
+                "SELECT count(*) FROM ops.capture_status WHERE complete = true"
+            )
+        elif query_val("SELECT to_regclass('mart.capture_status') IS NOT NULL") == "t":
+            capture_sql = (
+                "SELECT count(*) FROM mart.capture_status WHERE complete = true"
+            )
+        else:
+            capture_sql = (
+                "SELECT count(*) FROM mart.topt_capture_status WHERE complete = true"
+            )
         gppe_sql = (
             "SELECT count(*) FROM mart.topt_gppe_results WHERE payload->>'availability' = 'available'"
             if query_val("SELECT to_regclass('mart.topt_gppe_results') IS NOT NULL")

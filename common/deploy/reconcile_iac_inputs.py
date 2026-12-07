@@ -2855,7 +2855,7 @@ def _alert_payload(
     results: Sequence[Mapping[str, object]] = (),
     hook_results: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-    """The part of the result file that the ``alert`` job reads."""
+    """Alert summary fields written into the ``StageRecord`` artifact for the ``alert`` job."""
     return {
         "phase": job,
         "alert_text": failure_alert_text(
@@ -4105,11 +4105,6 @@ def main(argv: list[str] | None = None) -> int:
         help="40-hex commit sha for fetching runtime-hooks.manifest.json",
     )
     parser.add_argument(
-        "--hook-app-url",
-        default="",
-        help="App URL passed to --run-hook-slot",
-    )
-    parser.add_argument(
         "--post-deploy-hook-slot",
         default="",
         help=(
@@ -4178,7 +4173,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--audit-app-hooks",
         action="store_true",
-        help="validate 5-slot schema v2 runtime-hooks.manifest.json contracts for registered Apps (#1608)",
+        help="validate 5-slot schema v3 runtime-hooks.manifest.json contracts for registered Apps (#1608)",
     )
     parser.add_argument("--output-json", default="", help="optional output JSON path")
     parser.add_argument(
@@ -4248,7 +4243,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"::error::unknown hook slot {args.run_hook_slot!r}; allowed: {list(HOOK_SLOTS)}"
             )
         version_ref = args.version_ref or args.after or "main"
-        explicit_url = args.target_url or args.hook_app_url
+        explicit_url = args.target_url
         app_url = explicit_url or f"https://{args.domain}"
         hook_cwd = repo_root
         tmp_checkout = None

@@ -517,13 +517,23 @@ def test_default_fallback_rehearsal_invariants_pass_restore_scalar_check(
 
 
 def test_truealpha_rehearsal_invariants_support_slice3_and_slice4_relations() -> None:
-    """Restore invariants accept both legacy topt_* and converged Slice 3/4 relations."""
+    """Restore invariants prefer ops.capture_status and fall back to legacy relations."""
     invariants = " ".join(
         _build_rehearsal_invariants("truealpha/postgres", "truealpha")
     )
-    assert "to_regclass('mart.capture_status') IS NOT NULL" in invariants
+    ops_check = "IF to_regclass('ops.capture_status') IS NOT NULL"
+    mart_check = "ELSIF to_regclass('mart.capture_status') IS NOT NULL"
+    legacy_select = "FROM mart.topt_capture_status WHERE complete = true"
+    assert ops_check in invariants
+    assert "FROM ops.capture_status WHERE complete = true" in invariants
+    assert mart_check in invariants
     assert "FROM mart.capture_status WHERE complete = true" in invariants
-    assert "FROM mart.topt_capture_status WHERE complete = true" in invariants
+    assert legacy_select in invariants
+    assert (
+        invariants.index(ops_check)
+        < invariants.index(mart_check)
+        < invariants.index(legacy_select)
+    )
     assert "to_regclass('mart.topt_gppe_results') IS NOT NULL" in invariants
     assert "FROM mart.topt_gppe_results" in invariants
     assert (
@@ -535,8 +545,47 @@ def test_truealpha_rehearsal_invariants_support_slice3_and_slice4_relations() ->
 
 
 def test_truealpha_collect_rehearsal_evidence_switches_on_regclass() -> None:
-    """Evidence collection switches between legacy topt_* and converged Slice 3/4 tables."""
+    """Evidence collection prefers ops.capture_status and falls back to mart views/tables."""
     from common.backup.restore_rehearsal_cli import _collect_rehearsal_evidence
+
+    seen_ops: list[str] = []
+
+    def fake_run_ops(cmd, *args, **kwargs):
+        sql = cmd[-1]
+        seen_ops.append(sql)
+        result = MagicMock(returncode=0)
+        if "information_schema.tables" in sql:
+            result.stdout = "82\n"
+        elif "to_regclass('ops.capture_status')" in sql:
+            result.stdout = "t\n"
+        elif "FROM ops.capture_status" in sql:
+            result.stdout = "725\n"
+        elif "to_regclass('mart.topt_gppe_results')" in sql:
+            result.stdout = "f\n"
+        elif "FROM mart.metric_node_values" in sql:
+            result.stdout = "2050\n"
+        elif "pg_database_size" in sql:
+            result.stdout = "123456\n"
+        else:
+            raise AssertionError(f"unexpected SQL: {sql}")
+        return result
+
+    with patch(
+        "common.backup.restore_rehearsal_cli.subprocess.run",
+        side_effect=fake_run_ops,
+    ):
+        tables_o, size_o, stats_o = _collect_rehearsal_evidence(
+            "ta-rehearsal", "postgres", "truealpha", "truealpha/postgres"
+        )
+
+    assert tables_o == 82
+    assert size_o == 123456
+    assert stats_o == {
+        "topt_capture_complete_count": 725,
+        "topt_gppe_available_count": 2050,
+    }
+    assert any("FROM ops.capture_status" in s for s in seen_ops)
+    assert not any("mart.capture_status" in s for s in seen_ops)
 
     seen_post: list[str] = []
 
@@ -546,6 +595,8 @@ def test_truealpha_collect_rehearsal_evidence_switches_on_regclass() -> None:
         result = MagicMock(returncode=0)
         if "information_schema.tables" in sql:
             result.stdout = "82\n"
+        elif "to_regclass('ops.capture_status')" in sql:
+            result.stdout = "f\n"
         elif "to_regclass('mart.capture_status')" in sql:
             result.stdout = "t\n"
         elif "FROM mart.capture_status" in sql:
@@ -588,6 +639,8 @@ def test_truealpha_collect_rehearsal_evidence_switches_on_regclass() -> None:
         result = MagicMock(returncode=0)
         if "information_schema.tables" in sql:
             result.stdout = "90\n"
+        elif "to_regclass('ops.capture_status')" in sql:
+            result.stdout = "f\n"
         elif "to_regclass('mart.capture_status')" in sql:
             result.stdout = "f\n"
         elif "FROM mart.topt_capture_status" in sql:

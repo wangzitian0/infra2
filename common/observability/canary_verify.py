@@ -1696,7 +1696,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--slot",
         default=None,
-        help="Canary minor slot id (e.g. v4-11, v4-13; default: primary slot)",
+        help="Canary minor slot id (e.g. v4-14, v4-15; default: primary slot)",
     )
     parser.add_argument(
         "--all-slots",

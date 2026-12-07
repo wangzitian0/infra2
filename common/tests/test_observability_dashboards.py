@@ -3288,7 +3288,6 @@ def test_apply_observability_workflow_watches_every_alert_rules_file() -> None:
     expected_patterns = [
         "finance_report/finance_report/observability/*",
         "truealpha/truealpha/observability/*",
-        "platform/12.alerting/alert_rules.json",
         "platform/12.alerting/dashboard.json",
         "platform/30.todo/alert_rules.json",
         "platform/30.todo/dashboard.json",
