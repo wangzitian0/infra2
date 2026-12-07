@@ -8,7 +8,7 @@
 
 ## 1. Source of Truth
 
-> **Split (infra2-sdk#247, infra2#1823 Step 0).** The app code lives in infra2-sdk `canary/todo/`. infra2 keeps the deploy declaration (`platform/30.todo/*`), the probes and the staging gate. A new SDK version reaches the Canary by a change of the image pin in `platform/30.todo/compose.yaml`; the train records `sdk:X` from that pin (`plan_units` -> `canary_sdk_unit`), and `tools/canary_verify.py` checks that the running container reports the same SDK.
+> **Split (infra2-sdk#247, infra2#1823 Step 0).** The app code lives in infra2-sdk `canary/todo/`. infra2 keeps the deploy declaration (`platform/30.todo/*`), the probes and the staging gate. A new SDK version reaches the Canary by a change of the image pin in `platform/30.todo/compose.yaml`. Each Canary check of the train names the SDK version of its line (§1B), and `tools/canary_verify.py` checks that the running container reports the same SDK.
 
 | Feature | Location | Role |
 |---|---|---|
@@ -21,7 +21,7 @@
 | Runtime verification hooks | `platform/30.todo/runtime-hooks.manifest.json` | schema v3 runtime verification hooks (5 checks: `smoke`, `preview_gate`, `staging_gate`, `prod_gate`, `scheduled_audit`), executed by `tools/reconcile_iac_inputs.py` |
 | Observability alerts | `platform/30.todo/alert_rules.json` | SigNoz v5 PromQL alert rule (`CanaryTodoTelemetryAbsent`), discovered by `common/observability_dashboards.py` |
 | Observability dashboard | `platform/30.todo/dashboard.json` | SigNoz v5 dashboard definition discovered by `common/observability_dashboards.py` |
-| Reality verification & promotion gate | `tools/canary_verify.py`, `common/deploy/promotion_guard.py`, `.github/workflows/ops-checks.yml` | `reconcile-iac-inputs.yml` `operation` runs `canary_verify` with platform dependencies when it deploys `platform/todo`. On Staging this check makes the real LLM calls of the primary slot; on Production it makes none (#2181). `ops-checks.yml` `scheduled-app-audit` runs daily `canary_verify --env staging --require-platform-deps --deep --all-slots`, and each red part of each slot is one finding: `guard:canary-verify-staging:<slot>:<pillar>`, `:<slot>:monitoring:<dependency>` for a red dependency, or `:<slot>:remote:<section>` when the remote script stopped in a section; production promotion fails closed unless `post` `staging_gate` and `operation` `canary_verify` verified the target Canary SDK version without later revocation |
+| Reality verification & promotion gate | `tools/canary_verify.py`, `common/deploy/promotion_guard.py`, `.github/workflows/ops-checks.yml` | `reconcile-iac-inputs.yml` `operation` runs `canary_verify` with platform dependencies on each Canary line when it deploys `platform/todo` (§1B). On Staging this check makes the real LLM calls of each line; on Production it makes none (#2181). `ops-checks.yml` `scheduled-app-audit` runs daily `canary_verify --env staging --require-platform-deps --deep --all-slots`, and each red part of each slot is one finding: `guard:canary-verify-staging:<slot>:<pillar>`, `:<slot>:monitoring:<dependency>` for a red dependency, or `:<slot>:remote:<section>` when the remote script stopped in a section; production promotion fails closed unless the `staging_gate` of each Canary line is green for the Canary release, and an App pin fails closed unless the proof rule of §1B passes |
 | Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_app_ssot_centralization.py`, `common/tests/test_platform_otel_adoption.py` | Behaviour, deep probe contracts, SSOT centralization, routing, deployer contracts, and the telemetry links of every `init_service` caller |
 
 ## 1A. Target: one Canary App for each SDK line (#2239)
@@ -56,21 +56,44 @@ The rule reads the present state. A patch release of a line holds the fixes of t
 **Order** (slices of #2239):
 
 1. This SSOT text, and `core.environments` §4.8.
-2. infra2-sdk#350: maintenance branches. SDK `4.15.6` carries the Canary App files on `main`; the Canary and its gate rows read the service key from `INFRA_SERVICE_ID` (not `CANARY_SERVICE_ID`, not `--service platform/todo`), and its manifest `service` is `todo/app`.
-3. #2245: one App row and `instance_names()` give each name of an instance. infra2 puts `INFRA_SERVICE_ID` in each App container and hook environment.
-4. One reader, `canary_lines()`, gives for each supported line the service key, the hosts and the check names of its Canary. The proof rule above, `canary_verify`, `public_edge`, `public_ingress`, the production promotion check and the smoke prover read it. Today it returns the slots of `platform/todo`. This slice deletes `verified_sdk_versions`, the `sdk:` unit (`canary_sdk_unit`), the check names fixed to `platform/todo`, the revocation across lines and each reader of the primary slot.
+2. infra2-sdk#350: maintenance branches. The next SDK 4.15.x patch carries the Canary App files on `main`; the Canary and its gate rows read the service key from `INFRA_SERVICE_ID` (not `CANARY_SERVICE_ID`, not `--service platform/todo`), and its manifest `service` is `todo/app`.
+3. #2245: one App row and `instance_names()` give each name of an instance. infra2 puts `INFRA_SERVICE_ID` in the hook environment and in each container whose code reads it.
+4. **Built (§1B).** One reader, `canary_lines()`, gives for each supported line the service key, the hosts and the check names of its Canary. The proof rule, `canary_verify`, `public_edge`, `public_ingress`, the production promotion check and the smoke prover read it. Today it returns the slots of `platform/todo`. This slice deleted `verified_sdk_versions`, the `sdk:` unit (`canary_sdk_unit`), the check names fixed to `platform/todo`, the revocation across lines and each reader of the primary slot except `TodoDeployer` (slice 5 deletes it).
 5. The App path makes the `shared` stores of a row (database, role and its password in Vault, Redis key prefix, bucket and its credentials); the role and database code of `TodoDeployer` moves there. Then line 4.15 moves: one change deletes the slot `v4-15` and the alias `todo.zitian.party`, and adds the row `todo_v4_15`. The App keeps the database `todo_v4_15` and the role `todo_v4_15_app`. Its deploy sets a new password of the role in `todo_v4_15/<env>/app`. `canary_lines()` returns the App for line 4.15.
-6. Line 4.14 moves: `release/4.14` and tag `v4.14.5` with the Canary App files; one change deletes the slot `v4-14` and adds the row `todo_v4_14`. Its database is `todo_v4_14`, a new empty database: the slot database `todo_4_14` holds only probe data.
-7. Delete `platform/30.todo`, `slots.yaml`, `common/deploy/canary_pin.py`, `probe_health.py`, the slot code of `sync_sdk_pins`, the database `todo_4_14`, the role `todo_4_14_app` and the Vault path `platform/<env>/todo`.
+6. Line 4.14 does not move. It stays the slot `v4-14` at SDK 4.14.4, with no release 4.14.5, while an App pins 4.14.x. The slot proves the line with the per-line checks of §1B.
+7. When no App release pins 4.14.x: delete `platform/30.todo`, `slots.yaml`, `common/deploy/canary_pin.py`, `probe_health.py`, the slot code of `sync_sdk_pins`, the database `todo_4_14`, the role `todo_4_14_app` and the Vault path `platform/<env>/todo`. No date is set.
 
-**Production scope.** Slices 5 to 7 change production when a release tag that holds them is promoted. The owner approves each such release tag, as the Root section `Production reservation` states. Before that promotion, production keeps the slots of `platform/todo`, on its own Postgres and Vault paths.
+**Production scope.** Slices 5 and 7 change production when a release tag that holds them is promoted. The owner approves each such release tag, as the Root section `Production reservation` states. Before that promotion, production keeps the slots of `platform/todo`, on its own Postgres and Vault paths.
+
+## 1B. Today: each slot is one Canary line (#2239 slice 4)
+
+`common/deploy/canary_lines.py` is the one reader of the Canary lines. `canary_lines()` returns one `CanaryLine` for each slot of `slots.yaml`, newest line first. Two slots of one line `X.Y` are an error.
+
+| Name | Rule | Example (line 4.14) |
+|---|---|---|
+| Line host | `todo-<slot>.zitian.party`, Staging `todo-<slot>-staging.zitian.party` | `todo-v4-14-staging.zitian.party` |
+| SSO host | Only the primary slot has one: the alias `todo.zitian.party`, Staging `todo-staging.zitian.party`. A line host answers 404 to the SSO route (measured 2026-12-07). | none |
+| Check name | `<service>:<hook>#<sdk version>` for `smoke`, `staging_gate`, `prod_gate`, `canary_verify` | `platform/todo:staging_gate#4.14.4` |
+| Probe signal | `todo-canary-status` for the primary slot, else `todo-<slot>-canary-status` | `todo-v4-14-canary-status` |
+
+**Train.** A train that deploys `platform/todo` runs the hooks of each line on the line host. Each hook row gets `CANARY_LINE_VERSION`, and `staging_gate` and `prod_gate` require `sdk_version` equal to it (`probe_health.py` reads it). `operation` runs `canary_verify` on each line, also after a red line. `public_edge` probes each line host. `public_ingress` probes the SSO host. Each hook row and each Canary container gets `INFRA_SERVICE_ID` (`core.environments` §4.8.2).
+
+**Proof rule of an App SDK pin `X.Y.Z`.** The Staging records of the release tags are read newest first, by artifact name: the `post` record, else the `operation` record. At most `MAX_PROOF_TAGS` (60) tags are read. The first record that decides line `X.Y` gives the verdict:
+
+1. A red check of the line decides: the pin is refused.
+2. All checks of the line green with a `staging_gate` decide: the pin passes when that `staging_gate` names a version `>= X.Y.Z`.
+3. All checks green with no `staging_gate` (an `operation` record, or a `hash_skip` of the Canary) do not decide: the scan reads the next tag.
+
+A pin of a line that no Canary serves is refused with no read. A red check of one line does not change the proof of another line. An unread record stops the scan with an error. A record written before this slice names no line: its `sdk:` unit names the line of its unlined Canary checks. Slice 5 deletes that reading.
+
+**Production promotion.** `required_staging_gates` requires `<service>:staging_gate#<version>` of each line for the Canary release. A `hash_skip` of `platform/todo` at that release passes each line.
 
 ## 2. What Each Check Proves
 
 This service separates high-frequency internal infrastructure probes from low-frequency metered external capabilities:
 
 1. **60-second internal probes (`GET /api/canary/status`)**: runs six internal checks in parallel (`postgres`, `redis`, `s3` gating; `signoz`, `openpanel`, `authentik` informational). Never place live metered LLM calls inside this 60-second loop (`1,440` ticks/day).
-2. **Metered external capability (`POST /api/todos/summary`)**: summarizes recent `todos` items through **one** unified `pydantic-ai` `Agent` (`run` and `run_stream`) built by `create_llm_agent(..., call_site="todo.summary")` from `infra2_sdk.llm`. Missing `LLM_API_KEY` returns HTTP 200 with `status: "unconfigured"` when `stream=false`, and HTTP 503 with `error: "LLM stream unavailable"` when `stream=true`. `tools/canary_verify.py` makes the real calls over the internal Docker network: in each Staging deploy of `platform/todo` and in the daily audit, for the primary slot only.
+2. **Metered external capability (`POST /api/todos/summary`)**: summarizes recent `todos` items through **one** unified `pydantic-ai` `Agent` (`run` and `run_stream`) built by `create_llm_agent(..., call_site="todo.summary")` from `infra2_sdk.llm`. Missing `LLM_API_KEY` returns HTTP 200 with `status: "unconfigured"` when `stream=false`, and HTTP 503 with `error: "LLM stream unavailable"` when `stream=true`. `tools/canary_verify.py` makes the real calls over the internal Docker network: in each Staging deploy of `platform/todo` for each line, and in the daily audit for the newest line only.
 
 `GET /api/canary/status` runs six checks in parallel. Each check has an 8 s deadline. A check that does not finish in time reports `fail`.
 
@@ -135,7 +158,7 @@ A deploy restart therefore clears as soon as subsequent healthy probe ticks land
 
 - **Startup environment validation**: `validate_startup_environment()` in infra2-sdk `canary/todo/app.py` calls `assert_env(EnvironmentManifest.from_model(CanarySettings, source="canary/todo"), environ=environ)` during `main()` startup so missing required variables fail closed before Uvicorn binds.
 - **Template fingerprint** (#1822 Slice 2): `platform/30.todo/compose.yaml` is an `x-infra2` source. The compiled `vault-agent` sidecar holds the config and the template inline (`VAULT_AGENT_HCL`, `VAULT_SECRETS_TEMPLATE`) and labels them `infra2.vault.config.sha256` and `infra2.vault.template.sha256`. `CONFIGURATION_SHA256` hashes the compiled text, so a template change recreates the sidecar. Git holds no `secrets.ctmpl` or `vault-agent.hcl` for this stack: the deploy renders the template from `env.manifest.json` and compiles both into the sidecar. `vault-policy.hcl` stays committed. A rollback redeploys an older release tag with its own files.
-- **Runtime verification hooks**: `platform/30.todo/runtime-hooks.manifest.json` declares the schema v3 verification contract: 5 checks, each in the cells of its train slot (`smoke` in the three `*.operation` cells; `preview_gate` in `preview.post`; `staging_gate` in `staging.post`; `prod_gate` in `prod.post`; `scheduled_audit` in `scheduled_audit`). `staging_gate` and `prod_gate` pass only when the `/api/health` body has `canary.ok` true and `git_sha` equal to the commit of `APP_VERSION_REF`. A verdict older than 180 s fails the gate. `smoke` needs HTTP 200 and `ok: true`; it checks no version and no verdict age. The manifest is registered in `tools/reconcile_iac_inputs.py` (`LOCAL_SERVICE_HOOK_MANIFESTS`).
+- **Runtime verification hooks**: `platform/30.todo/runtime-hooks.manifest.json` declares the schema v3 verification contract: 5 checks, each in the cells of its train slot (`smoke` in the three `*.operation` cells; `preview_gate` in `preview.post`; `staging_gate` in `staging.post`; `prod_gate` in `prod.post`; `scheduled_audit` in `scheduled_audit`). `staging_gate` and `prod_gate` pass only when the `/api/health` body has `canary.ok` true, `git_sha` equal to the commit of `APP_VERSION_REF`, and `sdk_version` equal to `CANARY_LINE_VERSION`, a version that `APP_VERSION_REF` pins (§1B). A verdict older than 180 s fails the gate. `smoke` needs HTTP 200 and `ok: true`; it checks no version and no verdict age. The manifest is registered in `tools/reconcile_iac_inputs.py` (`LOCAL_SERVICE_HOOK_MANIFESTS`).
 - **Dashboard & custom OTel metrics**: `platform/30.todo/dashboard.json` defines the SigNoz v5 dashboard discovered by `common/observability_dashboards.py`, charting `canary.probe.duration_ms` and `canary.probe.outcomes`, plus four LLM panels: `todo-llm-token-usage` (`gen_ai.client.token.usage.sum`), `todo-llm-operation-duration` (`gen_ai.client.operation.duration.bucket`), `todo-llm-cost-by-call-site` (`chat` span `operation.cost`) and `todo-llm-tokens-by-call-site` (`chat` span `gen_ai.usage.*_tokens`). `common/tests/test_observability_dashboards.py` pins the panel list.
 
 ## 4. Credentials

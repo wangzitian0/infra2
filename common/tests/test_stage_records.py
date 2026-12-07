@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+import urllib.parse
 import zipfile
 from pathlib import Path
 
 import pytest
 import yaml
+from common.deploy.canary_lines import canary_lines
 from common.deploy.stage_record import StageRecord
 
 import common.deploy.reconcile_iac_inputs as reconcile
@@ -114,13 +116,17 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
         "app_pins",
     ]
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)
-    assert [(c.name, c.seconds) for c in loaded["operation"].checks][2:-2] == [
+    lines = canary_lines()
+    tail = len(lines) + 1
+    assert [(c.name, c.seconds) for c in loaded["operation"].checks][2:-tail] == [
         ("staging:platform/alerting,platform/todo", 12.5),
         ("platform/alerting:smoke", 3.0),
         ("platform/todo:smoke", 3.0),
     ]
-    assert loaded["operation"].checks[-2].name == "canary_verify"
-    assert loaded["operation"].checks[-2].ok is True
+    # Each Canary line gets its own canary_verify check (#2239).
+    verify = loaded["operation"].checks[-tail:-1]
+    assert [c.name for c in verify] == [line.check("canary_verify") for line in lines]
+    assert all(c.ok for c in verify)
     # the result of the deploy on the public path comes last (#2194)
     assert loaded["operation"].checks[-1].name == "public_ingress"
     assert loaded["operation"].checks[-1].ok is True
@@ -135,10 +141,8 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert loaded["post"].checks[0].detail == "[v3.1.23] ok"
     assert "infra:platform/alerting" in loaded["post"].units
     assert loaded["post"].uncovered == ()
-    # sdk:X is the Canary image pin, not the runner's SDK (infra2-sdk#247)
-    from common.deploy.canary_pin import canary_sdk_version
-
-    assert f"sdk:{canary_sdk_version()}" in loaded["post"].units
+    # The line version lives in each Canary check name, not in an sdk unit (#2239).
+    assert not [u for u in loaded["post"].units if u.startswith("sdk:")]
     assert {r.verdict for r in loaded.values()} == {"pass"}
 
 
@@ -391,9 +395,13 @@ class FakeGitHub:
             self.compare_urls.append(url)
             body = {"status": self.compare_status}
         elif url.startswith("https://api.github.com/repos/o/r/actions/artifacts"):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            wanted = query.get("name", [""])[0]
             body = {
                 "artifacts": sorted(
-                    self.artifacts, key=lambda a: a["created_at"], reverse=True
+                    (a for a in self.artifacts if not wanted or a["name"] == wanted),
+                    key=lambda a: a["created_at"],
+                    reverse=True,
                 )
             }
         elif "/repos/o/r/commits/" in url:
@@ -955,75 +963,12 @@ def test_one_github_get_helper_and_one_card_publish_flow() -> None:
         assert not hasattr(stage_records, name)
 
 
-def test_verified_sdk_versions_returns_only_canary_staging_gate_passed_versions() -> (
-    None
-):
-    """#1635: only staging.release_validation post records whose Canary staging_gate is ok verify sdk:X."""
-    from common.deploy.stage_record_reader import verified_sdk_versions
-
-    records = [
-        # Valid Canary pass (even when downstream finance_report failed)
-        {
-            "env": "staging.release_validation",
-            "phase": "post",
-            "event": "tag",
-            "subject": "tag:v3.1.73",
-            "verdict": "fail",
-            "units": ["platform/todo", "finance_report/app", "sdk:3.29.0"],
-            "checks": [
-                {"name": "platform/todo:staging_gate", "ok": True},
-                {"name": "finance_report/app:staging_gate", "ok": False},
-            ],
-        },
-        # Canary staging_gate failed -> must NOT verify 3.30.0
-        {
-            "env": "staging.release_validation",
-            "phase": "post",
-            "event": "tag",
-            "subject": "tag:v3.1.74",
-            "verdict": "fail",
-            "units": ["platform/todo", "sdk:3.30.0"],
-            "checks": [
-                {"name": "platform/todo:staging_gate", "ok": False},
-            ],
-        },
-        # Non-tag event (e.g. schedule) -> must NOT verify 3.31.0
-        {
-            "env": "staging.release_validation",
-            "phase": "post",
-            "event": "schedule",
-            "subject": "tag:v3.1.75",
-            "units": ["sdk:3.31.0"],
-            "checks": [{"name": "platform/todo:staging_gate", "ok": True}],
-        },
-        # Wrong env / phase -> ignored
-        {
-            "env": "preview.runtime",
-            "phase": "post",
-            "event": "pull_request",
-            "subject": "tag:v3.1.76",
-            "units": ["sdk:3.32.0"],
-            "checks": [{"name": "platform/todo:staging_gate", "ok": True}],
-        },
-        # Unrecognized placeholder -> ignored
-        {
-            "env": "staging.release_validation",
-            "phase": "post",
-            "event": "tag",
-            "subject": "tag:v3.1.77",
-            "units": ["sdk:unknown"],
-            "checks": [{"name": "staging_gate:platform/todo", "ok": True}],
-        },
-    ]
-    assert verified_sdk_versions(records) == {"3.29.0"}
-
-
-def _sdk_record(
-    version: str, tag: str, *, run: int = 777, canary_ok: bool = True
+def _line_record(
+    tag: str, checks: dict[str, bool], *, phase: str = "post", run: int = 777
 ) -> dict:
-    record = _record(subject=f"tag:{tag}", run=run)
-    record["units"] = ["platform/todo", f"sdk:{version}"]
-    record["checks"] = [{"name": "platform/todo:staging_gate", "ok": canary_ok}]
+    record = _record(subject=f"tag:{tag}", phase=phase, run=run)
+    record["units"] = ["infra:platform/todo"]
+    record["checks"] = [{"name": n, "ok": ok} for n, ok in checks.items()]
     return record
 
 
@@ -1040,33 +985,126 @@ class _CountingGitHub(FakeGitHub):
         return super().__call__(request, timeout)
 
 
-def _sdk_window() -> _CountingGitHub:
-    """Newest first: 4.4.0 verified, a red Canary of 4.5.0, a fork run of 4.6.0, then 4.3.0."""
+def _lines():
+    from common.deploy.canary_lines import CanaryLine
+
+    return (
+        CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "p-v4-15", "s15"),
+        CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "p-v4-14", "s14"),
+    )
+
+
+_G15, _G14 = "platform/todo:staging_gate#4.15.5", "platform/todo:staging_gate#4.14.4"
+_V15, _V14 = "platform/todo:canary_verify#4.15.5", "platform/todo:canary_verify#4.14.4"
+_TAGS = ["v1.0.4", "v1.0.3", "v1.0.2", "v1.0.1"]
+
+
+def _proof(gh, versions, tags=_TAGS) -> dict[str, tuple[bool, str]]:
+    from common.deploy.canary_lines import sdk_pin_verdicts
+
+    return sdk_pin_verdicts(
+        versions, stage_records.canary_proof_records("o/r", "tok", tags, gh), _lines()
+    )
+
+
+def test_the_proof_scan_reads_records_by_tag_and_stops_when_each_line_is_decided() -> (
+    None
+):
+    """#2239: the newest record of a tag decides both lines; the scan reads no older tag."""
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.3", {_G15: False, _G14: False}, run=103), run=103)
+    found = _proof(gh, ["4.15.5", "4.14.4"])
+    assert found["4.15.5"][0] is True and found["4.14.4"][0] is True, found
+    assert gh.run_reads == 1
+    # An older pin of the line is proved by a newer release of the same line.
+    assert _proof(_CountingGitHub(), []) == {}
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
+    assert _proof(gh, ["4.15.3"])["4.15.3"][0] is True
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
+    ok, reason = _proof(gh, ["4.15.6"])["4.15.6"]
+    assert ok is False and "older than 4.15.6" in reason
+
+
+def test_a_red_check_of_one_line_does_not_touch_the_proof_of_another_line() -> None:
+    """#2239: a red 4.15 gate revokes only the 4.15 pins; the 4.14 pins keep their proof."""
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G15: False, _G14: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.3", {_G15: True, _G14: True}, run=103), run=103)
+    found = _proof(gh, ["4.15.5", "4.14.4"])
+    assert found["4.15.5"][0] is False and "red checks" in found["4.15.5"][1]
+    assert "staging_gate#4.15.5" in found["4.15.5"][1]
+    assert found["4.14.4"][0] is True, found
+    assert gh.run_reads == 1  # the red check decides: no older pass counts
+
+
+def test_an_operation_record_decides_only_when_it_is_red() -> None:
+    """With no post record, a red operation check decides; a green one reads on (#2239)."""
     gh = _CountingGitHub()
     gh.add(
-        _sdk_record("4.4.0", "v1.0.4", run=104), run=104, created="2026-11-04T00:00:00Z"
+        _line_record("v1.0.4", {_V15: False, _V14: True}, phase="operation", run=104),
+        run=104,
     )
     gh.add(
-        _sdk_record("4.5.0", "v1.0.3", run=103, canary_ok=False),
+        _line_record("v1.0.3", {_V15: True, _V14: True}, phase="operation", run=103),
         run=103,
-        created="2026-11-03T00:00:00Z",
     )
+    gh.add(_line_record("v1.0.2", {_G15: True, _G14: True}, run=102), run=102)
+    found = _proof(gh, ["4.15.5", "4.14.4"])
+    assert found["4.15.5"][0] is False and "canary_verify#4.15.5" in found["4.15.5"][1]
+    assert found["4.14.4"][0] is True and "v1.0.2" in found["4.14.4"][1], found
+
+
+def test_a_tag_with_a_post_record_gets_no_operation_read() -> None:
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
     gh.add(
-        _sdk_record("4.6.0", "v1.0.2", run=102),
-        run=102,
-        created="2026-11-02T00:00:00Z",
+        _line_record("v1.0.4", {_V15: False}, phase="operation", run=204),
+        run=204,
+    )
+    assert _proof(gh, ["4.15.5"])["4.15.5"][0] is True
+    assert gh.run_reads == 1
+
+
+def test_records_before_the_line_checks_map_through_their_sdk_unit() -> None:
+    """Records written before #2239 slice 4 name no line; their ``sdk:`` unit names it."""
+    gh = _CountingGitHub()
+    legacy = _line_record("v1.0.4", {"platform/todo:staging_gate": True}, run=104)
+    legacy["units"] = ["platform/todo", "sdk:4.14.4"]
+    gh.add(legacy, run=104)
+    found = _proof(gh, ["4.14.4", "4.15.5"])
+    assert found["4.14.4"][0] is True, found
+    assert found["4.15.5"][0] is False, found
+    assert (
+        "no Staging record holds a staging_gate of Canary line 4.15"
+        in (found["4.15.5"][1])
+    )
+
+
+def test_a_fork_record_and_a_schedule_record_never_decide() -> None:
+    gh = _CountingGitHub()
+    gh.add(
+        _line_record("v1.0.4", {_G15: False, _G14: False}, run=104),
+        run=104,
         head_repository_id=2,
     )
-    gh.add(
-        _sdk_record("4.3.0", "v1.0.1", run=101), run=101, created="2026-11-01T00:00:00Z"
-    )
-    return gh
+    schedule = _line_record("v1.0.3", {_G15: False, _G14: False}, run=103)
+    schedule["event"] = "schedule"
+    gh.add(schedule, run=103)
+    gh.add(_line_record("v1.0.2", {_G15: True, _G14: True}, run=102), run=102)
+    found = _proof(gh, ["4.15.5", "4.14.4"])
+    assert found["4.15.5"][0] is True and found["4.14.4"][0] is True, found
 
 
-def _verified(gh, wanted=None) -> set[str]:
-    return stage_records.verified_sdk_versions(
-        repo="o/r", token="tok", since_days=0, opener=gh, wanted=wanted
-    )
+def test_the_proof_scan_reads_at_most_max_proof_tags(monkeypatch) -> None:
+    monkeypatch.setattr(stage_records, "MAX_PROOF_TAGS", 2)
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.1", {_G15: True, _G14: True}, run=101), run=101)
+    found = _proof(gh, ["4.15.5"])
+    assert found["4.15.5"][0] is False, found
+    assert gh.run_reads == 0
 
 
 def test_the_reminder_prints_a_warning_and_passes_when_the_records_are_unread(
@@ -1087,7 +1125,7 @@ def test_the_reminder_prints_a_warning_and_passes_when_the_records_are_unread(
     )
 
 
-def test_an_unread_record_stops_the_sdk_scan_and_a_404_skips_one_record(
+def test_an_unread_record_stops_the_proof_scan_and_a_404_skips_one_record(
     monkeypatch,
 ) -> None:
     """A read that GitHub does not answer is not an absent record: the scan stops with an error."""
@@ -1107,127 +1145,18 @@ def test_an_unread_record_stops_the_sdk_scan_and_a_404_skips_one_record(
 
     def window(error, part="/actions/runs/104") -> _Refuses:
         gh = _Refuses(part, error)
-        gh.add(
-            _sdk_record("4.4.0", "v1.0.4", run=104),
-            run=104,
-            created="2026-11-04T00:00:00Z",
-        )
-        gh.add(
-            _sdk_record("4.3.0", "v1.0.1", run=101),
-            run=101,
-            created="2026-11-01T00:00:00Z",
-        )
+        gh.add(_line_record("v1.0.4", {_G15: False}, run=104), run=104)
+        gh.add(_line_record("v1.0.1", {_G15: True}, run=101), run=101)
         return gh
 
     for unread in (_http(403), _http(429), _http(502), urllib.error.URLError("reset")):
         with pytest.raises(RuntimeError, match="post-tag-v1.0.4 is unread"):
-            _verified(window(unread), wanted={"4.3.0"})
-    with pytest.raises(RuntimeError, match="the artifact listing is unread"):
-        _verified(window(_http(403), part="/actions/artifacts?"), wanted={"4.3.0"})
-    assert _verified(window(_http(404)), wanted={"4.3.0"}) == {"4.3.0"}
-
-
-def test_verified_sdk_scan_stops_when_each_wanted_version_is_verified() -> None:
-    full = _sdk_window()
-    assert _verified(full) == {"4.4.0", "4.3.0"}
-    assert full.run_reads == 3  # the fork artifact fails before its run is read
-    early = _sdk_window()
-    assert _verified(early, wanted={"4.4.0"}) == {"4.4.0"}
-    assert early.run_reads == 1
-
-
-def test_verified_sdk_scan_keeps_the_verdict_of_the_full_scan() -> None:
-    """A wanted version is in the result only when the full scan verifies it. A red Canary
-    record and a fork record never verify their version, and the scan goes past them."""
-    full = _verified(_sdk_window())
-    for wanted in (
-        {"4.4.0"},
-        {"4.3.0"},
-        {"4.4.0", "4.3.0"},
-        {"4.5.0"},
-        {"4.6.0"},
-        {"9.9.9"},
-        {"4.4.0", "9.9.9"},
-    ):
-        gh = _sdk_window()
-        assert _verified(gh, wanted=wanted) & wanted == full & wanted, wanted
-    revoked = _sdk_window()
-    assert _verified(revoked, wanted={"4.5.0"}) == {"4.4.0"}
-    assert revoked.run_reads == 2  # stops early once 4.5.0 is revoked on run 2
-    for unverified in ({"4.6.0"}, {"9.9.9"}):
-        gh = _sdk_window()
-        assert _verified(gh, wanted=unverified) == full
-        assert gh.run_reads == 3, unverified  # the full window, as without `wanted`
-    empty = _CountingGitHub()
-    assert _verified(empty, wanted={"4.4.0"}) == set()
-    assert _verified(empty) == set()
-
-
-def test_verified_sdk_scan_with_records_ignores_wanted() -> None:
-    records = [_sdk_record("4.4.0", "v1.0.4"), _sdk_record("4.3.0", "v1.0.1")]
-    assert stage_records.verified_sdk_versions(records, wanted={"4.4.0"}) == {
-        "4.4.0",
-        "4.3.0",
-    }
-
-
-def test_verified_sdk_versions_revokes_on_newer_failure_and_restores_on_newer_pass() -> (
-    None
-):
-    """Latest-wins revocation: newer operation/post failure revokes older pass; newer pass restores."""
-    from common.deploy.stage_record_reader import verified_sdk_versions
-
-    revoked_records = [
-        _sdk_record("4.9.1", "v3.2.15", run=105, canary_ok=False),
-        _sdk_record("4.9.1", "v3.2.14", run=104, canary_ok=True),
-    ]
-    assert verified_sdk_versions(revoked_records) == set()
-
-    # Failure in operation (`canary_verify`) also revokes an older post pass.
-    op_fail = {
-        **_record(subject="tag:v3.2.15", phase="operation", run=105),
-        "units": ["platform/todo", "sdk:4.9.1"],
-        "checks": [{"name": "canary_verify", "ok": False}],
-    }
-    assert (
-        verified_sdk_versions([op_fail, _sdk_record("4.9.1", "v3.2.14", run=104)])
-        == set()
-    )
-
-    # An operation canary_verify pass alone does NOT verify an SDK version without post staging_gate.
-    op_pass = {
-        **_record(subject="tag:v3.2.15", phase="operation", run=105),
-        "units": ["platform/todo", "sdk:4.9.1"],
-        "checks": [{"name": "canary_verify", "ok": True}],
-    }
-    assert verified_sdk_versions([op_pass]) == set()
-
-    # End-to-end via FakeGitHub: skips `pre`, revokes on `operation` canary_verify fail.
-    gh = _CountingGitHub()
-    gh.add(
-        {
-            **_record(subject="tag:v3.2.15", phase="pre", run=105),
-            "units": ["platform/todo", "sdk:4.9.1"],
-            "checks": [{"name": "upstream_post", "ok": False}],
-        },
-        run=105,
-        created="2026-11-05T00:00:00Z",
-    )
-    gh.add(op_fail, run=105, created="2026-11-05T00:00:00Z")
-    gh.add(
-        _sdk_record("4.9.1", "v3.2.14", run=104, canary_ok=True),
-        run=104,
-        created="2026-11-04T00:00:00Z",
-    )
-    assert _verified(gh, wanted={"4.9.1"}) == set()
-    assert gh.run_reads == 1
-
-    # Recovery: newest pass supersedes older failure.
-    recovered = [
-        _sdk_record("4.9.1", "v3.2.16", run=106, canary_ok=True),
-        op_fail,
-    ]
-    assert verified_sdk_versions(recovered) == {"4.9.1"}
+            _proof(window(unread), ["4.15.5"])
+        listing = "name=stage-staging.release_validation-post-tag-v1.0.4"
+        with pytest.raises(RuntimeError, match="the listing of .* is unread"):
+            _proof(window(unread, part=listing), ["4.15.5"])
+    # A 404 of the run skips the red record of v1.0.4: the pass of v1.0.1 decides.
+    assert _proof(window(_http(404)), ["4.15.5"])["4.15.5"][0] is True
 
 
 # -- a GitHub GET that fails with 5xx is sent again (#1645) -------------------------------------
@@ -1703,7 +1632,7 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     - An operation that records `public_ingress` red but still returns 0 fails this test.
     """
 
-    def red(_env):
+    def red(_env, _repo_root=None):
         raise SystemExit("::error::public ingress check failed: todo-staging: 502")
 
     monkeypatch.setattr(reconcile, "check_public_ingress", red)
@@ -1739,11 +1668,9 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
             return super().__call__(request, timeout)
 
     gh = _Slow()
-    gh.add(
-        _sdk_record("4.4.0", "v1.0.4", run=104), run=104, created="2026-11-04T00:00:00Z"
-    )
+    gh.add(_line_record("v1.0.4", {_G15: True}, run=104), run=104)
     began = _time.monotonic()
-    assert _verified(gh, wanted={"4.4.0"}) == {"4.4.0"}
+    assert _proof(gh, ["4.15.5"])["4.15.5"][0] is True
     seconds = _time.monotonic() - began
     assert gh.run_reads == 1
     # A listing call, then the run, the commit and the archive (an API call and its
@@ -1804,7 +1731,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
     monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
     monkeypatch.setattr(
-        reconcile, "_expected_canary_sdk_at_ref", lambda *_a, **_k: "4.15.3"
+        reconcile, "_canary_lines_at_ref", lambda *_a, **_k: canary_lines()
     )
     monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
     monkeypatch.setattr(
@@ -2020,9 +1947,9 @@ def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported
     assert any(c.name == "truealpha/app:staging_gate" for c in post_rec.checks)
 
 
-def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> None:
+def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     """#2193: staging_gates_verdict scopes <service>:hash_skip to [<version_ref>] (and subject for platform/todo),
-    and verified_sdk_versions scans past hash_skip tags to historical platform/todo:staging_gate."""
+    and the proof scan reads past hash_skip tags to an older platform/todo:staging_gate."""
     # 1a. Stale App version_ref in hash_skip detail must NOT satisfy a newer App release
     stale_app_record = {
         "subject": "tag:v3.2.104",
@@ -2113,7 +2040,7 @@ def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> Non
     )
     assert ok_todo is True and "platform/todo@v3.2.100" in detail_todo
 
-    # 2. verified_sdk_versions finds sdk:4.15.2 from earlier tag v3.2.98 when v3.2.100 hash-skipped todo
+    # 2. The proof scan reads past the hash_skip of v3.2.100 to the gate of v3.2.98
     gh = FakeGitHub()
     gh.add(
         {
@@ -2147,10 +2074,14 @@ def test_verified_sdk_versions_and_staging_gates_verdict_with_hash_skip() -> Non
         run=100,
         created="2026-12-01T02:00:00Z",
     )
-    found = stage_records.verified_sdk_versions(
-        repo="o/r", token="tok", wanted={"4.15.2"}, opener=gh
+    from common.deploy.canary_lines import sdk_pin_verdicts
+
+    found = sdk_pin_verdicts(
+        ["4.15.2"],
+        stage_records.canary_proof_records("o/r", "tok", ["v3.2.100", "v3.2.98"], gh),
+        _lines(),
     )
-    assert found == {"4.15.2"}
+    assert found["4.15.2"][0] is True, found
 
 
 def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwise(

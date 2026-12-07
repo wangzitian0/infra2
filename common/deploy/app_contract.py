@@ -866,8 +866,13 @@ def execute_app_hook_slot(
     result_path: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
+    service_id: str = "",
 ) -> HookRunResult:
-    """Load (if needed) and execute one verification hook slot via ``infra2_sdk.delivery``."""
+    """Load (if needed) and execute one verification hook slot via ``infra2_sdk.delivery``.
+
+    ``service_id`` is the service key of the deploy; each hook row gets it as
+    ``INFRA_SERVICE_ID``.
+    """
     cleaned_url = app_url.strip()
     augmented_manifest, effective_ambient = hook_env_for_slot(
         manifest_or_path,
@@ -891,6 +896,7 @@ def execute_app_hook_slot(
         runner=runner,
         sdk_requirement=app_hook_sdk_requirement(augmented_manifest.service, cwd),
         stall_timeout_seconds=stall_timeout_seconds,
+        service_id=service_id,
     )
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import calendar
 import json
+import os
 import re
 import subprocess
 import time
@@ -26,26 +27,19 @@ CANARY_PIN_RE = re.compile(
 )
 
 
-_SLOT_PRIMARY_RE = re.compile(r"primary:\s*true\b")
-_SLOT_VERSION_RE = re.compile(r'version:\s*["\']?(\d+\.\d+\.\d+)["\']?')
+_SLOT_VERSION_RE = re.compile(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)["\']?')
 
 
-def pinned_canary_sdk(ref: str, runner=subprocess.run) -> str:
-    """SDK version of the primary Canary image pin in ``slots.yaml`` at ``ref``."""
+def pinned_canary_sdks(ref: str, runner=subprocess.run) -> frozenset[str]:
+    """The SDK version of each Canary slot in ``slots.yaml`` at ``ref`` (#2239)."""
     slots = runner(
         ["git", "show", f"{ref}:platform/30.todo/slots.yaml"],
         capture_output=True,
         text=True,
     )
-    if slots.returncode != 0 or not slots.stdout.strip():
-        return ""
-    blocks = re.split(r"(?m)^\s*-\s+slot:", slots.stdout)
-    for block in blocks[1:]:
-        if _SLOT_PRIMARY_RE.search(block):
-            ver = _SLOT_VERSION_RE.search(block)
-            if ver:
-                return ver.group(1)
-    return ""
+    if slots.returncode != 0:
+        return frozenset()
+    return frozenset(_SLOT_VERSION_RE.findall(slots.stdout))
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -174,7 +168,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     summary_probe: Callable[[str, float], int] | None = None,
-    pin_reader: Callable[[str], str] | None = None,
+    pin_reader: Callable[[str], frozenset[str]] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -196,6 +190,13 @@ def main(
         metavar="REF",
         default="",
         help="Require canary.ok true and git_sha equal to the commit of REF.",
+    )
+    parser.add_argument(
+        "--sdk-version",
+        # The train gives each hook row the version of its Canary line (#2239).
+        default=os.environ.get("CANARY_LINE_VERSION", ""),
+        help="With --gate: require sdk_version to equal this version, pinned at REF "
+        "(default: CANARY_LINE_VERSION).",
     )
     parser.add_argument(
         "--timeout",
@@ -220,6 +221,9 @@ def main(
         parser.error("--attempts must be >= 1")
     if args.retry_interval < 0:
         parser.error("--retry-interval must be >= 0")
+    args.sdk_version = args.sdk_version.strip()
+    if args.gate and not args.sdk_version:
+        parser.error("--gate requires --sdk-version or CANARY_LINE_VERSION")
 
     url = f"{args.base_url.rstrip('/')}/api/health"
     deadline = time.monotonic() + GATE_VERDICT_WAIT_SECONDS
@@ -281,13 +285,17 @@ def main(
             raise AssertionError(f"canary verdict is stale or unreadable: {canary!r}")
         if payload.get("git_sha") != expected:
             raise AssertionError(f"git_sha {payload.get('git_sha')!r} != {expected}")
-        # The train records sdk:X from the pin; the container must run X (infra2-sdk#247).
-        pinned = (pin_reader or pinned_canary_sdk)(args.gate)
-        if not pinned:
-            raise AssertionError(f"no Canary SDK pin found for {args.gate!r}")
-        if payload.get("sdk_version") != pinned:
+        # The check name of the train holds the line version; the container must run it
+        # and REF must pin it (infra2-sdk#247, #2239).
+        pinned = (pin_reader or pinned_canary_sdks)(args.gate)
+        if args.sdk_version not in pinned:
             raise AssertionError(
-                f"sdk_version {payload.get('sdk_version')!r} != pinned Canary SDK {pinned}"
+                f"{args.gate!r} pins no Canary of SDK {args.sdk_version} "
+                f"(pins: {', '.join(sorted(pinned)) or 'none'})"
+            )
+        if payload.get("sdk_version") != args.sdk_version:
+            raise AssertionError(
+                f"sdk_version {payload.get('sdk_version')!r} != Canary line SDK {args.sdk_version}"
             )
     return 0
 

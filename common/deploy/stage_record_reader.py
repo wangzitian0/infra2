@@ -20,7 +20,7 @@ The command lines are ``python -m common.deploy.stage_record_reader list`` and `
 
 Fail safe: ``list`` skips an artifact it doubts and writes the reason to stderr. A read that
 GitHub did not answer (HTTP 403, 429 or 5xx, or a network error) is not a doubt about one
-artifact: it stops ``list`` and the SDK scan with ``RuntimeError``. ``read`` never passes on a doubt. Standard library only: a step may run it before any dependency is installed.
+artifact: it stops ``list`` and the Canary proof scan with ``RuntimeError``. ``read`` never passes on a doubt. Standard library only: a step may run it before any dependency is installed.
 """
 
 from __future__ import annotations
@@ -53,11 +53,8 @@ from common.deploy.github_api import (
 AGENT = "infra2-stage-records/1.0"
 PREFIX = "stage-"
 MAX_PAGES = 100
-MAX_SDK_SCAN_PAGES = 20
+MAX_PROOF_TAGS = 60
 PHASES = ("pre", "operation", "post")
-CANARY_STAGING_GATE_CHECKS = frozenset(
-    {"platform/todo:staging_gate", "staging_gate:platform/todo"}
-)
 EXIT_PASS, EXIT_REFUSED, EXIT_UNREADABLE = 0, 1, 4
 #: ``compare/main...<sha>`` says ``behind`` or ``identical`` when ``sha`` is on main.
 ON_MAIN = ("behind", "identical")
@@ -346,112 +343,72 @@ def list_records(
     return records
 
 
-def _canary_sdk_verdict(rec: Mapping[str, Any]) -> tuple[set[str], set[str]]:
-    """Return ``(passed_sdks, revoked_sdks)`` for one qualifying stage record."""
-    phase = rec.get("phase")
-    if (
-        rec.get("env") != "staging.release_validation"
-        or phase not in ("post", "operation")
-        or rec.get("event") not in ("tag", "push")
-    ):
-        return set(), set()
-    if not str(rec.get("subject") or "").startswith("tag:"):
-        return set(), set()
-    versions: set[str] = set()
-    for unit in rec.get("units") or ():
-        if isinstance(unit, str) and unit.startswith("sdk:"):
-            version_str = unit.removeprefix("sdk:").strip()
-            if version_str and version_str != "unknown":
-                versions.add(version_str)
-    if not versions:
-        return set(), set()
-    checks = rec.get("checks") or ()
-    canary_checks = [
-        chk
-        for chk in checks
-        if isinstance(chk, Mapping)
-        and (
-            chk.get("name") in CANARY_STAGING_GATE_CHECKS
-            or chk.get("name") in ("canary_verify", "platform/todo:canary_verify")
-        )
-    ]
-    if not canary_checks:
-        return set(), set()
-    if any(chk.get("ok") is not True for chk in canary_checks):
-        return set(), versions
-    if phase == "post" and any(
-        chk.get("name") in CANARY_STAGING_GATE_CHECKS and chk.get("ok") is True
-        for chk in canary_checks
-    ):
-        return versions, set()
-    return set(), set()
+def _named_record(repo: str, token: str, opener: Opener, name: str) -> dict | None:
+    """The record of the newest artifact called ``name`` that passes each provenance check.
 
-
-def verified_sdk_versions(
-    records: Sequence[Mapping[str, Any]] | None = None,
-    *,
-    repo: str = "",
-    token: str = "",
-    since_days: float = 30.0,
-    opener: Opener = open_url,
-    wanted: Iterable[str] | None = None,
-) -> set[str]:
-    """Return ``sdk:X`` versions using latest-wins revocation (#1635).
-
-    Records are evaluated newest-first: a newer failed ``platform/todo`` gate revokes an
-    older pass for that SDK version, and a newer pass supersedes an older failure.
+    A read that GitHub does not answer is ``RuntimeError``: an unread record is not absent.
     """
-    verified: set[str] = set()
-    revoked: set[str] = set()
-    if records is not None:
-        for rec in records:
-            passed_v, failed_v = _canary_sdk_verdict(rec)
-            for v in passed_v:
-                if v not in revoked:
-                    verified.add(v)
-            for v in failed_v:
-                if v not in verified:
-                    revoked.add(v)
-        return verified
-    resolved_repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
-    resolved_token = (
-        token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN", "")
-    )
-    if not (resolved_repo and resolved_token):
-        raise ValueError("verified_sdk_versions requires repo and token")
-    since = (
-        datetime.now(timezone.utc) - timedelta(days=since_days)
-        if since_days > 0
-        else None
-    )
-    targets = None if wanted is None else {str(v) for v in wanted}
+    try:
+        listed = list(_artifacts(repo, token, opener, name, max_pages=1))
+    except Exception as exc:  # noqa: BLE001
+        if _unread(exc):
+            raise RuntimeError(
+                f"stage_records: the listing of {name} is unread ({type(exc).__name__}: {exc})"
+            ) from exc
+        raise
+    for artifact in listed:
+        if artifact.get("name") != name:
+            continue
+        try:
+            checked = _check_artifact(artifact, repo, token, opener)
+        except Exception as exc:  # noqa: BLE001
+            if _unread(exc):
+                raise RuntimeError(
+                    f"stage_records: {name} is unread ({type(exc).__name__}: {exc})"
+                ) from exc
+            print(
+                f"stage_records: skip {name} ({type(exc).__name__}: {exc})",
+                file=sys.stderr,
+            )
+            continue
+        record = checked[0] if isinstance(checked, tuple) else None
+        if record and record.get("event") in ("tag", "push"):
+            return record
+    return None
+
+
+def canary_proof_records(
+    repo: str, token: str, tags: Iterable[str], opener: Opener = open_url
+) -> Iterator[dict]:
+    """The Staging soak record of each release tag in ``tags``, newest first (#2239).
+
+    ``common/deploy/canary_lines.py`` applies the proof rule to them; the caller stops the
+    scan when each line it needs is decided. The scan reads each record by its artifact name,
+    so its depth does not depend on how many other artifacts the repository holds (a listing
+    of all artifacts reached back 11 days in 20 pages on 2026-12-07). It reads at most
+    ``MAX_PROOF_TAGS`` tags. An unread record stops the scan with ``RuntimeError``: an unread
+    red record must not let an older pass count (#1644). The ``operation`` record of a tag is
+    read only when the tag has no ``post`` record: a ``post`` record exists only after a green
+    ``operation``.
+    """
     began, read = time.monotonic(), 0
-    for _, record in _checked_records(
-        resolved_repo,
-        resolved_token,
-        opener,
-        prefix=_env_prefix("staging.release_validation"),
-        subject="",
-        phase="",
-        since=since,
-        phases=("post", "operation"),
-        max_pages=MAX_SDK_SCAN_PAGES if targets else MAX_PAGES,
-    ):
-        read += 1
-        passed_v, failed_v = _canary_sdk_verdict(record)
-        for v in passed_v:
-            if v not in revoked:
-                verified.add(v)
-        for v in failed_v:
-            if v not in verified:
-                revoked.add(v)
-        if targets and targets <= (verified | revoked):
-            break
-    print(
-        f"stage_records: the SDK scan read {read} records in {time.monotonic() - began:.1f} s",
-        file=sys.stderr,
-    )
-    return verified
+    prefix = _env_prefix("staging.release_validation")
+    try:
+        for tag in list(tags)[:MAX_PROOF_TAGS]:
+            for phase in ("post", "operation"):
+                record = _named_record(
+                    repo, token, opener, f"{prefix}{phase}-tag-{tag}"
+                )
+                if record:
+                    read += 1
+                    yield record
+                    break
+    finally:
+        print(
+            f"stage_records: the Canary proof scan read {read} records in "
+            f"{time.monotonic() - began:.1f} s",
+            file=sys.stderr,
+        )
 
 
 @dataclass(frozen=True)
@@ -537,26 +494,31 @@ def read_record(
 def staging_gates_verdict(
     records: Sequence[Mapping[str, Any]], required: Mapping[str, str]
 ) -> tuple[bool, str]:
-    """Every required ``(service, version_ref)`` has a green ``staging_gate`` or ``hash_skip`` check (#1563, #2193).
+    """Every required ``(gate, version_ref)`` has a green ``staging_gate`` or ``hash_skip`` check (#1563, #2193).
 
-    ``records`` are the green post records of the staging soaks since the last production
-    marker. The post writer starts the ``detail`` of a hook check with ``[<version_ref>]`` or
-    emits ``<service>:hash_skip`` when an unchanged unit skipped deploy and gate in Staging.
+    A ``gate`` is a service, whose check is ``<service>:staging_gate``, or a full check name
+    (``<service>:staging_gate#<sdk version>`` of a Canary line, #2239). ``records`` are the
+    green post records of the staging soaks since the last production marker. The post writer
+    starts the ``detail`` of a hook check with ``[<version_ref>]`` or emits
+    ``<service>:hash_skip`` when an unchanged unit skipped deploy and gate in Staging.
     """
     missing: list[str] = []
     failed: list[str] = []
-    for service, version in sorted(required.items()):
-        svc, ver = str(service).strip(), str(version).strip()
+    for gate, version in sorted(required.items()):
+        name = str(gate).strip()
+        name = name if ":" in name else f"{name}:staging_gate"
+        svc, ver = name.split(":", 1)[0], str(version).strip()
+        label = name.replace(":staging_gate", "", 1)
         found = [
             check
             for record in records
             for check in record.get("checks", ())
-            if check.get("name") == f"{svc}:staging_gate"
+            if check.get("name") == name
             and str(check.get("detail", "")).startswith(f"[{ver}]")
         ]
         if found:
             if not all(check.get("ok") is True for check in found):
-                failed.append(f"{svc}@{ver}")
+                failed.append(f"{label}@{ver}")
             continue
         skip_found = [
             check
@@ -568,9 +530,9 @@ def staging_gates_verdict(
             and str(check.get("detail") or "").startswith(f"[{ver}]")
         ]
         if not skip_found:
-            missing.append(f"{svc}@{ver}")
+            missing.append(f"{label}@{ver}")
         elif not all(check.get("ok") is True for check in skip_found):
-            failed.append(f"{svc}@{ver}")
+            failed.append(f"{label}@{ver}")
     if missing or failed:
         parts = [
             f"{kind} staging_gate for {', '.join(items)}"
@@ -600,12 +562,6 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument(
         "--json", action="store_true", help="accepted; the output is always JSON"
     )
-    vsdk = sub.add_parser(
-        "verified-sdks",
-        help="print sorted Canary-verified infra2-sdk versions from staging records",
-    )
-    vsdk.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    vsdk.add_argument("--since-days", type=float, default=30.0)
     one = sub.add_parser(
         "read", help="judge the newest record of one env, phase and subject"
     )
@@ -624,16 +580,6 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.repo and token):
         print("stage_records: --repo and GITHUB_TOKEN are required", file=sys.stderr)
         return 2
-    if args.command == "verified-sdks":
-        versions = sorted(
-            verified_sdk_versions(
-                repo=args.repo,
-                token=token,
-                since_days=args.since_days,
-            )
-        )
-        print(json.dumps(versions, indent=2))
-        return 0
     if args.command == "read":
         reading = read_record(
             args.repo,

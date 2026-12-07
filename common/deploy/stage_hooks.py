@@ -203,7 +203,10 @@ def build_hook_env(
     artifacts_dir: str,
     ambient_env: Mapping[str, str],
     extra_env: Mapping[str, str] = MappingProxyType({}),
+    service_id: str = "",
 ) -> dict[str, str]:
+    """The environment of one hook row. ``service_id`` is the service key of the deploy:
+    it reaches the row as ``INFRA_SERVICE_ID`` (``core.environments`` §4.8.2)."""
     clean = {
         k: ambient_env[k]
         for k in ambient_env
@@ -219,6 +222,7 @@ def build_hook_env(
             clean[k] = v
     for env_key, env_val in (
         *((("APP_URL", app_url),) if app_url else ()),
+        *((("INFRA_SERVICE_ID", service_id),) if service_id else ()),
         ("ENVIRONMENT", environment),
         ("APP_VERSION_REF", version_ref),
         ("HOOK_SLOT", slot),
@@ -610,6 +614,7 @@ def _execute_cell(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     sdk_requirement: str = "",
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
+    service_id: str = "",
 ) -> HookRunResult:
     policy = CELL_POLICIES[cell_id]
     effective_stop = policy.stop_on_fail
@@ -698,6 +703,7 @@ def _execute_cell(
             artifacts_dir=HOOK_ARTIFACTS_DIR,
             ambient_env=src_env,
             extra_env=extra,
+            service_id=service_id,
         )
     except ValueError as err:
         return finish("fail", 2, "env", str(err), str(err))
@@ -831,6 +837,7 @@ def run_cell(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     sdk_requirement: str = "",
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
+    service_id: str = "",
 ) -> HookRunResult:
     """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``.
 
@@ -853,6 +860,7 @@ def run_cell(
         runner=runner,
         sdk_requirement=sdk_requirement,
         stall_timeout_seconds=stall_timeout_seconds,
+        service_id=service_id,
     )
 
 

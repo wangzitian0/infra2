@@ -165,6 +165,7 @@ entries:
     proofs:
       - platform/30.todo/compose.yaml
       - common/deploy/canary_pin.py
+      - common/deploy/canary_lines.py
       - platform/30.todo/deploy.py
       - platform/30.todo/env.manifest.json
       - platform/30.todo/runtime-hooks.manifest.json
@@ -174,6 +175,7 @@ entries:
       - common/tests/test_canary_verify.py
       - common/tests/test_todo_service.py
       - common/tests/test_todo_canary_depth.py
+      - common/tests/test_canary_lines.py
       - common/tests/test_app_ssot_centralization.py
 
   db.overview:

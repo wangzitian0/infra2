@@ -132,6 +132,7 @@ services:
     environment:
       PORT: "8000"
       ENVIRONMENT: ${ENV}
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       DATABASE_URL: postgresql://todo_app:${TODO_POSTGRES_PASSWORD}@platform-postgres${ENV_SUFFIX}:5432/postgres
       REDIS_URL: redis://:${REDIS_PASSWORD:?required}@platform-redis${ENV_SUFFIX}:6379/0

@@ -19,9 +19,9 @@ from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
+from common.deploy.canary_lines import canary_lines, read_sdk_pin_verdicts
 from common.deploy.canary_pin import (
     CanaryImageMissing,
-    canary_sdk_version,
     resolve_canary_digest,
     sync_canary_pin_files,
 )
@@ -40,7 +40,6 @@ from common.deploy.release_markers import (
     newest_release_tag,
     version_key,
 )
-from common.deploy.stage_record_reader import verified_sdk_versions
 
 
 _TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_][\w-]*:", re.MULTILINE)
@@ -357,7 +356,7 @@ def sync_app_releases(
     dry_run: bool = False,
     domain: str = "zitian.party",
     manifest_fetcher: Callable[[str], bytes] | None = None,
-    verified_sdk_versions_override: set[str] | None = None,
+    sdk_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict[str, object]:
     """Pull-based App version sync against remote App repositories (#1416, #1554)."""
@@ -415,7 +414,7 @@ def sync_app_releases(
                         service,
                         target_tag,
                         repo_root=repo_root,
-                        verified_versions=verified_sdk_versions_override,
+                        verdicts=sdk_verdicts_override,
                         runner=runner,
                     )
                 except UnverifiedSdkError as exc:
@@ -554,7 +553,8 @@ def sync_sdk_pins(
         )
         target_sdk = (rel_proc.stdout or "").strip().removeprefix("v")
 
-    current_sdk = canary_sdk_version(repo_root)
+    # The bot moves the newest Canary line; other lines keep their pins (#2239).
+    current_sdk = canary_lines(repo_root)[0].version
     needs_canary_bump = bool(
         target_sdk and version_key(f"v{target_sdk}") > version_key(f"v{current_sdk}")
     )
@@ -563,10 +563,13 @@ def sync_sdk_pins(
     elif needs_canary_bump or not target_sdk:
         verified = set()
     else:
-        verified = verified_sdk_versions(
-            repo=default_github_repository(),
-            wanted={target_sdk},
-        )
+        verified = {
+            version
+            for version, (ok, _) in read_sdk_pin_verdicts(
+                [target_sdk], repo=default_github_repository(), repo_root=repo_root
+            ).items()
+            if ok
+        }
     canary_verified = bool(target_sdk and target_sdk in verified)
     held_apps = [] if canary_verified else sorted(APP_SOURCES.keys())
     eligible_apps = sorted(APP_SOURCES.keys()) if canary_verified else []
@@ -592,8 +595,9 @@ def sync_sdk_pins(
             f"Move the Canary image pin from `v{current_sdk}` to `v{target_sdk}@{digest}` "
             "(infra2-sdk#247, #1823 Step 0).\n\n"
             "The next release tag deploys it to staging. Its staging gate requires the "
-            f"running Canary to report `sdk_version == {target_sdk}`, and its record adds "
-            f"`sdk:{target_sdk}` to the verified set. App SDK bumps wait for that."
+            f"running Canary to report `sdk_version == {target_sdk}`, and its record holds "
+            f"the green check `platform/todo:staging_gate#{target_sdk}`. App SDK bumps wait "
+            "for that check (#2239)."
         )
         pr_result = _open_or_update_pr(
             repo_root,

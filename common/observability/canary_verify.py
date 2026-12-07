@@ -54,7 +54,6 @@ from common.observability.signoz_queries import (
     traces_query,
 )
 
-TELEMETRY_SERVICE_NAME = "platform-todo"
 # The bridge /health status that means healthy. The SDK report says "healthy" (#1209).
 BRIDGE_HEALTHY_STATUSES = frozenset({"healthy"})
 SSO_PROTECTED_STATUSES = frozenset({301, 302, 303, 307, 308, 401, 403})
@@ -151,21 +150,6 @@ def _probe_public_summary_sso(
         return False, str(err)
 
 
-def primary_public_domain(environment: str) -> str:
-    """The public domain of the primary Canary slot in `environment`.
-
-    Only "production" and "staging" exist; any other name is an error, so a wrong name
-    cannot send a probe to the other environment.
-    """
-    domains = {
-        "production": "todo.zitian.party",
-        "staging": "todo-staging.zitian.party",
-    }
-    if environment not in domains:
-        raise ValueError(f"unknown Canary environment: {environment!r}")
-    return domains[environment]
-
-
 def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
     """The status of the public `GET /api/health` (the route that needs no login)."""
     opener = urllib.request.build_opener(_NoRedirectHandler())
@@ -201,19 +185,18 @@ def _public_edge_status(domain: str, timeout: float = 5.0) -> int | str:
 
 
 def probe_public_edge(
-    environment: str,
+    domain: str,
     *,
     attempts: int = 4,
     pause_seconds: float = 3.0,
     sleep=time.sleep,
 ) -> tuple[bool, str]:
-    """Prove that the Cloudflare edge of `environment` answers (#2194). Code outside infra2.
+    """Prove that the Cloudflare edge of the host `domain` answers (#2194). Code outside infra2.
 
     The edge answers `GET /cdn-cgi/trace` itself, so a broken or hung Canary cannot make
     this check red and stop the deploy that repairs it. Any HTTP status passes; no status
     (DNS, TLS, timeout) fails after `attempts` tries.
     """
-    domain = primary_public_domain(environment)
     answer: int | str = ""
     for attempt in range(1, attempts + 1):
         answer = _public_edge_status(domain)
@@ -231,19 +214,18 @@ def probe_public_edge(
 
 
 def probe_public_ingress(
-    environment: str,
+    domain: str,
     *,
     attempts: int = 4,
     pause_seconds: float = 3.0,
     sleep=time.sleep,
 ) -> tuple[bool, str]:
-    """Prove the result of a deploy on the public path of `environment` (#2194).
+    """Prove the result of a deploy on the public SSO host `domain` (#2194).
 
     Through Cloudflare, `GET /api/health` must answer 200, and a `POST /api/todos/summary`
     with no login must get an SSO answer. A try that fails is made again after `pause_seconds`: on
     2026-12-02 a hosted runner got no answer for a few minutes, then 302 again.
     """
-    domain = primary_public_domain(environment)
     detail = ""
     for attempt in range(1, attempts + 1):
         health = _public_health_status(domain)
@@ -1173,35 +1155,27 @@ def _evaluate_platform_deps(
 def _format_slot_runtime_target(
     selected: Any, environment: str
 ) -> tuple[str, str, str, str, str, str]:
-    suffix = "" if environment == "production" else "-staging"
-    domain_suffix = "" if environment == "production" else "-staging"
-    container = f"{selected.container_prefix}{suffix}"
-    telem_service = selected.otel_service_name
-    domain = (
-        primary_public_domain(environment)
-        if selected.primary
-        else f"todo-{selected.slot}{domain_suffix}.zitian.party"
-    )
-    signal_id = (
-        f"{environment}:todo-canary-status"
-        if selected.primary
-        else f"{environment}:todo-{selected.slot}-canary-status"
-    )
+    from common.deploy.canary_lines import line_for_slot
+
+    line = line_for_slot(selected)
     return (
-        container,
-        telem_service,
-        domain,
-        signal_id,
+        line.container(environment),
+        selected.otel_service_name,
+        line.public_host(environment),
+        f"{environment}:{line.signal}",
         selected.pg_role,
         selected.database,
     )
 
 
 def _select_slot(slots: tuple[Any, ...], slot: str | None) -> Any:
+    """The slot named ``slot``, else the slot of the newest SDK line (#2239)."""
+    from common.deploy.canary_lines import version_key
+
     if slot:
         selected = next((s for s in slots if s.slot == slot), None)
     else:
-        selected = next((s for s in slots if s.primary), None)
+        selected = max(slots, key=lambda s: version_key(s.version), default=None)
     if selected is None:
         raise ValueError(f"Unknown canary slot: {slot!r}")
     return selected
@@ -1215,40 +1189,18 @@ def _slot_runtime_target(
     release_ref: str | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     """Return ``(container, telemetry_service_name, domain, signal_id, pg_role, pg_db)``."""
-    suffix = "" if environment == "production" else "-staging"
     root = repo_root or Path(__file__).resolve().parents[2]
     from common.deploy.canary_pin import load_canary_slots
 
     if release_ref:
-        found_ref, ref_slots = _slots_at_ref(root, release_ref)
+        found_ref, slots = _slots_at_ref(root, release_ref)
         if not found_ref:
             raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
-        if not ref_slots:
-            if slot:
-                raise ValueError(f"Unknown canary slot: {slot!r}")
-            return (
-                f"platform-todo{suffix}",
-                TELEMETRY_SERVICE_NAME,
-                primary_public_domain(environment),
-                f"{environment}:todo-canary-status",
-                "",
-                "",
-            )
-        return _format_slot_runtime_target(_select_slot(ref_slots, slot), environment)
-
-    if (root / "platform/30.todo/slots.yaml").is_file():
+        if not slots:
+            raise ValueError(f"{release_ref!r} holds no Canary slot")
+    else:
         slots = load_canary_slots(root)
-        return _format_slot_runtime_target(_select_slot(slots, slot), environment)
-    if slot:
-        raise ValueError(f"Unknown canary slot: {slot!r}")
-    return (
-        f"platform-todo{suffix}",
-        TELEMETRY_SERVICE_NAME,
-        primary_public_domain(environment),
-        f"{environment}:todo-canary-status",
-        "",
-        "",
-    )
+    return _format_slot_runtime_target(_select_slot(slots, slot), environment)
 
 
 def verify_canary(
@@ -1696,12 +1648,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--slot",
         default=None,
-        help="Canary minor slot id (e.g. v4-14, v4-15; default: primary slot)",
+        help="Canary minor slot id (e.g. v4-14, v4-15; default: the slot of the newest SDK line)",
     )
     parser.add_argument(
         "--all-slots",
         action="store_true",
-        help="Verify primary slot with full flags and secondary active slots with non-LLM fast checks",
+        help="Verify the newest line with full flags and each other slot with non-LLM fast checks",
     )
     parser.add_argument(
         "--require-llm",
@@ -1794,7 +1746,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         all_passed = report.all_ok
         reports = [report]
-        labels = [args.slot or "primary"]
+        labels = [args.slot or "newest"]
 
         if args.all_slots and args.slot is None:
             from common.deploy.canary_pin import load_canary_slots
@@ -1811,8 +1763,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 slots = load_canary_slots()
 
+            default_slot = _select_slot(slots, None).slot
             for item in slots:
-                if item.primary:
+                if item.slot == default_slot:
                     labels[0] = item.slot
                     continue
                 slot_report = verify_canary(

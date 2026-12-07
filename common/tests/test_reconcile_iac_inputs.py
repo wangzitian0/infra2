@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 import common.deploy.reconcile_iac_inputs as reconcile
+from common.deploy.canary_lines import canary_lines
 from common.deploy.app_contract import HOOK_SLOTS
 from common.deploy.reconcile_iac_inputs import (
     MANIFEST_PATH,
@@ -219,7 +220,7 @@ def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> 
     assert reconcile._staging_before_tag(["v3.2.67", "v3.2.66", "v3.2.65"]) == "v3.2.66"
 
 
-def test_expected_canary_sdk_at_ref_prefers_slots_yaml(tmp_path) -> None:
+def test_canary_lines_at_ref_reads_the_slots_of_the_ref(tmp_path) -> None:
     slots = tmp_path / "platform/30.todo/slots.yaml"
     slots.parent.mkdir(parents=True)
     slots.write_text(
@@ -233,11 +234,7 @@ def test_expected_canary_sdk_at_ref_prefers_slots_yaml(tmp_path) -> None:
     subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "slots"], cwd=tmp_path, check=True)
-    from common.deploy.canary_pin import canary_sdk_version
-
-    assert reconcile._expected_canary_sdk_at_ref(
-        "HEAD", tmp_path
-    ) == canary_sdk_version(ROOT)
+    assert reconcile._canary_lines_at_ref("HEAD", tmp_path) == canary_lines(ROOT)
 
 
 def test_manifest_change_reconciles_all_iac_pinned_services() -> None:
@@ -2646,25 +2643,24 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
         target_env="staging",
         slot="smoke,staging_gate",
     )
-    assert [r["slot"] for r in post_results] == ["smoke", "staging_gate"]
+    # The Canary runs its hooks once for each SDK line, on the host of the line (#2239).
+    lines = canary_lines(ROOT)
+    assert [(r["slot"], r["line"]) for r in post_results] == [
+        (slot, line.version) for line in lines for slot in ("smoke", "staging_gate")
+    ]
     assert all(
         r["service"] == "platform/todo" and r["ok"] is True for r in post_results
     )
     assert executed == [
         (
             "platform/todo",
-            "smoke",
-            "https://todo-staging.zitian.party",
+            slot,
+            f"https://{line.host('staging')}",
             "staging",
             ROOT / "platform/30.todo",
-        ),
-        (
-            "platform/todo",
-            "staging_gate",
-            "https://todo-staging.zitian.party",
-            "staging",
-            ROOT / "platform/30.todo",
-        ),
+        )
+        for line in lines
+        for slot in ("smoke", "staging_gate")
     ]
 
     # #2181: `services` replaces the deployed services: the Canary proves platform/redis.
@@ -2684,7 +2680,7 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
     )
     assert [(r["service"], r["slot"]) for r in prover_results] == [
         ("platform/todo", "smoke")
-    ]
+    ] * len(lines)
 
     executed.clear()
     audit_results = reconcile.run_scheduled_app_audits(
@@ -3567,13 +3563,15 @@ def test_run_post_deploy_app_hooks_records_failed_entry_on_missing_required_hook
         target_env="staging",
         slot="staging_gate",
     )
-    assert len(post_results) == 1
-    assert post_results[0]["service"] == "platform/todo"
-    assert post_results[0]["slot"] == "staging_gate"
-    assert post_results[0]["status"] == "fail"
-    assert post_results[0]["ok"] is False
-    assert post_results[0]["exit_code"] == 1
-    assert "missing required hook env" in str(post_results[0]["missing_env_error"])
+    lines = canary_lines(ROOT)
+    assert [r["line"] for r in post_results] == [line.version for line in lines]
+    for result in post_results:
+        assert result["service"] == "platform/todo"
+        assert result["slot"] == "staging_gate"
+        assert result["status"] == "fail"
+        assert result["ok"] is False
+        assert result["exit_code"] == 1
+        assert "missing required hook env" in str(result["missing_env_error"])
 
     record = {
         "checks": [
@@ -3581,9 +3579,13 @@ def test_run_post_deploy_app_hooks_records_failed_entry_on_missing_required_hook
             for c in reconcile.post_checks(post_results)
         ]
     }
-    ok, detail = staging_gates_verdict([record], {"platform/todo": "v3.2.0"})
+    ok, detail = staging_gates_verdict(
+        [record], {line.check("staging_gate"): "v3.2.0" for line in lines}
+    )
     assert ok is False
-    assert detail == "failed staging_gate for platform/todo@v3.2.0"
+    assert detail == "failed staging_gate for " + ", ".join(
+        sorted(f"platform/todo#{line.version}@v3.2.0" for line in lines)
+    )
 
 
 def test_stage_hook_plans_ssot_and_workflow_wiring() -> None:
@@ -4438,12 +4440,11 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
     )
     todo_dir = tmp_path / "platform" / "30.todo"
     todo_dir.mkdir(parents=True, exist_ok=True)
-    (todo_dir / "runtime-hooks.manifest.json").write_text(
-        (ROOT / "platform" / "30.todo" / "runtime-hooks.manifest.json").read_text(
-            encoding="utf-8"
-        ),
-        encoding="utf-8",
-    )
+    for name in ("runtime-hooks.manifest.json", "slots.yaml"):
+        (todo_dir / name).write_text(
+            (ROOT / "platform" / "30.todo" / name).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
 
     monkeypatch.setattr(
         reconcile,
@@ -4462,11 +4463,15 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
     barrier = threading.Barrier(3, timeout=2.0)
     lock = threading.Lock()
     seen: list[tuple[str, str]] = []
+    waited: set[str] = set()
 
     def _concurrent_exec(
         manifest, slot: str, *, app_url: str, environment: str, version_ref: str, **_kw
     ):
-        if slot == "smoke":
+        with lock:
+            first = slot == "smoke" and manifest.service not in waited
+            waited.add(manifest.service)
+        if first:
             barrier.wait()  # proves all 3 services run concurrently in separate threads!
         _time.sleep(0.05)
         with lock:
@@ -4510,6 +4515,9 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
     # finance_report/app stopped after failed smoke, while platform/todo & truealpha/app
     # still ran both smoke and staging_gate concurrently and reported full verdicts!
     by_svc_slot = {(r["service"], r["slot"]): r["ok"] for r in results}
+    # The Canary runs smoke and staging_gate once for each SDK line (#2239).
+    todo_lines = [r["line"] for r in results if r["service"] == "platform/todo"]
+    assert len(todo_lines) == 2 * len(canary_lines(tmp_path))
     assert by_svc_slot == {
         ("finance_report/app", "smoke"): False,
         ("platform/todo", "smoke"): True,
@@ -4863,8 +4871,11 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     )
     monkeypatch.setattr(
         reconcile,
-        "verified_sdk_versions",
-        lambda **_kw: {"0.0.1"},
+        "read_sdk_pin_verdicts",
+        lambda versions, **_kw: {
+            v: (False, "no Staging record holds a staging_gate of its line")
+            for v in versions
+        },
     )
     monkeypatch.setattr(
         reconcile.subprocess,
@@ -4890,7 +4901,11 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     assert deploy_calls == []
 
     # When Canary staging_gate has verified that SDK version, pre-check passes and deploys.
-    monkeypatch.setattr(reconcile, "verified_sdk_versions", lambda **_kw: {locked_ver})
+    monkeypatch.setattr(
+        reconcile,
+        "read_sdk_pin_verdicts",
+        lambda versions, **_kw: {v: (v == locked_ver, "proved") for v in versions},
+    )
     rc = main(
         [
             "--repo-root",
@@ -5616,14 +5631,16 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
     scans: list[set[str]] = []
     monkeypatch.setattr(
         reconcile,
-        "verified_sdk_versions",
-        lambda **kw: scans.append(set(kw.get("wanted") or ())) or {"4.11.0", "4.10.0"},
+        "read_sdk_pin_verdicts",
+        lambda versions, **kw: (
+            scans.append(set(versions)) or {v: (True, "proved") for v in versions}
+        ),
     )
     checked: list[tuple[str, frozenset[str]]] = []
     real_assert = reconcile.assert_app_sdk_version_verified
 
     def spy(service, app_tag, **kw):
-        checked.append((service, frozenset(kw.get("verified_versions") or ())))
+        checked.append((service, frozenset(kw.get("verdicts") or ())))
         return real_assert(service, app_tag, **kw)
 
     monkeypatch.setattr(reconcile, "assert_app_sdk_version_verified", spy)
@@ -5670,8 +5687,11 @@ def test_app_sdk_pins_reject_an_unverified_locked_version_after_one_scan(
     scans: list[set[str]] = []
     monkeypatch.setattr(
         reconcile,
-        "verified_sdk_versions",
-        lambda **kw: scans.append(set(kw["wanted"])) or {"4.11.0"},
+        "read_sdk_pin_verdicts",
+        lambda versions, **kw: (
+            scans.append(set(versions))
+            or {"4.11.0": (True, "proved"), "4.12.0": (False, "red line")}
+        ),
     )
     with pytest.raises(reconcile.UnverifiedSdkError, match="truealpha/app@v2 pins"):
         reconcile.assert_app_sdk_versions_verified(
@@ -5913,7 +5933,9 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_fail == 1
     assert marker_calls == []
-    assert seen == [production]
+    # Each Canary line gets its own gate, also after a red line (#2239).
+    n_lines = len(canary_lines())
+    assert seen == [production] * n_lines
 
     # 2. Failing canary_verify in staging fails operation and exits 1.
     seen.clear()
@@ -5931,7 +5953,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         ]
     )
     assert rc_stg_fail == 1
-    assert seen == [staging]
+    assert seen == [staging] * n_lines
 
     # 3. Passing canary_verify allows prod marker and exits 0.
     fail_mode[0] = False
@@ -5950,7 +5972,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_ok == 0
     assert marker_calls == ["v3.2.11"]
-    assert seen == [production]
+    assert seen == [production] * n_lines
 
     # 4. Batched platform commands ("platform/alerting,platform/todo") still trigger canary_verify.
     fail_mode[0] = True
@@ -5972,7 +5994,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_batch_fail == 1
     assert marker_calls == []
-    assert seen == [production]
+    assert seen == [production] * n_lines
 
 
 def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
@@ -5990,7 +6012,11 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
         queue = list(reports)
         monkeypatch.setattr(cv, "verify_canary", lambda *_a, **_k: queue.pop(0))
         ok, detail = reconcile.run_canary_reality_gate(
-            target_env="staging", after="HEAD", repo_root=ROOT, sleep_fn=lambda _s: None
+            target_env="staging",
+            after="HEAD",
+            repo_root=ROOT,
+            line=canary_lines()[0],
+            sleep_fn=lambda _s: None,
         )
         return ok, detail, len(reports) - len(queue)
 
@@ -5998,7 +6024,7 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     assert gate(red, green)[0::2] == (True, 2)
     assert gate(red, red, green) == (
         False,
-        "canary_verify failed (staging): llm: llm",
+        f"canary_verify failed (staging, line {canary_lines()[0].line}): llm: llm",
         2,
     )
     assert gate(report(sdk=True), green)[0::2] == (False, 1)
@@ -6023,13 +6049,19 @@ def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> N
 
     queue = [report(monitoring=True, logs=True), report(monitoring=True), report()]
     monkeypatch.setattr(cv, "verify_canary", lambda *_a, **_k: queue.pop(0))
+    line = canary_lines()[0]
     ok, detail = reconcile.run_canary_reality_gate(
-        target_env="staging", after="HEAD", repo_root=ROOT, sleep_fn=lambda _s: None
+        target_env="staging",
+        after="HEAD",
+        repo_root=ROOT,
+        line=line,
+        sleep_fn=lambda _s: None,
     )
     assert ok and "attempt 3 of 4" in detail, detail
+    where = f"(staging, line {line.line})"
     assert capsys.readouterr().err.splitlines() == [
-        "canary_verify attempt 1 of 4 (staging): red logs, monitoring; next try in 20 s",
-        "canary_verify attempt 2 of 4 (staging): red monitoring; next try in 20 s",
+        f"canary_verify attempt 1 of 4 {where}: red logs, monitoring; next try in 20 s",
+        f"canary_verify attempt 2 of 4 {where}: red monitoring; next try in 20 s",
     ]
 
 
@@ -6074,8 +6106,10 @@ def test_canary_gate_result_clears_its_page_key_in_production(
     assert "app-hook:platform/todo:canary_verify:production" in green
     record = next((tmp_path / "records").glob("*operation*.json"))
     names = [check["name"] for check in json.loads(record.read_text())["checks"]]
-    assert names.count("canary_verify") == 1
-    assert "platform/todo:canary_verify" not in names
+    # One canary_verify check of each Canary line (#2239).
+    assert [n for n in names if "canary_verify" in n] == [
+        line.check("canary_verify") for line in canary_lines()
+    ]
 
 
 def test_planned_platform_batch_passes_the_staging_rule(monkeypatch, capsys) -> None:
@@ -6166,7 +6200,9 @@ def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(
     )
     assert "platform/todo" in plan.selected
     assert plan.canary_version_ref == "v3.2.14"
-    assert required_staging_gates(plan) == {"platform/todo": "v3.2.14"}
+    assert required_staging_gates(plan) == {
+        line.check("staging_gate"): "v3.2.14" for line in canary_lines()
+    }
 
 
 def test_promote_prod_defers_production_marker_until_after_observability(
@@ -6452,18 +6488,25 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
 
     seen: list[str] = []
 
-    def red(env, **_k):
-        seen.append(env)
+    def red(host, **_k):
+        seen.append(host)
         return False, "external: no HTTP answer from the edge of todo.zitian.party"
 
+    lines = canary_lines()
     monkeypatch.setattr(cv, "probe_public_edge", red)
     monkeypatch.setattr(cv, "probe_public_ingress", red)
     with pytest.raises(SystemExit, match="public edge check failed"):
         reconcile.check_public_edge("prod")
     with pytest.raises(SystemExit, match="public ingress check failed"):
         reconcile.check_public_ingress("staging")
-    monkeypatch.setattr(cv, "probe_public_edge", lambda env, **_k: (True, env))
-    assert reconcile.check_public_edge("staging") == "staging"
-    assert seen == ["production", "staging"]
+    # The edge check probes the host of each line; the ingress check only an SSO host.
+    sso = [h for line in lines if (h := line.sso_host("staging"))]
+    assert seen == [lines[0].host("production"), sso[0]]
+    monkeypatch.setattr(cv, "probe_public_edge", lambda host, **_k: (True, host))
+    monkeypatch.setattr(cv, "probe_public_ingress", lambda host, **_k: (True, host))
+    assert reconcile.check_public_edge("staging") == "; ".join(
+        line.host("staging") for line in lines
+    )
+    assert reconcile.check_public_ingress("staging") == "; ".join(sso)
     # The place of `public_edge` in `pre` and of `public_ingress` after the deploy is
     # pinned by the stage record tests.

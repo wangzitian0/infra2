@@ -86,17 +86,14 @@ from common.deploy.stage_record import (
     utc_now,
     write_stage_record,
 )
-from common.deploy.canary_pin import (
-    APP_SDK_RANGE,
-    _version_tuple,
-    canary_image_from_compose_text,
-    canary_sdk_unit,
-    canary_sdk_version,
-    in_app_sdk_range,
-    max_canary_slot_version,
-    slots_from_yaml_text,
+from common.deploy.canary_lines import (
+    CANARY_SLOT_SERVICE,
+    CanaryLine,
+    canary_lines,
+    read_sdk_pin_verdicts,
 )
-from common.deploy.stage_record_reader import read_record, verified_sdk_versions
+from common.deploy.canary_pin import APP_SDK_RANGE, in_app_sdk_range
+from common.deploy.stage_record_reader import read_record
 from common.deploy.yaml_text import safe_load_text
 from common.deploy.release_markers import (
     PRODUCTION_MARKER_PREFIX,
@@ -743,13 +740,14 @@ def assert_app_sdk_version_verified(
     app_tag: str,
     *,
     repo_root: Path = REPO_ROOT,
-    verified_versions: set[str] | None = None,
+    verdicts: Mapping[str, tuple[bool, str]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
     sdk_version: str = "",
 ) -> str:
-    """Reject App tags whose locked SDK has not passed Canary ``staging_gate`` (#1635).
+    """Reject an App tag whose locked SDK has no Canary proof (``canary_lines`` proof rule, #2239).
 
     ``sdk_version`` is the locked SDK of ``app_tag`` when the caller already read it.
+    ``verdicts`` (``version -> (ok, reason)``) replaces the read of the stage records.
     """
     sdk_ver = sdk_version or locked_sdk_version_for_app_ref(
         service,
@@ -763,28 +761,17 @@ def assert_app_sdk_version_verified(
             f"{service}@{app_tag} pins infra2-sdk {sdk_ver}, outside the accepted app "
             f"range [{low}, {high}) of common/deploy/canary_pin.py"
         )
-    if verified_versions is None:
-        max_canary = max_canary_slot_version(repo_root)
-        if max_canary is not None and _version_tuple(sdk_ver) > _version_tuple(
-            max_canary
-        ):
-            raise UnverifiedSdkError(
-                f"{service}@{app_tag} pins infra2-sdk {sdk_ver}, newer than active "
-                f"Canary slots in platform/30.todo/slots.yaml (max={max_canary})"
-            )
-    verified = (
-        set(verified_versions)
-        if verified_versions is not None
-        else verified_sdk_versions(
-            repo=default_github_repository(),
-            wanted={sdk_ver},
+    found = (
+        dict(verdicts)
+        if verdicts is not None
+        else read_sdk_pin_verdicts(
+            [sdk_ver], repo=default_github_repository(), repo_root=repo_root
         )
     )
-    if sdk_ver not in verified:
+    ok, reason = found.get(sdk_ver, (False, "no verdict"))
+    if not ok:
         raise UnverifiedSdkError(
-            f"{service}@{app_tag} pins infra2-sdk {sdk_ver}, which has not passed "
-            f"platform/todo staging_gate in staging.release_validation post records "
-            f"(verified={sorted(verified)})"
+            f"{service}@{app_tag} pins infra2-sdk {sdk_ver}: {reason}"
         )
     return sdk_ver
 
@@ -797,8 +784,7 @@ def assert_app_sdk_versions_verified(
 ) -> dict[tuple[str, str], str]:
     """Check the locked SDK of each ``(service, app_tag)`` with one scan of the stage records.
 
-    The scan stops when each locked SDK version is verified. An unverified version fails fast
-    against ``max_canary_slot_version`` when newer than active Canary slots.
+    The scan stops when the Canary line of each locked SDK version is decided.
     """
     unique = list(dict.fromkeys(pins))
     if not unique:
@@ -809,26 +795,20 @@ def assert_app_sdk_versions_verified(
         )
         for svc, tag in unique
     }
-    max_canary = max_canary_slot_version(repo_root)
-    if max_canary is not None:
-        for (svc, tag), sdk_ver in locked.items():
-            if in_app_sdk_range(sdk_ver) and _version_tuple(sdk_ver) > _version_tuple(
-                max_canary
-            ):
-                raise UnverifiedSdkError(
-                    f"{svc}@{tag} pins infra2-sdk {sdk_ver}, newer than active "
-                    f"Canary slots in platform/30.todo/slots.yaml (max={max_canary})"
-                )
-    verified = verified_sdk_versions(
-        repo=default_github_repository(),
-        wanted=set(locked.values()),
+    in_range = [v for v in locked.values() if in_app_sdk_range(v)]
+    verdicts = (
+        read_sdk_pin_verdicts(
+            in_range, repo=default_github_repository(), repo_root=repo_root
+        )
+        if in_range
+        else {}
     )
     return {
         (svc, tag): assert_app_sdk_version_verified(
             svc,
             tag,
             repo_root=repo_root,
-            verified_versions=verified,
+            verdicts=verdicts,
             runner=runner,
             sdk_version=locked[(svc, tag)],
         )
@@ -1298,11 +1278,14 @@ def _build_hook_result_entry(
     missing_env_error: str | None = None,
     verdict_key: str = "",
     skipped_cached: bool = False,
+    line: str = "",
 ) -> dict[str, object]:
     entry = res.to_dict()
     entry["service"] = service
     entry["service_id"] = service
     entry["slot"] = slot
+    if line:
+        entry["line"] = line
     entry["ok"] = res.status == "pass"
     entry["app_url"] = app_url
     entry["source_sha"] = source_sha
@@ -1329,9 +1312,27 @@ def _run_hook_slot_with_dedup(
     verdict_cache_path: Path | None = None,
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
+    line: str = "",
     **kwargs: object,
 ) -> tuple[HookRunResult, dict[str, object]]:
-    key = hook_verdict_key(service, source_sha, slot, environment, manifest)
+    """Run one hook slot of ``service``, or reuse its cached pass.
+
+    ``line`` is the SDK version of a Canary line (#2239): each line has its own cache key
+    and its own check name, and its rows get it as ``CANARY_LINE_VERSION``.
+    """
+    if line:
+        ambient = kwargs.get("ambient_env")
+        kwargs["ambient_env"] = {
+            **(os.environ if ambient is None else ambient),  # type: ignore[dict-item]
+            "CANARY_LINE_VERSION": line,
+        }
+    key = hook_verdict_key(
+        f"{service}#{line}" if line else service,
+        source_sha,
+        slot,
+        environment,
+        manifest,
+    )
     cache_path = _resolve_verdict_cache_path(verdict_cache_path)
     effective_force = _should_force_hook_replay(force_replay)
     cached = _cached_pass_result(
@@ -1354,6 +1355,7 @@ def _run_hook_slot_with_dedup(
             hook_cwd=hook_cwd,
             verdict_key=key,
             skipped_cached=True,
+            line=line,
         )
     res, missing_env_error = _run_hook_slot_or_fail(
         manifest,
@@ -1362,6 +1364,7 @@ def _run_hook_slot_with_dedup(
         environment=environment,
         version_ref=version_ref,
         heartbeat_seconds=heartbeat_seconds,
+        service_id=service,
         **kwargs,
     )
     _record_hook_verdict(cache_path, key, res)
@@ -1374,6 +1377,7 @@ def _run_hook_slot_with_dedup(
         hook_cwd=hook_cwd,
         missing_env_error=missing_env_error,
         verdict_key=key,
+        line=line,
     )
 
 
@@ -1464,29 +1468,38 @@ def run_post_deploy_app_hooks(
                 runner=runner,
             )
         svc_results: list[dict[str, object]] = []
+        hook_env_name = _env_name(target_env)
+        # The Canary runs its hooks once for each SDK line, on the host of that line (#2239).
+        targets = (
+            [
+                (f"https://{line.host(hook_env_name)}", line.version)
+                for line in canary_lines(repo_root)
+            ]
+            if service == CANARY_SLOT_SERVICE
+            else [(app_url, "")]
+        )
         try:
-            for single_slot in slots:
-                hook_env_name = (
-                    "production" if target_env in ("prod", "production") else "staging"
-                )
-                res, entry = _run_hook_slot_with_dedup(
-                    manifest,
-                    single_slot,
-                    service=service,
-                    app_url=app_url,
-                    environment=hook_env_name,
-                    version_ref=version_ref,
-                    source_sha=source_sha,
-                    hook_cwd=hook_cwd,
-                    verdict_cache_path=verdict_cache_path,
-                    force_replay=force_replay,
-                    heartbeat_seconds=heartbeat_seconds,
-                    cwd=hook_cwd,
-                    runner=runner,
-                )
-                svc_results.append(entry)
-                if res.status != "pass":
-                    break
+            for target_url, line_version in targets:
+                for single_slot in slots:
+                    res, entry = _run_hook_slot_with_dedup(
+                        manifest,
+                        single_slot,
+                        service=service,
+                        app_url=target_url,
+                        environment=hook_env_name,
+                        version_ref=version_ref,
+                        source_sha=source_sha,
+                        hook_cwd=hook_cwd,
+                        verdict_cache_path=verdict_cache_path,
+                        force_replay=force_replay,
+                        heartbeat_seconds=heartbeat_seconds,
+                        line=line_version,
+                        cwd=hook_cwd,
+                        runner=runner,
+                    )
+                    svc_results.append(entry)
+                    if res.status != "pass":
+                        break
         finally:
             if tmp_checkout is not None:
                 tmp_checkout.cleanup()
@@ -2448,14 +2461,14 @@ _HARNESS_DIRS = frozenset({"tools", "common", "harness", ".github"})
 
 
 def plan_units(plan: ReconcilePlan) -> tuple[str, ...]:
-    """The units of a stage record: services of the plan, changed harness trees and the SDK
-    version of the Canary image (``common/deploy/canary_pin.py``), so ``sdk:X`` names the SDK
-    that the Canary ``staging_gate`` proved, not the SDK of this runner (infra2-sdk#247)."""
+    """The units of a stage record: services of the plan and changed harness trees.
+
+    The check name of each Canary line names the SDK release it proves (#2239), so the
+    record holds no ``sdk:`` unit."""
     harness = {f.split("/", 1)[0] for f in plan.dropped if "/" in f} & _HARNESS_DIRS
     return (
         *(f"{'app' if s in APP_SOURCES else 'infra'}:{s}" for s in plan.services),
         *(f"harness:{d}" for d in sorted(harness)),
-        canary_sdk_unit(),
     )
 
 
@@ -2566,6 +2579,8 @@ def operation_checks(results: Sequence[dict], *, dry_run: bool) -> list[CheckVer
 def post_checks(hook_results: Sequence[dict]) -> list[CheckVerdict]:
     """One check for each hook slot that ran. No hook ran: one green post_plan check.
 
+    The check of a Canary line ends with ``#<sdk version>`` (``CanaryLine.check``, #2239).
+
     The detail starts with ``[<version_ref>]`` when the hook has a version: the guard of a
     production promotion reads it back (``staging_gates_verdict``, #1563). A failed hook
     then names its failed tasks and one error line (``failed_hook_detail``, #2180).
@@ -2578,7 +2593,8 @@ def post_checks(hook_results: Sequence[dict]) -> list[CheckVerdict]:
         ]
     return [
         CheckVerdict(
-            f"{item['service']}:{item['slot']}",
+            f"{item['service']}:{item['slot']}"
+            + (f"#{item['line']}" if item.get("line") else ""),
             item.get("status") == "pass",
             (
                 (f"[{item['version_ref']}] " if item.get("version_ref") else "")
@@ -2913,7 +2929,7 @@ def run_pre(
             # of the environment answers. A 5xx of a broken Canary passes, so a repair
             # deploy is not stopped; the result is checked after the deploy (#2194).
             with timed_check(checks, "public_edge"):
-                check_public_edge(target_env)
+                check_public_edge(target_env, repo_root)
         train = plan_train(
             args,
             repo_root,
@@ -3143,60 +3159,53 @@ def assert_runner_sdk_covers_ref(
     return f"runner infra2-sdk {runner_version} >= {after} locked {ref_version}"
 
 
-def _expected_canary_sdk_at_ref(after: str, repo_root: Path) -> str:
-    """Resolve the primary Canary SDK version pinned at ``after``."""
-    shown_slots = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_root),
-            "show",
-            f"{after}:platform/30.todo/slots.yaml",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if shown_slots.returncode == 0:
-        slots = slots_from_yaml_text(shown_slots.stdout)
-        return next(s for s in slots if s.primary).version
-    shown_compose = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_root),
-            "show",
-            f"{after}:platform/30.todo/compose.yaml",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if shown_compose.returncode == 0:
-        return canary_image_from_compose_text(shown_compose.stdout)[1]
-    return canary_sdk_version(repo_root)
+def _canary_lines_at_ref(ref: str, repo_root: Path) -> tuple[CanaryLine, ...]:
+    """The Canary lines of git ref ``ref``; none when the ref has no slot manifest."""
+    try:
+        return canary_lines(repo_root, ref=ref)
+    except ValueError:
+        return ()
 
 
-def check_public_edge(target_env: str) -> str:
-    """Raise when the Cloudflare edge of the target environment gives no answer."""
+def _env_name(target_env: str) -> str:
+    return "production" if target_env in ("prod", "production") else "staging"
+
+
+def check_public_edge(target_env: str, repo_root: Path = REPO_ROOT) -> str:
+    """Raise when the Cloudflare edge gives no answer for the host of a Canary line."""
     from common.observability.canary_verify import probe_public_edge
 
-    env_name = "production" if target_env in ("prod", "production") else "staging"
-    ok, detail = probe_public_edge(env_name)
-    if not ok:
-        raise SystemExit(f"::error::public edge check failed: {detail}")
-    return detail
+    env_name = _env_name(target_env)
+    details = []
+    for line in canary_lines(repo_root):
+        ok, detail = probe_public_edge(line.host(env_name))
+        if not ok:
+            raise SystemExit(f"::error::public edge check failed: {detail}")
+        details.append(detail)
+    return "; ".join(details)
 
 
-def check_public_ingress(target_env: str) -> str:
-    """Raise when the public path of the target environment is red (`probe_public_ingress`)."""
+def check_public_ingress(target_env: str, repo_root: Path = REPO_ROOT) -> str:
+    """Raise when the public SSO path of a Canary line is red (`probe_public_ingress`).
+
+    Only a line with an SSO host is probed (``CanaryLine.sso_host``); a slot host with no
+    login route answers 404 by design.
+    """
     from common.observability.canary_verify import probe_public_ingress
 
-    env_name = "production" if target_env in ("prod", "production") else "staging"
-    ok, detail = probe_public_ingress(env_name)
-    if not ok:
-        raise SystemExit(f"::error::public ingress check failed: {detail}")
-    return detail
+    env_name = _env_name(target_env)
+    details = []
+    hosts = [h for line in canary_lines(repo_root) if (h := line.sso_host(env_name))]
+    if not hosts:
+        raise SystemExit(
+            "::error::public ingress check failed: no Canary line has an SSO host"
+        )
+    for host in hosts:
+        ok, detail = probe_public_ingress(host)
+        if not ok:
+            raise SystemExit(f"::error::public ingress check failed: {detail}")
+        details.append(detail)
+    return "; ".join(details)
 
 
 def run_canary_reality_gate(
@@ -3204,12 +3213,13 @@ def run_canary_reality_gate(
     target_env: str,
     after: str,
     repo_root: Path,
+    line: CanaryLine,
     sleep_fn=time.sleep,
 ) -> tuple[bool, str]:
-    """Run ``tools.canary_verify`` reality checks after a ``platform/todo`` deploy."""
+    """Run ``tools.canary_verify`` reality checks on the Canary of one line after its deploy."""
     from common.observability.canary_verify import verify_canary
 
-    env_name = "production" if target_env in ("prod", "production") else "staging"
+    env_name = _env_name(target_env)
     shown = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
         capture_output=True,
@@ -3217,9 +3227,6 @@ def run_canary_reality_gate(
         check=False,
     )
     expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
-    expected_sdk = (
-        _expected_canary_sdk_at_ref(after, repo_root) if shown.returncode == 0 else ""
-    )
 
     max_attempts = 4
     report = None
@@ -3228,23 +3235,28 @@ def run_canary_reality_gate(
         try:
             report = verify_canary(
                 environment=env_name,
-                expected_sdk=expected_sdk or None,
+                expected_sdk=line.version,
                 repo_root=repo_root,
-                # Staging proves the release with a real LLM call. Production does not
+                # Staging proves each line with a real LLM call. Production does not
                 # spend on one: the same release passed Staging (#2181).
                 require_llm=env_name == "staging",
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
+                slot=line.instance,
                 release_ref=after,
             )
         except Exception as exc:  # noqa: BLE001
-            return False, f"canary_verify failed closed: {exc}"
+            return (
+                False,
+                f"canary_verify failed closed ({env_name}, line {line.line}): {exc}",
+            )
         if report.all_ok:
             return (
                 True,
-                f"canary_verify passed ({env_name}, sdk={report.installed_sdk}, "
-                f"attempt {attempt} of {max_attempts}); {report.llm.summary}",
+                f"canary_verify passed ({env_name}, line {line.line}, "
+                f"sdk={report.installed_sdk}, attempt {attempt} of {max_attempts}); "
+                f"{report.llm.summary}",
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
         red_llm_attempts += not report.llm.ok
@@ -3256,8 +3268,8 @@ def run_canary_reality_gate(
         # Name the red pillars of each try: one pass takes about 30 s, and the time of
         # the tries after a deploy is the wait for the evidence that is red (#2194).
         print(
-            f"canary_verify attempt {attempt} of {max_attempts} ({env_name}): red "
-            f"{', '.join(sorted(report.red_pillars()))}; next try in 20 s",
+            f"canary_verify attempt {attempt} of {max_attempts} ({env_name}, line "
+            f"{line.line}): red {', '.join(sorted(report.red_pillars()))}; next try in 20 s",
             file=sys.stderr,
             flush=True,
         )
@@ -3265,7 +3277,9 @@ def run_canary_reality_gate(
 
     assert report is not None
     failures = [f"{name}: {text}" for name, text in report.red_pillars().items()]
-    return False, f"canary_verify failed ({env_name}): " + "; ".join(failures)
+    return False, f"canary_verify failed ({env_name}, line {line.line}): " + "; ".join(
+        failures
+    )
 
 
 DEFAULT_OPERATION_STATE_FILE = "reconcile-operation-state.json"
@@ -3328,10 +3342,10 @@ def _service_hash_skip_allowed(
         after_tag = train.plan.app_release_tags.get(app_key, "")
         if not before_tags or not after_tag or before_tags.get(app_key) != after_tag:
             return False
-    elif service == "platform/todo":
-        if _expected_canary_sdk_at_ref(
-            train.before, repo_root
-        ) != _expected_canary_sdk_at_ref(after, repo_root):
+    elif service == CANARY_SLOT_SERVICE:
+        if _canary_lines_at_ref(train.before, repo_root) != _canary_lines_at_ref(
+            after, repo_root
+        ):
             return False
     return True
 
@@ -3418,10 +3432,17 @@ def _finalize_production_operation(
                 seconds=round(time.monotonic() - marker_began, 3),
             )
         )
+    # The check of a Canary line comes from ``canary_verify_checks``; its red hook result
+    # is in ``hook_results`` only for the alert text, so it adds no second check (#2239).
+    own_names = {check.name for check in canary_verify_checks}
     all_checks = [
         *checks,
         *operation_checks(results, dry_run=args.dry_run),
-        *(post_checks(hook_results) if hook_results else []),
+        *(
+            check
+            for check in (post_checks(hook_results) if hook_results else [])
+            if check.name not in own_names
+        ),
         *canary_verify_checks,
         *extra_checks,
     ]
@@ -3684,41 +3705,48 @@ def run_operation(
         and not args.dry_run
         and not deploy_failed
         and not hooks_failed
-        and "platform/todo" in active_op_services
+        and CANARY_SLOT_SERVICE in active_op_services
     ):
-        cv_began = time.monotonic()
-        cv_ok, cv_detail = run_canary_reality_gate(
-            target_env=target_env,
-            after=args.after,
-            repo_root=repo_root,
-        )
-        cv_duration = round(time.monotonic() - cv_began, 3)
-        canary_verify_checks.append(
-            CheckVerdict(
-                "canary_verify",
-                cv_ok,
-                cv_detail[:300],
-                seconds=cv_duration,
+        # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
+        for line in canary_lines(repo_root):
+            cv_began = time.monotonic()
+            cv_ok, cv_detail = run_canary_reality_gate(
+                target_env=target_env,
+                after=args.after,
+                repo_root=repo_root,
+                line=line,
             )
-        )
-        hooks_failed = not cv_ok
-        canary_result: dict[str, object] = {
-            "service": "platform/todo",
-            "slot": "canary_verify",
-            "environment": "production" if promote_prod else "staging",
-            "version_ref": args.after,
-            "status": "pass" if cv_ok else "fail",
-            "ok": cv_ok,
-            "duration_seconds": cv_duration,
-            "summary": cv_detail,
-        }
-        (green_results if cv_ok else hook_results).append(canary_result)
+            cv_duration = round(time.monotonic() - cv_began, 3)
+            canary_verify_checks.append(
+                CheckVerdict(
+                    line.check("canary_verify"),
+                    cv_ok,
+                    cv_detail[:300],
+                    seconds=cv_duration,
+                )
+            )
+            hooks_failed = hooks_failed or not cv_ok
+            canary_result: dict[str, object] = {
+                "service": line.service,
+                "slot": "canary_verify",
+                "line": line.version,
+                "environment": "production" if promote_prod else "staging",
+                "version_ref": args.after,
+                "status": "pass" if cv_ok else "fail",
+                "ok": cv_ok,
+                "duration_seconds": cv_duration,
+                "summary": cv_detail,
+            }
+            (green_results if cv_ok else hook_results).append(canary_result)
     # The result of each deploy on the public path, through Cloudflare: the Canary health
     # answers 200 and its summary needs a login. Red keeps the production marker (#2194).
     if train.applied and not args.dry_run and not deploy_failed and not hooks_failed:
         ingress_began = time.monotonic()
         try:
-            ingress_detail, ingress_ok = check_public_ingress(target_env), True
+            ingress_detail, ingress_ok = (
+                check_public_ingress(target_env, repo_root),
+                True,
+            )
         except SystemExit as exc:
             ingress_detail, ingress_ok = str(exc), False
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
@@ -4342,6 +4370,7 @@ def main(argv: list[str] | None = None) -> int:
                 environment="production" if promote_prod else "staging",
                 version_ref=version_ref,
                 cwd=hook_cwd,
+                service_id=args.hook_service,
             )
         finally:
             if tmp_checkout is not None:

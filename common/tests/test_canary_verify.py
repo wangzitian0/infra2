@@ -972,13 +972,27 @@ def test_the_pillar_reads_the_fields_the_writer_writes() -> None:
 
 
 def _write_pin(repo, version: str) -> None:
-    """Write the Canary image pin of ``platform/30.todo/compose.yaml`` for ``version``."""
+    """Write one Canary slot of SDK ``version`` (``slots.yaml`` and its compose service)."""
+    from common.deploy import canary_pin
+
     stack = repo / "platform/30.todo"
     stack.mkdir(parents=True, exist_ok=True)
     digest = "sha256:" + version.replace(".", "").ljust(64, "a")
+    major, minor, _ = version.split(".")
+    slot = f"v{major}-{minor}"
+    command = (
+        f'export SERVICE_VERSION="v{version}" && '
+        f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}"
+    )
     (stack / "compose.yaml").write_text(
-        "services:\n  todo:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v{version}@{digest}\n",
+        f"services:\n  todo-{slot}:\n"
+        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v{version}@{digest}\n"
+        f"    command: {json.dumps(['sh', '-c', command])}\n",
+        encoding="utf-8",
+    )
+    (stack / "slots.yaml").write_text(
+        f"slots:\n- slot: {slot}\n  version: {version}\n  digest: {digest}\n"
+        f"  compose_service: todo-{slot}\n  primary: true\n",
         encoding="utf-8",
     )
 
@@ -2716,16 +2730,6 @@ def test_the_guard_refuses_a_socket_and_the_remote_marker_read() -> None:
         socket.create_connection(("todo.zitian.party", 443), timeout=1)
 
 
-def test_public_ingress_names_the_domain_of_each_environment() -> None:
-    from common.observability.canary_verify import primary_public_domain
-
-    assert primary_public_domain("production") == "todo.zitian.party"
-    assert primary_public_domain("staging") == "todo-staging.zitian.party"
-    for wrong in ("prod", "Production", "", "preview"):
-        with pytest.raises(ValueError, match="unknown Canary environment"):
-            primary_public_domain(wrong)
-
-
 @pytest.mark.parametrize(
     ("answers", "expected_ok", "tries"),
     [
@@ -2753,7 +2757,7 @@ def test_public_ingress_needs_health_200_and_a_protected_summary(
         cv, "_probe_public_summary_sso", lambda _d, timeout=5.0: current[0][1]
     )
     pauses: list[float] = []
-    ok, detail = cv.probe_public_ingress("production", sleep=pauses.append)
+    ok, detail = cv.probe_public_ingress("todo.zitian.party", sleep=pauses.append)
     assert ok is expected_ok, detail
     assert len(answers) - len(queue) == tries
     assert pauses == [3.0] * (tries - 1)
@@ -2787,7 +2791,7 @@ def test_public_edge_passes_any_http_answer_and_fails_none(
         cv, "_public_health_status", lambda *_a, **_k: pytest.fail("health is the app")
     )
     pauses: list[float] = []
-    ok, detail = cv.probe_public_edge("staging", sleep=pauses.append)
+    ok, detail = cv.probe_public_edge("todo-staging.zitian.party", sleep=pauses.append)
     assert ok is expected_ok, detail
     assert len(answers) - len(queue) == tries
     assert pauses == [3.0] * (tries - 1)

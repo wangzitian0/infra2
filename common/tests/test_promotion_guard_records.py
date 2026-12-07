@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from common.deploy import promotion_guard as guard
+from common.deploy.canary_lines import canary_lines
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
@@ -105,12 +106,15 @@ def _green(
     st = _record(subject=f"tag:{TAG}", run=1)
     st["checks"] = [
         *st["checks"],
-        {
-            "name": "platform/todo:staging_gate",
-            "ok": True,
-            "detail": f"[{TAG}] todo gate ok",
-            "seconds": 1.0,
-        },
+        *(
+            {
+                "name": line.check("staging_gate"),
+                "ok": True,
+                "detail": f"[{TAG}] todo gate ok",
+                "seconds": 1.0,
+            }
+            for line in canary_lines()
+        ),
     ]
     world.add(st, run=1, **(staging or {}))
     ci_record = _record(env=writer.CI_ENV, subject=f"sha:{world.commit}", run=2)
@@ -479,31 +483,34 @@ def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_ch
     ):
         plan = reconcile.build_plan([changed], after="v3.2.14", app_release_tags={})
         assert "platform/todo" in plan.selected, changed
-        assert guard.required_staging_gates(plan) == {"platform/todo": "v3.2.14"}, (
-            changed
-        )
+        # One gate of each Canary line (#2239).
+        assert guard.required_staging_gates(plan) == {
+            line.check("staging_gate"): "v3.2.14" for line in canary_lines()
+        }, changed
 
 
 def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     tmp_path, monkeypatch
 ) -> None:
     """Phase 3: live Prod /api/health failure and unverified/revoked uv.lock SDK refuse."""
+    probed: list[str] = []
     guard.check_prod_canary_health(
-        domain="example.test",
-        http_get=lambda _u, _t: (
-            200,
+        http_get=lambda url, _t: (
+            probed.append(url) or 200,
             json.dumps({"ok": True, "canary": {"ok": True}}),
         ),
     )
+    # The production host of each Canary line (#2239).
+    assert probed == [
+        f"https://{line.host('production')}/api/health" for line in canary_lines()
+    ]
     for bad in (
         (503, json.dumps({"ok": False, "canary": {"ok": False}})),
         (200, json.dumps({"ok": True, "canary": {"ok": False}})),
         (200, "not-json"),
     ):
-        with pytest.raises(SystemExit, match="live prod todo canary"):
-            guard.check_prod_canary_health(
-                domain="example.test", http_get=lambda _u, _t, reply=bad: reply
-            )
+        with pytest.raises(SystemExit, match="live prod canary"):
+            guard.check_prod_canary_health(http_get=lambda _u, _t, reply=bad: reply)
 
     repo = tmp_path / "uvrepo"
     repo.mkdir()
@@ -516,12 +523,20 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     _git(repo, "commit", "-q", "-m", "lock 4.9.1")
     _git(repo, "tag", "v3.2.14")
 
-    with pytest.raises(SystemExit, match="no unrevoked Canary staging_gate pass"):
+    with pytest.raises(SystemExit, match=r"sdk 4\.9\.1: red line"):
         guard.assert_uv_lock_sdk_verified(
-            "v3.2.14", repo, repo="o/r", token="tok", verified_versions={"4.9.0"}
+            "v3.2.14",
+            repo,
+            repo="o/r",
+            token="tok",
+            verdicts={"4.9.0": (True, "x"), "4.9.1": (False, "red line")},
+        )
+    with pytest.raises(SystemExit, match=r"sdk 4\.9\.1: no verdict"):
+        guard.assert_uv_lock_sdk_verified(
+            "v3.2.14", repo, repo="o/r", token="tok", verdicts={"4.9.0": (True, "x")}
         )
     guard.assert_uv_lock_sdk_verified(
-        "v3.2.14", repo, repo="o/r", token="tok", verified_versions={"4.9.1"}
+        "v3.2.14", repo, repo="o/r", token="tok", verdicts={"4.9.1": (True, "x")}
     )
 
     # If uv.lock exists on disk in repo but is missing at `after`, fail closed.
@@ -531,7 +546,7 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     (repo / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="cannot read v3.2.15:uv.lock"):
         guard.assert_uv_lock_sdk_verified(
-            "v3.2.15", repo, repo="o/r", token="tok", verified_versions={"4.9.1"}
+            "v3.2.15", repo, repo="o/r", token="tok", verdicts={"4.9.1": (True, "x")}
         )
 
 
@@ -577,7 +592,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
         TAG,
         repo,
         before="",
-        required={"platform/todo": TAG},
+        required={canary_lines()[0].check("staging_gate"): TAG},
         releases=lambda *_a, **_k: [],
         env=env,
     )
