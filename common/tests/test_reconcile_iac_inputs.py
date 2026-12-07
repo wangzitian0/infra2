@@ -19,6 +19,8 @@ import yaml
 
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy.canary_lines import canary_lines
+from common.deploy import promotion_guard as guard
+from common.tests.test_canary_lines import two_line_repo
 from common.deploy.app_contract import HOOK_SLOTS
 from common.deploy.reconcile_iac_inputs import (
     MANIFEST_PATH,
@@ -70,6 +72,27 @@ def _stub_upstream_post(monkeypatch) -> None:
     """A production `pre` reads GitHub stage records (#1646). Offline reconcile unit tests stub
     that read; common/tests/test_promotion_guard_records.py tests it and its refusals."""
     monkeypatch.setattr(reconcile, "require_upstream_post", lambda *_a, **_kw: None)
+    # Its only reader is the stub above; the real one reads the lines at a release tag.
+    monkeypatch.setattr(reconcile, "required_staging_gates", lambda *_a, **_kw: {})
+
+
+#: The real reader; the autouse fixture below replaces it in the module.
+_REAL_DEPLOYED_CANARY_LINES = reconcile.deployed_canary_lines
+
+
+@pytest.fixture(autouse=True)
+def deployed_line_reads(monkeypatch) -> list[tuple[str, Path]]:
+    """Offline tests deploy release tags that hold no slot manifest. They read the Canary
+    lines of the checkout, and each read records the release that the run asked for.
+    test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release tests the real reader."""
+    reads: list[tuple[str, Path]] = []
+
+    def _lines(after: str, repo_root: Path):
+        reads.append((after, Path(repo_root)))
+        return canary_lines(repo_root)
+
+    monkeypatch.setattr(reconcile, "deployed_canary_lines", _lines)
+    return reads
 
 
 def test_plan_selects_alerting_when_baked_tooling_changes() -> None:
@@ -235,6 +258,42 @@ def test_canary_lines_at_ref_reads_the_slots_of_the_ref(tmp_path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "slots"], cwd=tmp_path, check=True)
     assert reconcile._canary_lines_at_ref("HEAD", tmp_path) == canary_lines(ROOT)
+
+
+def test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release(
+    tmp_path, monkeypatch
+) -> None:
+    """A production run checks out main and deploys an older tag (#2239)."""
+    from common.observability import canary_verify
+
+    repo = two_line_repo(tmp_path)
+    real = _REAL_DEPLOYED_CANARY_LINES
+    assert [line.version for line in real("v1.0.0", repo)] == ["4.14.4"]
+    assert [line.version for line in real("", repo)] == ["4.15.6", "4.14.4"]
+    with pytest.raises(ValueError, match="cannot read v9.9.9"):
+        real("v9.9.9", repo)
+
+    monkeypatch.setattr(reconcile, "deployed_canary_lines", real)
+    probed: list[str] = []
+    monkeypatch.setattr(
+        canary_verify,
+        "probe_public_edge",
+        lambda host: (probed.append(host), (True, host))[1],
+    )
+    monkeypatch.setattr(
+        canary_verify,
+        "probe_public_ingress",
+        lambda host: (probed.append(host), (True, host))[1],
+    )
+    reconcile.check_public_edge("staging", repo, after="v1.0.0")
+    assert probed == ["todo-v4-14-staging.zitian.party"]
+    probed.clear()
+    reconcile.check_public_edge("production", repo, after="HEAD")
+    assert probed == ["todo-v4-15.zitian.party", "todo-v4-14.zitian.party"]
+    probed.clear()
+    # Only the primary line has the SSO alias host.
+    reconcile.check_public_ingress("staging", repo, after="v1.0.0")
+    assert probed == ["todo-staging.zitian.party"]
 
 
 def test_manifest_change_reconciles_all_iac_pinned_services() -> None:
@@ -2593,7 +2652,9 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
         )
 
 
-def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> None:
+def test_local_service_hook_manifests_discovery_and_execution(
+    monkeypatch, deployed_line_reads
+) -> None:
     """#1521: LOCAL_SERVICE_HOOK_MANIFESTS is dynamically derived from service_attrs() and
     both run_post_deploy_app_hooks and run_scheduled_app_audits execute platform/todo's
     runtime-hooks.manifest.json slots."""
@@ -2603,7 +2664,7 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
         "platform/todo": "platform/30.todo/runtime-hooks.manifest.json",
     }
 
-    executed: list[tuple[str, str, str, str, Path]] = []
+    executed: list[tuple[str, str, str, str, Path, str]] = []
 
     def _fake_exec(
         manifest,
@@ -2615,7 +2676,10 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
         cwd: Path,
         **_kw,
     ):
-        executed.append((manifest.service, slot, app_url, environment, Path(cwd)))
+        line_env = (_kw.get("ambient_env") or {}).get("CANARY_LINE_VERSION", "")
+        executed.append(
+            (manifest.service, slot, app_url, environment, Path(cwd), line_env)
+        )
         return HookRunResult(
             service=manifest.service,
             slot=slot,
@@ -2651,6 +2715,8 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
     assert all(
         r["service"] == "platform/todo" and r["ok"] is True for r in post_results
     )
+    # The lines of the deployed release; each hook row gets its line version.
+    assert deployed_line_reads == [("v3.2.0", ROOT)]
     assert executed == [
         (
             "platform/todo",
@@ -2658,6 +2724,7 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
             f"https://{line.host('staging')}",
             "staging",
             ROOT / "platform/30.todo",
+            line.version,
         )
         for line in lines
         for slot in ("smoke", "staging_gate")
@@ -2699,6 +2766,7 @@ def test_local_service_hook_manifests_discovery_and_execution(monkeypatch) -> No
             "https://todo.zitian.party",
             "production",
             ROOT / "platform/30.todo",
+            "",
         ),
     ]
 
@@ -2738,7 +2806,7 @@ def test_reconcile_workflow_always_runs_gates_and_every_sync_exits_after_its_pr(
 
 
 def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
-    monkeypatch,
+    monkeypatch, deployed_line_reads
 ) -> None:
     """#1521: main(['--run-hook-slot', 'staging_gate', '--hook-service', 'platform/todo', ...])
     resolves platform/30.todo/runtime-hooks.manifest.json and https://todo-staging.zitian.party
@@ -2765,6 +2833,7 @@ def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
                 environment,
                 version_ref,
                 Path(cwd),
+                (_kw.get("ambient_env") or {}).get("CANARY_LINE_VERSION", ""),
             )
         )
         return HookRunResult(
@@ -2795,6 +2864,8 @@ def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
         ]
     )
     assert rc == 0
+    # The alias host serves the primary line; the gate gets its version (#2239).
+    primary = next(line for line in canary_lines(ROOT) if line.sso_host("staging"))
     assert captured == [
         (
             "platform/todo",
@@ -2803,8 +2874,27 @@ def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
             "staging",
             "v3.1.35",
             ROOT / "platform/30.todo",
+            primary.version,
         )
     ]
+    assert deployed_line_reads == [("v3.1.35", ROOT)]
+    # The host of another line gives the version of that line; an unknown host gives none.
+    for line in canary_lines(ROOT):
+        url = f"https://{line.host('staging')}"
+        assert reconcile._manual_canary_line_env(url, "staging", "v3.1.35", ROOT) == {
+            "CANARY_LINE_VERSION": line.version
+        }
+    assert (
+        reconcile._manual_canary_line_env("https://x.example", "staging", "v1", ROOT)
+        == {}
+    )
+    monkeypatch.setenv("CANARY_LINE_VERSION", "9.9.9")
+    assert (
+        reconcile._manual_canary_line_env(
+            "https://todo-staging.zitian.party", "staging", "v1", ROOT
+        )
+        == {}
+    )
 
 
 # --- #1529: the env that the hook runner supplies to App hook slots ----------------------
@@ -4594,7 +4684,7 @@ def test_required_staging_gates_name_every_app_release_since_the_marker(
         before="v3.1.48",
         after="v3.1.50",
     )
-    assert reconcile.required_staging_gates(plan) == {
+    assert guard.required_staging_gates(plan, repo) == {
         "finance_report/app": "v0.2.61",
         "truealpha/app": "v0.2.89",
     }
@@ -5897,7 +5987,6 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
 
     # environment, require_llm: Staging calls the real LLM, Production does not (#2181).
     production = ("production", False, True, True, "v3.2.11")
-    staging = ("staging", True, True, True, "v3.2.11")
     seen: list[tuple[object, ...]] = []
 
     def fake_verify(environment="production", **kwargs):
@@ -5953,7 +6042,25 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         ]
     )
     assert rc_stg_fail == 1
-    assert seen == [staging] * n_lines
+    # Only the line of the SSO host makes the LLM call; the call needs its login route.
+    assert seen == [
+        ("staging", bool(line.sso_host("staging")), True, True, "v3.2.11")
+        for line in canary_lines()
+    ]
+    assert [entry[1] for entry in seen].count(True) == 1
+    # One red check for each line in the operation record: the red hook entry of the
+    # alert does not add a second check of the same name (#2239).
+    operation = json.loads(
+        next((tmp_path / "rec_stg_fail").glob("*-operation-*")).read_text()
+    )
+    verify_checks = [
+        (c["name"], c["ok"])
+        for c in operation["checks"]
+        if "canary_verify" in c["name"]
+    ]
+    assert verify_checks == [
+        (line.check("canary_verify"), False) for line in canary_lines()
+    ]
 
     # 3. Passing canary_verify allows prod marker and exits 0.
     fail_mode[0] = False
@@ -6164,6 +6271,12 @@ def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(
     )
     (repo / "platform/12.alerting/compose.yaml").write_text("services: {}\n")
     (repo / "docs/README.md").write_text("v1\n")
+    # The promotion reads the Canary lines at the Canary release tag (#2239).
+    (repo / "platform/30.todo").mkdir(parents=True)
+    (repo / "platform/30.todo/slots.yaml").write_text(
+        (ROOT / "platform/30.todo/slots.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
 
     def git(*args: str) -> str:
         return subprocess.run(
@@ -6200,7 +6313,7 @@ def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(
     )
     assert "platform/todo" in plan.selected
     assert plan.canary_version_ref == "v3.2.14"
-    assert required_staging_gates(plan) == {
+    assert required_staging_gates(plan, repo) == {
         line.check("staging_gate"): "v3.2.14" for line in canary_lines()
     }
 

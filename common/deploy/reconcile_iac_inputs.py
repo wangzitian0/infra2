@@ -1473,7 +1473,7 @@ def run_post_deploy_app_hooks(
         targets = (
             [
                 (f"https://{line.host(hook_env_name)}", line.version)
-                for line in canary_lines(repo_root)
+                for line in deployed_canary_lines(after, repo_root)
             ]
             if service == CANARY_SLOT_SERVICE
             else [(app_url, "")]
@@ -2929,7 +2929,7 @@ def run_pre(
             # of the environment answers. A 5xx of a broken Canary passes, so a repair
             # deploy is not stopped; the result is checked after the deploy (#2194).
             with timed_check(checks, "public_edge"):
-                check_public_edge(target_env, repo_root)
+                check_public_edge(target_env, repo_root, after=args.after)
         train = plan_train(
             args,
             repo_root,
@@ -2977,7 +2977,7 @@ def run_pre(
                     args.after,
                     repo_root,
                     before=train.before,
-                    required=required_staging_gates(train.plan),
+                    required=required_staging_gates(train.plan, repo_root),
                     releases=releases_between,
                 )
     except BaseException as exc:
@@ -3167,17 +3167,52 @@ def _canary_lines_at_ref(ref: str, repo_root: Path) -> tuple[CanaryLine, ...]:
         return ()
 
 
+def deployed_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]:
+    """The Canary lines of the release ``after`` that this run deploys (#2239).
+
+    A production run checks out ``main`` and deploys an older tag, so the lines of the
+    checkout can differ from the lines that run. Raise when ``after`` has no slot manifest.
+    With no ``after`` (a local run), read the checkout.
+    """
+    return canary_lines(repo_root, ref=after) if after else canary_lines(repo_root)
+
+
+def _manual_canary_line_env(
+    app_url: str, target_env: str, version_ref: str, repo_root: Path
+) -> dict[str, str]:
+    """``CANARY_LINE_VERSION`` of the Canary line that a manual hook run targets (#2239).
+
+    The line is the one whose host or SSO host is the host of ``app_url`` at ``version_ref``.
+    A ``CANARY_LINE_VERSION`` already set wins. With no match the env stays empty, and the
+    gate stops with its usage error.
+    """
+    if os.environ.get("CANARY_LINE_VERSION", "").strip():
+        return {}
+    host = urllib.parse.urlsplit(app_url).hostname or ""
+    env_name = _env_name(target_env)
+    try:
+        lines = deployed_canary_lines(version_ref, repo_root)
+    except ValueError:
+        return {}
+    for line in lines:
+        if host in (line.host(env_name), line.sso_host(env_name)):
+            return {"CANARY_LINE_VERSION": line.version}
+    return {}
+
+
 def _env_name(target_env: str) -> str:
     return "production" if target_env in ("prod", "production") else "staging"
 
 
-def check_public_edge(target_env: str, repo_root: Path = REPO_ROOT) -> str:
-    """Raise when the Cloudflare edge gives no answer for the host of a Canary line."""
+def check_public_edge(
+    target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
+) -> str:
+    """Raise when the Cloudflare edge gives no answer for the host of a Canary line of ``after``."""
     from common.observability.canary_verify import probe_public_edge
 
     env_name = _env_name(target_env)
     details = []
-    for line in canary_lines(repo_root):
+    for line in deployed_canary_lines(after, repo_root):
         ok, detail = probe_public_edge(line.host(env_name))
         if not ok:
             raise SystemExit(f"::error::public edge check failed: {detail}")
@@ -3185,7 +3220,9 @@ def check_public_edge(target_env: str, repo_root: Path = REPO_ROOT) -> str:
     return "; ".join(details)
 
 
-def check_public_ingress(target_env: str, repo_root: Path = REPO_ROOT) -> str:
+def check_public_ingress(
+    target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
+) -> str:
     """Raise when the public SSO path of a Canary line is red (`probe_public_ingress`).
 
     Only a line with an SSO host is probed (``CanaryLine.sso_host``); a slot host with no
@@ -3195,7 +3232,11 @@ def check_public_ingress(target_env: str, repo_root: Path = REPO_ROOT) -> str:
 
     env_name = _env_name(target_env)
     details = []
-    hosts = [h for line in canary_lines(repo_root) if (h := line.sso_host(env_name))]
+    hosts = [
+        h
+        for line in deployed_canary_lines(after, repo_root)
+        if (h := line.sso_host(env_name))
+    ]
     if not hosts:
         raise SystemExit(
             "::error::public ingress check failed: no Canary line has an SSO host"
@@ -3237,9 +3278,11 @@ def run_canary_reality_gate(
                 environment=env_name,
                 expected_sdk=line.version,
                 repo_root=repo_root,
-                # Staging proves each line with a real LLM call. Production does not
-                # spend on one: the same release passed Staging (#2181).
-                require_llm=env_name == "staging",
+                # Staging proves the line of the SSO host with a real LLM call; the
+                # call needs the login route of that host. The other lines get the
+                # checks without the LLM, as `--all-slots` does. Production does not
+                # spend on one: the same release passed Staging (#2181, #2239).
+                require_llm=env_name == "staging" and bool(line.sso_host(env_name)),
                 require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
@@ -3708,7 +3751,7 @@ def run_operation(
         and CANARY_SLOT_SERVICE in active_op_services
     ):
         # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
-        for line in canary_lines(repo_root):
+        for line in deployed_canary_lines(args.after, repo_root):
             cv_began = time.monotonic()
             cv_ok, cv_detail = run_canary_reality_gate(
                 target_env=target_env,
@@ -3744,7 +3787,7 @@ def run_operation(
         ingress_began = time.monotonic()
         try:
             ingress_detail, ingress_ok = (
-                check_public_ingress(target_env, repo_root),
+                check_public_ingress(target_env, repo_root, after=args.after),
                 True,
             )
         except SystemExit as exc:
@@ -4362,6 +4405,16 @@ def main(argv: list[str] | None = None) -> int:
                 "::error::--run-hook-slot requires either --hooks-manifest or both "
                 "--hook-service and --hook-source-sha"
             )
+        line_env = (
+            _manual_canary_line_env(
+                app_url,
+                "prod" if promote_prod else target_env,
+                version_ref,
+                repo_root,
+            )
+            if args.hook_service == CANARY_SLOT_SERVICE
+            else {}
+        )
         try:
             hook_res = execute_app_hook_slot(
                 manifest_or_path,
@@ -4371,6 +4424,7 @@ def main(argv: list[str] | None = None) -> int:
                 version_ref=version_ref,
                 cwd=hook_cwd,
                 service_id=args.hook_service,
+                **({"ambient_env": {**os.environ, **line_env}} if line_env else {}),
             )
         finally:
             if tmp_checkout is not None:

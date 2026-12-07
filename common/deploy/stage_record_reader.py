@@ -491,6 +491,16 @@ def read_record(
     return Reading(EXIT_REFUSED, f"{label}: no record that counts ({reasons})")
 
 
+def _has_line_checks(record: Mapping[str, Any], service: str) -> bool:
+    """The record names a check of ``service`` with a Canary line (``<service>:<hook>#<ver>``)."""
+    return any(
+        name.startswith(f"{service}:") and "#" in name
+        for check in record.get("checks", ())
+        if isinstance(check, Mapping)
+        for name in (str(check.get("name") or ""),)
+    )
+
+
 def staging_gates_verdict(
     records: Sequence[Mapping[str, Any]], required: Mapping[str, str]
 ) -> tuple[bool, str]:
@@ -516,6 +526,19 @@ def staging_gates_verdict(
             if check.get("name") == name
             and str(check.get("detail", "")).startswith(f"[{ver}]")
         ]
+        if not found and "#" in name:
+            # A record written before #2239 slice 4 gates only the primary slot, under the
+            # unlined name, and the old rule required only that check. A record with a line
+            # check of the service never takes this path. #2239 slice 5 deletes it.
+            unlined = name.split("#", 1)[0]
+            found = [
+                check
+                for record in records
+                if not _has_line_checks(record, svc)
+                for check in record.get("checks", ())
+                if check.get("name") == unlined
+                and str(check.get("detail", "")).startswith(f"[{ver}]")
+            ]
         if found:
             if not all(check.get("ok") is True for check in found):
                 failed.append(f"{label}@{ver}")

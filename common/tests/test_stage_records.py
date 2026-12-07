@@ -723,6 +723,67 @@ def test_the_staging_gate_verdict_refuses_a_missing_or_failed_release(
     assert ok is False and expected in detail
 
 
+def test_a_record_written_before_the_line_checks_passes_each_line_as_the_old_rule_did() -> (
+    None
+):
+    """A tag staged before #2239 slice 4 has only `platform/todo:staging_gate` (the primary
+    slot). Its promotion needs that one check, as the old rule did. A record that names a
+    line check never takes this path.
+
+    ### Mutation evidence
+    - A verdict that ignores the unlined check refuses the first promotion after the merge.
+    - A verdict that reads the unlined check of a record with line checks passes a missing line.
+    """
+    required = {
+        "platform/todo:staging_gate#4.15.6": "v3.2.116",
+        "platform/todo:staging_gate#4.14.4": "v3.2.116",
+    }
+
+    def legacy(ok: bool, ref: str = "v3.2.116") -> dict:
+        return {
+            "subject": f"tag:{ref}",
+            "checks": [
+                {
+                    "name": "platform/todo:staging_gate",
+                    "detail": f"[{ref}] ok",
+                    "ok": ok,
+                }
+            ],
+        }
+
+    ok, detail = stage_records.staging_gates_verdict([legacy(True)], required)
+    assert ok is True, detail
+    ok, detail = stage_records.staging_gates_verdict([legacy(False)], required)
+    assert (
+        ok is False
+        and "failed staging_gate for platform/todo#4.14.4@v3.2.116" in detail
+    )
+    ok, detail = stage_records.staging_gates_verdict(
+        [legacy(True, "v3.2.115")], required
+    )
+    assert ok is False and "missing staging_gate" in detail
+    # A new record has line checks: a missing line stays missing.
+    new = {
+        "subject": "tag:v3.2.116",
+        "checks": [
+            {
+                "name": "platform/todo:staging_gate",
+                "detail": "[v3.2.116] ok",
+                "ok": True,
+            },
+            {
+                "name": "platform/todo:staging_gate#4.15.6",
+                "detail": "[v3.2.116] ok",
+                "ok": True,
+            },
+        ],
+    }
+    ok, detail = stage_records.staging_gates_verdict([new], required)
+    assert ok is False and detail == (
+        "missing staging_gate for platform/todo#4.14.4@v3.2.116"
+    )
+
+
 def test_the_staging_gate_verdict_passes_a_green_release_and_an_empty_requirement() -> (
     None
 ):
@@ -822,6 +883,15 @@ def test_the_reminder_job_runs_at_2100_utc_plus_8_and_reads_only() -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _lines_of_the_checkout(monkeypatch) -> None:
+    """The release tags of these tests hold no slot manifest: read the Canary lines of the
+    checkout. test_reconcile_iac_inputs.py tests the reader of the deployed release."""
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda _after, root: canary_lines(root)
+    )
+
+
 # -- the post record follows the production marker; a record never turns a deploy red ---------
 
 
@@ -831,6 +901,8 @@ def _drive_prod_promotion(monkeypatch, tmp_path, marker):
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
     monkeypatch.setattr(reconcile, "require_upstream_post", lambda *_a, **_k: None)
+    # Its only reader is the stub above; the real one reads the lines at a release tag.
+    monkeypatch.setattr(reconcile, "required_staging_gates", lambda *_a, **_k: {})
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_k: "v3.1.22"
     )
@@ -1632,7 +1704,10 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     - An operation that records `public_ingress` red but still returns 0 fails this test.
     """
 
-    def red(_env, _repo_root=None):
+    seen_after: list[str] = []
+
+    def red(_env, _repo_root=None, *, after=""):
+        seen_after.append(after)
         raise SystemExit("::error::public ingress check failed: todo-staging: 502")
 
     monkeypatch.setattr(reconcile, "check_public_ingress", red)
@@ -1642,6 +1717,8 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     last = loaded.checks[-1]
     assert (last.name, last.ok) == ("public_ingress", False)
     assert "502" in last.detail
+    # The ingress check reads the lines of the release that the run deployed (#2239).
+    assert seen_after == ["v3.1.23"]
     # The alert names the red check, not a crash before any deploy result.
     payloads = [
         json.loads(line)

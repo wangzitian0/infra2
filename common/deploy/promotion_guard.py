@@ -35,10 +35,11 @@ from common.deploy.stage_record_reader import (
 from common.deploy.stage_hooks import stage_hook_plan
 
 
-def required_staging_gates(plan: Any) -> dict[str, str]:
+def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str, str]:
     """``gate -> release tag`` of each App or Canary release this promotion carries (#1563).
 
-    A Canary release needs the ``staging_gate`` of each Canary line (#2239).
+    A Canary release needs the ``staging_gate`` of each Canary line of that release, read at
+    the release tag, not in this checkout (#2239).
     """
     required = {
         svc: tag
@@ -52,17 +53,32 @@ def required_staging_gates(plan: Any) -> dict[str, str]:
         or matches_service_dependencies(CANARY_SLOT_SERVICE, changed_files)
     )
     if canary_ref and platform_or_shared:
-        for line in canary_lines():
+        lines = (
+            canary_lines(ref=canary_ref)
+            if repo_root is None
+            else canary_lines(repo_root, ref=canary_ref)
+        )
+        for line in lines:
             required[line.check("staging_gate")] = canary_ref
     return required
 
 
 def check_prod_canary_health(
     *,
+    served_ref: str,
+    repo_root: Path | None = None,
     http_get: Callable[[str, float], tuple[int, str]] | None = None,
 ) -> None:
-    """Require the live production /api/health and canary verdict of each Canary line to pass."""
-    for line in canary_lines():
+    """Require the live production /api/health and canary verdict of each Canary line to pass.
+
+    The lines are those of ``served_ref``, the release that production serves (#2239).
+    """
+    lines = (
+        canary_lines(ref=served_ref)
+        if repo_root is None
+        else canary_lines(repo_root, ref=served_ref)
+    )
+    for line in lines:
         _check_prod_canary_url(
             f"https://{line.host('production')}/api/health", http_get=http_get
         )
@@ -188,7 +204,7 @@ def require_upstream_post(
         check=True,
     ).stdout.strip()
     if not any(gate.startswith(f"{CANARY_SLOT_SERVICE}:") for gate in required):
-        check_prod_canary_health()
+        check_prod_canary_health(served_ref=before or after, repo_root=repo_root)
     assert_uv_lock_sdk_verified(after, repo_root, repo=repo, token=token)
     staging_env = stage_hook_plan("staging").stage_id
 

@@ -111,6 +111,28 @@ def _slots_yaml(*slots: tuple[str, str, bool]) -> str:
     return "slots:\n" + rows
 
 
+def two_line_repo(tmp_path: Path) -> Path:
+    """A repository whose tag v1.0.0 has Canary line 4.14 only; HEAD adds line 4.15."""
+    root = tmp_path / "lines"
+    stack = root / "platform/30.todo"
+    stack.mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "t@example.test")
+    _git(root, "config", "user.name", "t")
+    (stack / "slots.yaml").write_text(
+        _slots_yaml(("v4-14", "4.14.4", True)), encoding="utf-8"
+    )
+    _git(root, "add", "platform")
+    _git(root, "commit", "-q", "-m", "one line")
+    _git(root, "tag", "v1.0.0")
+    (stack / "slots.yaml").write_text(
+        _slots_yaml(("v4-14", "4.14.4", False), ("v4-15", "4.15.6", True)),
+        encoding="utf-8",
+    )
+    _git(root, "commit", "-q", "-am", "two lines")
+    return root
+
+
 def test_canary_lines_at_a_ref_reads_that_ref_and_fails_closed(tmp_path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
