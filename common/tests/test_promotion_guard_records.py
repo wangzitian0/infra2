@@ -467,32 +467,6 @@ def test_the_guard_reads_only_the_artifact_and_run_endpoints() -> None:
     }, endpoints
 
 
-def test_the_guard_cli_calls_the_common_function_and_exits_nonzero_on_a_refusal(
-    monkeypatch, capsys
-) -> None:
-    import tools.promotion_soak_guard as cli
-
-    seen: dict[str, object] = {}
-
-    def fake(after, repo_root, *, before, required, releases):
-        seen.update(
-            after=after, before=before, required=dict(required), releases=releases()
-        )
-        raise SystemExit("::error::upstream_post refused: x")
-
-    monkeypatch.setattr(cli, "require_upstream_post", fake)
-    argv = ["--after", "v1.0.2", "--before", "v1.0.0", "--release", "v1.0.1",
-            "--require", "finance_report/app=v0.2.61"]  # fmt: skip
-    assert cli.main(argv) == 1
-    assert seen == {
-        "after": "v1.0.2",
-        "before": "v1.0.0",
-        "required": {"finance_report/app": "v0.2.61"},
-        "releases": ["v1.0.1"],
-    }
-    assert "upstream_post refused" in capsys.readouterr().err
-
-
 def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_changes() -> (
     None
 ):

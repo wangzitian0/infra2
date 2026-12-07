@@ -12,8 +12,7 @@ reusable logic belongs in `common/` (see the division-of-labor note below):
    `compose_compile.py` (x-infra2 compile print, PR-time equivalence, #1822, and the
    `docker compose config` validation of the compiled text, #1884) /
    `coverage_regression_audit.py` (infra-ci
-   gates), `reconcile_iac_inputs.py` (tag reconcile), `promotion_soak_guard.py` (CLI of the
-   prod-promotion guard in `common/deploy/promotion_guard.py`, #1646), `stage_records.py` (the record reader),
+   gates), `reconcile_iac_inputs.py` (tag reconcile), `common/deploy/stage_record_reader.py` (the record reader),
    `out_of_band_watchdog.py`
    / `watchdog_issue_trail.py` / `watchdog_weekly_digest.py` (scheduled
    watchdogs), `delivery_board.py` (the daily delivery board: one Lark card and one SigNoz

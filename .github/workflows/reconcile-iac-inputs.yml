@@ -160,7 +160,7 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
-          sync_args=(--sync-app-releases --apply-repos-yaml --output-json sync-app-releases.json)
+          sync_args=(--sync-app-releases --apply-repos-yaml)
           if [[ "$INPUT_DRY_RUN" == "true" ]]; then
             sync_args+=(--dry-run)
           else
@@ -168,7 +168,7 @@ jobs:
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"
           # The Canary image pin follows the newest infra2-sdk release (#1823 Step 0).
-          pin_args=(--sync-sdk-pins --output-json sync-sdk-pins.json)
+          pin_args=(--sync-sdk-pins)
           [[ "$INPUT_DRY_RUN" == "true" ]] || pin_args+=(--create-pr)
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${pin_args[@]}"
 
@@ -258,21 +258,18 @@ jobs:
           [[ -n "$before" ]] && base_args+=(--before "$before")
           [[ "$promote_prod" == "true" ]] && base_args+=(--promote-prod)
 
-          changed_files=""
-          if [[ "$EVENT_NAME" != "schedule" ]]; then
-            # One source of the base release: production starts from its own marker, staging
-            # from the previous release tag (tools.reconcile_iac_inputs.plan_base).
-            changed_files="$(python -m tools.reconcile_iac_inputs --print-changed-files "${base_args[@]}")"
-            echo "Promoting release tag '$after'"
+          # One source of the base release: production starts from its own marker, staging
+          # from the previous release tag (tools.reconcile_iac_inputs.plan_base).
+          changed_files="$(python -m tools.reconcile_iac_inputs --print-changed-files "${base_args[@]}")"
+          echo "Promoting release tag '$after'"
 
-            if [[ "$dry_run" != "true" && -z "${IAC_WEBHOOK_SECRET:-}" ]]; then
-              echo "::error::IAC_WEBHOOK_SECRET is required for IaC input reconcile."
-              exit 1
-            fi
-            if [[ "$dry_run" != "true" && -z "${IAC_RUNNER_URL:-}" ]]; then
-              echo "::error::IAC_RUNNER_URL is required for IaC input reconcile."
-              exit 1
-            fi
+          if [[ "$dry_run" != "true" && -z "${IAC_WEBHOOK_SECRET:-}" ]]; then
+            echo "::error::IAC_WEBHOOK_SECRET is required for IaC input reconcile."
+            exit 1
+          fi
+          if [[ "$dry_run" != "true" && -z "${IAC_RUNNER_URL:-}" ]]; then
+            echo "::error::IAC_RUNNER_URL is required for IaC input reconcile."
+            exit 1
           fi
 
           # IaC Runner Bootstrap Update (in-train before tools.reconcile_iac_inputs):
@@ -365,7 +362,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              finance_report/finance_report/observability/*|truealpha/truealpha/observability/*|platform/12.alerting/alert_rules.json|platform/12.alerting/dashboard.json|platform/30.todo/alert_rules.json|platform/30.todo/dashboard.json|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
+              finance_report/finance_report/observability/*|truealpha/truealpha/observability/*|platform/12.alerting/dashboard.json|platform/30.todo/alert_rules.json|platform/30.todo/dashboard.json|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
                 obs_changed="true"
                 break
                 ;;

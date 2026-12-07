@@ -396,7 +396,7 @@ The marker is immutable: never move it.
 - **Replay.** `phase=post` with `after=<tag>` runs only `post` for that tag: no `deploy_v2` call, a branch or a sha is refused. `phase=pre` runs only the guards. A dispatch run never counts as the staging soak of a promotion; the remedy of a red soak is a new tag.
 - **Marker.** The operation writes the marker after the deploy, `smoke` and `prod_gate`, all inside its production environment. A failed `prod_gate` leaves the marker unwritten, so the next promotion still scans the staging gates of that release (#1563). `post` never writes it: it would hold `contents: write` and need a second owner approval.
 - **Contract.** `common/gate/production_contract.py` gates `operation` with `inputs.promote_prod`. `pre` reads no secret and needs no entry. `post` and `alert` are ungated; each may read only the secrets that `UNGATED_SECRET_LIMITS` names.
-- **Alerts.** The failed job writes its own `alert_text` (`failure_alert_text`, state by job: `pre` "refused", `operation` "deploy failed", `post` "hook failed"). The `alert` job merges the three result files, pages once for each environment (`page_dedup`) and resolves after a run that reached the deploy phase.
+- **Alerts.** The failed job writes its own `alert_text` (`failure_alert_text`, state by job: `pre` "refused", `operation` "deploy failed", `post` "hook failed"). The `alert` job reads the `StageRecord` artifacts of the three jobs, pages once for each environment (`page_dedup`) and resolves after a run that reached the deploy phase.
 
 #### 3.3.1 Unit retry in the release train (#1439)
 
