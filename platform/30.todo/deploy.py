@@ -90,7 +90,7 @@ class TodoDeployer(Deployer):
         e = env or cls.env()
         base = super().compose_env_base(e)
         domain = str(e.get("INTERNAL_DOMAIN") or infra_domain())
-        base.update(openpanel_env(base["ENV"]))
+        base.update(openpanel_env(base["ENV"], domain=infra_domain()))
         base.update(otel_env(domain=domain))
         return base
 
