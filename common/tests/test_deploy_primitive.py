@@ -1372,6 +1372,30 @@ def test_prod_deploy_injects_openpanel_client_id_normalizing_prod_alias():
     assert env["OPENPANEL_ENVIRONMENT"] == "production"
 
 
+def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
+    """truealpha/app must never inherit finance_report's OpenPanel client ID and must
+    point OPENPANEL_API_URL / OPENPANEL_SCRIPT_URL at the platform domain rather than
+    truealpha.club."""
+    client = FakeDokploy()
+    dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="truealpha/app", iac_ref="b" * 40),
+        deps=PromoteDeps(client=client, domain="truealpha.club"),
+    )
+    _, env = client.updated[0]
+    assert env["OPENPANEL_CLIENT_ID"] == ""
+    assert env["OPENPANEL_ENVIRONMENT"] == ""
+    assert env["OPENPANEL_API_URL"] == "https://openpanel.zitian.party/api"
+    assert env["OPENPANEL_SCRIPT_URL"] == "https://openpanel.zitian.party/op1.js"
+
+    from common.observability.openpanel import OPENPANEL_CLIENTS, openpanel_env
+
+    todo_preview = openpanel_env("preview", app="platform/todo", domain="zitian.party")
+    assert todo_preview["OPENPANEL_CLIENT_ID"] == OPENPANEL_CLIENTS["preview"]
+    assert todo_preview["OPENPANEL_ENVIRONMENT"] == "preview"
+
+
 def test_deploy_emits_platform_snapshot_on_failure(monkeypatch):
     """#768: a failed deploy emits the platform-health snapshot (keyed on the resolved
     compose id) and re-raises the original error unchanged."""

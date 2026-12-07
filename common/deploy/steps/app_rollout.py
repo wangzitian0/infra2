@@ -551,7 +551,7 @@ def build_fixed_env_vars(
             service, deploy_environment, version=image_tag, iac_ref=iac_ref
         )
     )
-    env_vars.update(openpanel_env(env))
+    env_vars.update(openpanel_env(env, app=service, domain=infra_domain()))
     env_vars.update(otel_env(domain=infra_domain()))
 
     deployer_cls = load_deployer_class(service)

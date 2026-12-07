@@ -724,6 +724,8 @@ def test_todo_deployer_compose_env_base_issues_openpanel_and_browser_otel(
     )
     assert env["OPENPANEL_CLIENT_ID"]
     assert env["OPENPANEL_ENVIRONMENT"] == "staging"
+    assert env["OPENPANEL_API_URL"] == "https://openpanel.zitian.party/api"
+    assert env["OPENPANEL_SCRIPT_URL"] == "https://openpanel.zitian.party/op1.js"
     assert (
         env["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"]
         == "https://otel.zitian.party/v1/traces"

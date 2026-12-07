@@ -53,7 +53,7 @@ CANARY_HOSTS = {
     "S3_ENDPOINT": "http://platform-s3${ENV_SUFFIX}:9000",
     "SIGNOZ_OTEL_COLLECTOR": "http://platform-signoz-otel-collector:13133",
     "OPENPANEL_HEALTH_URL": "http://platform-openpanel-api:3000/healthcheck",
-    "OPENPANEL_API_URL": "https://openpanel.${INTERNAL_DOMAIN}/api",
+    "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}",
     "AUTHENTIK_ENDPOINT": "http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/",
 }
 
@@ -459,6 +459,19 @@ def test_a_todo_source_that_drops_a_canary_host_compiles_without_it(name: str) -
     ]
     assert name not in env
     assert {n: env.get(n) for n in CANARY_HOSTS} != CANARY_HOSTS
+
+
+def test_openpanel_capability_honors_injected_urls_over_internal_domain() -> None:
+    source = _x_stack(**{"x-capabilities": {"openpanel": {"script": True}}})
+    env = yaml.safe_load(compile_stack(source))["services"]["app"]["environment"]
+    assert (
+        env["OPENPANEL_API_URL"]
+        == "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}"
+    )
+    assert (
+        env["OPENPANEL_SCRIPT_URL"]
+        == "${OPENPANEL_SCRIPT_URL:-https://openpanel.${INTERNAL_DOMAIN}/op1.js}"
+    )
 
 
 def test_the_compiled_sidecar_forwards_each_env_that_the_template_reads() -> None:
