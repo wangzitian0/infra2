@@ -136,10 +136,10 @@ authoritative version of all three.
 
 1. **Merge the change**. Nothing is deployed; `main` is now ahead of the newest tag.
 
-2. **Cut a release tag** when the change should reach staging:
+2. **Cut a release tag** when a Staging trigger of the `release-train` skill holds:
    ```bash
    # The tool tags the head of origin/main with the next patch version (here v1.2.4).
-   # It prints `wait` in the 30 minutes after the newest release tag was made.
+   # It prints `wait` until `MIN_INTERVAL` (common/deploy/release_tag.py) has passed since the newest release tag.
    uv run python tools/release_tag.py --push -m "postgres config"
    ```
    `reconcile-iac-inputs.yml` diffs `v1.2.3..v1.2.4`, fans the changed services out
