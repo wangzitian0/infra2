@@ -1314,21 +1314,6 @@ def test_an_unknown_expected_sdk_fails_the_sdk_check() -> None:
     assert skipped.sdk.ok is True
 
 
-def _with_app_peer_sections(
-    base_stdout: str,
-    *,
-    worker: str,
-    schema_check: str,
-) -> str:
-    return (
-        base_stdout
-        + "=== WORKER ===\n"
-        + f"{worker}\n"
-        + "=== SCHEMA_CHECK ===\n"
-        + f"{schema_check}\n"
-    )
-
-
 def test_canary_verify_hardening_gates_metrics_ledger_day_and_platform_deps() -> None:
     """Verify hardened Phase 2 gates fail closed under single mutations."""
     fresh = _relative_ts(60, now=FIXED_NOW)

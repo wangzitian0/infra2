@@ -2,13 +2,12 @@
 """Canary Todo Multi-Pillar Touch Reality Physical Verification Tool.
 
 Verifies the physical execution state of Canary Todo (platform/30.todo) across:
-  1. Public & Internal Endpoints: /api/health and /api/canary/status
-  2. Installed SDK Version: inside container matches locked release
-  3. Telemetry (Tracking): SigNoz ClickHouse traces, scoped to the environment
-  4. Logs: SigNoz ClickHouse structured logs, scoped to the environment
-  5. Monitoring: VPS availability ledger (availability-ledger.json)
-  6. Alert Bridge: platform-alerting health status
-  7. Live Worker & LLM Check: worker tick and /api/todos/summary (plus app peer checks)
+  1. SDK Version & Endpoints: /api/health sdk_version and /api/canary/status
+  2. Telemetry (Tracking): SigNoz ClickHouse traces and custom metrics, scoped to env
+  3. Logs: SigNoz ClickHouse structured logs, scoped to the environment
+  4. Monitoring: VPS availability ledger (availability-ledger.json)
+  5. LLM Check: /api/todos/summary (with --deep / Staging SSO line)
+  6. OpenPanel: UI HTML setGlobalProperties and ClickHouse event roundtrip
 
 Usage:
   python -m tools.canary_verify [--env production|staging] [--json]
