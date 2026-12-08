@@ -957,7 +957,7 @@ def test_hook_venv_inherits_parent_runner_venv_via_pth(tmp_path: Path) -> None:
         environment="staging",
         cwd=work_dir,
         ambient_env={"PATH": env_path, "HOME": str(tmp_path)},
-        sdk_requirement="infra2-sdk==4.15.8",
+        sdk_requirement="infra2-sdk @ https://example.invalid/sdk-fixture.whl#sha256=00",
     )
     assert result.status == "pass", result.stderr_tail or result.summary
     assert sysconfig.get_path("purelib")  # sanity: module imported cleanly
