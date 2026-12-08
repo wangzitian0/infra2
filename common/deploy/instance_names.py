@@ -7,7 +7,8 @@ name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
 These tables read the App table through this module: ``app_layers``,
 ``common.deploy.contract.SERVICES`` and ``common.deploy.env_config``. The secret registry
 (``common/security/registry.py``) stays plain data, because a script with only the standard
-library imports it; ``common/tests/test_instance_names.py`` compares it with the App rows.
+library imports it; ``common/tests/test_instance_names.py`` fails when an owner of an App
+row has no entry there.
 """
 
 from __future__ import annotations
