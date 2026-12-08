@@ -132,9 +132,9 @@ def slots_from_yaml_text(text: str) -> tuple[CanarySlot, ...]:
         raise CanaryPinError(f"{CANARY_SLOTS_REL} must list at least one slot")
     slots = tuple(_parse_slot_mapping(item) for item in raw_slots)
     primaries = [s for s in slots if s.primary]
-    if len(primaries) != 1:
+    if len(primaries) > 1:
         raise CanaryPinError(
-            f"{CANARY_SLOTS_REL} must mark exactly one primary slot, found {len(primaries)}"
+            f"{CANARY_SLOTS_REL} must mark at most one primary slot, found {len(primaries)}"
         )
     if len({s.slot for s in slots}) != len(slots):
         raise CanaryPinError(f"{CANARY_SLOTS_REL} contains duplicate slot ids")
@@ -195,8 +195,9 @@ def load_canary_slots(repo_root: Path = REPO_ROOT) -> tuple[CanarySlot, ...]:
 
 
 def primary_canary_slot(repo_root: Path = REPO_ROOT) -> CanarySlot:
-    """Return the primary active Canary slot from ``slots.yaml``."""
-    return next(s for s in load_canary_slots(repo_root) if s.primary)
+    """Return the primary active Canary slot from ``slots.yaml``, or the newest slot."""
+    slots = load_canary_slots(repo_root)
+    return next((s for s in slots if s.primary), slots[-1])
 
 
 def canary_todo_facets(repo_root: Path = REPO_ROOT):
@@ -204,17 +205,19 @@ def canary_todo_facets(repo_root: Path = REPO_ROOT):
     from common.core.facets import ProbeFacet, SecretsFacet
 
     slots = load_canary_slots(repo_root)
-    primary = next(s for s in slots if s.primary)
-    probes = [
-        ProbeFacet(
-            name="todo-canary-status",
-            kind="http",
-            target=f"http://{primary.container_prefix}${{ENV_SUFFIX}}:8000/api/canary/status",
-            expected="200",
-            severity="error",
-            timeout_seconds=15,
+    primary = next((s for s in slots if s.primary), None)
+    probes: list[ProbeFacet] = []
+    if primary is not None:
+        probes.append(
+            ProbeFacet(
+                name="todo-canary-status",
+                kind="http",
+                target=f"http://{primary.container_prefix}${{ENV_SUFFIX}}:8000/api/canary/status",
+                expected="200",
+                severity="error",
+                timeout_seconds=15,
+            )
         )
-    ]
     for slot in slots:
         if slot.primary:
             continue
@@ -237,7 +240,10 @@ def canary_todo_facets(repo_root: Path = REPO_ROOT):
             auth_method="approle",
         ),
     )
-    return primary.compose_service, tuple(probes), secrets
+    service_name = (
+        primary.compose_service if primary is not None else slots[-1].compose_service
+    )
+    return service_name, tuple(probes), secrets
 
 
 def canary_image_from_compose_text(text: str) -> tuple[str, str, str]:

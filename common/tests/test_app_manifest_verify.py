@@ -184,3 +184,33 @@ def test_the_check_covers_exactly_the_three_stacks_and_two_deploy_types() -> Non
         "truealpha/data_engine",
     )
     assert verify.VERIFIED_DEPLOY_TYPES == ("staging", "prod")
+
+
+def test_production_set_skips_service_absent_from_production_apps_yaml(
+    tmp_path: Path,
+) -> None:
+    """#2239 Slice 5: staging-only App missing in production marker does not fail prod check."""
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/apps.yaml").write_text(
+        "schema_version: 1\napps:\n  - id: finance_report\n", encoding="utf-8"
+    )
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "prod marker")
+    _git(tmp_path, "tag", "production/v3.9.0")
+
+    sample_tags = {"finance_report/app": "v0.2.80"}
+    problems = verify.verify_all(
+        {"production": sample_tags},
+        root=tmp_path,
+        verifier=lambda service, **kw: {service: "ok"},
+        fetcher=_fetcher,
+    )
+    assert problems == []
+    pinned_problems = verify.verify_all(
+        {"pinned": sample_tags},
+        root=tmp_path,
+        verifier=lambda service, **kw: {service: "ok"},
+        fetcher=_fetcher,
+    )
+    assert "pinned truealpha/app: no App release tag" in pinned_problems

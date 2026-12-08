@@ -83,6 +83,32 @@ def production_app_tags(
     return tags
 
 
+def _app_in_production_marker(
+    root: Path,
+    app_service: str,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """True when ``harness/apps.yaml`` at the newest production marker includes ``app_service``."""
+    marker = production_marker(root, runner)
+    if not marker:
+        return True
+    shown = runner(
+        ["git", "show", f"{marker}:harness/apps.yaml"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if shown.returncode != 0 or not shown.stdout.strip():
+        return True
+    import yaml
+    from common.deploy.yaml_text import safe_load_text
+
+    doc = safe_load_text(yaml, shown.stdout) or {}
+    app_id = app_service.split("/", 1)[0]
+    rows = doc.get("apps") or ()
+    return any(isinstance(r, dict) and r.get("id") == app_id for r in rows)
+
+
 def _cached(fetch: Callable[[str], bytes]) -> Callable[[str], bytes]:
     """Fetch each URL once: the 12 calls read only 6 distinct manifest sets."""
     seen: dict[str, bytes] = {}
@@ -114,8 +140,13 @@ def verify_all(
     done: set[tuple[str, str, str]] = set()
     for label, tags in release_sets.items():
         for service in VERIFIED_SERVICES:
-            tag = tags.get(app_service_for(service), "")
+            app_service = app_service_for(service)
+            tag = tags.get(app_service, "")
             if not tag:
+                if label == "production" and not _app_in_production_marker(
+                    root, app_service
+                ):
+                    continue
                 problems.append(f"{label} {service}: no App release tag")
                 continue
             for deploy_type in VERIFIED_DEPLOY_TYPES:

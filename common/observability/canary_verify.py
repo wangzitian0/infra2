@@ -525,13 +525,20 @@ def _parse_canary_sdk_version_from_compose_text(
 
 
 def _sdk_version_of_checkout(root: Path, slot: str | None = None) -> str:
-    """The Canary SDK of a checkout: its compose or slots image pin, or "" without one."""
-    if slot and (root / "platform/30.todo/slots.yaml").is_file():
-        from common.deploy.canary_pin import load_canary_slots
+    """The Canary SDK of a checkout: canary_lines() first, then compose image pin fallback."""
+    from common.deploy.canary_lines import canary_lines
 
-        for item in load_canary_slots(root):
-            if item.slot == slot:
-                return item.version
+    try:
+        lines = canary_lines(root)
+    except ValueError:
+        lines = ()
+    if lines:
+        if slot:
+            for item in lines:
+                if item.instance == slot:
+                    return item.version
+            return ""
+        return lines[0].version
     compose = root / "platform/30.todo/compose.yaml"
     if not compose.exists():
         return ""
@@ -543,7 +550,21 @@ def _sdk_version_of_checkout(root: Path, slot: str | None = None) -> str:
 def _sdk_version_at_ref(
     root: Path, ref: str, runner, slot: str | None = None
 ) -> tuple[bool, str]:
-    """``(found, version)`` of the Canary SDK at ``ref``: the compose image pin."""
+    """``(found, version)`` of the Canary SDK at ``ref``: canary_lines() or compose pin."""
+    if runner is subprocess.run and _git_commit_exists(root, ref, runner):
+        from common.deploy.canary_lines import canary_lines
+
+        try:
+            lines = canary_lines(root, ref=ref)
+        except ValueError:
+            lines = ()
+        if lines:
+            if slot:
+                for item in lines:
+                    if item.instance == slot:
+                        return True, item.version
+                return False, ""
+            return True, lines[0].version
     if slot:
         slots_blob = runner(
             ["git", "-C", str(root), "show", f"{ref}:platform/30.todo/slots.yaml"],
@@ -1249,30 +1270,34 @@ def _evaluate_platform_deps(
     return True, "pass"
 
 
-def _format_slot_runtime_target(
-    selected: Any, environment: str
+def _format_line_runtime_target(
+    line: Any, environment: str
 ) -> tuple[str, str, str, str, str, str]:
-    from common.deploy.canary_lines import line_for_slot
-
-    line = line_for_slot(selected)
+    if getattr(line, "is_app_path", False):
+        pg_role = f"{line.instance}_app"
+        pg_db = line.instance
+    else:
+        slot_suffix = line.instance.replace("-", "_")
+        pg_role = f"todo_{slot_suffix}_app"
+        pg_db = f"todo_{slot_suffix}"
     return (
         line.container(environment),
-        selected.otel_service_name,
+        line.effective_telemetry_service,
         line.public_host(environment),
         f"{environment}:{line.signal}",
-        selected.pg_role,
-        selected.database,
+        pg_role,
+        pg_db,
     )
 
 
-def _select_slot(slots: tuple[Any, ...], slot: str | None) -> Any:
-    """The slot named ``slot``, else the slot of the newest SDK line (#2239)."""
+def _select_line(lines: tuple[Any, ...], slot: str | None) -> Any:
+    """The Canary line named ``slot``, else the line of the newest SDK (#2239)."""
     from common.deploy.canary_lines import version_key
 
     if slot:
-        selected = next((s for s in slots if s.slot == slot), None)
+        selected = next((item for item in lines if item.instance == slot), None)
     else:
-        selected = max(slots, key=lambda s: version_key(s.version), default=None)
+        selected = max(lines, key=lambda item: version_key(item.version), default=None)
     if selected is None:
         raise ValueError(f"Unknown canary slot: {slot!r}")
     return selected
@@ -1287,17 +1312,16 @@ def _slot_runtime_target(
 ) -> tuple[str, str, str, str, str, str]:
     """Return ``(container, telemetry_service_name, domain, signal_id, pg_role, pg_db)``."""
     root = repo_root or Path(__file__).resolve().parents[2]
-    from common.deploy.canary_pin import load_canary_slots
+    from common.deploy.canary_lines import canary_lines
 
     if release_ref:
-        found_ref, slots = _slots_at_ref(root, release_ref)
+        found_ref, _ = _slots_at_ref(root, release_ref)
         if not found_ref:
             raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
-        if not slots:
-            raise ValueError(f"{release_ref!r} holds no Canary slot")
+        lines = canary_lines(root, ref=release_ref)
     else:
-        slots = load_canary_slots(root)
-    return _format_slot_runtime_target(_select_slot(slots, slot), environment)
+        lines = canary_lines(root)
+    return _format_line_runtime_target(_select_line(lines, slot), environment)
 
 
 def verify_canary(
@@ -1775,24 +1799,25 @@ def main(argv: list[str] | None = None) -> int:
         labels = [args.slot or "newest"]
 
         if args.all_slots and args.slot is None:
-            from common.deploy.canary_pin import load_canary_slots
+            from common.deploy.canary_lines import canary_lines
 
             root = Path(__file__).resolve().parents[2]
             if effective_cli_ref is not None:
-                found_ref, slots = _slots_at_ref(root, effective_cli_ref)
+                found_ref, _ = _slots_at_ref(root, effective_cli_ref)
                 if not found_ref:
                     print(
                         f"ERROR: cannot resolve release_ref {effective_cli_ref!r}",
                         file=sys.stderr,
                     )
                     return 1
+                lines = canary_lines(root, ref=effective_cli_ref)
             else:
-                slots = load_canary_slots()
+                lines = canary_lines(root)
 
-            default_slot = _select_slot(slots, None).slot
-            for item in slots:
-                if item.slot == default_slot:
-                    labels[0] = item.slot
+            default_line = _select_line(lines, None).instance
+            for item in lines:
+                if item.instance == default_line:
+                    labels[0] = item.instance
                     continue
                 slot_report = verify_canary(
                     args.env,
@@ -1802,11 +1827,11 @@ def main(argv: list[str] | None = None) -> int:
                     require_llm=False,
                     require_platform_deps=args.require_platform_deps,
                     expected_version=args.expected_version,
-                    slot=item.slot,
+                    slot=item.instance,
                     release_ref=effective_cli_ref,
                 )
                 reports.append(slot_report)
-                labels.append(item.slot)
+                labels.append(item.instance)
                 all_passed = all_passed and slot_report.all_ok
     except ValueError as err:
         print(f"ERROR: {err}", file=sys.stderr)

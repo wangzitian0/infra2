@@ -35,22 +35,44 @@ from common.deploy.stage_record_reader import (
 from common.deploy.stage_hooks import stage_hook_plan
 
 
+def _canary_services_in_checkout(repo_root: Path | None = None) -> set[str]:
+    """Canary services defined in this checkout (`platform/todo` plus any Canary App rows)."""
+    services = {CANARY_SLOT_SERVICE}
+    root = repo_root or Path(__file__).resolve().parents[2]
+    apps_yaml = root / "harness" / "apps.yaml"
+    if apps_yaml.is_file():
+        try:
+            from common.deploy.instance_names import load_app_rows
+
+            services |= {
+                f"{row.id}/app"
+                for row in load_app_rows(apps_yaml)
+                if row.release_line is not None
+            }
+        except (FileNotFoundError, ValueError):
+            pass
+    return services
+
+
 def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str, str]:
     """``gate -> release tag`` of each App or Canary release this promotion carries (#1563).
 
     A Canary release needs the ``staging_gate`` of each Canary line of that release, read at
     the release tag, not in this checkout (#2239).
     """
+    canary_services = _canary_services_in_checkout(repo_root)
     required = {
         svc: tag
         for svc in sorted(plan.selected)
-        if svc in APP_SOURCES and (tag := plan.app_release_tags.get(svc, ""))
+        if svc in APP_SOURCES
+        and svc not in canary_services
+        and (tag := plan.app_release_tags.get(svc, ""))
     }
     canary_ref = str(getattr(plan, "canary_version_ref", "") or "").strip()
     changed_files = getattr(plan, "changed_files", ()) or ()
-    platform_or_shared = (
-        CANARY_SLOT_SERVICE in plan.selected
-        or matches_service_dependencies(CANARY_SLOT_SERVICE, changed_files)
+    platform_or_shared = any(
+        svc in plan.selected or matches_service_dependencies(svc, changed_files)
+        for svc in canary_services
     )
     if canary_ref and platform_or_shared:
         lines = (
@@ -59,7 +81,12 @@ def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str
             else canary_lines(repo_root, ref=canary_ref)
         )
         for line in lines:
-            required[line.check("staging_gate")] = canary_ref
+            expected_tag = (
+                (plan.app_release_tags.get(line.service) or f"v{line.version}")
+                if line.is_app_path
+                else canary_ref
+            )
+            required[line.check("staging_gate")] = expected_tag
     return required
 
 
@@ -203,7 +230,10 @@ def require_upstream_post(
         text=True,
         check=True,
     ).stdout.strip()
-    if not any(gate.startswith(f"{CANARY_SLOT_SERVICE}:") for gate in required):
+    canary_services = _canary_services_in_checkout(repo_root)
+    if not any(
+        gate.startswith(f"{svc}:") for gate in required for svc in canary_services
+    ):
         check_prod_canary_health(served_ref=before or after, repo_root=repo_root)
     assert_uv_lock_sdk_verified(after, repo_root, repo=repo, token=token)
     staging_env = stage_hook_plan("staging").stage_id

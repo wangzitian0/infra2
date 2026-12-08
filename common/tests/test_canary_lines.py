@@ -429,3 +429,59 @@ def test_read_sdk_pin_verdicts_needs_a_repo_and_a_token(monkeypatch) -> None:
     monkeypatch.delenv("GH_TOKEN", raising=False)
     with pytest.raises(ValueError, match="requires repo and token"):
         lines_mod.read_sdk_pin_verdicts(["4.15.5"], repo="o/r")
+
+
+def test_canary_lines_combines_app_path_row_and_legacy_slot(tmp_path) -> None:
+    """#2239 Slice 5: Canary App rows from apps.yaml + repos.yaml combine with legacy slots."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.8\n",
+        encoding="utf-8",
+    )
+    stack = tmp_path / "platform/30.todo"
+    stack.mkdir(parents=True)
+    (stack / "slots.yaml").write_text(
+        _slots_yaml(("v4-14", "4.14.4", False)),
+        encoding="utf-8",
+    )
+
+    lines = canary_lines(tmp_path)
+    assert [item.line for item in lines] == ["4.15", "4.14"]
+    app_line, slot_line = lines
+    assert app_line.is_app_path is True
+    assert app_line.service == "todo_v4_15/app"
+    assert app_line.host("staging") == "todo-v4-15-staging.zitian.party"
+    assert app_line.sso_host("staging") == "todo-v4-15-staging.zitian.party"
+    assert app_line.container("staging") == "todo_v4_15-app-staging"
+    assert app_line.effective_telemetry_service == "todo-v4-15-app"
+    assert app_line.check("staging_gate") == "todo_v4_15/app:staging_gate#4.15.8"
+    assert slot_line.is_app_path is False
+    assert slot_line.sso_host("staging") == ""
+
+    (stack / "slots.yaml").write_text(
+        _slots_yaml(("v4-15", "4.15.7", True)),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="two Canaries of one SDK line"):
+        canary_lines(tmp_path)

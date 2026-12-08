@@ -961,3 +961,58 @@ def test_hook_venv_inherits_parent_runner_venv_via_pth(tmp_path: Path) -> None:
     )
     assert result.status == "pass", result.stderr_tail or result.summary
     assert sysconfig.get_path("purelib")  # sanity: module imported cleanly
+
+
+def test_canary_app_hook_context_manifest_path_and_sdk_requirement(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#2239 Slice 5: INFRA_SERVICE_ID, nested hooks path, and Canary App SDK req."""
+    assert "INFRA_SERVICE_ID" in app_contract.HOOK_RUNNER_CONTEXT_ENV
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    assert (
+        app_contract.app_hooks_manifest_path("todo_v4_15/app", tmp_path)
+        == "canary/todo/runtime-hooks.manifest.json"
+    )
+    monkeypatch.setattr(
+        "common.deploy.instance_names.APPS_YAML",
+        harness / "apps.yaml",
+    )
+    assert app_contract.app_hook_sdk_requirement("todo_v4_15/app", tmp_path) == ""
+
+    manifest = app_contract.parse_hooks_manifest(
+        {
+            "schema_version": 3,
+            "service": "todo/app",
+            "checks": [
+                {
+                    "id": "staging_gate",
+                    "argv": ["true"],
+                    "needs": ["running_service"],
+                    "writes": False,
+                    "accepts_scale": False,
+                    "required_env": ["APP_URL", "INFRA_SERVICE_ID"],
+                }
+            ],
+        }
+    )
+    _, ambient = app_contract.hook_env_for_slot(
+        manifest,
+        "staging_gate",
+        app_url="https://todo-v4-15-staging.zitian.party",
+        environment="staging",
+        version_ref="v9.8.7",
+        ambient_env={"PATH": "/usr/bin:/bin"},
+        service_id="todo_v4_15/app",
+    )
+    assert ambient["INFRA_SERVICE_ID"] == "todo_v4_15/app"

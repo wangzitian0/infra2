@@ -50,6 +50,8 @@ def openpanel_env(
     canonical = _ENV_ALIASES.get(env_name, env_name)
     raw_app = app.split("/", 1)[0].strip().lower() or "finance_report"
     app_key = _APP_ALIASES.get(raw_app, raw_app)
+    if app_key.startswith("todo_v"):
+        app_key = "finance_report"
     client_id = APP_OPENPANEL_CLIENTS.get(app_key, {}).get(canonical, "")
     env_vars = {
         "OPENPANEL_CLIENT_ID": client_id,

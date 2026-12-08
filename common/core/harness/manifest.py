@@ -193,6 +193,51 @@ def _validate_release_tag(
         )
 
 
+def _validate_app_releases(
+    repository_id: str,
+    checkout: str,
+    app_releases: Any,
+    findings: list[Finding],
+) -> None:
+    if app_releases is None:
+        return
+    if not isinstance(app_releases, dict):
+        _error(
+            findings,
+            "app-releases",
+            f"{repository_id} app_releases must be a mapping",
+        )
+        return
+    for service_id, entry in app_releases.items():
+        if not isinstance(service_id, str) or "/" not in service_id:
+            _error(
+                findings,
+                "app-releases",
+                f"{repository_id} app_releases key {service_id!r} must be '<app>/app'",
+            )
+            continue
+        if not isinstance(entry, dict):
+            _error(
+                findings,
+                "app-releases",
+                f"{repository_id} app_releases.{service_id} must be a mapping",
+            )
+            continue
+        tag = entry.get("release_tag")
+        if not isinstance(tag, str) or not RELEASE_TAG_RE.fullmatch(tag):
+            _error(
+                findings,
+                "release-tag",
+                f"{repository_id} app_releases.{service_id}.release_tag must match vX.Y.Z",
+            )
+        _validate_health(
+            f"{repository_id}.{service_id}",
+            checkout,
+            entry.get("health"),
+            findings,
+        )
+
+
 def _validate_external_app_registry_binding(
     root: Path,
     repository_id: str,
@@ -344,6 +389,9 @@ def _validate_repository_entry(
 
     _validate_health(repository_id, checkout, repository.get("health"), findings)
     _validate_release_tag(repository_id, role, repository.get("release_tag"), findings)
+    _validate_app_releases(
+        repository_id, checkout, repository.get("app_releases"), findings
+    )
     _validate_external_app_registry_binding(
         root, repository_id, relative, role, repository.get("health"), findings
     )

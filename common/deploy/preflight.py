@@ -224,53 +224,69 @@ def assert_app_version_ref_on_main(
         raise ValueError(
             f"cannot resolve GitHub repository for service {service!r} (repo={repo!r})"
         )
-    url = f"https://api.github.com/repos/{owner_name}/compare/main...{ref}"
-    headers = {"Accept": "application/vnd.github+json"}
-    tok = (
-        token
-        if token is not None
-        else (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
-    )
-    if tok:
-        headers["Authorization"] = f"Bearer {tok}"
+    allowed_bases = ["main"]
     try:
-        status = _github_compare_status(
-            url,
-            headers,
-            anonymous=not tok,
-            transport=transport,
-            sleep=sleep,
-            now=now,
-            max_attempts=max_attempts,
+        from common.deploy.instance_names import app_row
+
+        row = app_row(service)
+        if row.release_line:
+            allowed_bases.append(f"release/{row.release_line.removeprefix('v')}")
+    except (FileNotFoundError, KeyError, ValueError):
+        pass
+
+    status = ""
+    for base_branch in allowed_bases:
+        url = f"https://api.github.com/repos/{owner_name}/compare/{base_branch}...{ref}"
+        headers = {"Accept": "application/vnd.github+json"}
+        tok = (
+            token
+            if token is not None
+            else (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
         )
-    except Exception as api_error:  # noqa: BLE001 - fall back to local git if provided
-        fallback_root = repo_root
-        if fallback_root is None:
-            candidate_sub = REPO_ROOT / "repos" / service.split("/", 1)[0]
-            if (candidate_sub / ".git").exists():
-                fallback_root = candidate_sub
-        if fallback_root is None:
-            raise RuntimeError(
-                f"cannot prove version_ref {version_ref!r} is on {owner_name} main: "
-                f"the GitHub compare API failed ({type(api_error).__name__}: {api_error}) "
-                f"and no local checkout is available (#1500)"
-            ) from api_error
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
         try:
-            assert_after_on_main(ref, fallback_root)
-        except SystemExit as local_failure:
-            local_reason = str(local_failure.code).removeprefix("::error::")
-            raise RuntimeError(
-                f"cannot prove version_ref {version_ref!r} is on {owner_name} main: "
-                f"the GitHub compare API failed ({type(api_error).__name__}: {api_error}) "
-                f"and local git did not confirm it ({local_reason}) (#1500)"
-            ) from api_error
-        return
-    if status not in ("behind", "identical"):
-        raise ValueError(
-            f"version_ref {version_ref!r} is not on {owner_name} main "
-            f"(compare status={status!r}); staging/prod require an on-main release tag "
-            f"(#1500). Re-cut/use a tag on main."
-        )
+            status = _github_compare_status(
+                url,
+                headers,
+                anonymous=not tok,
+                transport=transport,
+                sleep=sleep,
+                now=now,
+                max_attempts=max_attempts,
+            )
+            if status in ("behind", "identical"):
+                return
+        except Exception as api_error:  # noqa: BLE001 - fall back to local git if provided
+            if base_branch != allowed_bases[-1]:
+                continue
+            fallback_root = repo_root
+            if fallback_root is None:
+                candidate_sub = REPO_ROOT / "repos" / service.split("/", 1)[0]
+                if (candidate_sub / ".git").exists():
+                    fallback_root = candidate_sub
+            if fallback_root is None:
+                raise RuntimeError(
+                    f"cannot prove version_ref {version_ref!r} is on {owner_name} main: "
+                    f"the GitHub compare API failed ({type(api_error).__name__}: {api_error}) "
+                    f"and no local checkout is available (#1500)"
+                ) from api_error
+            try:
+                assert_after_on_main(ref, fallback_root)
+            except SystemExit as local_failure:
+                local_reason = str(local_failure.code).removeprefix("::error::")
+                raise RuntimeError(
+                    f"cannot prove version_ref {version_ref!r} is on {owner_name} main: "
+                    f"the GitHub compare API failed ({type(api_error).__name__}: {api_error}) "
+                    f"and local git did not confirm it ({local_reason}) (#1500)"
+                ) from api_error
+            return
+    bases_label = allowed_bases[0] if len(allowed_bases) == 1 else str(allowed_bases)
+    raise ValueError(
+        f"version_ref {version_ref!r} is not on {owner_name} {bases_label} "
+        f"(compare status={status!r}); staging/prod require an on-main or release-branch tag "
+        f"(#1500, #2239). Re-cut/use a tag on main."
+    )
 
 
 def assert_app_version_ref_matches_train(
