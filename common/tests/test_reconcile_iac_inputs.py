@@ -7081,3 +7081,32 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
     assert ok is True
     assert seen_kw["expected_version"] == "v9.8.7"
     assert seen_kw["expected_sdk"] == "9.8.7"
+
+    # Promotion guard: App-path Canary emits line-tagged staging_gate mapped to its app_release_tags value.
+    from types import SimpleNamespace
+    from common.deploy import promotion_guard
+
+    monkeypatch.setattr(
+        promotion_guard,
+        "canary_lines",
+        lambda *_a, **_k: (
+            CanaryLine(
+                line="9.8",
+                version="9.8.7",
+                service="todo_v4_15/app",
+                instance="todo_v4_15",
+                container_prefix="todo_v4_15-app",
+                signal="todo-v4-15-app-http",
+                is_app_path=True,
+            ),
+        ),
+    )
+    plan_ns = SimpleNamespace(
+        selected={"todo_v4_15/app": "repos.yaml"},
+        app_release_tags={"todo_v4_15/app": "v9.8.7"},
+        canary_version_ref="v3.99.0",
+        changed_files=("harness/repos.yaml",),
+    )
+    assert promotion_guard.required_staging_gates(plan_ns, repo_root=tmp_path) == {
+        "todo_v4_15/app:staging_gate#9.8.7": "v9.8.7"
+    }

@@ -179,7 +179,8 @@ def ensure_shared_postgres(
 
 
 def _s3_root_credentials(env_name: str) -> tuple[str, str] | None:
-    root_env = env_name if env_name in ("staging", "production") else "staging"
+    normalized = "production" if env_name == "prod" else env_name
+    root_env = normalized if normalized in ("staging", "production") else "staging"
     s3_secrets: Any = None
     for service_key in ("s3", "minio"):
         try:
@@ -286,7 +287,8 @@ def ensure_shared_s3_bucket(
 ) -> tuple[bool, tuple[str, ...]]:
     """Ensure shared S3 bucket and scoped credentials exist; return ``(ok, changed_keys)``."""
     e = get_env(env) if env else get_env()
-    env_name = env or str(e.get("ENV") or "production")
+    raw_env = env or str(e.get("ENV") or "production")
+    env_name = "production" if raw_env == "prod" else raw_env
     env_suffix = str(e.get("ENV_SUFFIX") or "")
     container_name = f"platform-s3{env_suffix}"
 

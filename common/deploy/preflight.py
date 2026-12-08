@@ -281,8 +281,9 @@ def assert_app_version_ref_on_main(
                     f"and local git did not confirm it ({local_reason}) (#1500)"
                 ) from api_error
             return
+    bases_label = allowed_bases[0] if len(allowed_bases) == 1 else str(allowed_bases)
     raise ValueError(
-        f"version_ref {version_ref!r} is not on {owner_name} {allowed_bases!r} "
+        f"version_ref {version_ref!r} is not on {owner_name} {bases_label} "
         f"(compare status={status!r}); staging/prod require an on-main or release-branch tag "
         f"(#1500, #2239). Re-cut/use a tag on main."
     )

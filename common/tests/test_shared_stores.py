@@ -210,3 +210,31 @@ def test_ensure_shared_s3_bucket_creates_scoped_creds_and_persists_to_vault(
         "S3_SECRET_KEY": "GeneratedS3SecretValue1234567890",
         "S3_BUCKET": "todo-v4-15-staging",
     }
+
+    # Verify env="prod" normalizes to "production" for platform root credentials.
+    seen_root_envs: list[str] = []
+
+    def track_root(project, service=None, env="production"):
+        if project == "platform":
+            seen_root_envs.append(env)
+            return root_store
+        return _FakeVaultStore(
+            {"S3_ACCESS_KEY": "ak", "S3_SECRET_KEY": "sk", "S3_BUCKET": "b"}
+        )
+
+    monkeypatch.setattr(shared_stores, "get_secrets", track_root)
+    monkeypatch.setattr(
+        shared_stores,
+        "get_env",
+        lambda _env=None: {"ENV": "production", "ENV_SUFFIX": ""},
+    )
+    ok_prod, _ = shared_stores.ensure_shared_s3_bucket(
+        MagicMock(),
+        env="prod",
+        bucket="b",
+        vault_project="todo_v4_15",
+        vault_service="app",
+        on_host=fake_host,
+    )
+    assert ok_prod is True
+    assert seen_root_envs == ["production"]

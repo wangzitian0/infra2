@@ -1946,7 +1946,10 @@ def build_plan(
         app_release_tags=dict(sorted(effective_app_tags.items())),
         canary_version_ref=(
             _latest_canary_release_tag(repo_root, before=before, after=after)
-            if "platform/todo" in selected
+            if any(
+                svc in selected
+                for svc in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root))
+            )
             else ""
         ),
     )
@@ -3779,9 +3782,9 @@ def run_operation(
         CANARY_SLOT_SERVICE,
         *_canary_app_services(repo_root),
     }
-    canary_deployed = promote_prod or any(
-        svc in all_op_applied and deploy_outcomes.get(svc) != "skipped"
-        for svc in canary_services
+    canary_deployed = promote_prod or (
+        CANARY_SLOT_SERVICE in all_op_applied
+        and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
     )
     canary_kw = {"canary_deployed": False} if not canary_deployed else {}
     hooks_started = utc_now()
@@ -4068,9 +4071,9 @@ def run_post(
         CANARY_SLOT_SERVICE,
         *_canary_app_services(repo_root),
     }
-    canary_deployed = promote_prod or any(
-        svc in all_applied and op_outcomes.get(svc) != "skipped"
-        for svc in canary_services
+    canary_deployed = promote_prod or (
+        CANARY_SLOT_SERVICE in all_applied
+        and op_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
     )
     canary_post = not promote_prod
     if (train.applied or canary_post) and not args.dry_run and post_slots:
