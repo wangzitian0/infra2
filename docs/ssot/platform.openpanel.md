@@ -70,6 +70,7 @@ graph TD
 - **禁止让 OpenPanel 连接共享 `platform-clickhouse`**：版本不兼容（25.5 vs 25.10），且会与 SigNoz 争用。必须使用专属 `op-ch`。
 - **禁止在 compose 中包含明文密码**：所有账号密码、API Token 必须流经 Vault 并在运行时渲染。
 - **禁止跳过 op-api 迁移或省略 /api 路径剥离**：前者导致空 schema，后者导致 `op-api` 找不到 `/api/*` 路由返回 404。
+- **禁止高频探针向 OpenPanel 灌心跳**：`platform/12.alerting` 的 `openpanel-roundtrip`（P1）是 OpenPanel 写+查巡检的**唯一连续权威**；应用或 Canary Todo 不得在 60 s 健康探针里周期性写 OpenPanel 事件。
 
 ---
 
@@ -101,6 +102,11 @@ graph TD
 ### SOP-003: 应用接入 — 按应用与环境 client-id（Model B，Infra-014）
 
 OpenPanel 是**单实例**；环境隔离靠**每个应用、每个环境一个 project / client-id**（Model B），而非每环境一套实例。`common/observability/openpanel.py` 的 `APP_OPENPANEL_CLIENTS` 映射维护各应用按 `ENV` 选取的 client-id，并以运行时 env `OPENPANEL_CLIENT_ID`、`OPENPANEL_ENVIRONMENT`、`OPENPANEL_API_URL` 和 `OPENPANEL_SCRIPT_URL` 注入（`app_rollout`、`preview_slot` 与 `Deployer`）：其中 URL 由 `infra_domain()` 解析为平台域 `https://openpanel.<infra_domain>/api`，避免自定义产品域名（如 `truealpha.club`）误连自身域名。
+
+**统一事件属性契约与边界**：
+- SDK 入口统一为 `infra2_sdk.telemetry` 的 `track_event`（后端 `/track`）与 `openpanel_script_snippet`（浏览器原生 `op1.js` 初始化脚本，或 Next.js 应用使用 `@openpanel/nextjs`）。
+- 原生 `op1.js` v1.x 会忽略 `init` 参数中的 `globalProperties`，`openpanel_script_snippet` 必须通过独立的 `window.op('setGlobalProperties', ...)` 注入全局属性。
+- 所有事件统一附带 `service`（服务标识）、`deployment_environment`（`staging`/`production`/`preview`）与 `source`（`"frontend"` 或 `"backend"`）；页面浏览与用户交互归前端，关键服务端业务事实归后端，同一动作避免在业务应用里无区分双写。
 
 | 应用 | 环境 | OpenPanel project / client-id | 状态 |
 |------|------|-------------------------------|------|
@@ -156,6 +162,6 @@ MCP client 配置（占位 token 走 Vault，**勿提交明文**）：
 
 | 行为描述 | 验证方式 | 覆盖率 |
 |----------|----------|--------|
-| **接口健康探针** | `curl -fsSL https://openpanel.${INTERNAL_DOMAIN}/api/healthcheck` | ✅ Manual |
-| **前端资源渲染** | `curl -fsSL -I https://openpanel.${INTERNAL_DOMAIN}` | ✅ Manual |
-| **数据上报与落库** | 发送 Mock Event 后查询 ClickHouse 计数 | ✅ Manual / script |
+| **平台写+查闭环与 P1 告警** | `platform/12.alerting` 分钟级运行 `openpanel-roundtrip`（写入 `infra_observability_roundtrip_canary` 并从 `op-ch` 按 nonce 查回） | ✅ Automated (P1) |
+| **Canary 注入与事件落库** | `tools.canary_verify` Pillar 8（`openpanel`）：核验 `setGlobalProperties`/`op1.js` HTML 注入；Staging 触发按需 `POST /api/todos` 并核验 `canary_todo_created` 落入 `op-ch`（Staging 部署 + 每日 `scheduled-app-audit`） | ✅ Automated |
+| **公网浏览器端到端（SSO + `op1.js`）** | 无头 Playwright 登录 `todo-staging` 验证 `/api/track` HTTP 200 及 `screen_view` / UI 事件携带 `service` 与 `deployment_environment` | ✅ Staging E2E |

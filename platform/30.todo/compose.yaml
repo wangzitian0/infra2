@@ -66,7 +66,7 @@ services:
         priority: 10
         sso: todo-v4-14-auth
   todo-v4-15:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.6@sha256:52a5cb6f83e9e37d1b5a7494a7370a54263bc44fc186d7797bc62187e414339d
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.7@sha256:f819a959c014d66f1479ebb23936e4dd3c824ed8e1912e2c7e92d37c3c153f58
     container_name: platform-todo-v4-15${ENV_SUFFIX}
     user: 65532:65532
     cap_drop:
@@ -78,7 +78,7 @@ services:
     command:
     - sh
     - -c
-    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.6" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.7" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
     x-vault: {}
     x-capabilities:
       s3: {}
@@ -95,7 +95,6 @@ services:
       S3_BUCKET: platform-canary
       S3_KEY_PREFIX: canary/v4-15/
       REDIS_KEY_PREFIX: 'canary:v4-15:probe:'
-      CANARY_SERVICE_ID: platform/todo
       INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
       CANARY_SERVICE_NAME: platform-todo-v4-15
       CANARY_DOMAIN: todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
