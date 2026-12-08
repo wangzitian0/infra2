@@ -905,7 +905,9 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
         fetcher=FakeFetcher(BODIES),
         marker_status=_markers(BEHIND),
         now=lambda: now_dt,
-        runner=make_runner([twenty_hours_ago] * (PROD_PROMPT_PRS - 5), [twenty_hours_ago] * 3),
+        runner=make_runner(
+            [twenty_hours_ago] * (PROD_PROMPT_PRS - 5), [twenty_hours_ago] * 3
+        ),
     )
     assert count_prompt_status.train_gate is not None
     assert count_prompt_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS
