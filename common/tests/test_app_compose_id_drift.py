@@ -158,6 +158,20 @@ def test_resolve_compose_id_reads_the_id_by_the_names_of_the_app_service():
     )
 
 
+def test_an_environment_with_a_blank_or_invalid_name_is_no_target():
+    # A blank name must not count as production, and an invalid name must not stop the lookup.
+    client = FakeDokployProjects(
+        {
+            ("finance_report", ""): [("app", "blank-name-id")],
+            ("finance_report", "scratch env"): [("app", "invalid-name-id")],
+            ("finance_report", "production"): [("app", "production-id")],
+        }
+    )
+    assert drift.resolve_compose_id(client, "finance_report/app", "prod") == (
+        "production-id"
+    )
+
+
 @pytest.mark.parametrize("ids", [(), ("first-id", "second-id")], ids=["zero", "two"])
 def test_resolve_compose_id_refuses_zero_composes_and_two_composes(ids):
     # A deploy must not select one of two composes, and must not continue with none.

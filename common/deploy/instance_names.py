@@ -4,8 +4,10 @@ The App table is ``apps:`` in ``harness/apps.yaml``. ``instance_names(row, env, 
 gives each name of the instance ``(app, env)``, or ``(app, alias)`` on preview. A live
 name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
 
-Each table of infra2 that holds a name of an App reads the App table through this module
-(``app_layers``, ``common.deploy.contract.SERVICES``, ``common.deploy.env_config``).
+These tables read the App table through this module: ``app_layers``,
+``common.deploy.contract.SERVICES`` and ``common.deploy.env_config``. The secret registry
+(``common/security/registry.py``) stays plain data, because a script with only the standard
+library imports it; ``common/tests/test_instance_names.py`` compares it with the App rows.
 """
 
 from __future__ import annotations

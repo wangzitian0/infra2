@@ -5,7 +5,8 @@ schema_version: 1
 # holds only these inputs; §4.8.1 states the rules that keep each name unique.
 #
 # This file holds no release tag: harness/repos.yaml holds them. A change of this file
-# starts a deploy of each service that reads the table (docs/ssot/deploy-dependencies.yaml).
+# starts a deploy of each service whose depends_on in docs/ssot/deploy-dependencies.yaml
+# names this file. An App service reads the table at its own deploy.
 apps:
   - id: finance_report
     repository: finance-report
