@@ -252,12 +252,13 @@ jobs:
       # read the stage record artifacts for the App pin check
       actions: read
     steps:
-      # Depth 2: on a pull request HEAD is the merge commit, and HEAD^1 is the base that
-      # the App pin check compares with.
+      # Full history: the App pin check reads the release tags that HEAD holds
+      # (`git tag --merged HEAD`) to find the Staging record of each tag (#2276). On a
+      # pull request HEAD is the merge commit, and HEAD^1 is the base of the check.
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
