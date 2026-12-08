@@ -31,10 +31,14 @@ from common.deploy.env_config import (  # noqa: E402
 )
 
 
-def compose_ids(client, target: ComposeTarget) -> list[str]:
-    """The id of each Dokploy compose that has the names of ``target``."""
+def compose_ids(client, target: ComposeTarget, projects=None) -> list[str]:
+    """The id of each Dokploy compose that has the names of ``target``.
+
+    ``projects`` is the result of one ``client.list_projects()`` read; without it this
+    function reads Dokploy.
+    """
     found: list[str] = []
-    for project in client.list_projects():
+    for project in client.list_projects() if projects is None else projects:
         if project.get("name") != target.project_name:
             continue
         for env in project.get("environments") or ():
@@ -80,10 +84,10 @@ class Row:
     note: str = ""
 
 
-def check_target(client, target: ComposeTarget) -> Row:
+def check_target(client, target: ComposeTarget, projects=None) -> Row:
     """Read the compose of ``target`` by name. ``DRIFT`` is a name that 2 composes have."""
     try:
-        found = compose_ids(client, target)
+        found = compose_ids(client, target, projects)
     except Exception as exc:  # noqa: BLE001 — a lookup failure is not proof of a problem
         return Row(target, "error", note=f"live lookup failed: {exc}")
     if not found:
@@ -105,7 +109,13 @@ def check_target(client, target: ComposeTarget) -> Row:
 
 
 def scan(client) -> list[Row]:
-    return [check_target(client, target) for target in app_compose_targets()]
+    """One row for each compose target, each from the same Dokploy read."""
+    targets = app_compose_targets()
+    try:
+        projects = list(client.list_projects())
+    except Exception as exc:  # noqa: BLE001 — a lookup failure is not proof of a problem
+        return [Row(t, "error", note=f"live lookup failed: {exc}") for t in targets]
+    return [check_target(client, target, projects) for target in targets]
 
 
 def format_report(rows: list[Row]) -> str:
