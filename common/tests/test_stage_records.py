@@ -976,7 +976,7 @@ def test_an_unreadable_slot_manifest_stops_the_operation_before_the_deploy(
     ### Mutation evidence
     - A `canary_lines` check that runs only when `platform/todo` deploys fails the second case.
     - A deploy command before the checks fails `deployed == []`.
-    - A check that catches only `ValueError` writes no `operation` record in the last two cases.
+    - A check that catches only `ValueError` raises the git error, not `SystemExit`, in the last two cases.
     """
 
     def _no_manifest(_after: str, _root: Path):

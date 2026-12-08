@@ -86,7 +86,7 @@ The rule reads the Staging records newest first. A patch release of a line holds
 
 A pin of a line that no Canary serves is refused with no read. A red check of one line does not change the proof of another line. An unread record stops the scan with an error. A record written before this slice names no line: its `sdk:` unit names the line of its unlined Canary checks. Slice 5 deletes that reading.
 
-**Proof window.** The scan reads at most `MAX_PROOF_TAGS` release tags (`common/deploy/stage_record_reader.py`). A line with no proof in that window is refused. A record holds a line check only when its tag deploys `platform/todo`. Thus a line has no proof when no tag of the window deployed its Canary (#2265).
+**Proof window.** The scan reads at most `MAX_PROOF_TAGS` release tags (`common/deploy/stage_record_reader.py`). A line with no proof in that window is refused. A record holds a `staging_gate` of a line only when its tag deploys `platform/todo` and the deploy is not hash-skipped. Thus a line has no proof when no tag of the window deployed its Canary (#2265). The smoke prover writes `smoke` of each line on a tag that deploys a service with no hooks: a red one is a red check of the line (points 1 and 2), and a green one is no proof.
 
 **Production promotion.** `required_staging_gates` reads the lines at the Canary release tag and requires `<service>:staging_gate#<version>` of each line. A `hash_skip` of `platform/todo` at that release passes each line. A Staging record written before this change has no line check: its unlined `platform/todo:staging_gate` passes each line, as the old rule did. `check_prod_canary_health` probes the lines of the release that production serves.
 
