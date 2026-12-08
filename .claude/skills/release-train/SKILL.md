@@ -20,9 +20,9 @@ uv run python -m tools.harness status --fetch --online
 - A `hold` in the handover notes (`recall` skill) answers that decision.
 - The `train_gate:` summary names `total_unpromoted_prs`, `oldest_unpromoted_age` and `prod_gatekeeper`.
 
-## 2. Staging train (after each merge)
+## 2. Staging train
 
-- Cadence: Standing decisions D3 (Workspace tier). current: a session cuts the tag with `uv run python tools/release_tag.py --push -m "<message>"`; target: a scheduled job cuts each tag, and no session tags its own PR.
+- Cadence: Standing decisions D3 (Workspace tier). Cut a tag only when a D3 Staging trigger holds, never only because your own PR merged. Until a scheduled job cuts the tags, the session that finds the trigger met runs `uv run python tools/release_tag.py --push -m "<message>"`.
 - The tool tags the head of `origin/main`. It prints `wait` while the newest release tag is younger than `MIN_INTERVAL` in `common/deploy/release_tag.py`.
 - Push a tag by hand only for a hotfix of a production outage (`docs/ssot/ops.pipeline.md` section 7).
 - On `wait`, do other work and run the tool again. The pull requests that merge in that time ride the next tag.
@@ -32,8 +32,8 @@ uv run python -m tools.harness status --fetch --online
 
 ## 3. Failure
 
-- A failed Preview or Staging train gets one forward-fix round through `init`. The fix rides the next tag.
-- After that round, revert the poison-pill PR on `main` and reopen its issue.
+- Name the cause of a failed Preview or Staging train with its evidence (Standing decisions D2).
+- Then fix the cause through `init`, and the fix rides the next tag. Or revert the poison-pill PR on `main` and reopen its issue.
 
 ## 4. Preview teardown
 
