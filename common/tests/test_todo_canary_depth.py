@@ -88,10 +88,9 @@ def test_todo_declares_a_probe_on_the_internal_canary_status(deploy) -> None:
     )
     by_name = {probe.name: probe for probe in attrs.probes}
     assert set(by_name) == {
-        "todo-canary-status",
         "todo-v4-14-canary-status",
     }
-    probe = by_name["todo-canary-status"]
+    probe = by_name["todo-v4-14-canary-status"]
     assert probe.kind == "http"
     assert probe.expected == "200"
     assert probe.severity == "error", (
@@ -100,19 +99,25 @@ def test_todo_declares_a_probe_on_the_internal_canary_status(deploy) -> None:
     assert probe.depends_on == ""
     assert probe.service_id == ""
 
+    app_attrs = reg.service_attrs()["todo_v4_15/app"]
+    app_by_name = {probe.name: probe for probe in app_attrs.probes}
+    assert set(app_by_name) == {"todo-v4-15-app-http"}
+    assert app_by_name["todo-v4-15-app-http"].expected == "200"
+
 
 def test_probe_renders_into_the_probe_runner_specs() -> None:
     lines = [
         line
         for line in render_probe_spec_text().splitlines()
-        if line.startswith(("todo-canary-status|", "todo-v4-14-canary-status|"))
+        if line.startswith(("todo-v4-15-app-http|", "todo-v4-14-canary-status|"))
     ]
     assert lines == [
-        "todo-canary-status|http|http://platform-todo-v4-15${ENV_SUFFIX}:8000/api/canary/status"
-        "|200|error|15||platform/todo",
         "todo-v4-14-canary-status|http|http://platform-todo-v4-14${ENV_SUFFIX}:8000/api/canary/status"
         "|200|error|15||platform/todo",
+        "todo-v4-15-app-http|http|http://todo_v4_15-app${ENV_SUFFIX}:8000/api/canary/status"
+        "|200|error|15||todo_v4_15/app",
     ]
+    assert "todo-v4-15-app-http|" not in render_probe_spec_text(env="production")
 
 
 def test_todo_signal_is_a_debounced_minute_alert() -> None:
@@ -121,12 +126,14 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
     entries = [
         entry
         for entry in render_internal_signal_entries()
-        if entry["signal"] == "todo-canary-status"
+        if entry["signal"] in {"todo-v4-14-canary-status", "todo-v4-15-app-http"}
     ]
-    assert {entry["environment"] for entry in entries} == {"production", "staging"}
+    assert {(e["environment"], e["signal"]) for e in entries} == {
+        ("production", "todo-v4-14-canary-status"),
+        ("staging", "todo-v4-14-canary-status"),
+        ("staging", "todo-v4-15-app-http"),
+    }
     for entry in entries:
-        assert entry["service_id"] == "platform/todo"
-        assert entry["component"] == "todo"
         assert entry["severity"] == "error"
         assert entry["tier"] == "minute" and entry["type"] == "alert"
         assert entry["consecutive_failures"] == 3
@@ -135,16 +142,20 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
 
 def test_public_router_does_not_name_the_canary_status() -> None:
     """A second guard on the label itself: the public rule must not mention the path."""
-    services = compose_services(COMPOSE)
-    for slot_service in ("todo-v4-14", "todo-v4-15"):
-        labels = services[slot_service]["labels"]
-        public_rules = [
-            label
-            for label in labels
-            if "-public" in label and label.split("=", 1)[0].endswith(".rule")
-        ]
-        assert len(public_rules) == 1
-        assert "canary" not in public_rules[0]
+    for compose_path, slot_services in (
+        (COMPOSE, ("todo-v4-14",)),
+        (ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml", ("app",)),
+    ):
+        services = compose_services(compose_path)
+        for slot_service in slot_services:
+            labels = services[slot_service]["labels"]
+            public_rules = [
+                label
+                for label in labels
+                if "-public" in label and label.split("=", 1)[0].endswith(".rule")
+            ]
+            assert len(public_rules) == 1
+            assert "canary" not in public_rules[0]
 
 
 def test_todo_is_registered_with_the_secret_registry_and_templates_are_generated() -> (
@@ -232,8 +243,8 @@ def test_todo_policy_never_reads_the_superuser_secrets() -> None:
 
 def test_compose_runs_a_vault_agent_and_mounts_its_secrets_read_only() -> None:
     services = compose_services(COMPOSE)
-    assert set(services) == {"vault-agent", "todo-v4-14", "todo-v4-15"}
-    for slot_service in ("todo-v4-14", "todo-v4-15"):
+    assert set(services) == {"vault-agent", "todo-v4-14"}
+    for slot_service in ("todo-v4-14",):
         todo = services[slot_service]
         assert "secrets:/secrets:ro" in todo["volumes"]
         assert "vault-agent" in todo["depends_on"]
@@ -260,10 +271,7 @@ def test_secrets_facet_names_the_compose_containers() -> None:
     services = compose_services(COMPOSE)
     assert facet.auth_method == "approle"
     assert facet.vault_agent_container == services["vault-agent"]["container_name"]
-    assert facet.app_containers == (
-        services["todo-v4-14"]["container_name"],
-        services["todo-v4-15"]["container_name"],
-    )
+    assert facet.app_containers == (services["todo-v4-14"]["container_name"],)
 
 
 def test_todo_role_name_is_one_fact_across_deployer_and_database_url(deploy) -> None:
@@ -736,22 +744,26 @@ def test_todo_compose_enables_all_four_app_peer_capabilities() -> None:
     import yaml
     from common.deploy.compose_compile import load_stack
 
-    doc = yaml.safe_load(load_stack("platform/30.todo/compose.yaml").compiled)
-    for slot_service in ("todo-v4-14", "todo-v4-15"):
-        env = doc["services"][slot_service]["environment"]
-        for key in (
-            "S3_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "OPENPANEL_HEALTH_URL",
-            "OPENPANEL_CLIENT_ID",
-            "OPENPANEL_API_URL",
-            "OPENPANEL_ENVIRONMENT",
-            "OPENPANEL_SCRIPT_URL",
-            "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT",
-            "NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT",
-            "NEXT_PUBLIC_GIT_SHA",
-        ):
-            assert key in env, key
+    for rel, slot_services in (
+        ("platform/30.todo/compose.yaml", ("todo-v4-14",)),
+        ("todo_v4_15/todo_v4_15/10.app/compose.yaml", ("app",)),
+    ):
+        doc = yaml.safe_load(load_stack(rel).compiled)
+        for slot_service in slot_services:
+            env = doc["services"][slot_service]["environment"]
+            for key in (
+                "S3_ENDPOINT",
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                "OPENPANEL_HEALTH_URL",
+                "OPENPANEL_CLIENT_ID",
+                "OPENPANEL_API_URL",
+                "OPENPANEL_ENVIRONMENT",
+                "OPENPANEL_SCRIPT_URL",
+                "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT",
+                "NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT",
+                "NEXT_PUBLIC_GIT_SHA",
+            ):
+                assert key in env, (rel, key)
 
 
 def test_todo_runtime_hooks_manifest_declares_all_five_slots(tmp_path) -> None:
@@ -1093,14 +1105,15 @@ def test_the_probe_timeout_is_the_fifteen_seconds_the_canary_deadline_assumes() 
 
 
 def test_probe_target_matches_the_compose_container_port_and_app_route() -> None:
-    by_name = {
-        probe.name: probe for probe in reg.service_attrs()["platform/todo"].probes
-    }
-    services = compose_services(COMPOSE)
-    for probe_name, svc_key in (
-        ("todo-canary-status", "todo-v4-15"),
-        ("todo-v4-14-canary-status", "todo-v4-14"),
+    v14_services = compose_services(COMPOSE)
+    v15_services = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")
+    for service_key, probe_name, services, svc_key in (
+        ("platform/todo", "todo-v4-14-canary-status", v14_services, "todo-v4-14"),
+        ("todo_v4_15/app", "todo-v4-15-app-http", v15_services, "app"),
     ):
+        by_name = {
+            probe.name: probe for probe in reg.service_attrs()[service_key].probes
+        }
         probe = by_name[probe_name]
         target = urlsplit(probe.target.replace("${ENV_SUFFIX}", "-staging"))
         service = services[svc_key]
@@ -1114,11 +1127,15 @@ def test_probe_target_matches_the_compose_container_port_and_app_route() -> None
 
 
 @pytest.mark.parametrize(
-    ("file", "name"), [("compose.yaml", "todo-v4-15"), ("preview.compose.yaml", "todo")]
+    ("file", "name"),
+    [
+        ("todo_v4_15/todo_v4_15/10.app/compose.yaml", "app"),
+        ("platform/30.todo/preview.compose.yaml", "todo"),
+    ],
 )
 def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
     """#2181: the 4.15 line of the SDK has no default provider and no default model."""
-    env = compose_services(SERVICE_DIR / file)[name]["environment"]
+    env = compose_services(ROOT / file)[name]["environment"]
     assert resolve(env["LLM_PROVIDER"], {}) == "zai"
     assert resolve(env["LLM_SMALL_MODEL"], {}) == "glm-5.3-flash"
 
@@ -1129,7 +1146,9 @@ def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
 def test_only_the_health_path_is_served_without_sso(domain_suffix, env_suffix) -> None:
     """Resolve the real routing decision for every path the app serves (Traefik rule
     language and priority order, not substring checks)."""
-    service = compose_services(COMPOSE)["todo-v4-15"]
+    service = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")[
+        "app"
+    ]
     issued = {
         "ENV_DOMAIN_SUFFIX": domain_suffix,
         "ENV_SUFFIX": env_suffix,
@@ -1137,7 +1156,7 @@ def test_only_the_health_path_is_served_without_sso(domain_suffix, env_suffix) -
     }
     labels = [resolve(label, issued) for label in service["labels"]]
     routers = routers_from_labels(labels)
-    host = f"todo{domain_suffix}.zitian.party"
+    host = f"todo-v4-15{domain_suffix}.zitian.party"
 
     forward_auth = {
         label.split("=", 1)[0].split(".")[3]

@@ -567,7 +567,7 @@ def test_vps_public_route_signals_registered_with_minute_tier_and_debounce() -> 
         and s.get("layer") == "vps"
         and str(s.get("signal", "")).endswith("-public-route")
     ]
-    assert len(vps_route_signals) == 14
+    assert len(vps_route_signals) == 15
 
     audit = _load_audit()
     for entry in vps_route_signals:
@@ -699,7 +699,7 @@ def test_the_current_registry_has_one_pager_per_condition(monkeypatch) -> None:
     }
     assert audit._condition_errors(inventory, [*inventory["signals"], rule]) == [
         "condition canary-todo has 2 paging owners: "
-        "['internal:production.todo-canary-status', "
+        "['internal:production.todo-v4-14-canary-status', "
         "'signoz:production.PlatformTodoProbeFailures.signoz']"
     ]
 

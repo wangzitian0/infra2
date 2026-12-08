@@ -82,6 +82,7 @@ services:
       - platform/30.todo/slots.yaml
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py
+      - todo_v4_15/todo_v4_15/*/deploy.py
       - uv.lock
 
   # platform/signoz renders otel-collector-config.yaml on the host (#1438). The
@@ -111,6 +112,7 @@ services:
       - platform/11.signoz/deploy.py
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py
+      - todo_v4_15/todo_v4_15/*/deploy.py
       - finance_report/finance_report/observability/dashboard.json
       - truealpha/truealpha/observability/dashboard.json
 

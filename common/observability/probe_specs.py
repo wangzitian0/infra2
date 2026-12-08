@@ -21,7 +21,7 @@ from __future__ import annotations
 ENV_SUFFIX_PLACEHOLDER = "${ENV_SUFFIX}"
 
 
-def render_probe_spec_text(attrs=None) -> str:
+def render_probe_spec_text(attrs=None, *, env: str | None = None) -> str:
     """Aggregate every registry service's ProbeFacets into the canonical
     ``INFRA_PROBE_SPECS`` text (one 8-field line per probe, ``${ENV_SUFFIX}``
     placeholders intact, no comments).
@@ -39,6 +39,8 @@ def render_probe_spec_text(attrs=None) -> str:
     seen: dict[str, str] = {}
     for service_id in sorted(attrs):
         meta = attrs[service_id]
+        if env == "production" and meta.not_yet_in_production:
+            continue
         for probe in meta.probes:
             if probe.name in seen:
                 raise ValueError(
@@ -195,6 +197,8 @@ def render_public_route_spec_text(env: str, domain: str, attrs=None) -> str:
     seen: dict[str, str] = {}
     for owner_id in sorted(attrs):
         meta = attrs[owner_id]
+        if is_production and meta.not_yet_in_production:
+            continue
         for facet in meta.public_routes:
             service_id = facet.service_id or owner_id
             prod_only = meta.prod_only

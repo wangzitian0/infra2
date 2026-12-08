@@ -439,10 +439,12 @@ def live_mismatches() -> list[str]:
         # Public route probes and their watchdog signals.
         routes = _public_route_names(app_tree)
         at_least(f"{app} public routes", len(routes))
+        is_staging_only = getattr(app_deployer, "not_yet_in_production", False)
+        signal_envs = {"staging": fixed["staging"]} if is_staging_only else fixed
         for name in routes:
             route = name.removeprefix(f"{row.dash}-").removesuffix("-public-route")
             check(f"{app} public route probe", prod.public_route_probe(route), name)
-            for env, names in fixed.items():
+            for env, names in signal_envs.items():
                 if names.watchdog_signal(route) not in signals:
                     out.append(
                         f"{app} {env}: no watchdog signal {names.watchdog_signal(route)!r}"
@@ -451,18 +453,17 @@ def live_mismatches() -> list[str]:
             names.watchdog_signal(
                 n.removeprefix(f"{row.dash}-").removesuffix("-public-route")
             )
-            for names in fixed.values()
+            for names in signal_envs.values()
             for n in routes
         }
+        env_pattern = "staging" if is_staging_only else "production|staging"
         check(
             f"{app} watchdog signals",
             derived_signals,
             {
                 s
                 for s in signals
-                if re.fullmatch(
-                    rf"(production|staging)\.{row.dash}-.+\.public-route", s
-                )
+                if re.fullmatch(rf"({env_pattern})\.{row.dash}-.+\.public-route", s)
             },
         )
     return out
@@ -639,14 +640,44 @@ def test_a_canary_row_gets_the_names_of_the_ssot_example() -> None:
     assert staging.hooks_manifest_path == "canary/todo/runtime-hooks.manifest.json"
     assert staging.bucket == "todo-v4-15-staging"
     assert staging.redis_prefix == "todo_v4_15:"
-    # The slot v4-15 of platform/todo owns these names today: rules 3 and 4 refuse the row.
     problems = validate_rows(
         (row,),
         repositories=["infra2-sdk"],
         platform_labels=platform_host_labels(),
         platform_databases=platform_database_names(),
     )
-    assert any("rule 3" in p for p in problems) and any("rule 4" in p for p in problems)
+    assert problems == []
+    # Platform slot v4-14 still owns database todo_4_14 (rule 3) and host todo-v4-14 (rule 4).
+    db_collision = validate_rows(
+        (
+            _row(
+                "todo_4_14",
+                repository="infra2-sdk",
+                path="canary/todo",
+                stores={"postgres": "shared", "redis": "shared"},
+                release_line="v4.14",
+            ),
+        ),
+        repositories=["infra2-sdk"],
+        platform_labels=platform_host_labels(),
+        platform_databases=platform_database_names(),
+    )
+    host_collision = validate_rows(
+        (
+            _row(
+                "todo_v4_14",
+                repository="infra2-sdk",
+                path="canary/todo",
+                stores={"postgres": "shared", "redis": "shared"},
+                release_line="v4.14",
+            ),
+        ),
+        repositories=["infra2-sdk"],
+        platform_labels=platform_host_labels(),
+        platform_databases=platform_database_names(),
+    )
+    assert any("rule 3" in p for p in db_collision)
+    assert any("rule 4" in p for p in host_collision)
 
 
 def test_app_standard_rules_and_observability_match_derived_telemetry_names() -> None:

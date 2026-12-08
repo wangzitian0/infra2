@@ -238,7 +238,10 @@ class AlertingDeployer(Deployer):
             resolve_env_suffix,
         )
 
-        text = resolve_env_suffix(render_probe_spec_text(), e.get("ENV_SUFFIX") or "")
+        text = resolve_env_suffix(
+            render_probe_spec_text(env=e.get("ENV", "production")),
+            e.get("ENV_SUFFIX") or "",
+        )
         return encode_specs_env_value(text)
 
     @classmethod

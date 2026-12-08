@@ -24,3 +24,10 @@ apps:
     companions: [data_engine]
     host: {label: truealpha, domain: truealpha.club}
     task_prefix: ta-
+
+  - id: todo_v4_15
+    repository: infra2-sdk
+    path: canary/todo
+    stores: {postgres: shared, redis: shared}
+    images: [infra2-canary-todo]
+    release_line: v4.15

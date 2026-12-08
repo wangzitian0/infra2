@@ -21,7 +21,7 @@ def test_todo_service_registered_in_service_registry() -> None:
     assert meta.service == "todo"
     assert meta.subdomain is None
     assert meta.service_port == 8000
-    assert meta.service_name == "todo-v4-15"
+    assert meta.service_name == "todo-v4-14"
     assert meta.compose_path == "platform/30.todo/compose.yaml"
     assert meta.data_path == ""
     assert meta.prod_only is False
@@ -66,7 +66,7 @@ def test_todo_traefik_dual_router_auth_contract() -> None:
     # The deployed text: x-routes compiles to these labels (#1822 Slice 2).
     content = yaml.safe_load(load_stack(compose_file).compiled)
 
-    labels = content["services"]["todo-v4-15"]["labels"]
+    labels = content["services"]["todo-v4-14"]["labels"]
     labels_dict = {}
     for item in labels:
         if "=" in item:
@@ -81,13 +81,13 @@ def test_todo_traefik_dual_router_auth_contract() -> None:
     from common.tests.traefik_rules import rule_matches
 
     public_rule = labels_dict.get(
-        "traefik.http.routers.platform-todo-public${ENV_DOMAIN_SUFFIX}.rule"
+        "traefik.http.routers.platform-todo-v4-14-public${ENV_DOMAIN_SUFFIX}.rule"
     )
     assert public_rule is not None
     public_rule = public_rule.replace("${ENV_DOMAIN_SUFFIX}", "").replace(
         "${INTERNAL_DOMAIN}", "zitian.party"
     )
-    host = "todo.zitian.party"
+    host = "todo-v4-14.zitian.party"
     assert rule_matches(public_rule, host=host, path="/api/health")
     for path in (
         "/api/canary/status",
@@ -100,32 +100,32 @@ def test_todo_traefik_dual_router_auth_contract() -> None:
     assert not rule_matches(public_rule, host="evil.example", path="/api/health")
     assert (
         labels_dict.get(
-            "traefik.http.routers.platform-todo-public${ENV_DOMAIN_SUFFIX}.priority"
+            "traefik.http.routers.platform-todo-v4-14-public${ENV_DOMAIN_SUFFIX}.priority"
         )
         == "100"
     )
     assert (
-        "traefik.http.routers.platform-todo-public${ENV_DOMAIN_SUFFIX}.middlewares"
+        "traefik.http.routers.platform-todo-v4-14-public${ENV_DOMAIN_SUFFIX}.middlewares"
         not in labels_dict
     )
 
     # 3. Protected router: priority 10, protected by Authentik ForwardAuth middleware
     assert (
         labels_dict.get(
-            "traefik.http.routers.platform-todo${ENV_DOMAIN_SUFFIX}.priority"
+            "traefik.http.routers.platform-todo-v4-14${ENV_DOMAIN_SUFFIX}.priority"
         )
         == "10"
     )
     assert (
         labels_dict.get(
-            "traefik.http.routers.platform-todo${ENV_DOMAIN_SUFFIX}.middlewares"
+            "traefik.http.routers.platform-todo-v4-14${ENV_DOMAIN_SUFFIX}.middlewares"
         )
-        == "todo-auth${ENV_DOMAIN_SUFFIX}@docker"
+        == "todo-v4-14-auth${ENV_DOMAIN_SUFFIX}@docker"
     )
 
     # 4. Middleware forwardauth points to authentik server
     mw_addr = labels_dict.get(
-        "traefik.http.middlewares.todo-auth${ENV_DOMAIN_SUFFIX}.forwardauth.address"
+        "traefik.http.middlewares.todo-v4-14-auth${ENV_DOMAIN_SUFFIX}.forwardauth.address"
     )
     assert mw_addr is not None
     assert "platform-authentik-server${ENV_SUFFIX}:9000" in mw_addr
@@ -155,7 +155,10 @@ def test_portal_config_template_contains_canary_todo() -> None:
             todo_item = item
             break
     assert todo_item is not None, "Canary Todo item not found in Homer config"
-    assert todo_item["url"] == "https://todo{{ENV_DOMAIN_SUFFIX}}.{{INTERNAL_DOMAIN}}"
+    assert (
+        todo_item["url"]
+        == "https://todo-v4-15{{ENV_DOMAIN_SUFFIX}}.{{INTERNAL_DOMAIN}}"
+    )
     assert todo_item["tag"] == "canary"
 
 

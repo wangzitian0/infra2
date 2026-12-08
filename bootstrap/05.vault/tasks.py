@@ -419,19 +419,15 @@ def _vault_token_targets(root_dir: str) -> list[VaultTokenTarget]:
     Dynamically discovered from filesystem layers so newly added services
     do not require manual registration in this file (SSOT convergence).
     """
+    from pathlib import Path
+
+    from common.deploy.instance_names import app_layers
+
+    apps = app_layers(Path(root_dir))
     candidate_layers = [
         ("bootstrap", os.path.join(root_dir, "bootstrap"), "bootstrap"),
         ("platform", os.path.join(root_dir, "platform"), "platform"),
-        (
-            "finance_report",
-            os.path.join(root_dir, "finance_report", "finance_report"),
-            "finance_report",
-        ),
-        (
-            "truealpha",
-            os.path.join(root_dir, "truealpha", "truealpha"),
-            "truealpha",
-        ),
+        *[(app_id, str(app_path), app_id) for app_id, app_path in sorted(apps.items())],
     ]
 
     # Also discover any top-level application projects not in standard layers
@@ -443,8 +439,7 @@ def _vault_token_targets(root_dir: str) -> list[VaultTokenTarget]:
         ".venv",
         "bootstrap",
         "platform",
-        "finance_report",
-        "truealpha",
+        *apps.keys(),
         "docs",
         "common",
         "tools",

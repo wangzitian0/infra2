@@ -3268,6 +3268,15 @@ def check_public_edge(
     return "; ".join(details)
 
 
+def _canary_line_in_production(line: CanaryLine) -> bool:
+    if not line.is_app_path:
+        return True
+    try:
+        return not service_spec(line.service).not_yet_in_production
+    except (KeyError, ValueError):
+        return True
+
+
 def check_public_ingress(
     target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
 ) -> str:
@@ -3283,6 +3292,7 @@ def check_public_ingress(
     hosts = [
         h
         for line in deployed_canary_lines(after, repo_root)
+        if not (env_name == "production" and not _canary_line_in_production(line))
         if (h := line.sso_host(env_name))
     ]
     if not hosts:
@@ -3828,6 +3838,8 @@ def run_operation(
     ):
         # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
         for line in deployed_canary_lines(args.after, repo_root):
+            if promote_prod and not _canary_line_in_production(line):
+                continue
             line_deployed = promote_prod or (
                 line.service in all_op_applied
                 and deploy_outcomes.get(line.service) != "skipped"
