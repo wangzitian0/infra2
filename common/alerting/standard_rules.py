@@ -52,20 +52,47 @@ def _error_logs(
     return rule
 
 
+_APP_ALERT_NAMES: dict[str, str] = {
+    "finance_report/app": "FinanceReportBackendErrorLogs",
+    "truealpha/app": "TrueAlphaAppErrorLogs",
+    "truealpha/data_engine": "TrueAlphaDataEngineErrorLogs",
+}
+
+
+def _pascal_token(raw: str) -> str:
+    return "".join(
+        part[:1].upper() + part[1:]
+        for part in raw.replace("-", "_").split("_")
+        if part
+    )
+
+
+def build_app_standard_rules(apps_path=None) -> tuple[dict[str, Any], ...]:
+    """Derive per-App error-log rules from ``harness/apps.yaml`` (#2245)."""
+    from common.deploy.instance_names import APPS_YAML, instance_names, load_app_rows
+
+    rows = load_app_rows(apps_path or APPS_YAML)
+    rules: list[dict[str, Any]] = []
+    for row in rows:
+        names = instance_names(row, "production", platform_domain="zitian.party")
+        for service in row.services:
+            service_id = names.service_key(service)
+            alert_name = _APP_ALERT_NAMES.get(service_id) or (
+                f"{_pascal_token(row.id)}{_pascal_token(service)}ErrorLogs"
+            )
+            rules.append(
+                _error_logs(
+                    alert_name,
+                    service_id,
+                    names.telemetry_name(service.replace("_", "-")),
+                    10,
+                )
+            )
+    return tuple(rules)
+
+
 STANDARD_RULES: tuple[dict[str, Any], ...] = (
-    _error_logs(
-        "FinanceReportBackendErrorLogs",
-        "finance_report/app",
-        "finance-report-backend",
-        10,
-    ),
-    _error_logs("TrueAlphaAppErrorLogs", "truealpha/app", "truealpha-app", 10),
-    _error_logs(
-        "TrueAlphaDataEngineErrorLogs",
-        "truealpha/data_engine",
-        "truealpha-data-engine",
-        10,
-    ),
+    *build_app_standard_rules(),
     _error_logs(
         "PlatformAlertingErrorLogs", "platform/alerting", "platform-alerting", 5
     ),

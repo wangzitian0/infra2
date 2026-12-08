@@ -247,7 +247,7 @@ def build_signoz_metric_alert_rule_payload(
     promql: str,
     channel_names: list[str],
     summary: str,
-    service_name: str = "finance-report-backend",
+    service_name: str = "service",
     severity: str = "warning",
     threshold: float = 0,
     threshold_unit: str = "",

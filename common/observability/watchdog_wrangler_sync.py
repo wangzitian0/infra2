@@ -18,10 +18,12 @@ REPOS_PATH = ROOT / "harness/repos.yaml"
 WRANGLER_PATH = ROOT / "cloudflare/infra-watchdog/wrangler.toml"
 
 _DURATION_MULTIPLIERS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-_SERVICE_TO_HARNESS_ID = {
-    "finance_report/app": "finance-report",
-    "truealpha/app": "truealpha",
-}
+
+
+def _service_to_harness_id() -> dict[str, str]:
+    from common.deploy.instance_names import load_app_rows
+
+    return {f"{row.id}/app": row.repository for row in load_app_rows()}
 
 
 def _parse_duration_seconds(raw: object, *, signal_id: str) -> int:
@@ -79,7 +81,7 @@ def build_worker_vars(
             url = str(signal.get("url") or "")
             if not url:
                 raise ValueError(f"{signal_id}: missing url")
-            harness_id = _SERVICE_TO_HARNESS_ID.get(service_id)
+            harness_id = _service_to_harness_id().get(service_id)
             if harness_id and harness_id in harness_prod:
                 expected_url = harness_prod[harness_id]
                 if urlparse(url).netloc != urlparse(expected_url).netloc:
