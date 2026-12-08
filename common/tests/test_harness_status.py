@@ -913,6 +913,22 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
     assert count_prompt_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS
     assert count_prompt_status.train_gate["prod_gatekeeper"] == "PROMPT_REQUIRED"
 
+    # Case 4: one PR fewer than PROD_PROMPT_PRS within 20h -> SILENT
+    below_status = observe_online(
+        _status(),
+        tmp_path,
+        _manifest(),
+        fetcher=FakeFetcher(BODIES),
+        marker_status=_markers(BEHIND),
+        now=lambda: now_dt,
+        runner=make_runner(
+            [twenty_hours_ago] * (PROD_PROMPT_PRS - 6), [twenty_hours_ago] * 3
+        ),
+    )
+    assert below_status.train_gate is not None
+    assert below_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS - 1
+    assert below_status.train_gate["prod_gatekeeper"] == "SILENT"
+
 
 def test_online_status_reports_sdk_locks_and_iac_runner(tmp_path: Path) -> None:
     (tmp_path / "uv.lock").write_text("# mock lock", encoding="utf-8")
