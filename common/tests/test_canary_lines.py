@@ -263,30 +263,70 @@ def test_a_red_check_of_the_pinned_patch_refuses_it_after_an_older_proof() -> No
         _record("tag:v2", {"platform/todo:staging_gate#4.15.5": True}),
     ]
     found = sdk_pin_verdicts(["4.15.5", "4.15.4"], records, LINES)
-    assert found["4.15.5"][0] is False and "canary_verify#4.15.5" in found["4.15.5"][1]
+    assert found["4.15.5"] == (
+        False,
+        "a Staging record of Canary line 4.15 (tag:v3) has red checks canary_verify#4.15.5",
+    )
     # The red record is newer than the proof of 4.15.5: no pin passes on that proof.
-    assert found["4.15.4"][0] is False
-    assert found["4.15.4"][1].endswith(
-        "has red checks canary_verify#4.15.5, and no older record proves a version "
-        "older than 4.15.5"
+    assert found["4.15.4"] == (
+        False,
+        "a Staging record of Canary line 4.15 (tag:v3) has red checks canary_verify#4.15.5; "
+        "that record is newer than the proof of 4.15.5 in tag:v2",
     )
 
 
-def test_a_red_check_cancels_each_older_proof_of_its_version_or_a_newer_one() -> None:
-    """A pin older than the red version needs a proof of a version older than the red one.
+def test_a_red_check_at_the_newest_proof_refuses_the_line_and_ends_the_scan() -> None:
+    """The newest proof decides. An older proof is not read after a newer red check.
 
     ### Mutation evidence
-    - A rule that lets the proof of `tag:v6` or of `tag:v5` decide fails this test.
+    - A rule that reads on to the proof of `tag:v4` passes 4.15.5 and fails this test.
+    - A rule that lets the proof of `tag:v6` pass its pins fails this test.
     """
-    red = _record("tag:v7", {"platform/todo:staging_gate#4.15.6": False})
-    same = _record("tag:v6", {"platform/todo:staging_gate#4.15.6": True})
-    newer = _record("tag:v5", {"platform/todo:staging_gate#4.15.7": True})
-    own = _record("tag:v4", {"platform/todo:staging_gate#4.15.5": True})
-    found = sdk_pin_verdicts(["4.15.5", "4.15.4"], [red, same, newer, own], LINES)
-    assert found["4.15.5"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v4")
-    assert found["4.15.4"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v4")
-    found = sdk_pin_verdicts(["4.15.5"], [red, same, newer], LINES)
-    assert found["4.15.5"][0] is False and "tag:v7" in found["4.15.5"][1]
+    records = _Counted(
+        [
+            _record("tag:v7", {"platform/todo:staging_gate#4.15.6": False}),
+            _record("tag:v6", {"platform/todo:staging_gate#4.15.6": True}),
+            _record("tag:v5", {"platform/todo:staging_gate#4.15.7": True}),
+            _record("tag:v4", {"platform/todo:staging_gate#4.15.5": True}),
+        ]
+    )
+    found = sdk_pin_verdicts(["4.15.5", "4.15.4"], records, LINES)
+    for pin in ("4.15.5", "4.15.4"):
+        assert found[pin][0] is False
+        assert found[pin][1].endswith("newer than the proof of 4.15.6 in tag:v6")
+    assert records.read == 2  # the scan of the line ends at its newest proof
+
+
+def test_a_red_check_with_no_older_proof_refuses_each_pin_of_the_line() -> None:
+    records = [_record("tag:v7", {"platform/todo:staging_gate#4.15.6": False})]
+    found = sdk_pin_verdicts(["4.15.6", "4.15.5"], records, LINES)
+    assert found["4.15.6"][0] is False and "tag:v7" in found["4.15.6"][1]
+    assert found["4.15.5"] == (
+        False,
+        "a Staging record of Canary line 4.15 (tag:v7) has red checks staging_gate#4.15.6, "
+        "and no older Staging record that was read proves Canary line 4.15",
+    )
+
+
+def test_a_red_check_of_one_line_does_not_cancel_the_proof_of_another_line() -> None:
+    """### Mutation evidence
+    - A rule that keeps one red version for all lines refuses 4.15.5 and fails this test.
+    """
+    records = [
+        _record("tag:v3", {"platform/todo:staging_gate#4.14.4": False}),
+        _record(
+            "tag:v2",
+            {
+                "platform/todo:staging_gate#4.15.5": True,
+                "platform/todo:staging_gate#4.14.4": True,
+            },
+        ),
+    ]
+    found = sdk_pin_verdicts(["4.15.5", "4.14.4", "4.14.3"], records, LINES)
+    assert found["4.15.5"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v2")
+    assert found["4.14.4"][0] is False and "tag:v3" in found["4.14.4"][1]
+    assert found["4.14.3"][0] is False
+    assert found["4.14.3"][1].endswith("newer than the proof of 4.14.4 in tag:v2")
 
 
 def test_the_oldest_red_version_of_a_record_decides() -> None:
@@ -302,12 +342,12 @@ def test_the_oldest_red_version_of_a_record_decides() -> None:
             },
         ),
         _record("tag:v2", {"platform/todo:staging_gate#4.15.5": True}),
-        _record("tag:v1", {"platform/todo:staging_gate#4.15.4": True}),
     ]
     found = sdk_pin_verdicts(["4.15.6", "4.15.5", "4.15.4"], records, LINES)
     assert found["4.15.6"][0] is False and "tag:v3" in found["4.15.6"][1]
     assert found["4.15.5"][0] is False and "tag:v3" in found["4.15.5"][1]
-    assert found["4.15.4"] == (True, "Canary line 4.15 proved 4.15.4 in tag:v1")
+    assert found["4.15.4"][0] is False
+    assert found["4.15.4"][1].endswith("newer than the proof of 4.15.5 in tag:v2")
 
 
 _PATCHES = ("4.15.4", "4.15.5", "4.15.6")
@@ -320,39 +360,38 @@ def _histories(depth: int):
         yield from itertools.product(kinds, repeat=length)
 
 
-def test_each_pass_has_a_proof_that_no_newer_record_made_red() -> None:
+def test_a_pin_passes_only_on_the_newest_proof_with_no_newer_red_check_at_its_version() -> (
+    None
+):
     """The rule over each history of 1 to 4 records of one line (1554 histories, 3 pins).
 
-    - Sound: a pin passes only on a green ``staging_gate`` of a version ``>=`` the pin, and
-      no newer record is red at that version or an older one.
-    - No lockout: a pin with such a proof passes when each newer record is red at a version
-      newer than the proof.
+    A pin passes when, and only when, the newest green ``staging_gate`` of the history has a
+    version ``>=`` the pin and each newer record is red at a version newer than that proof.
+    Thus an older proof never passes a pin, and a red Canary release of a newer patch does
+    not refuse a pin that the newest proof covers.
     """
+    passes = 0
     for history in _histories(4):
         records = [
             _record(f"tag:r{index}", {f"platform/todo:staging_gate#{patch}": ok})
             for index, (patch, ok) in enumerate(history)
         ]
         found = sdk_pin_verdicts(_PATCHES, records, LINES)
+        proofs = [index for index, (_patch, green) in enumerate(history) if green]
         for pin in _PATCHES:
             ok, reason = found[pin]
-            standing = [
-                index
-                for index, (patch, green) in enumerate(history)
-                if green
-                and version_key(patch) >= version_key(pin)
-                and all(
-                    version_key(red_patch) > version_key(patch)
-                    for red_patch, red_green in history[:index]
-                    if not red_green
+            expected = False
+            if proofs:
+                proved = version_key(history[proofs[0]][0])
+                expected = proved >= version_key(pin) and all(
+                    version_key(red_patch) > proved
+                    for red_patch, _green in history[: proofs[0]]
                 )
-            ]
+            assert ok is expected, (history, pin, reason)
             if ok:
-                used = int(reason.rsplit("tag:r", 1)[1])
-                assert used in standing, (history, pin, reason)
-            for index in standing:
-                if all(not green for _patch, green in history[:index]):
-                    assert ok, (history, pin, reason)
+                passes += 1
+                assert reason.endswith(f"in tag:r{proofs[0]}"), (history, pin, reason)
+    assert passes > 0
 
 
 def test_a_pin_of_a_line_with_no_canary_is_refused_with_no_record_read() -> None:

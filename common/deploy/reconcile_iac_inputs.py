@@ -3159,14 +3159,6 @@ def assert_runner_sdk_covers_ref(
     return f"runner infra2-sdk {runner_version} >= {after} locked {ref_version}"
 
 
-def _canary_lines_at_ref(ref: str, repo_root: Path) -> tuple[CanaryLine, ...]:
-    """The Canary lines of git ref ``ref``; none when the ref has no slot manifest."""
-    try:
-        return canary_lines(repo_root, ref=ref)
-    except ValueError:
-        return ()
-
-
 @functools.lru_cache(maxsize=8)
 def _release_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]:
     return canary_lines(repo_root, ref=after)
@@ -3179,13 +3171,27 @@ def deployed_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]
     checkout can differ from the lines that run. Raise when ``after`` has no slot manifest.
     With no ``after`` (a local run), read the checkout.
 
-    A process reads a release one time. ``run_operation`` reads it before the first deploy
-    unit of each run that applies a deploy, so a read after the deploy gives the same lines
-    and does not fail.
+    A process reads the release ``after`` one time. ``run_operation`` reads it before the
+    first deploy unit of each run that applies a deploy, so a read after the deploy gives the
+    same lines and does not fail.
     """
     if not after:
         return canary_lines(repo_root)
     return _release_canary_lines(after, Path(repo_root))
+
+
+def _canary_lines_unchanged(before: str, after: str, repo_root: Path) -> bool:
+    """True when the releases ``before`` and ``after`` hold the same Canary lines.
+
+    False when the slot manifest of ``before`` or of ``after`` cannot be read: an unreadable
+    manifest is not proof that the lines are the same.
+    """
+    try:
+        return canary_lines(repo_root, ref=before) == deployed_canary_lines(
+            after, repo_root
+        )
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return False
 
 
 def _manual_canary_line_env(
@@ -3397,14 +3403,7 @@ def _service_hash_skip_allowed(
         if not before_tags or not after_tag or before_tags.get(app_key) != after_tag:
             return False
     elif service == CANARY_SLOT_SERVICE:
-        try:
-            if _canary_lines_at_ref(train.before, repo_root) != _canary_lines_at_ref(
-                after, repo_root
-            ):
-                return False
-        except (OSError, subprocess.SubprocessError):
-            # A failed git read is not proof that the lines are the same.
-            return False
+        return _canary_lines_unchanged(train.before, after, repo_root)
     return True
 
 

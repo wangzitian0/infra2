@@ -83,19 +83,26 @@ _REAL_DEPLOYED_CANARY_LINES = reconcile.deployed_canary_lines
 
 @pytest.fixture(autouse=True)
 def deployed_line_reads(monkeypatch) -> list[tuple[str, Path]]:
-    """Offline tests deploy release tags that hold no slot manifest. They read the Canary
-    lines of the checkout, and each read records the release that the run asked for. A test
-    repository with no slot manifest reads the lines of this checkout.
+    """Offline tests deploy release tags that are not git refs of the test repository. They
+    read the Canary lines of its work tree, and each read records the release that the run
+    asked for. A test repository that applies a deploy holds a slot manifest
+    (``_write_slot_manifest``).
     test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release tests the real reader."""
     reads: list[tuple[str, Path]] = []
 
     def _lines(after: str, repo_root: Path):
         reads.append((after, Path(repo_root)))
-        has_manifest = (Path(repo_root) / CANARY_SLOTS_REL).is_file()
-        return canary_lines(repo_root if has_manifest else ROOT)
+        return canary_lines(repo_root)
 
     monkeypatch.setattr(reconcile, "deployed_canary_lines", _lines)
     return reads
+
+
+def _write_slot_manifest(repo: Path) -> None:
+    """Give the test repository ``repo`` the Canary slot manifest of this checkout."""
+    target = repo / CANARY_SLOTS_REL
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text((ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"), "utf-8")
 
 
 def test_plan_selects_alerting_when_baked_tooling_changes() -> None:
@@ -246,21 +253,45 @@ def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> 
     assert reconcile._staging_before_tag(["v3.2.67", "v3.2.66", "v3.2.65"]) == "v3.2.66"
 
 
-def test_canary_lines_at_ref_reads_the_slots_of_the_ref(tmp_path) -> None:
-    slots = tmp_path / "platform/30.todo/slots.yaml"
+def test_canary_lines_unchanged_reads_both_releases_and_fails_closed(
+    monkeypatch, tmp_path
+) -> None:
+    """Two real git reads: equal lines, changed lines, and a release with no slot manifest."""
+    monkeypatch.setattr(reconcile, "deployed_canary_lines", _REAL_DEPLOYED_CANARY_LINES)
+    reconcile._release_canary_lines.cache_clear()
+
+    def _git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, timeout=60)
+
+    _git("init", "-q")
+    _git("config", "user.email", "t@e.invalid")
+    _git("config", "user.name", "t")
+    (tmp_path / "readme").write_text("no slots\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "no slots")
+    _git("tag", "v0.0.1")
+    slots = tmp_path / CANARY_SLOTS_REL
     slots.parent.mkdir(parents=True)
-    slots.write_text(
-        (ROOT / "platform/30.todo/slots.yaml").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "t@e.invalid"], cwd=tmp_path, check=True
-    )
-    subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "slots"], cwd=tmp_path, check=True)
-    assert reconcile._canary_lines_at_ref("HEAD", tmp_path) == canary_lines(ROOT)
+    slots.write_text((ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"), "utf-8")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "slots")
+    _git("tag", "v0.0.2")
+    manifest = yaml.safe_load((ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"))
+    assert len(manifest["slots"]) >= 2, "the checkout must hold two Canary lines"
+    manifest["slots"] = [slot for slot in manifest["slots"] if slot.get("primary")]
+    slots.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "one slot")
+    _git("tag", "v0.0.3")
+    try:
+        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.2", tmp_path) is True
+        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.3", tmp_path) is False
+        assert reconcile._canary_lines_unchanged("v0.0.1", "v0.0.2", tmp_path) is False
+        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.1", tmp_path) is False
+        # No release holds a slot manifest: that is not proof of equal lines.
+        assert reconcile._canary_lines_unchanged("v0.0.1", "v0.0.1", tmp_path) is False
+    finally:
+        reconcile._release_canary_lines.cache_clear()
 
 
 def test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release(
@@ -1552,6 +1583,7 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
     from common.deploy.stage_hooks import HookRunResult
     from common.deploy.git_refs import ResolvedRef
 
+    _write_slot_manifest(tmp_path)
     repos_yaml = tmp_path / "harness" / "repos.yaml"
     repos_yaml.parent.mkdir(parents=True, exist_ok=True)
     repos_yaml.write_text(
@@ -1660,6 +1692,7 @@ def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(
     from common.deploy.stage_hooks import HookRunResult
     from common.deploy.git_refs import ResolvedRef
 
+    _write_slot_manifest(tmp_path)
     repos_yaml = tmp_path / "harness" / "repos.yaml"
     repos_yaml.parent.mkdir(parents=True, exist_ok=True)
     repos_yaml.write_text(
@@ -3179,6 +3212,7 @@ def _hook_env_run(monkeypatch, tmp_path, *, slot: str, promote: bool) -> list[ob
     """Run the train through `hook_env` with TA_EMAIL set and `slot` requiring it."""
     from common.deploy.git_refs import ResolvedRef
 
+    _write_slot_manifest(tmp_path)
     (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\nrepositories:\n"
@@ -4953,6 +4987,7 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     assert current_match
     locked_ver = current_match.group(1)
 
+    _write_slot_manifest(tmp_path)
     (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
@@ -5727,6 +5762,7 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
     the locked SDK of each App, and each App is checked against that one result (#1635)."""
     from common.deploy.git_refs import ResolvedRef
 
+    _write_slot_manifest(tmp_path)
     (tmp_path / "harness").mkdir(parents=True)
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\nrepositories:\n"

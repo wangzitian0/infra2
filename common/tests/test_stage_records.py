@@ -955,25 +955,32 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
 
 
 @pytest.mark.parametrize(
-    "changed_file",
+    ("changed_file", "error"),
     [
-        "platform/12.alerting/compose.yaml",
+        ("platform/12.alerting/compose.yaml", ValueError("no slots.yaml")),
         # No Canary deploy: `public_ingress` still reads the lines after this deploy.
-        "finance_report/finance_report/01.postgres/compose.yaml",
+        (
+            "finance_report/finance_report/01.postgres/compose.yaml",
+            ValueError("no slots.yaml"),
+        ),
+        # A git read that does not end is an unreadable manifest too.
+        ("platform/12.alerting/compose.yaml", subprocess.TimeoutExpired("git", 30)),
+        ("platform/12.alerting/compose.yaml", OSError("git is not installed")),
     ],
 )
 def test_an_unreadable_slot_manifest_stops_the_operation_before_the_deploy(
-    monkeypatch, tmp_path, changed_file
+    monkeypatch, tmp_path, changed_file, error
 ) -> None:
-    """A release with no slot manifest fails `canary_lines` and deploys nothing (#2239).
+    """A release with no readable slot manifest fails `canary_lines` and deploys nothing (#2239).
 
     ### Mutation evidence
     - A `canary_lines` check that runs only when `platform/todo` deploys fails the second case.
     - A deploy command before the checks fails `deployed == []`.
+    - A check that catches only `ValueError` writes no `operation` record in the last two cases.
     """
 
-    def _no_manifest(after: str, _root: Path):
-        raise ValueError(f"cannot read {after}:platform/30.todo/slots.yaml")
+    def _no_manifest(_after: str, _root: Path):
+        raise error
 
     monkeypatch.setattr(reconcile, "deployed_canary_lines", _no_manifest)
     records = tmp_path / "records"
@@ -1910,8 +1917,9 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
     monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    # The release before holds the Canary lines of the checkout, as the release after.
     monkeypatch.setattr(
-        reconcile, "_canary_lines_at_ref", lambda *_a, **_k: canary_lines()
+        reconcile, "canary_lines", lambda root, *, ref="": canary_lines(root)
     )
     monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
     monkeypatch.setattr(
@@ -2051,18 +2059,64 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
     monkeypatch.setenv("GITHUB_REPOSITORY", "   ")
     assert reconcile.default_github_repository() == "wangzitian0/infra2"
 
-    # 4. A failed git read of the Canary lines is not proof of equal lines -> fail closed
-    def _git_timeout(*_a, **_k):
-        raise subprocess.TimeoutExpired("git", 30)
 
-    monkeypatch.setattr(reconcile, "_canary_lines_at_ref", lambda *_a, **_k: ())
-    skipped = {"outcomes": {"platform/todo": "skipped"}, "train": train}
-    assert reconcile._service_hash_skip_allowed(
-        "platform/todo", after="v9.9.2", repo_root=ROOT, **skipped
+def _raise(error: Exception):
+    def _reader(*_a, **_k):
+        raise error
+
+    return _reader
+
+
+_NO_MANIFEST = ValueError("cannot read v9.9.1:platform/30.todo/slots.yaml")
+_GIT_TIMEOUT = subprocess.TimeoutExpired("git", 30)
+
+
+@pytest.mark.parametrize(
+    ("before_reader", "after_reader", "allowed"),
+    [
+        (None, None, True),
+        (lambda *_a, **_k: canary_lines()[:1], None, False),
+        (_raise(_NO_MANIFEST), None, False),
+        (_raise(_GIT_TIMEOUT), None, False),
+        (None, _raise(_NO_MANIFEST), False),
+        (None, _raise(_GIT_TIMEOUT), False),
+        (_raise(_NO_MANIFEST), _raise(_NO_MANIFEST), False),
+    ],
+)
+def test_a_canary_hash_skip_needs_two_readable_and_equal_slot_manifests(
+    monkeypatch, before_reader, after_reader, allowed
+) -> None:
+    """An unreadable slot manifest is not proof that the Canary lines are the same (#2239).
+
+    ### Mutation evidence
+    - A reader that gives no line for an unreadable manifest allows the last case and fails.
+    - A rule that does not catch `subprocess.SubprocessError` raises in the timeout cases.
+    """
+    assert len(canary_lines()) >= 2, "the checkout must hold two Canary lines"
+    monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        reconcile,
+        "canary_lines",
+        before_reader or (lambda root, *, ref="": canary_lines(root)),
     )
-    monkeypatch.setattr(reconcile, "_canary_lines_at_ref", _git_timeout)
-    assert not reconcile._service_hash_skip_allowed(
-        "platform/todo", after="v9.9.2", repo_root=ROOT, **skipped
+    if after_reader:
+        monkeypatch.setattr(reconcile, "deployed_canary_lines", after_reader)
+    train = reconcile.TrainPlan(
+        plan=reconcile.build_plan(["platform/12.alerting/compose.yaml"]),
+        commands=[],
+        applied=[],
+        slots="staging_gate",
+        before="v9.9.1",
+    )
+    assert (
+        reconcile._service_hash_skip_allowed(
+            "platform/todo",
+            outcomes={"platform/todo": "skipped"},
+            train=train,
+            after="v9.9.2",
+            repo_root=ROOT,
+        )
+        is allowed
     )
 
 
