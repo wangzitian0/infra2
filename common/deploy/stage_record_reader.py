@@ -49,6 +49,12 @@ from common.deploy.github_api import (
     is_transient,
     with_retry,
 )
+from common.deploy.stage_record import (
+    CI_ENV,
+    PROD_ENV,
+    SCHEDULED_AUDIT_ENV,
+    STAGING_ENV,
+)
 
 AGENT = "infra2-stage-records/1.0"
 PREFIX = "stage-"
@@ -64,16 +70,16 @@ ON_MAIN = ("behind", "identical")
 _RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"
 #: env -> (workflow path, events that may write its records)
 WRITERS: dict[str, tuple[str, frozenset[str]]] = {
-    "staging.release_validation": (
+    STAGING_ENV: (
         _RECONCILE,
         frozenset({"push", "workflow_dispatch"}),
     ),
-    "staging.provider_regression": (
+    SCHEDULED_AUDIT_ENV: (
         ".github/workflows/ops-checks.yml",
         frozenset({"schedule", "workflow_dispatch"}),
     ),
-    "prod.release_integrity": (_RECONCILE, frozenset({"push", "workflow_dispatch"})),
-    "github_ci.merge_authority": (
+    PROD_ENV: (_RECONCILE, frozenset({"push", "workflow_dispatch"})),
+    CI_ENV: (
         ".github/workflows/infra-ci.yml",
         frozenset({"push"}),
     ),
@@ -350,7 +356,7 @@ def _canary_sdk_verdict(rec: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """Return ``(passed_sdks, revoked_sdks)`` for one qualifying stage record."""
     phase = rec.get("phase")
     if (
-        rec.get("env") != "staging.release_validation"
+        rec.get("env") != STAGING_ENV
         or phase not in ("post", "operation")
         or rec.get("event") not in ("tag", "push")
     ):
@@ -430,7 +436,7 @@ def verified_sdk_versions(
         resolved_repo,
         resolved_token,
         opener,
-        prefix=_env_prefix("staging.release_validation"),
+        prefix=_env_prefix(STAGING_ENV),
         subject="",
         phase="",
         since=since,

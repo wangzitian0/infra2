@@ -31,6 +31,7 @@ from common.deploy.release_markers import (  # noqa: E402
     version_key,
 )
 from common.deploy.github_api import get_json  # noqa: E402
+from common.deploy.stage_record import PROD_ENV, STAGING_ENV  # noqa: E402
 from common.deploy.stage_record_reader import AGENT, list_records, open_url  # noqa: E402
 
 LOOKBACK_DAYS = 30
@@ -91,12 +92,8 @@ def main() -> int:
         return 2
     since = datetime.now(timezone.utc) - timedelta(days=LOOKBACK_DAYS)
     try:
-        staging = list_records(
-            repo, token, env="staging.release_validation", phase="post", since=since
-        )
-        production = list_records(
-            repo, token, env="prod.release_integrity", phase="post", since=since
-        )
+        staging = list_records(repo, token, env=STAGING_ENV, phase="post", since=since)
+        production = list_records(repo, token, env=PROD_ENV, phase="post", since=since)
     except (
         RuntimeError
     ) as exc:  # the records are unread: a reminder never fails the run

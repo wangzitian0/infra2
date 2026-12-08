@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from common.core.ci_contract import parse_github_time
+from common.core.constants import APP_HEALTH_PATH
 from common.deploy.routing import resolve_service_url
 
 from common.alerting import (
@@ -703,13 +704,13 @@ def fetch_estate_app_health(
         envs: dict[str, dict[str, str]] = {}
         for env_name in ("production", "staging"):
             url = (
-                f"https://{custom_domain}/api/health"
+                f"https://{custom_domain}{APP_HEALTH_PATH}"
                 if env_name == "production" and custom_domain
                 else resolve_service_url(
                     slug,
                     env_name,
                     base_domain=service_domain,
-                    path="/api/health",
+                    path=APP_HEALTH_PATH,
                 )
             )
             try:

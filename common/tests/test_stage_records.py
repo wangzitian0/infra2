@@ -1403,7 +1403,7 @@ def test_staging_provider_regression_writer_and_scheduled_audit_stage_record(
     monkeypatch, tmp_path
 ) -> None:
     """scheduled_audit emits a valid staging.provider_regression StageRecord and WRITERS trusts ops-checks.yml."""
-    assert stage_records.WRITERS["staging.provider_regression"] == (
+    assert stage_records.WRITERS[writer.SCHEDULED_AUDIT_ENV] == (
         ".github/workflows/ops-checks.yml",
         frozenset({"schedule", "workflow_dispatch"}),
     )

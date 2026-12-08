@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from common.core._sdk_wire import sdk_version_from_lock_text
-from common.core.constants import APP_SOURCES
+from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
 from common.deploy.canary_pin import (
     APP_SDK_RANGE,
     _version_tuple,
@@ -60,7 +60,7 @@ def check_prod_canary_health(
     http_get: Callable[[str, float], tuple[int, str]] | None = None,
 ) -> None:
     """Require live production Canary Todo /api/health and canary verdict to pass."""
-    url = f"https://todo.{domain.strip()}/api/health"
+    url = f"https://todo.{domain.strip()}{APP_HEALTH_PATH}"
     try:
         if http_get is not None:
             status, raw = http_get(url, 10.0)
