@@ -185,11 +185,10 @@ def inventory_ids_not_in_production() -> frozenset[str]:
     """Inventory ids with no production deployment yet -- DERIVED, not declared
     twice (#542, replacing the hand-kept NOT_YET_IN_PRODUCTION constant).
     """
-    from common.deploy.env_config import services_without_prod_compose
     from common.core.registry import bootstrap_facet_attrs, service_attrs
 
     metas = {**bootstrap_facet_attrs(), **service_attrs()}
-    owners = services_without_prod_compose() | {
+    owners = {
         service_id for service_id, meta in metas.items() if meta.not_yet_in_production
     }
     excluded: set[str] = set()

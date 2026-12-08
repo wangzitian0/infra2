@@ -1,14 +1,17 @@
-"""Tests for tools/app_compose_id_drift.py (#524).
+"""Tests for common/deploy/compose_id_drift.py (#524, #2245).
 
-Uses a fake DokployClient (FakeDokploy-style, matching common/tests/test_deploy_primitive.py)
-so the check is exercised without any live Dokploy/network access.
+A fake Dokploy client answers ``list_projects``, so no test reads the live Dokploy.
 """
 
 from __future__ import annotations
 
+import pytest
+
 from common.deploy import compose_id_drift as drift
-from common.deploy.env_config import ComposeTarget
-from common.tests.fakes import FakeDokployLookup
+from common.deploy.env_config import ComposeTarget, app_compose_targets
+from common.tests.fakes import FakeDokployProjects
+
+STAGING = ("finance_report", "staging")
 
 
 def _target(
@@ -18,7 +21,6 @@ def _target(
     project_name="finance_report",
     compose_name="app",
     dokploy_env_name="staging",
-    compose_id="A6V-hbJlgHMwgPDoTDnhH",
 ) -> ComposeTarget:
     return ComposeTarget(
         service=service,
@@ -26,75 +28,70 @@ def _target(
         project_name=project_name,
         compose_name=compose_name,
         dokploy_env_name=dokploy_env_name,
-        compose_id=compose_id,
     )
 
 
-def test_matching_compose_id_passes_silently():
-    target = _target()
-    client = FakeDokployLookup(
-        {("app", "finance_report", "staging"): "A6V-hbJlgHMwgPDoTDnhH"}
+class RaisingClient:
+    def list_projects(self):
+        raise RuntimeError("Dokploy API request failed: 500")
+
+
+def test_one_compose_with_the_names_passes_silently():
+    # Only one compose has the project, the environment and the name of the target.
+    client = FakeDokployProjects(
+        {
+            STAGING: [("postgres", "other-name-id"), ("app", "live-id")],
+            ("finance_report", "production"): [("app", "other-environment-id")],
+            ("truealpha", "staging"): [("app", "other-project-id")],
+        }
     )
-    row = drift.check_target(client, target)
+    row = drift.check_target(client, _target())
     assert row.verdict == "ok"
-    assert row.live_compose_id == "A6V-hbJlgHMwgPDoTDnhH"
-    assert client.calls == [("app", "finance_report", "staging")]
+    assert row.live_compose_id == "live-id"
 
     rows = [row]
     assert drift.blockers(rows) == []
     report = drift.format_report(rows)
     assert "🔴" not in report  # no DRIFT/MISSING row line was emitted
-    assert "every hardcoded compose_id matches" in report
+    assert "each App service has one Dokploy compose with its names" in report
 
 
-def test_mismatched_compose_id_fails_naming_stale_and_correct_value():
-    target = _target()
-    # The live compose now has a DIFFERENT composeId than the hardcoded literal —
-    # simulates the compose having been deleted and recreated in the Dokploy UI.
-    client = FakeDokployLookup(
-        {("app", "finance_report", "staging"): "FRESH_ID_AFTER_RECREATE"}
-    )
-    row = drift.check_target(client, target)
+def test_two_composes_with_one_name_are_drift_and_the_note_gives_each_id():
+    client = FakeDokployProjects({STAGING: [("app", "first-id"), ("app", "second-id")]})
+    row = drift.check_target(client, _target())
     assert row.verdict == "DRIFT"
-    assert row.live_compose_id == "FRESH_ID_AFTER_RECREATE"
-    # The message must name BOTH the stale literal and the correct value, so an
-    # operator can fix common/deploy/env_config.py without re-deriving anything.
-    assert "A6V-hbJlgHMwgPDoTDnhH" in row.note  # the stale literal
-    assert "FRESH_ID_AFTER_RECREATE" in row.note  # the correct value
-    assert "finance_report/app" in row.note
+    assert row.live_compose_id is None  # the check selects none of the two
+    # The note gives the names and each id, so an operator can remove one compose.
+    assert "finance_report/staging/app" in row.note
+    assert "first-id" in row.note
+    assert "second-id" in row.note
 
     rows = [row]
     assert drift.blockers(rows) == [row]
     report = drift.format_report(rows)
     assert "DRIFT" in report
-    assert "A6V-hbJlgHMwgPDoTDnhH" in report
-    assert "FRESH_ID_AFTER_RECREATE" in report
+    assert "finance_report/app" in report
+    assert "first-id" in report
+    assert "second-id" in report
 
 
 def test_missing_compose_fails_with_a_clear_message():
-    target = _target(
-        service="truealpha/app",
-        env="staging",
-        project_name="truealpha",
-        compose_name="app",
-        dokploy_env_name="staging",
-        compose_id="w4zo_fm9d2PnUY8ULzNO7",
+    target = _target(service="truealpha/app", project_name="truealpha")
+    client = FakeDokployProjects(
+        {
+            ("truealpha", "staging"): [("postgres", "other-name-id")],
+            ("truealpha", "production"): [("app", "other-environment-id")],
+        }
     )
-    client = FakeDokployLookup({("app", "truealpha", "staging"): None})
     row = drift.check_target(client, target)
     assert row.verdict == "missing"
-    assert "truealpha" in row.note
+    assert row.live_compose_id is None
+    assert "truealpha/staging/app" in row.note
     assert drift.blockers([row]) == [row]
 
 
 def test_lookup_error_is_reported_as_error_not_drift():
-    target = _target()
-
-    class RaisingClient:
-        def find_compose_by_name(self, name, project_name=None, env_name=None):
-            raise RuntimeError("Dokploy API request failed: 500")
-
-    row = drift.check_target(RaisingClient(), target)
+    row = drift.check_target(RaisingClient(), _target())
     assert row.verdict == "error"
     assert "live lookup failed" in row.note
     assert drift.blockers([row]) == [row]
@@ -105,44 +102,70 @@ def test_lookup_error_is_reported_as_error_not_drift():
 
 
 def test_confirmed_drift_includes_only_drift_and_missing():
-    stale = _target(compose_id="stale-id")
     ok_row = drift.check_target(
-        FakeDokployLookup(
-            {("app", "finance_report", "staging"): "A6V-hbJlgHMwgPDoTDnhH"}
-        ),
-        _target(),
+        FakeDokployProjects({STAGING: [("app", "live-id")]}), _target()
     )
     drift_row = drift.check_target(
-        FakeDokployLookup({("app", "finance_report", "staging"): "new-id"}), stale
+        FakeDokployProjects({STAGING: [("app", "first-id"), ("app", "second-id")]}),
+        _target(),
     )
-    missing_row = drift.check_target(
-        FakeDokployLookup({("app", "finance_report", "staging"): None}), _target()
-    )
-
-    class RaisingClient:
-        def find_compose_by_name(self, name, project_name=None, env_name=None):
-            raise RuntimeError("boom")
-
+    missing_row = drift.check_target(FakeDokployProjects({STAGING: []}), _target())
     error_row = drift.check_target(RaisingClient(), _target())
+    assert [r.verdict for r in (ok_row, drift_row, missing_row, error_row)] == [
+        "ok",
+        "DRIFT",
+        "missing",
+        "error",
+    ]
 
     result = drift.confirmed_drift([ok_row, drift_row, missing_row, error_row])
     assert result == [drift_row, missing_row]
 
 
-def test_scan_checks_every_registered_target():
-    # scan() must not silently skip a bespoke app's compose_id — cover all of them.
-    from common.deploy.env_config import bespoke_app_compose_targets
-
-    expected_keys = {
-        (t.compose_name, t.project_name, t.dokploy_env_name)
-        for t in bespoke_app_compose_targets()
-    }
-    client = FakeDokployLookup(
+def test_scan_checks_each_target_of_app_compose_targets():
+    # scan() must not skip the compose of an App service: each target gets its own id.
+    targets = app_compose_targets()
+    assert targets
+    client = FakeDokployProjects(
         {
-            key: "SOME_ID"  # arbitrary — this test only proves every target is queried
-            for key in expected_keys
+            (t.project_name, t.dokploy_env_name): [
+                (t.compose_name, f"id-of-{t.service}-{t.env}")
+            ]
+            for t in targets
         }
     )
     rows = drift.scan(client)
-    assert len(rows) == len(expected_keys)
-    assert set(client.calls) == expected_keys
+    assert [r.target for r in rows] == list(targets)
+    assert [r.verdict for r in rows] == ["ok"] * len(targets)
+    assert [r.live_compose_id for r in rows] == [
+        f"id-of-{t.service}-{t.env}" for t in targets
+    ]
+
+
+def test_resolve_compose_id_reads_the_id_by_the_names_of_the_app_service():
+    client = FakeDokployProjects(
+        {
+            STAGING: [("postgres", "other-name-id"), ("app", "staging-id")],
+            ("finance_report", "production"): [("app", "production-id")],
+            ("truealpha", "staging"): [("app", "other-project-id")],
+        }
+    )
+    assert drift.resolve_compose_id(client, "finance_report/app", "staging") == (
+        "staging-id"
+    )
+    assert drift.resolve_compose_id(client, "finance_report/app", "prod") == (
+        "production-id"
+    )
+
+
+@pytest.mark.parametrize("ids", [(), ("first-id", "second-id")], ids=["zero", "two"])
+def test_resolve_compose_id_refuses_zero_composes_and_two_composes(ids):
+    # A deploy must not select one of two composes, and must not continue with none.
+    client = FakeDokployProjects(
+        {
+            STAGING: [("app", compose_id) for compose_id in ids],
+            ("finance_report", "production"): [("app", "production-id")],
+        }
+    )
+    with pytest.raises(ValueError, match=f"Dokploy has {len(ids)} composes named"):
+        drift.resolve_compose_id(client, "finance_report/app", "staging")

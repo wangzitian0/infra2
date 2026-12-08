@@ -27,6 +27,11 @@ REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
 ENVIRONMENTS = ("production", "staging", "preview")
 STORES = ("postgres", "redis")
 PLACES = ("own", "shared")
+# The number of each stack directory of an App tree, ``{nn}.{service}``
+# (docs/ssot/ops.standards.md): an own store, then ``app``, then each companion.
+_STORE_STACK_NUMBERS: Mapping[str, int] = {"postgres": 1, "redis": 2}
+_APP_STACK_NUMBER = 10
+_COMPANION_STACK_STEP = 10
 HOOKS_MANIFEST = "runtime-hooks.manifest.json"
 ENV_MANIFEST = "env.manifest.json"
 
@@ -84,6 +89,11 @@ class AppRow:
         return self.id.replace("_", "-")
 
     @property
+    def preview_slug(self) -> str:
+        """The Dokploy compose name of a Preview, before the alias."""
+        return f"{self.dash}-preview"
+
+    @property
     def tasks(self) -> str:
         """The prefix of the invoke tasks of the App layer, such as ``fr-``."""
         return self.task_prefix or f"{self.dash}-"
@@ -95,6 +105,29 @@ class AppRow:
     @property
     def services(self) -> tuple[str, ...]:
         return ("app", *self.companions)
+
+    @property
+    def owners(self) -> tuple[str, ...]:
+        """Each own store, then each service: the names that have a stack directory."""
+        own = (store for store, place in self.stores.items() if place == "own")
+        return (*own, *self.services)
+
+    def stack_directory(self, owner: str) -> str:
+        """The stack directory ``<id>/<id>/<nn>.<owner>`` of an own store or a service.
+
+        The result is a rule of the App table and reads no file, so each file set gives
+        the same directories. ``common/tests/test_instance_names.py`` compares them
+        with the tree.
+        """
+        if owner in self.services:
+            number = _APP_STACK_NUMBER + _COMPANION_STACK_STEP * self.services.index(
+                owner
+            )
+        elif self.stores.get(owner) == "own" and owner in _STORE_STACK_NUMBERS:
+            number = _STORE_STACK_NUMBERS[owner]
+        else:
+            raise ValueError(f"App {self.id!r} has no stack directory for {owner!r}")
+        return f"{self.id}/{self.id}/{number:02d}.{owner}"
 
 
 def _row(raw: Mapping[str, Any]) -> AppRow:
@@ -282,7 +315,7 @@ class InstanceNames:
 
     def dokploy_compose(self, service: str = "app") -> str:
         if self.env == "preview":
-            return f"{self.row.dash}-preview-{self.alias}"
+            return f"{self.row.preview_slug}-{self.alias}"
         return service
 
     @property

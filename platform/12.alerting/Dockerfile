@@ -35,10 +35,13 @@ COPY common/deploy/__init__.py \
     common/deploy/env_util.py \
     common/deploy/in_service.py \
     common/deploy/ingestion_verify.py \
+    common/deploy/instance_names.py \
     common/deploy/queue.py \
     common/deploy/routing.py \
     common/deploy/yaml_text.py \
     /app/common/deploy/
+# common/deploy/instance_names.py reads the App table from this file (#2245).
+COPY harness/repos.yaml /app/harness/repos.yaml
 COPY tools/infra_probe_runner.py tools/observability_roundtrip_probe.py /app/tools/
 
 ENV PYTHONPATH=/app

@@ -99,11 +99,10 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     only so far) -- a daily env="production" run must not check them, or it pages
     Feishu forever on the same non-actionable "missing from production" finding.
 
-    #542: the exclusion set is DERIVED (Deployer `not_yet_in_production` attrs +
-    `_APP_COMPOSE_OVERRIDES`' prod compose_id=None), replacing the hand-kept
-    NOT_YET_IN_PRODUCTION constant. The derivation also covers a
-    not-in-production owner's preview surface (truealpha/preview) -- the exact
-    entry #538 added without updating the old constant, which made the daily
+    #542: the exclusion set is DERIVED from the Deployer `not_yet_in_production`
+    attrs, replacing the hand-kept NOT_YET_IN_PRODUCTION constant. The derivation
+    also covers a not-in-production owner's preview surface (truealpha/preview) --
+    the exact entry #538 added without updating the old constant, which made the daily
     production audit page on a false positive (observed live 2026-07-20).
     """
     captured = {}

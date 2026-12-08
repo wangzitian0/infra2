@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""Bespoke-app compose_id drift detector (#524).
+"""The Dokploy compose of each App service, read by name (#524, #2245).
 
-``common/deploy/env_config.py`` hardcodes each bespoke app's Dokploy ``compose_id`` as a
-literal string, read once from the live API and never re-verified. If the underlying
-Dokploy compose is ever deleted and recreated (e.g. someone recreates the "app" compose
-in the Dokploy UI), it gets a fresh internal ``composeId`` and the literal here goes
-stale. ``common/deploy/promote.py``'s first Dokploy call already fails loud (a 404) when
-that happens — but only AT deploy time, with no proactive signal beforehand.
+The repository holds no compose id. ``common.deploy.env_config.app_compose_target`` gives
+the Dokploy project, environment and compose name of an App service from its App row.
+``resolve_compose_id`` reads the id from Dokploy by those names. The deploy of an App
+service calls it before the first write.
 
-This is that proactive signal: for every ``common.deploy.env_config.bespoke_app_compose_
-targets()`` entry, re-resolve the compose by (project, env, name) via ``DokployClient.
-find_compose_by_name`` — the same call ``common/security/vault_self_refresh_audit.py`` and
-``common/deploy/preview.py`` already use — and assert the live ``composeId`` still matches
-the hardcoded literal.
+The scheduled check (``scan``) does the same read for each target of
+``app_compose_targets()``. It reports a compose that is missing, and a name that more
+than one compose has, before a deploy needs it.
 
-READ-ONLY (Dokploy GETs only; no deploy, no writes). Recovery path when this fails: see
-the module docstring in ``common/deploy/env_config.py``.
+READ-ONLY (Dokploy GETs only; no deploy, no writes).
 """
 
 from __future__ import annotations
@@ -28,10 +23,53 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.core.environ import normalize_env_name  # noqa: E402
 from common.deploy.env_config import (  # noqa: E402
     ComposeTarget,
-    bespoke_app_compose_targets,
+    app_compose_target,
+    app_compose_targets,
 )
+
+
+def compose_ids(client, target: ComposeTarget) -> list[str]:
+    """The id of each Dokploy compose that has the names of ``target``."""
+    found: list[str] = []
+    for project in client.list_projects():
+        if project.get("name") != target.project_name:
+            continue
+        for env in project.get("environments") or ():
+            if normalize_env_name(env.get("name") or "") != target.dokploy_env_name:
+                continue
+            for compose in env.get("compose") or ():
+                if compose.get("name") != target.compose_name:
+                    continue
+                compose_id = compose.get("composeId")
+                if not compose_id:
+                    raise RuntimeError(
+                        f"Dokploy compose {_where(target)} has no composeId"
+                    )
+                found.append(str(compose_id))
+    return found
+
+
+def _where(target: ComposeTarget) -> str:
+    return f"{target.project_name}/{target.dokploy_env_name}/{target.compose_name}"
+
+
+def resolve_compose_id(client, service: str, env: str) -> str:
+    """The compose id of the App service ``<id>/app`` in ``env``.
+
+    Raises ValueError when Dokploy has no compose with the names of the service, or more
+    than one: a deploy must not select one of two.
+    """
+    target = app_compose_target(service, env)
+    found = compose_ids(client, target)
+    if len(found) != 1:
+        raise ValueError(
+            f"{service!r} env {env!r}: Dokploy has {len(found)} composes named "
+            f"{_where(target)}, expected 1"
+        )
+    return found[0]
 
 
 @dataclass
@@ -43,42 +81,31 @@ class Row:
 
 
 def check_target(client, target: ComposeTarget) -> Row:
-    """Re-resolve `target` live and compare against its hardcoded compose_id."""
+    """Read the compose of ``target`` by name. ``DRIFT`` is a name that 2 composes have."""
     try:
-        compose = client.find_compose_by_name(
-            target.compose_name, target.project_name, env_name=target.dokploy_env_name
-        )
-    except Exception as exc:  # noqa: BLE001 — a lookup failure is not proof of drift
+        found = compose_ids(client, target)
+    except Exception as exc:  # noqa: BLE001 — a lookup failure is not proof of a problem
         return Row(target, "error", note=f"live lookup failed: {exc}")
-    if compose is None:
+    if not found:
         return Row(
             target,
             "missing",
-            note=(
-                f"no compose named {target.compose_name!r} found in Dokploy project "
-                f"{target.project_name!r} env {target.dokploy_env_name!r} "
-                f"(hardcoded compose_id={target.compose_id!r})"
-            ),
+            note=f"Dokploy has no compose named {_where(target)}",
         )
-    live_id = compose.get("composeId")
-    if live_id != target.compose_id:
+    if len(found) > 1:
         return Row(
             target,
             "DRIFT",
-            live_compose_id=live_id,
             note=(
-                f"common/deploy/env_config.py hardcodes compose_id={target.compose_id!r} "
-                f"for {target.service} env={target.env!r}, but the live Dokploy compose "
-                f"{target.project_name}/{target.dokploy_env_name}/{target.compose_name} "
-                f"now has composeId={live_id!r}. Update the hardcoded literal to "
-                f"{live_id!r}."
+                f"Dokploy has {len(found)} composes named {_where(target)}: {found}. "
+                "A deploy of this service stops until one of them is removed."
             ),
         )
-    return Row(target, "ok", live_compose_id=live_id)
+    return Row(target, "ok", live_compose_id=found[0])
 
 
 def scan(client) -> list[Row]:
-    return [check_target(client, target) for target in bespoke_app_compose_targets()]
+    return [check_target(client, target) for target in app_compose_targets()]
 
 
 def format_report(rows: list[Row]) -> str:
@@ -86,7 +113,7 @@ def format_report(rows: list[Row]) -> str:
     missing = [r for r in rows if r.verdict == "missing"]
     errors = [r for r in rows if r.verdict == "error"]
     lines = [
-        f"📋 [Infra2] bespoke-app compose_id drift · {len(rows)} target(s) checked "
+        f"📋 [Infra2] App compose lookup · {len(rows)} target(s) checked "
         f"· DRIFT {len(drift)} · missing {len(missing)} · error {len(errors)}",
     ]
     for r in drift:
@@ -96,12 +123,12 @@ def format_report(rows: list[Row]) -> str:
     for r in errors:
         lines.append(f"⚠️ ERROR {r.target.service} ({r.target.env}): {r.note}")
     if not drift and not missing and not errors:
-        lines.append("✅ every hardcoded compose_id matches its live Dokploy compose.")
+        lines.append("✅ each App service has one Dokploy compose with its names.")
     return "\n".join(lines)
 
 
 def blockers(rows: list[Row]) -> list[Row]:
-    """Rows that fail the check (drift, a compose that vanished, or an unresolved lookup)."""
+    """Rows that fail the check (2 composes with one name, no compose, or a failed lookup)."""
     return [r for r in rows if r.verdict != "ok"]
 
 
@@ -109,7 +136,7 @@ def confirmed_drift(rows: list[Row]) -> list[Row]:
     """Rows that are an actual, confirmed problem — never a transient lookup error.
 
     A "error" verdict means the live Dokploy lookup itself failed (network blip, a
-    momentary API hiccup) — it is NOT proof the compose_id is wrong, only that this run
+    momentary API hiccup) — it is NOT proof of a problem, only that this run
     couldn't confirm either way. Alerting on that indiscriminately is exactly the
     "pages on a transient blip, not a real failure" anti-pattern #425/#475 exist to
     eliminate. Only "DRIFT"/"missing" are confirmed, alert-worthy findings.

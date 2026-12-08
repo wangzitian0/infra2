@@ -51,7 +51,6 @@ from common.core import registry as service_registry
 from common.deploy.env_config import env_config, preview_alias
 from common.deploy.instance_names import (
     AppRow,
-    app_layers,
     instance_names,
     load_app_rows,
 )
@@ -161,9 +160,7 @@ _WORKER_COMPONENT = "prefect-worker"
 
 def _has_worker(row: AppRow, root: Path) -> bool:
     """True when the compose file of ``<id>/app`` has the service ``prefect-worker``."""
-    compose = app_layers(root)[row.id] / "10.app" / "compose.yaml"
-    if not compose.is_file():
-        return False
+    compose = root / row.stack_directory("app") / "compose.yaml"
     data = safe_load_text(yaml, compose.read_text(encoding="utf-8")) or {}
     return _WORKER_COMPONENT in (data.get("services") or {})
 

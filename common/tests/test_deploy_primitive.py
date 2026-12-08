@@ -18,6 +18,7 @@ from common.deploy.steps.app_rollout import (
 )
 from common.deploy.queue import parse_epoch_seconds
 from common.tests.compose_env import container_env
+from common.tests.fakes import dokploy_projects
 
 # A realistic full commit sha and its 7-char short form (the tag images are published
 # under). resolve_to_sha returns a full sha; IMAGE_TAG must be the short form.
@@ -31,11 +32,20 @@ FIXED_TRUEALPHA_COMPOSE = (
 )
 COLLECTOR_OTLP_HTTP = "http://platform-signoz-otel-collector:4318"
 
+# These ids are fake Dokploy state of this test, not constants of the repository.
+# (project, environment) -> the (compose name, compose id) of each compose.
+APP_COMPOSES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("finance_report", "staging"): (("app", "A6V-hbJlgHMwgPDoTDnhH"),),
+    ("finance_report", "production"): (("app", "lNn9gVS1Zyw79Jzw5dlbu"),),
+    ("truealpha", "staging"): (("app", "w4zo_fm9d2PnUY8ULzNO7"),),
+    ("truealpha", "production"): (("app", "j-gIAk0GfF0bGOitZN-og"),),
+}
+
 
 class FakeDokploy:
     """Records the compose env-update + deploy calls instead of hitting Dokploy."""
 
-    def __init__(self, deployments=None, env_str=None):
+    def __init__(self, deployments=None, env_str=None, composes=None):
         self.updated: list[tuple[str, dict]] = []
         self.replace_flags: list[bool] = []
         self.deployed: list[str] = []
@@ -45,6 +55,12 @@ class FakeDokploy:
         self._deployments = deployments
         # str/callable override for get_compose_env; if None, reflect the last push.
         self._env_str = env_str
+        # The state that list_projects answers: an entry of ``composes`` replaces the
+        # APP_COMPOSES entry of the same (project, environment).
+        self._composes = {**APP_COMPOSES, **(composes or {})}
+
+    def list_projects(self):
+        return dokploy_projects(self._composes)
 
     def update_compose(self, compose_id, **kwargs):
         if "branch" in kwargs:
@@ -196,6 +212,45 @@ def test_staging_deploy_assembles_axes_and_triggers():
     assert env["INFRA_IAC_REF"] == "b" * 40
     assert "deployment.environment.name=staging" in env["OTEL_RESOURCE_ATTRIBUTES"]
     assert client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
+
+
+def test_a_deploy_stops_before_any_write_when_dokploy_has_no_compose_with_the_names():
+    # Staging holds only the compose of another service. Production holds an "app".
+    client = FakeDokploy(
+        composes={("finance_report", "staging"): (("postgres", "other-id"),)}
+    )
+    with pytest.raises(ValueError, match="Dokploy has 0 composes named"):
+        dp.execute_fixed_rollout(
+            "staging",
+            FULL_SHA,
+            options=PromoteOptions(iac_ref="b" * 40),
+            deps=PromoteDeps(client=client, domain="zitian.party"),
+        )
+    assert client.source_updates == []
+    assert client.updated == []
+    assert client.deployed == []
+
+
+def test_a_deploy_stops_before_any_write_when_two_composes_share_the_names():
+    # The deploy must not select one of two composes.
+    client = FakeDokploy(
+        composes={
+            ("finance_report", "staging"): (
+                ("app", "A6V-hbJlgHMwgPDoTDnhH"),
+                ("app", "second-id"),
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="Dokploy has 2 composes named"):
+        dp.execute_fixed_rollout(
+            "staging",
+            FULL_SHA,
+            options=PromoteOptions(iac_ref="b" * 40),
+            deps=PromoteDeps(client=client, domain="zitian.party"),
+        )
+    assert client.source_updates == []
+    assert client.updated == []
+    assert client.deployed == []
 
 
 def test_fixed_finance_report_backend_health_budget_covers_cold_start():
@@ -1418,7 +1473,7 @@ def test_deploy_emits_platform_snapshot_on_failure(monkeypatch):
             deps=PromoteDeps(client=_Boom(), domain="zitian.party"),
         )
 
-    # snapshot emitted exactly once, keyed on the staging compose id resolved by env_config
+    # snapshot emitted exactly once, keyed on the staging compose id read from Dokploy
     assert len(emitted) == 1
     assert emitted[0]
 

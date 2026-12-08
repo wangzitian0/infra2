@@ -14,20 +14,12 @@ it targets, its public URL pattern, the container/domain suffix, the default dat
 source, and prod gating. Single source so the deploy primitive, docs, and the contract
 test all derive from here instead of re-stating per-env values across workflows.
 
-The staging and production compose ids are mirrored from the App-repo deploy.yml
-workflow and become the sole copy once P2 step 5 removes them there.
 No deploy is performed here — like the resolver, this is pure, importable config.
 
-Compose_id drift recovery (#524): every ``compose_id`` literal below (in ``_ENVIRONMENTS``
-and ``_APP_COMPOSE_OVERRIDES``) is read ONCE from the live Dokploy API and never
-re-verified — if the underlying Dokploy compose is ever deleted and recreated, it gets a
-fresh ``composeId`` and the literal here goes stale. ``tools/app_compose_id_drift.py`` is a
-scheduled (not PR-blocking) CI check that re-resolves each entry via
-``DokployClient.find_compose_by_name`` and fails loud if the live ``composeId`` no longer
-matches. If it fails: re-run ``find_compose_by_name(compose_name, project_name, env_name)``
-for the affected entry (``bespoke_app_compose_targets()`` below names the exact
-project/env/compose-name to use) and update the hardcoded literal to the returned
-``composeId``.
+Names: the App table (``common.deploy.instance_names``) gives the host, the Dokploy
+project, environment and compose name, and the preview names of each App. This module
+holds no compose id: ``common.deploy.compose_id_drift.resolve_compose_id`` reads it from
+Dokploy by name.
 """
 
 from __future__ import annotations
@@ -37,6 +29,7 @@ from dataclasses import dataclass, replace
 
 from common.core.environ import normalize_env_name
 from common.core.constants import APP_HEALTH_PATH, PREVIEW_KINDS
+from common.deploy.instance_names import AppRow, instance_names, load_app_rows
 
 # data default per env. Non-prod defaults to `staging` data (operator choice); prod is
 # always real prod data. A PR sha never runs on prod data and prod data never leaves
@@ -49,22 +42,29 @@ _DATA_PROD = "prod"
 @dataclass(frozen=True)
 class EnvConfig:
     name: str
-    compose_id: str | None  # None = dynamic per-PR (preview, looked up by lifecycle)
     env_suffix: str
-    app_url_pattern: str  # contains {domain}, and {number} for the dynamic preview env
     data_default: str
+    # The public URL of an App service; contains {domain}, and {number} on preview.
+    # ``app_compose_env_config`` sets it. A bare ``env_config(env)`` has none.
+    app_url_pattern: str = ""
     gates_prod: bool = False  # prod must deploy here first (staging)
     requires_staging_first: bool = False  # this env (prod) requires a staging deploy
-    dynamic: bool = False  # per-PR; compose_id/suffix are resolved at deploy time
+    dynamic: bool = (
+        False  # per-PR; the compose and the suffix are resolved at deploy time
+    )
     # R17 (#750): the short-swap promote — deterministic (tag/iac_ref-hashed) vault-agent
     # cache-bust and migrations applied before the swap. The truealpha app sidecar has no
     # fast healthcheck start interval since #1822 Slice 3: the SDK sidecar sets none.
-    # Opted in per service and env (``_ComposeOverride.fast_swap``); the owner put it on
+    # Opted in per service and env (``_FAST_SWAP``); the owner put it on
     # staging only (2026-09-17: "先在 staging 做吧，prod 回头再说").
     fast_swap: bool = False
 
     def app_url(self, *, domain: str, number: int | str | None = None) -> str:
         """Concrete public URL: fill {domain} (always) and {number} (preview only)."""
+        if not self.app_url_pattern:
+            raise ValueError(
+                f"env {self.name!r} has no App URL: use app_compose_env_config(service, env)"
+            )
         return self.app_url_pattern.format(
             domain=domain, number="" if number is None else number
         )
@@ -73,25 +73,19 @@ class EnvConfig:
 _ENVIRONMENTS: dict[str, EnvConfig] = {
     "staging": EnvConfig(
         name="staging",
-        compose_id="A6V-hbJlgHMwgPDoTDnhH",
         env_suffix="-staging",
-        app_url_pattern="https://report-staging.{domain}",
         data_default=_DATA_STAGING,
         gates_prod=True,
     ),
     "prod": EnvConfig(
         name="prod",
-        compose_id="lNn9gVS1Zyw79Jzw5dlbu",
         env_suffix="",
-        app_url_pattern="https://report.{domain}",
         data_default=_DATA_PROD,
         requires_staging_first=True,
     ),
     "preview": EnvConfig(
         name="preview",
-        compose_id=None,  # per-PR compose, created/looked up by the preview lifecycle
         env_suffix="",  # actually -pr-<number>, set per-PR at deploy time
-        app_url_pattern="https://report-pr-{number}.{domain}",
         data_default=_DATA_STAGING,
         dynamic=True,
     ),
@@ -111,149 +105,85 @@ def env_config(env: str) -> EnvConfig:
         ) from None
 
 
-@dataclass(frozen=True)
-class _ComposeOverride:
-    compose_id: str | None
-    app_url_pattern: str  # contains {domain}
-    fast_swap: bool = False  # see EnvConfig.fast_swap
+# The short-swap promote of ``EnvConfig.fast_swap``: (service, env) pairs that opted in.
+_FAST_SWAP: frozenset[tuple[str, str]] = frozenset({("truealpha/app", "staging")})
 
 
-# The baseline bespoke app: finance_report/app has no _APP_COMPOSE_OVERRIDES entry, its
-# compose_id/app_url_pattern come straight from `_ENVIRONMENTS` (env_config()). It still
-# needs a Dokploy project/compose-name pair for live drift verification below, so it is
-# named here once rather than re-derived ad hoc.
-_BASELINE_APP_SERVICE = "finance_report/app"
-
-
-# truealpha/app: version-pinned staging promotion (#500), generalizing the
-# finance_report fixed-compose path. compose_id verified live against the Dokploy API
-# 2026-07-18 (project "truealpha", env "staging", compose "app" -> w4zo_fm9d2PnUY8ULzNO7).
-# prod compose_id verified live 2026-07-19 (project "truealpha", env "production", compose
-# "app" -> j-gIAk0GfF0bGOitZN-og) — first go-live: Vault AppRole + app secret (SEC_USER_AGENT,
-# S3_*) + MinIO bucket provisioned, postgres deployed, app deployed and health-checked at
-# https://truealpha.zitian.party, and promoted via the automated cross-repo receiver (#569).
-_APP_COMPOSE_OVERRIDES: dict[str, dict[str, _ComposeOverride]] = {
-    "truealpha/app": {
-        "staging": _ComposeOverride(
-            "w4zo_fm9d2PnUY8ULzNO7",
-            "https://truealpha-staging.{domain}",
-            fast_swap=True,
-        ),
-        # Production is the bare product domain: AppDeployer.compose_env_overrides routes
-        # APP_HOST = domain. "https://truealpha.{domain}" named truealpha.truealpha.club,
-        # a host that does not exist, so the public health gate rolled back v0.2.30
-        # (receiver run 39415761918). A test pins this pattern to the Deployer's formula.
-        "prod": _ComposeOverride("j-gIAk0GfF0bGOitZN-og", "https://{domain}"),
-    },
-}
-
-
-def app_compose_env_config(service: str, env: str) -> EnvConfig:
-    """The per-service EnvConfig for a fixed-compose app deploy (#500).
-
-    finance_report/app: identical to ``env_config(env)`` (no override registered).
-    Other bespoke apps: the env regime from ``env_config(env)`` with ``compose_id`` /
-    ``app_url_pattern`` overlaid from ``_APP_COMPOSE_OVERRIDES``. Raises ValueError for
-    a service/env with no registered override (e.g. truealpha/app + preview — #500 does
-    not wire preview for it, it has no preview compose stack yet).
-    """
-    base = env_config(env)
-    normalized_env = base.name
-    overrides_for_service = _APP_COMPOSE_OVERRIDES.get(service)
-    if overrides_for_service is None:
-        if service != _BASELINE_APP_SERVICE:
-            raise ValueError(
-                f"no compose target registered for service {service!r}: "
-                f"expected {_BASELINE_APP_SERVICE!r} or one of {sorted(_APP_COMPOSE_OVERRIDES)}"
-            )
-        return base
-    override = overrides_for_service.get(normalized_env)
-    if override is None:
-        raise ValueError(
-            f"no compose target registered for service {service!r} env {env!r}"
-        )
-    return replace(
-        base,
-        compose_id=override.compose_id,
-        app_url_pattern=override.app_url_pattern,
-        fast_swap=override.fast_swap,
+def _app_service_row(service: str) -> AppRow:
+    """The App row of the service ``<id>/app``. Raises ValueError for each other service."""
+    for row in load_app_rows():
+        if service == f"{row.id}/app":
+            return row
+    raise ValueError(
+        f"no compose target for service {service!r}: "
+        "it is not the service 'app' of a row of the App table"
     )
 
 
-def services_without_prod_compose() -> frozenset[str]:
-    """Bespoke apps whose registered prod compose_id is None — i.e. NO production
-    deployment exists yet (#542). The None literal above IS the declaration
-    ("fails closed if prod ever appears without this being updated first"), so
-    "not yet in production" is DERIVED from it rather than declared a second
-    time — consumed by the vault self-refresh audit's production exclusion
-    (common.security.vault_audit.inventory_ids_not_in_production).
+def _app_url_pattern(row: AppRow, env: EnvConfig) -> str:
+    """The URL pattern of an App in ``env``, from the host of ``instance_names()``.
+
+    ``{domain}`` stands for the domain of the App: the platform domain, or the domain of
+    the row. The caller gives it (``common.core.environ.domain_for_service``).
     """
-    return frozenset(
-        service
-        for service, overrides in _APP_COMPOSE_OVERRIDES.items()
-        if "prod" in overrides and overrides["prod"].compose_id is None
+    if env.dynamic:
+        return f"https://{row.label}-pr-{{number}}.{{domain}}"
+    host = instance_names(row, env.name, platform_domain="{domain}").host
+    if row.domain and host == row.domain:
+        host = "{domain}"
+    elif row.domain and host.endswith(f".{row.domain}"):
+        host = host.removesuffix(row.domain) + "{domain}"
+    return f"https://{host}"
+
+
+def app_compose_env_config(service: str, env: str) -> EnvConfig:
+    """The EnvConfig of the App service ``<id>/app`` in ``env`` (#500).
+
+    The env regime is ``env_config(env)``. The URL pattern comes from the App row.
+    Raises ValueError for a service that is not the service ``app`` of an App row.
+    """
+    base = env_config(env)
+    row = _app_service_row(service)
+    return replace(
+        base,
+        app_url_pattern=_app_url_pattern(row, base),
+        fast_swap=(service, base.name) in _FAST_SWAP,
     )
 
 
 @dataclass(frozen=True)
 class ComposeTarget:
-    """One hardcoded compose_id literal this repo carries, and where to re-verify it live.
-
-    ``project_name``/``compose_name`` are the Dokploy identity ``DokployClient.
-    find_compose_by_name(compose_name, project_name, env_name=dokploy_env_name)`` needs to
-    re-resolve the compose independently of the (possibly stale) hardcoded ``compose_id`` —
-    see ``bespoke_app_compose_targets()``.
-    """
+    """The Dokploy compose of an App service in a fixed environment, by name."""
 
     service: str  # e.g. "finance_report/app", "truealpha/app"
     env: str  # deploy env key, e.g. "staging", "prod"
     project_name: str  # Dokploy project name
     compose_name: str  # Dokploy compose display name
     dokploy_env_name: str  # Dokploy environment name (normalize_env_name'd)
-    compose_id: str  # the literal hardcoded in this module, to verify against live
 
 
-def bespoke_app_compose_targets() -> tuple[ComposeTarget, ...]:
-    """Every hardcoded bespoke-app compose_id, paired with where to re-verify it live (#524).
+def app_compose_target(service: str, env: str) -> ComposeTarget:
+    """The compose of the App service ``<id>/app`` in the fixed environment ``env``."""
+    base = env_config(env)
+    if base.dynamic:
+        raise ValueError(f"{env!r} is a per-PR dynamic env with no fixed compose")
+    names = instance_names(_app_service_row(service), base.name, platform_domain="")
+    return ComposeTarget(
+        service=service,
+        env=base.name,
+        project_name=names.dokploy_project,
+        compose_name=names.dokploy_compose("app"),
+        dokploy_env_name=normalize_env_name(names.dokploy_environment),
+    )
 
-    Single source for ``tools/app_compose_id_drift.py``: for each (service, env) with a
-    registered, non-None ``compose_id`` — finance_report/app's two envs from
-    ``_ENVIRONMENTS`` (it has no override) plus every ``_APP_COMPOSE_OVERRIDES`` entry —
-    derive the Dokploy project name and compose display name from the service key
-    (``"<project>/<compose-name>"``, e.g. ``truealpha/app`` -> project ``truealpha``,
-    compose ``app``) so a caller can re-run ``find_compose_by_name`` and compare.
-    """
-    targets: list[ComposeTarget] = []
-    project_name, compose_name = _BASELINE_APP_SERVICE.split("/", 1)
-    for env_name, cfg in _ENVIRONMENTS.items():
-        if cfg.dynamic or cfg.compose_id is None:
-            continue  # preview is per-PR/dynamic — nothing fixed to verify here
-        targets.append(
-            ComposeTarget(
-                service=_BASELINE_APP_SERVICE,
-                env=env_name,
-                project_name=project_name,
-                compose_name=compose_name,
-                dokploy_env_name=normalize_env_name(env_name),
-                compose_id=cfg.compose_id,
-            )
-        )
-    for service, overrides in _APP_COMPOSE_OVERRIDES.items():
-        project_name, compose_name = service.split("/", 1)
-        for env_name, override in overrides.items():
-            if override.compose_id is None:
-                continue  # not registered yet (e.g. truealpha/app prod) — nothing to verify
-            targets.append(
-                ComposeTarget(
-                    service=service,
-                    env=env_name,
-                    project_name=project_name,
-                    compose_name=compose_name,
-                    dokploy_env_name=normalize_env_name(env_name),
-                    compose_id=override.compose_id,
-                )
-            )
-    return tuple(targets)
+
+def app_compose_targets() -> tuple[ComposeTarget, ...]:
+    """The compose of each App service in staging and in prod, in the order of the table."""
+    return tuple(
+        app_compose_target(f"{row.id}/app", env)
+        for row in load_app_rows()
+        for env in ("staging", "prod")
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -343,34 +273,43 @@ class PreviewServiceConfig:
     throwaway_secrets: tuple[str, ...] = ()
 
 
-# finance_report/app is the original (and, pre-#522, only) preview-capable service; its
-# values are byte-identical to the former module-level constants, so registering it here
-# is a pure refactor — no behavior change for its existing previews/canary.
-_PREVIEW_SERVICE_CONFIGS: dict[str, PreviewServiceConfig] = {
-    "finance_report/app": PreviewServiceConfig(
-        project="finance_report",
-        slug_prefix="finance-report-preview",
-        compose_path="finance_report/finance_report/10.app/compose.yaml",
-        db_name="finance_report",
-        base_subdomain="report",
-        readiness_probes=(
-            PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
-            PreviewReadinessProbe(
-                "/frontend-version.json",
-                ("git_sha", "version"),
-                version_source="source",
-            ),
+# The readiness probes of an App Preview that differ from the default probe.
+_PREVIEW_READINESS_PROBES: dict[str, tuple[PreviewReadinessProbe, ...]] = {
+    "finance_report/app": (
+        PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
+        PreviewReadinessProbe(
+            "/frontend-version.json",
+            ("git_sha", "version"),
+            version_source="source",
         ),
     ),
-    # #522: truealpha/app preview — own Dokploy project, own ephemeral DB compiled from
-    # truealpha/truealpha/10.app/compose.yaml with mode="preview" (never the shared staging/prod postgres).
-    "truealpha/app": PreviewServiceConfig(
-        project="truealpha",
-        slug_prefix="truealpha-preview",
-        compose_path="truealpha/truealpha/10.app/compose.yaml",
-        db_name="truealpha",
-        base_subdomain="truealpha",
-    ),
+}
+
+
+def _app_preview_configs() -> dict[str, PreviewServiceConfig]:
+    """The Preview config of ``<id>/app`` for each App row.
+
+    Each App has its own Dokploy project and its own ephemeral database, compiled from
+    ``<id>/<id>/10.app/compose.yaml`` with mode ``preview`` (#522).
+    """
+    configs: dict[str, PreviewServiceConfig] = {}
+    for row in load_app_rows():
+        key = f"{row.id}/app"
+        config = PreviewServiceConfig(
+            project=row.id,
+            slug_prefix=row.preview_slug,
+            compose_path=f"{row.stack_directory('app')}/compose.yaml",
+            db_name=row.id,
+            base_subdomain=row.label,
+        )
+        if key in _PREVIEW_READINESS_PROBES:
+            config = replace(config, readiness_probes=_PREVIEW_READINESS_PROBES[key])
+        configs[key] = config
+    return configs
+
+
+_PREVIEW_SERVICE_CONFIGS: dict[str, PreviewServiceConfig] = {
+    **_app_preview_configs(),
     # T3a (#1647): the Canary Todo carries its own Redis, Postgres and S3 in the slot.
     # The Preview reads no Vault: the render generates each secret below for the slot.
     "platform/todo": PreviewServiceConfig(
@@ -530,21 +469,24 @@ _PREVIEW_CORS_WILDCARD_KINDS = ("pr",)
 _PREVIEW_CORS_BRANCHES = ("main",)
 
 
+# The App whose frontend sends browser telemetry from each environment and Preview.
+_BROWSER_TELEMETRY_APP = "finance_report/app"
+
+
 def cors_allowed_origins(domain: str) -> list[str]:
     """The OTLP collector's CORS allow-list, derived from the FE origins.
 
-    Single source: fixed envs (staging/prod) come from their ``app_url_pattern``;
-    preview aliases contribute their wildcard / branch origins; bespoke apps
-    from ``_APP_COMPOSE_OVERRIDES``; plus the local dev origin. Order is stable
-    (fixed envs, then branch, then wildcard kinds, then bespoke app overrides,
-    then local) so the rendered config is deterministic. This mirrors exactly
-    the FE domains so the allow-list can never drift from them.
+    Order is stable so the rendered config is deterministic: the fixed envs of the
+    browser telemetry App (prod, then staging), its Preview branch origins, its Preview
+    pr wildcard, the fixed envs of each other App (staging, then prod) in the
+    shared-domain form ``<label><suffix>.<domain>``, then the local dev origin. The own
+    domain of an App is a separate change to the collector.
     """
     origins: list[str] = []
-    preview_base = _PREVIEW_SERVICE_CONFIGS["finance_report/app"].base_subdomain
+    preview_base = _PREVIEW_SERVICE_CONFIGS[_BROWSER_TELEMETRY_APP].base_subdomain
     # Fixed, non-dynamic envs (prod first, then staging) — straight from their URL pattern.
     for env_name in ("prod", "staging"):
-        cfg = _ENVIRONMENTS[env_name]
+        cfg = app_compose_env_config(_BROWSER_TELEMETRY_APP, env_name)
         origins.append(cfg.app_url(domain=domain))
     # Preview branch aliases — a concrete public URL each.
     for branch in _PREVIEW_CORS_BRANCHES:
@@ -556,16 +498,11 @@ def cors_allowed_origins(domain: str) -> list[str]:
     # Preview pr aliases — wildcard, since the value is per-deploy.
     for kind in _PREVIEW_CORS_WILDCARD_KINDS:
         origins.append(f"https://{preview_base}-{kind}-*.{domain}")
-    # Bespoke app overrides (e.g. truealpha/app staging and prod). The origin keeps the
-    # shared-domain form <base_subdomain><suffix>.<domain>: the list is unchanged by the
-    # production URL fix. The app's own domain is a separate change to the collector.
-    from common.deploy.contract import service_spec
-
-    for service, overrides in _APP_COMPOSE_OVERRIDES.items():
-        base = service_spec(service).base_subdomain
-        for env_name in overrides:
-            suffix = app_compose_env_config(service, env_name).env_suffix
-            origin = f"https://{base}{suffix}.{domain}"
+    for row in load_app_rows():
+        if f"{row.id}/app" == _BROWSER_TELEMETRY_APP:
+            continue
+        for env_name in ("staging", "prod"):
+            origin = f"https://{row.label}{env_config(env_name).env_suffix}.{domain}"
             if origin not in origins:
                 origins.append(origin)
     origins.append(_LOCAL_DEV_ORIGIN)

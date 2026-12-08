@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 
@@ -27,27 +28,35 @@ class FakeSecrets:
         return self.values
 
 
-class FakeDokployLookup:
-    """Records find_compose_by_name calls and returns a scripted composeId."""
+def dokploy_projects(
+    composes: Mapping[tuple[str, str], Iterable[tuple[str, str]]],
+) -> list[dict[str, Any]]:
+    """``project.all`` as Dokploy answers it.
 
-    def __init__(self, compose_ids: dict[tuple[str, str, str], str | None]) -> None:
-        self._compose_ids = compose_ids
-        self.calls: list[tuple[str, str, str]] = []
+    ``composes`` maps (project, environment) to the (name, id) of each compose.
+    """
+    projects: dict[str, dict[str, Any]] = {}
+    for (project, environment), rows in composes.items():
+        entry = projects.setdefault(project, {"name": project, "environments": []})
+        entry["environments"].append(
+            {
+                "name": environment,
+                "compose": [{"name": n, "composeId": i} for n, i in rows],
+            }
+        )
+    return list(projects.values())
 
-    def find_compose_by_name(
-        self,
-        name: str,
-        project_name: str | None = None,
-        env_name: str | None = None,
-    ) -> dict[str, str] | None:
-        key = (name, project_name or "", env_name or "")
-        self.calls.append(key)
-        if key not in self._compose_ids:
-            raise AssertionError(f"unscripted find_compose_by_name call: {key}")
-        live_id = self._compose_ids[key]
-        if live_id is None:
-            return None
-        return {"composeId": live_id, "name": name}
+
+class FakeDokployProjects:
+    """A Dokploy client double that answers ``list_projects`` from ``composes``."""
+
+    def __init__(
+        self, composes: Mapping[tuple[str, str], Iterable[tuple[str, str]]]
+    ) -> None:
+        self._composes = composes
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        return dokploy_projects(self._composes)
 
 
 class FakeDokployDeployments:
