@@ -17,9 +17,16 @@ def _is_check_healthy(value: object) -> bool:
     if value is True:
         return True
     if isinstance(value, dict):
-        if value.get("ok") is True:
-            return True
-        return str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
+        has_ok = "ok" in value
+        has_status = "status" in value
+        ok_healthy = value.get("ok") is True
+        status_healthy = str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
+        if has_ok and has_status:
+            return ok_healthy and status_healthy
+        if has_ok:
+            return ok_healthy
+        if has_status:
+            return status_healthy
     return False
 
 

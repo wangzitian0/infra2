@@ -37,6 +37,8 @@ def _load_is_check_healthy(monkeypatch):
         ({"ok": True, "detail": "Connection successful", "duration_ms": 1.2}, True),
         ({"ok": False, "detail": "Connection refused", "duration_ms": 1.0}, False),
         ({"ok": "yes"}, False),
+        ({"ok": True, "status": "unhealthy"}, False),
+        ({"ok": False, "status": "ok"}, False),
         ({"status": "absent", "detail": "Not configured", "required": True}, False),
         ({"status": "unhealthy"}, False),
         ({}, False),
