@@ -1151,6 +1151,7 @@ out = {{
     "has_op1": False,
     "has_client_id": False,
     "has_legacy_init_global": False,
+    "has_legacy_args_push": False,
     "todo_post_status": None,
     "todo_delete_status": None,
     "error": "",
@@ -1163,6 +1164,7 @@ try:
     out["has_op1"] = "/op1.js" in html
     out["has_client_id"] = bool(cid) and cid in html
     out["has_legacy_init_global"] = '"globalProperties"' in html
+    out["has_legacy_args_push"] = "push(arguments)" in html
     if {environment == "staging"!r} and out["has_set_global"]:
         req = urllib.request.Request(
             "http://127.0.0.1:8000/api/todos",
@@ -1285,6 +1287,8 @@ def _evaluate_openpanel_pillar(
         problems.append("setGlobalProperties missing from UI HTML")
     if data.get("has_legacy_init_global") is True:
         problems.append("legacy globalProperties in init detected")
+    if data.get("has_legacy_args_push") is True:
+        problems.append("legacy push(arguments) queue stub detected")
     if environment == "staging":
         if data.get("todo_post_status") != 201:
             problems.append(f"todo POST status={data.get('todo_post_status')}")

@@ -207,7 +207,8 @@ def build_hook_env(
     service_id: str = "",
 ) -> dict[str, str]:
     """The environment of one hook row. ``service_id`` is the service key of the deploy:
-    it reaches the row as ``INFRA_SERVICE_ID`` (``core.environments`` §4.8.2)."""
+    it reaches the row as ``INFRA_SERVICE_ID``, the name that ``ServiceIdentity.deploy_env()``
+    gives a container."""
     clean = {
         k: ambient_env[k]
         for k in ambient_env

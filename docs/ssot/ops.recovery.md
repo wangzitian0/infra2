@@ -1,48 +1,25 @@
 # 故障恢复 SSOT
 
 > **SSOT Key**: `ops.recovery`
-> **核心定义**: 定义故障恢复策略、紧急绕过路径 (Break-glass) 及数据还原流程。
-
----
+> **Scope**: recovery paths, break-glass access, and the backup, restore and rehearsal procedures.
 
 ## 1. 真理来源 (The Source)
 
 > **原则**：1Password 是最终的信任根 (Root of Trust)。只要它还在，基础设施就可重建。
 
-| 维度 | 物理位置 (SSOT) | 说明 |
-|------|----------------|------|
-| **Master Keys** | **1Password** | Root Token, Unseal Keys, SSH Keys |
-| **数据备份** | `/data` + 各服务 `deploy.py` 的 `BackupFacet` 声明（派生：[`common/backup/`](../../common/backup/README.md) [`common/backup/verification.py::load_backup_inventory`]，#542）+ off-host manifest | DB dumps and persistent data archives |
-| **代码仓库** | **GitHub** | 部署代码、Compose 定义 |
-
----
+- Master keys and their 1Password items: [bootstrap.vars_and_secrets.md](./bootstrap.vars_and_secrets.md).
+- Backup list: the `BackupFacet` of each `deploy.py`, loaded by `common.backup.verification.load_backup_inventory`.
 
 ## 2. 架构模型 (恢复路径)
 
-```mermaid
-graph TD
-    Failure((故障发生))
-
-    subgraph "L1 Recovery"
-        Failure -->|Dokploy 挂了| Reinstall[重新安装 Dokploy]
-        Reinstall -->|依赖| OP_SSH[1Password: SSH Key]
-    end
-
-    subgraph "L2 Recovery"
-        Failure -->|Vault Sealed| Unseal[Vault Unseal]
-        Unseal -->|依赖| OP_KEYS[1Password: Unseal Keys]
-
-        Failure -->|SSO 不可用| RootLogin[Vault Root Token]
-        RootLogin -->|依赖| OP_ROOT[1Password: Root Token]
-    end
-
-    subgraph "L3 Data Recovery"
-        Failure -->|DB 丢数据| Restore[PG Restore]
-        Restore -->|依赖| BACKUP[备份文件]
-    end
-```
-
----
+| 故障 | 恢复 | 依赖 |
+|------|------|------|
+| Dokploy 挂了 | [`bootstrap/01.dokploy_install/README.md`](../../bootstrap/01.dokploy_install/README.md) | 1Password: SSH Key |
+| Vault Sealed | SOP-001 | 1Password: Unseal Keys |
+| SSO 不可用 | SOP-003 | 1Password: Root Token |
+| DB 丢数据 | SOP-002 | Off-host backup (SOP-004 to SOP-006A) |
+| VPS 全灭 | SOP-006B | 1Password and the off-host backup |
+| vault-agent 缺凭证 | SOP-007 | Vault AppRole |
 
 ## 3. 设计约束 (Dos & Don'ts)
 
@@ -50,47 +27,29 @@ graph TD
 
 - **模式 A**: 必须定期验证 1Password 中的密钥是否有效（演练）。
 - **模式 B**: 必须将 `/data` 的关键数据备份到异地。
-- **模式 C**: 每个 deployer-owned `DATA_PATH` 必须在 backup inventory 中登记 owner、method、RPO、retention 和 restore command。
+- **模式 C**: Register each deployer-owned `DATA_PATH` in the backup inventory. `common/tests/test_backup_verification.py` checks it.
 
 ### ⛔ 禁止模式 (Blacklist)
 
 - **反模式 A**: **禁止** 仅依赖 Vault 存储自身的 Unseal Keys（死锁）。
-- **反模式 B**: **禁止** 无备份直接清理 `/data`。
-
----
 
 ## 4. 标准操作程序 (Playbooks)
 
 ### SOP-001: Vault 解封 (Unseal)
 
-- **触发条件**: Vault 重启后处于 Sealed 状态
-- **步骤**:
-    1. 获取 Keys: `op item get "bootstrap/vault/Unseal Keys" --vault "Infra2" --reveal`
-    2. 进入 VPS 并执行：
-       ```bash
-       ssh root@<VPS_HOST>
-       export VAULT_ADDR=https://vault.<INTERNAL_DOMAIN>
-       vault operator unseal <key1>
-       vault operator unseal <key2>
-       vault operator unseal <key3>
-       ```
+`bootstrap/05.vault/unsealer.py` unseals Vault automatically. Manual fallback: the unseal steps in [`bootstrap/05.vault/README.md`](../../bootstrap/05.vault/README.md).
 
 ### SOP-002: 平台数据库恢复
 
 - **触发条件**: Platform PG 数据损坏
-- **先取证**：确定目标环境和服务 ID（Production 为 `platform/postgres`），从该环境的
-  `/data/backups/infra2/production-manifest.json` 或
-  `/data/backups/infra2/staging-manifest.json` 选定一个归档及其 SHA256。
+- **先取证**：Find the environment and the service ID. Select one archive and its SHA256 from the latest manifest of that environment (`common.backup.verification.latest_manifest_path`).
   用 SOP-004 验证完整 manifest，再从异地拉取所选归档并核对实际字节与 SHA256。
   环境专用 manifest 缺失或服务条目不全即暂停，不能猜测旧 `manifest.json` 的环境。
 - **先隔离恢复**：在替换任何在线数据前，使用 SOP-006A 的沙箱恢复证明该归档可读。
   记录归档时间、演练结果和当前故障库的只读快照；禁止把未验证的文件直接灌入在线库。
 - **生产切换**：停写、选择新数据库实例或隔离目标、执行服务专属恢复、校验业务不变量、
-  再切换依赖方；此步骤需要 owner 对目标环境与当前操作批准。当前仓库只有沙箱演练工具，
-  **没有**经验证的自动化生产数据库切换执行器。必须先在同版本隔离目标完成演练并记录
-  实际命令和结果，不能把演练 PASS 当成在线切换 PASS。
-
-旧命令 `/data/backups/latest.sql` 与现行 manifest/归档格式不符，不能作为恢复入口。
+  再切换依赖方。In production, this is a production change (Root section `Production reservation`).
+  必须先在同版本隔离目标完成演练并记录实际命令和结果，不能把演练 PASS 当成在线切换 PASS。
 
 ### SOP-003: 紧急访问 (Break-glass)
 
@@ -107,122 +66,19 @@ graph TD
 
 ### SOP-004: 备份 freshness 验证
 
-备份系统必须产出一个 off-host manifest，至少包含：
-
-```json
-{
-  "artifacts": [
-    {
-      "service_id": "platform/postgres",
-      "created_at": "2026-06-05T00:00:00Z",
-      "size_bytes": 123456,
-      "sha256": "<64 hex chars>",
-      "remote_uri": "gdrive-backup:infra2/weekly/20260920T033000Z/platform/postgres/archive.tar.gz"
-    }
-  ]
-}
-```
-
-验证命令：
-
-```bash
-uv run python tools/backup_verification.py --manifest /path/to/manifest.json --json
-```
-
-失败条件包括：manifest 缺少服务、artifact 超过 RPO、size 为空、checksum 缺失、
-或 `remote_uri` 不是 inventory 指定的 off-host remote。
-
-### SOP-005: 生成并上传 off-host 备份
-
-备份 runner 读取各服务 `BackupFacet` 声明派生的清单（[`common/backup/`](../../common/backup/README.md) `common/backup/emitter.py` + `common/backup/verification.py::load_backup_inventory`，#542），
-由 `tools/host_backup.sh` 为每个登记的服务生成逻辑转储或归档、计算 SHA256，并通过主机上的 `rclone`
-remote 上传到 off-host storage。
-
-本地验证（不覆盖异地最新指针 `*-manifest.json`）：
-
-```bash
-BACKUP_LOCAL_ONLY=1 BACKUP_OUTPUT_DIR=/tmp/infra2-backups tools/host_backup.sh
-```
-
-生产上传示例：
-
-```bash
-BACKUP_REMOTE=gdrive-backup:infra2 BACKUP_TIER=weekly tools/host_backup.sh
-```
-
-`rclone` remote credentials live in 1Password `bootstrap/gdrive` (`rclone_conf` field).
-They must not be committed to this repository.
+Run `uv run python tools/backup_verification.py --manifest <manifest> --json`. The manifest shape and the failure rules: `common.backup.verification.verify_backup_manifest`.
 
 ### SOP-006: On-host scheduled backup runner (logical dumps + tiered retention)
 
-`tools/host_backup.sh` is the on-host scheduled backup runner. Unlike the
-inventory archiver, it produces **restorable logical backups**:
-
-- Postgres services: `pg_dumpall` via `docker exec` (crash-consistent). They run
-  **first**.
-- Redis services: an authenticated `redis-cli SAVE` (`REDISCLI_AUTH` from the
-  container's `/secrets/.env`), then archive `dump.rdb` only. A SAVE that does not
-  answer `OK` logs `WARN` and the archive holds the last automatic snapshot
-  (`--save 60 1`).
-- Other data paths: gzip tar, **last** (s3 is the busiest live tree).
-
-Failure contract (#618, found by the truealpha#650 restore drill):
-
-- `tar` exit 1 (a live file changed or vanished mid-read) is a `WARN` and the
-  archive is kept as crash-consistent. Exit ≥2 fails that service.
-- A failing service never stops the others. It is logged as `FAILED <service_id>`,
-  its partial archive is removed, it is absent from the manifest (so SOP-004
-  reports it missing), and the run exits 1.
-- Before #618 the first failure ended the run under `set -e`: every scheduled
-  prod run stopped at `platform/minio` and never dumped the finance_report or
-  truealpha databases.
-
-It writes a `tools/backup_verification.py`-compatible manifest and uploads each
-archive off-host to `BACKUP_REMOTE` (an rclone target), into the tier/environment
-directory (`${REMOTE}/${BACKUP_TIER}/${ENVIRONMENT}/${TS}`).
-
-A run must name its target (#1030):
-
-- An unset `BACKUP_REMOTE` exits 2 before any archive work.
-- `BACKUP_LOCAL_ONLY=1` makes a local-only run (manual tests). It writes only its own run directory. It never replaces `<env>-manifest.json`, which is the off-host record the watchdog reads, and it deletes no earlier run.
-- An emitter that prints no services fails the run; it does not write an empty manifest.
-- On 2026-10-05, a manual run without the remote replaced both canonical manifests with `local:` URIs, and the watchdog paged on all 17 artifacts (#1013, #1014).
-
-The off-host copy is the store (owner decision 2026-11-12, #1624). Temporary files
-stay local while a run works. After every archive and the run manifest are uploaded,
-the script compares the remote run with the local run directory (file count and
-total bytes) and removes the local directory only when both are equal. A failed
-run, a failed upload or a mismatch keeps the local directory (the only copy) and
-the run exits 1. A run never touches the directory of another run. There is no
-local retention count. Run directories are named `production-<timestamp>` or
-`staging-<timestamp>` under `/data/backups/infra2`; each run's manifest records
-its environment. The latest pointers are `production-manifest.json` and
-`staging-manifest.json` in that directory. The off-host latest manifests are
-likewise separate (`gdrive-backup:infra2/production/manifest.json` and
-`gdrive-backup:infra2/staging/manifest.json`). Legacy unprefixed local runs are
-left untouched for an operator to retire after the new path is verified.
-Because the set includes Vault and 1Password Connect state, the runner uses
-`umask 077` and makes `/data/backups/infra2` root-only (`0700`). On rollout,
-check this on the host before the next run; restricting this parent also shields
-legacy archives that were created with looser modes.
-Remote retention automatically prunes expired snapshots (`weekly` > 60d; `quarterly` > 730d).
-
-The script's service list must equal the `BackupFacet` inventory. The list is
-currently hand-kept because the installed host copy runs without a repo Python
-environment; `common/tests/test_host_backup_script.py` checks both directions and
-the declared data paths. A new facet without a scheduled backup entry fails CI.
-Bootstrap paths are shared by both environments; environment-scoped paths take
-`ENV_SUFFIX`. Source coverage alone is not runtime proof: after merging a script
-change, reinstall the host copy, verify its checksum, and inspect a fresh
-off-host manifest and restored artifact for every required entry.
+- Behavior, failure rules, environment and manual runs: the header of `tools/host_backup.sh`. Retention: its section `Remote Retention`.
+- The script's service list must equal the `BackupFacet` inventory. `common/tests/test_host_backup_script.py` checks both directions.
+- The rclone credentials are in 1Password item `bootstrap/gdrive` (field `rclone_conf`). Do not commit them. On a fresh host:
+  `op item get "bootstrap/gdrive" --vault "Infra2" --fields "rclone_conf" > ~/.config/rclone/rclone.conf`.
 
 The host runs the script from the `/opt/infra2` checkout through a symlink:
 `/usr/local/sbin/infra2-host-backup.sh -> /opt/infra2/tools/host_backup.sh`. The
-script resolves the link to find `common.backup.emitter` in that checkout. The script
-never updates the checkout. The owner approves each commit, and the checkout moves to
-that commit by a fast-forward merge (issue #1688). Keep the checkout clean: a local
-edit blocks the restore rehearsal `git pull` until that pull is removed. After an
-approved update, confirm the checkout:
+script never updates the checkout. A move of the checkout is a production change (Root section `Production reservation`).
+The checkout moves to the approved commit by a fast-forward merge. After the move, confirm the checkout:
 
 ```bash
 git -C /opt/infra2 status --short   # must print nothing
@@ -230,6 +86,8 @@ git -C /opt/infra2 merge --ff-only <approved-sha>
 git -C /opt/infra2 rev-parse HEAD   # must print <approved-sha>
 readlink -f /usr/local/sbin/infra2-host-backup.sh   # /opt/infra2/tools/host_backup.sh
 ```
+
+Then check the next off-host manifest with SOP-004.
 
 Scheduled on the host via crontab:
 
@@ -242,63 +100,27 @@ Scheduled on the host via crontab:
 0 4 1 1,4,7,10 * BACKUP_REMOTE=gdrive-backup:infra2 BACKUP_TIER=quarterly /usr/local/sbin/infra2-host-backup.sh >> /var/log/infra2-backup-quarterly.log 2>&1
 ```
 
-> **OFF-HOST STATUS**: **ACTIVE**. Off-host logical backups are encrypted end-to-end
-> (`rclone crypt`) and uploaded to Google Drive (`gdrive-backup:infra2`).
-> The root of trust is 1Password (`bootstrap/gdrive`). To restore credentials on a
-> fresh host: `op item get "bootstrap/gdrive" --vault "Infra2" --fields "rclone_conf" > ~/.config/rclone/rclone.conf`.
-> The off-host manifest is verified with SOP-004.
-
 ### SOP-006A: Off-host restore rehearsal
 
 Backups are not considered durable until the latest off-host artifact has been
-restored into a disposable target and checked. Use
-`tools/run_restore_rehearsal.py` for automated, sandboxed end-to-end rehearsals:
+restored into a disposable target and checked. Flags: `tools/run_restore_rehearsal.py --help`.
+Safety guards: `common/backup/rehearsal.py`.
 
-```bash
-# Automated sandboxed rehearsal (spins up disposable container, restores, checks invariants, destroys container)
-python3 tools/run_restore_rehearsal.py \
-  --manifest /data/backups/infra2/production-manifest.json \
-  --service-id finance_report/postgres \
-  --database finance_report
-```
+- Domain checks: current: `common.backup.restore_rehearsal_cli._build_rehearsal_invariants` holds the table checks of each App database; target: each App publishes its checks in its SDK manifest (Standing decisions D1, Workspace tier).
 
-Safety rules:
-
-- The manifest must pass the same off-host freshness/checksum checks as SOP-004.
-- The automated runner defaults to Production and requires the manifest's
-  `environment` to match. To rehearse Staging, pass both `--environment staging`
-  and `--manifest /data/backups/infra2/staging-manifest.json`. Missing or
-  mismatched environment is a failure; the runner never guesses from the latest
-  timestamp because the later Staging cron would otherwise mask Production.
-- The target container name must contain `rehearsal`, `restore`, or `throwaway`
-  unless an operator deliberately uses the explicit override in code.
-- Zero host port binds and zero volume mounts to production `/data`.
-- The default invariants run `SELECT 1`,
-  `SELECT count(*) >= 1 FROM pg_database`, table count assertions, and domain
-  row count checks (e.g. `SELECT count(*) FROM accounts`, `alembic_version`).
-
-Schedule, as installed in root's crontab on the host (#892):
+Schedule, as installed in root's crontab on the host:
 
 ```cron
 15 4 * * 0 cd /opt/infra2 && git pull -q origin main && PYTHONPATH=. python3 tools/run_restore_rehearsal.py --service-id all >> /var/log/infra2-backup-restore-rehearsal.log 2>&1
 ```
 
-The out-of-band watchdog signal `infra2-restore-rehearsal` reads the last lines of
-that log and holds them to the backup RPO bound (180h). While the log does not
-exist yet, it reads root's crontab instead (#926):
-
-- If no uncommented entry writes that log, the rehearsal is not scheduled and the signal is red.
-- If the crontab was last written within the bound, the first rehearsal is not yet due and the signal is green, saying so.
-- If the crontab was last written earlier than the bound, the rehearsal has never run and the signal is red.
-
-Until the first run writes the log, any crontab edit restarts that clock. After the first run, only the log's age counts.
+- Checkout: current: this cron runs `git pull -q origin main`, and a local edit in `/opt/infra2` stops that pull; target: the checkout moves only to an approved commit (SOP-006; Standing decisions D5, Workspace tier).
+- The watchdog signal `infra2-restore-rehearsal` reads this log: `common/observability/out_of_band_watchdog.py`.
 
 ### SOP-006B: VPS 全灭后的整机恢复演练与 RTO 计时
 
-**状态：尚未实测。** SOP-006A 的 10.62 秒记录只覆盖一个数据库在现有主机上的
-沙箱还原；它不包含购置/启动新主机、恢复控制面、17 个状态服务、DNS 切换或业务验收，
-不得写作整机 RTO。当前周备策略的恢复点取决于最后一个通过字节与 SHA256 校验的
-异地归档；没有已验证的 WAL/PITR 路径，不能声称 15 分钟 RPO。
+A one-database rehearsal (SOP-006A) is not a whole-host RTO. The RTO stays unknown until the first whole-host drill passes.
+The recovery point is the last off-host archive that passed the byte and SHA256 checks. Without a verified WAL or PITR path, do not claim a shorter RPO.
 
 1. **宣告与隔离**：记下故障宣告时刻 `t0`、受影响环境、最后一次成功的异地
    manifest 和故障主机状态。若旧主机仍可写，先阻止双写；保留其磁盘和日志取证，
@@ -311,68 +133,24 @@ Until the first run writes the log, any crontab edit restarts that clock. After 
    用 SOP-004 验证覆盖、时间、字节和 SHA256。先用 SOP-006A 在隔离容器里证明
    Postgres 归档能还原；其余服务逐项按 `BackupFacet.restore_command` 规划并验证。
    缺项或失败项记为恢复失败，不能用其他环境的较新 manifest 顶替。
-4. **重建服务与验收**：按依赖顺序启动平台与应用；逐项核对 17/17 状态归档、
-   Vault/密钥供给、数据库业务不变量、公开探针和告警路径。只有数据与服务均通过
-   才记 `t1`。生产 DNS/流量切换属于单独的 owner 批准操作，演练不执行。
+4. **Rebuild and accept**: Start the platform and the Apps in dependency order. Check each state archive, the Vault and secret supply,
+   the database invariants, the public probes and the alert path. Record `t1` only when all data and services pass.
+   The drill does not switch production DNS or traffic. That switch is a separate production change (Root section `Production reservation`).
 5. **记录实测**：整机 `RTO=t1-t0`；按每个状态服务分别记录
    `RPO=故障时刻-该服务最后可恢复归档的生成时刻`。留存新主机规格、代码 SHA、
-   manifest URI/校验摘要、各阶段起止时刻、失败及人工步骤。首次整机演练通过前，
-   RTO 状态为 **unknown**，不是目标值或单库还原耗时。
+   manifest URI/校验摘要、各阶段起止时刻、失败及人工步骤。
 
-整机演练没有自动化执行器；上面是顺序与验收契约。实际恢复命令须先在隔离目标
-逐项验证，再写入服务级 runbook；不可将声明中的 `restore_command` 当作已经实测。
+实际恢复命令须先在隔离目标逐项验证，再写入服务级 runbook；不可将声明中的 `restore_command` 当作已经实测。
 
 ### SOP-007: 服务因 vault-agent 缺凭证崩溃 (re-provision AppRole)
 
-- **触发条件**: 某服务的 vault-agent 反复 `Restarting`,日志 `VAULT_ROLE_ID and
-  VAULT_SECRET_ID are required`(旧 token_file 服务则是 `VAULT_APP_TOKEN is
-  required`);它的 app 容器停在 `created`/`unhealthy`,公网路由 404。最常见于:
-  服务被 recreate(一次部署 / AppRole 迁移落地)后,Dokploy 项目 env 里少了这两个 key。
-- **先确认不是应用的锅**: backend 没启动 → 迁移没跑 → DB/ODS 安全。证据:该服务
-  `…/10.app/.env`(或对应目录)缺 `VAULT_ROLE_ID`/`VAULT_SECRET_ID`;iac-runner
-  sync 日志出现 `vault_permission_denied`。
-- **恢复**(在 iac-runner 里跑——它已带 vault CLI(#289)且能从 1Password 取 root token):
-    ```bash
-    ssh root@<VPS_HOST>
-    docker exec iac-runner sh -c '
-      set -a; . /secrets/.env 2>/dev/null; set +a
-      export VAULT_ROOT_TOKEN=$(op read "op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token")
-      cd /workspace/infra2
-      BOOT="import platform, runpy, sys; sys.path.insert(0, \".\"); runpy.run_module(\"invoke\", run_name=\"__main__\")"
-      python3 -P -c "$BOOT" vault.setup-approle --project <project> --service <service> --deploy
-    '
-    ```
-  `setup-approle --deploy` 会:幂等启用 approle → 建/取 role + 签发 secret-id → 写回
-  Dokploy 项目 env(#294 的 `RUNTIME_ENV_KEYS_TO_PRESERVE` 保证之后重部署不再抹掉)→
-  触发重部署。**全程不要 echo/打印 token。**
-- **兜底**(Dokploy 重部署没产生新 deployment record / 高负载): 直接把 role-id +
-  fresh secret-id 写进该服务 `.env`,`docker compose -p <proj> -f <compose> up -d`
-  重建(creds `secret_id_ttl=0` 不过期)。
-  兜底手工签发的 secret id 不会自动失效;Dokploy 恢复后,在没有部署和 preview 运行时,用同样的 `--project <project> --service <service>` 再跑一次 `setup-approle --deploy`。只有该 role 的全部 consumer 都换上新 secret id,它才销毁这次运行前的全部 secret id;否则退出 1,什么都不销毁(#1070)。已签发的 token 仍有效到 168h(#1074)。
-- **验证**: vault-agent `healthy` → app 容器起 → `/api/health` 200 → 迁移落地。
-- **关联**: 根因 #290(provisioning 链脆弱);creds 持久化 #294;vault CLI 入镜像
-  #289;policy 缺口 #287。**收尾目标(高优)**: 把这条 playbook 自动化成不依赖人肉
-  root token 的可重放 provisioning,见 #290。
-
-
----
+- **Trigger**: the `vault-agent` of a service restarts again and again with the missing-credentials message of `common/deploy/compose_rules.py`. The app container stays `created` or `unhealthy`.
+- **Recovery**: run `vault.setup-approle --deploy` for that service: [db.vault-integration.md](./db.vault-integration.md#sop-002).
+- **Fallback when Dokploy cannot redeploy**: write the role id and a new secret id into the `.env` of the service. Then run `docker compose -p <project> -f <compose> up -d` on the host.
+  After Dokploy recovers, and while no deploy or preview runs, run `vault.setup-approle --deploy` again for the same service.
+- In production, each step is a production change (Root section `Production reservation`).
+- **Verify**: the `vault-agent` is `healthy`, the app container runs, and the health route of the service returns 200.
 
 ## 5. 验证与测试 (The Proof)
 
-| 行为描述 | 验证方式 | 覆盖率 |
-|----------|----------|--------|
-| **Backup inventory covers DATA_PATH** | `common/tests/test_backup_verification.py` | ✅ Implemented |
-| **Backup archive + checksum emitter** | `tools/host_backup.sh` + `common/backup/emitter.py` | ✅ Implemented |
-| **Backup freshness/checksum manifest** | `tools/backup_verification.py` | ✅ Implemented |
-| **On-host backup runner (SOP-006): dumps first, one failure never stops the rest, tar exit 1 is a WARN, authenticated redis SAVE** | `common/tests/test_host_backup_script.py` | ✅ Implemented |
-| **Off-host restore rehearsal** | `tools/run_restore_rehearsal.py` (CLI) + `common/backup/restore_rehearsal_cli.py` + `common/backup/rehearsal.py` (`common/tests/test_run_restore_rehearsal.py`, `common/tests/test_backup_verification.py`) | ✅ Implemented & Live Verified (10.62s PASS) |
-| **Vault Unseal 流程（自动）** | `bootstrap/05.vault/unsealer.py` 常驻自动解封;契约由 `common/tests/test_vault_unsealer.py`(过期 Connect token 拒绝 / sync 非 ACTIVE / sealed 报不健康 / key 不足中止)+ `common/tests/test_bootstrap_health.py`(healthcheck 接线)覆盖 | ✅ Automated |
-| **Vault Unseal 流程（手动兜底,SOP-001）** | `vault status` + `vault operator unseal` | ✅ Manual |
-| **vault-agent 凭证 re-provision (SOP-007)** | `vault.setup-approle --deploy` | ✅ Manual |
-
----
-
-## Used by
-
-- [docs/ssot/README.md](./README.md)
-- [docs/onboarding/README.md](../onboarding/README.md)
+Proof files: key `ops.recovery` in [`MANIFEST.yaml`](MANIFEST.yaml), plus `common/tests/test_host_backup_script.py` and `common/tests/test_run_restore_rehearsal.py`.

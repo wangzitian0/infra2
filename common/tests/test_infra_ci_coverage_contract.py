@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_infra_ci_publishes_coverage_context_without_blocking_delivery() -> None:
-    """Infra-012.13: infra CI publishes coverage before enforcing thresholds."""
+    """Infra CI publishes coverage before enforcing thresholds."""
     workflow = (ROOT / ".github/workflows/infra-ci.yml").read_text(encoding="utf-8")
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 

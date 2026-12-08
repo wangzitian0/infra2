@@ -90,7 +90,7 @@ is unfollowable everywhere else). That guard is a floor, not a proof — it has 
 extended only after a human reviewer found what it missed.
 
 The boundary this sits under, and why a committed copy does not break one-way flow, is
-[Harness Control Plane SSOT §5.1](../docs/ssot/core.harness.md#51-harness-边界2026-09-23-owner-裁定).
+[Harness Control Plane SSOT §5.1](../docs/ssot/core.harness.md#51-harness-边界).
 
 ## Ownership Boundary
 

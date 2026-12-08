@@ -66,7 +66,7 @@ services:
         priority: 10
         sso: todo-v4-14-auth
   todo-v4-15:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.7@sha256:f819a959c014d66f1479ebb23936e4dd3c824ed8e1912e2c7e92d37c3c153f58
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.8@sha256:e648c271a0e29040a4f19a67ef0c8aadf59c7e1fc7feb5801a12f08c603e8235
     container_name: platform-todo-v4-15${ENV_SUFFIX}
     user: 65532:65532
     cap_drop:
@@ -78,7 +78,7 @@ services:
     command:
     - sh
     - -c
-    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.7" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
+    - export DATABASE_URL="$(printf '%s' "$$DATABASE_URL" | sed 's|://todo_app:|://todo_v4_15_app:|; s|/postgres$|/todo_v4_15|')" && export SERVICE_VERSION="v4.15.8" && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py
     x-vault: {}
     x-capabilities:
       s3: {}

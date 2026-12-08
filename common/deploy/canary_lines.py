@@ -2,8 +2,8 @@
 
 ``canary_lines()`` is the one reader of the Canary lines. The proof rule, the post hooks,
 ``canary_verify``, the public edge and ingress checks and the production promotion check
-read it (``platform.canary_todo`` §1A, slice 4). Today each line is one slot of
-``platform/todo`` (``platform/30.todo/slots.yaml``).
+read it (#2239 slice 4). Today each line is one slot of ``platform/todo``
+(``platform/30.todo/slots.yaml``).
 
 Proof rule (``sdk_pin_verdicts``): the Staging records of Canary line ``X.Y`` are read newest
 first. The newest proof of the line decides: a record with each check of the line green and a
@@ -12,6 +12,12 @@ red check of the line at a version ``<= P``. A red check at version ``V`` refuse
 ``>= V`` at once. An all-green record with no ``staging_gate`` decides nothing. The scan of a
 line ends at its newest proof. A red check of one line does not touch the proof of another
 line.
+
+A record holds a ``staging_gate`` of a line only when its tag deploys the Canary and the
+deploy is not hash-skipped. The smoke prover writes ``smoke`` of each line on a tag that
+deploys a service with no hooks: a red one is a red check of the line, and a green one is
+no proof. The scan reads a window of release tags (``canary_proof_records``), so a line
+has no proof when no tag of that window deployed its Canary (#2265).
 """
 
 from __future__ import annotations

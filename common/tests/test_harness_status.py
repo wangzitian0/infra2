@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from common.core.constants import PROD_PROMPT_PRS
 from common.deploy.release_markers import MarkerStatus
 from common.core.harness.prod_queue import ProductionQueue
 from common.core.harness.status import (
@@ -852,7 +853,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
 
         return runner
 
-    # Case 1: total_unpromoted_prs = 2 + 3 + 1 = 6 (< 15), oldest = 20.0h (< 48h) -> SILENT
+    # Case 1: total_unpromoted_prs = 2 + 3 + 1 = 6 (< PROD_PROMPT_PRS), oldest = 20.0h (< PROD_PROMPT_AGE_HOURS) -> SILENT
     silent_status = observe_online(
         _status(),
         tmp_path,
@@ -881,7 +882,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
         == "train_gate: total_unpromoted_prs=6  oldest_unpromoted_age=20.0h  prod_gatekeeper=SILENT"
     )
 
-    # Case 2: oldest = 50.0h (>= 48h) -> PROMPT_REQUIRED
+    # Case 2: oldest = 50.0h (>= PROD_PROMPT_AGE_HOURS) -> PROMPT_REQUIRED
     age_prompt_status = observe_online(
         _status(),
         tmp_path,
@@ -896,7 +897,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
     assert age_prompt_status.train_gate["oldest_unpromoted_age_hours"] == 50.0
     assert age_prompt_status.train_gate["prod_gatekeeper"] == "PROMPT_REQUIRED"
 
-    # Case 3: total_unpromoted_prs = 15 (>= 15) within 20h -> PROMPT_REQUIRED
+    # Case 3: total_unpromoted_prs = 2 + (PROD_PROMPT_PRS - 5) + 3 = PROD_PROMPT_PRS within 20h -> PROMPT_REQUIRED
     count_prompt_status = observe_online(
         _status(),
         tmp_path,
@@ -904,11 +905,29 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
         fetcher=FakeFetcher(BODIES),
         marker_status=_markers(BEHIND),
         now=lambda: now_dt,
-        runner=make_runner([twenty_hours_ago] * 10, [twenty_hours_ago] * 3),
+        runner=make_runner(
+            [twenty_hours_ago] * (PROD_PROMPT_PRS - 5), [twenty_hours_ago] * 3
+        ),
     )
     assert count_prompt_status.train_gate is not None
-    assert count_prompt_status.train_gate["total_unpromoted_prs"] == 15
+    assert count_prompt_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS
     assert count_prompt_status.train_gate["prod_gatekeeper"] == "PROMPT_REQUIRED"
+
+    # Case 4: one PR fewer than PROD_PROMPT_PRS within 20h -> SILENT
+    below_status = observe_online(
+        _status(),
+        tmp_path,
+        _manifest(),
+        fetcher=FakeFetcher(BODIES),
+        marker_status=_markers(BEHIND),
+        now=lambda: now_dt,
+        runner=make_runner(
+            [twenty_hours_ago] * (PROD_PROMPT_PRS - 6), [twenty_hours_ago] * 3
+        ),
+    )
+    assert below_status.train_gate is not None
+    assert below_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS - 1
+    assert below_status.train_gate["prod_gatekeeper"] == "SILENT"
 
 
 def test_online_status_reports_sdk_locks_and_iac_runner(tmp_path: Path) -> None:
