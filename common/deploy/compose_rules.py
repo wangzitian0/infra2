@@ -69,18 +69,24 @@ class ComposeCompileError(ValueError):
 
 
 _XINFRA2_KEYS = frozenset({"vault", "preview"})
-_XINFRA2_PREVIEW_KEYS = frozenset({"db_container"})
-_SERVICE_XPREVIEW_KEYS = frozenset({"remove", "database_url", "environment"})
+_XINFRA2_PREVIEW_KEYS = frozenset({"db_container", "redis_container"})
+_SERVICE_XPREVIEW_KEYS = frozenset(
+    {"remove", "database_url", "redis_url", "environment"}
+)
 _MODES = frozenset({"deploy", "preview"})
 # One constant for the image of the ephemeral preview database (#238 Slice 4).
 PREVIEW_DB_IMAGE = "postgres:16-alpine"
+PREVIEW_REDIS_IMAGE = "redis:7-alpine"
 _PREVIEW_DB = "db"
+_PREVIEW_REDIS = "redis"
 _PREVIEW_DB_VOLUME = "preview_db"
 _PREVIEW_DB_URL_RE = re.compile(r"^postgresql(\+[a-z0-9]+)?$")
 _XINFRA2_VAULT_KEYS = frozenset({"name", "env"})
 _SERVICE_XVAULT_KEYS = frozenset({"max_wait_seconds"})
 _ROUTES_KEYS = frozenset({"service", "port", "routes"})
-_ROUTE_KEYS = frozenset({"name", "rule", "priority", "tls", "strip_prefix", "sso"})
+_ROUTE_KEYS = frozenset(
+    {"name", "rule", "priority", "tls", "strip_prefix", "sso", "preview"}
+)
 # Compose interpolates these in the labels on purpose, so the SDK does not escape them.
 _SUFFIX = "${ENV_DOMAIN_SUFFIX}"
 _SSO_ADDRESS = "http://platform-authentik-server${ENV_SUFFIX}:9000/outpost.goauthentik.io/auth/traefik"
@@ -337,7 +343,9 @@ def _text(value: object, where: str) -> str:
     return value
 
 
-def _route_labels(spec: dict[str, Any], options: dict[str, Any], where: str) -> None:
+def _route_labels(
+    spec: dict[str, Any], options: dict[str, Any], where: str, *, mode: str = "deploy"
+) -> None:
     """Append the Traefik labels of one `x-routes` block. Label order has no meaning."""
     where = f"{where}.x-routes"
     _reject_unknown(options, _ROUTES_KEYS, where)
@@ -361,6 +369,7 @@ def _route_labels(spec: dict[str, Any], options: dict[str, Any], where: str) -> 
     ]
     names: set[str] = set()
     sso_names: set[str] = set()
+    emitted = 0
     for index, route in enumerate(routes):
         here = f"{where}.routes[{index}]"
         route = _require_mapping(route, here)
@@ -369,31 +378,44 @@ def _route_labels(spec: dict[str, Any], options: dict[str, Any], where: str) -> 
         if name in names:
             raise ComposeCompileError(f"{here}.name {name!r} is used twice")
         names.add(name)
-        router = f"traefik.http.routers.{name}{_SUFFIX}"
-        labels += [
-            f"{router}.rule={_text(route.get('rule'), f'{here}.rule')}",
-            f"{router}.entrypoints=websecure",
-        ]
+        preview = route.get("preview", True)
+        if not isinstance(preview, bool):
+            raise ComposeCompileError(f"{here}.preview must be a boolean")
+        rule = _text(route.get("rule"), f"{here}.rule")
         tls = route.get("tls", False)
         if not isinstance(tls, bool):
             raise ComposeCompileError(f"{here}.tls must be a boolean")
-        if tls:
-            labels.append(f"{router}.tls=true")
-        labels.append(f"{router}.tls.certresolver=letsencrypt")
         priority = route.get("priority")
-        if priority is not None:
-            if isinstance(priority, bool) or not isinstance(priority, int):
-                raise ComposeCompileError(f"{here}.priority must be an integer")
-            labels.append(f"{router}.priority={priority}")
+        if priority is not None and (
+            isinstance(priority, bool) or not isinstance(priority, int)
+        ):
+            raise ComposeCompileError(f"{here}.priority must be an integer")
         strip, sso = route.get("strip_prefix"), route.get("sso")
         if strip is not None and sso is not None:
             raise ComposeCompileError(
                 f"{here}: strip_prefix and sso together are not supported"
             )
+        if strip is not None and not _text(strip, f"{here}.strip_prefix").startswith(
+            "/"
+        ):
+            raise ComposeCompileError(f"{here}.strip_prefix must start with `/`")
+        if sso is not None:
+            _text(sso, f"{here}.sso")
+        if mode == "preview" and not preview:
+            continue
+        emitted += 1
+        router = f"traefik.http.routers.{name}{_SUFFIX}"
+        labels += [
+            f"{router}.rule={rule}",
+            f"{router}.entrypoints=websecure",
+        ]
+        if tls:
+            labels.append(f"{router}.tls=true")
+        labels.append(f"{router}.tls.certresolver=letsencrypt")
+        if priority is not None:
+            labels.append(f"{router}.priority={priority}")
         middleware = None
         if strip is not None:
-            if not _text(strip, f"{here}.strip_prefix").startswith("/"):
-                raise ComposeCompileError(f"{here}.strip_prefix must start with `/`")
             middleware = f"{name}-strip"
             labels.append(
                 f"traefik.http.middlewares.{middleware}{_SUFFIX}.stripprefix.prefixes={strip}"
@@ -411,6 +433,8 @@ def _route_labels(spec: dict[str, Any], options: dict[str, Any], where: str) -> 
         if middleware:
             labels.append(f"{router}.middlewares={middleware}{_SUFFIX}@docker")
         labels.append(f"{router}.service={service}{_SUFFIX}")
+    if emitted == 0:
+        raise ComposeCompileError(f"{where}: no route left for mode {mode!r}")
     spec["labels"] = [*existing, *labels]
 
 
@@ -538,7 +562,7 @@ def _preview_options(spec: dict[str, Any], where: str) -> dict[str, Any]:
         return {}
     options = _require_mapping(options, f"{where}.x-preview")
     _reject_unknown(options, _SERVICE_XPREVIEW_KEYS, f"{where}.x-preview")
-    for key in ("remove", "environment"):
+    for key in ("remove", "redis_url", "environment"):
         _flag(options, key, f"{where}.x-preview")
     scheme = options.get("database_url")
     if scheme is not None and (
@@ -550,14 +574,18 @@ def _preview_options(spec: dict[str, Any], where: str) -> dict[str, Any]:
         )
     if options.get("remove") and len(options) > 1:
         raise ComposeCompileError(f"{where}.x-preview: `remove` takes no other key")
-    if (scheme is not None or options.get("environment")) and "x-vault" not in spec:
+    if (
+        scheme is not None or options.get("redis_url") or options.get("environment")
+    ) and "x-vault" not in spec:
         raise ComposeCompileError(
             f"{where}.x-preview overrides values after /secrets/.env is sourced: it needs x-vault"
         )
     return options
 
 
-def _preview_overrides(options: dict[str, Any], db_container: str) -> str:
+def _preview_overrides(
+    options: dict[str, Any], db_container: str, redis_container: str = ""
+) -> str:
     """Shell lines that run after /secrets/.env is sourced, so they win over Vault values.
 
     The result is Compose text, not shell text: Compose fills each `${VAR}` in it.
@@ -567,7 +595,9 @@ def _preview_overrides(options: dict[str, Any], db_container: str) -> str:
     if scheme is not None:
         url = f"{scheme}://ephemeral:ephemeral@{db_container}:5432/preview"
         lines.append(f'export DATABASE_URL="{url}"')
-    if scheme is not None or options.get("environment"):
+    if options.get("redis_url"):
+        lines.append(f'export REDIS_URL="redis://{redis_container}:6379/0"')
+    if scheme is not None or options.get("redis_url") or options.get("environment"):
         # Compose fills `${ENV}` from the deploy, so the container needs no ENV (infra2#1823).
         lines.append('export ENVIRONMENT="${ENV}"')
     return "".join(f"{line}\n" for line in lines)
@@ -594,6 +624,33 @@ def _preview_db(db_container: str) -> dict[str, Any]:
         "volumes": [f"{_PREVIEW_DB_VOLUME}:/var/lib/postgresql/data"],
         "labels": ["traefik.enable=false"],
     }
+
+
+def _preview_redis(redis_container: str) -> dict[str, Any]:
+    return {
+        "image": PREVIEW_REDIS_IMAGE,
+        "container_name": redis_container,
+        "mem_limit": "128m",
+        "healthcheck": {
+            "test": ["CMD", "redis-cli", "ping"],
+            "start_period": "5s",
+            "interval": "10s",
+            "retries": 5,
+            "timeout": "3s",
+        },
+        "labels": ["traefik.enable=false"],
+    }
+
+
+def _add_healthy_dependency(spec: dict[str, Any], dep_name: str) -> None:
+    depends = spec.get("depends_on", [])
+    if isinstance(depends, list):
+        spec["depends_on"] = {
+            **{name: {"condition": "service_started"} for name in depends},
+            dep_name: {"condition": "service_healthy"},
+        }
+    else:
+        depends[dep_name] = {"condition": "service_healthy"}
 
 
 def _apply_service_defaults(spec: dict[str, Any]) -> None:
@@ -644,12 +701,17 @@ def _compile_mapping(
         forwarded = _vault_env_names(vault_cfg.get("env"))
     preview_cfg = infra2.get("preview")
     db_container = ""
+    redis_container = ""
     if preview_cfg is not None:
         preview_cfg = _require_mapping(preview_cfg, "x-infra2.preview")
         _reject_unknown(preview_cfg, _XINFRA2_PREVIEW_KEYS, "x-infra2.preview")
         db_container = _text(
             preview_cfg.get("db_container"), "x-infra2.preview.db_container"
         )
+        if preview_cfg.get("redis_container") is not None:
+            redis_container = _text(
+                preview_cfg.get("redis_container"), "x-infra2.preview.redis_container"
+            )
     out_services: dict[str, Any] = {}
     if vault_cfg is not None:
         out_services[_VAULT_SIDECAR] = _vault_sidecar(
@@ -657,6 +719,7 @@ def _compile_mapping(
         )
     removed: list[str] = []
     wants_db = False
+    wants_redis = False
     for svc_name, spec in services.items():
         where = f"services.{svc_name}"
         spec = _require_mapping(spec, where)
@@ -667,11 +730,19 @@ def _compile_mapping(
                     f"{where}.x-preview.database_url needs x-infra2.preview.db_container"
                 )
             wants_db = True
+        if preview.get("redis_url"):
+            if not redis_container:
+                raise ComposeCompileError(
+                    f"{where}.x-preview.redis_url needs x-infra2.preview.redis_container"
+                )
+            wants_redis = True
         if mode == "preview" and preview.get("remove"):
             removed.append(svc_name)
             continue
         overrides = (
-            _preview_overrides(preview, db_container) if mode == "preview" else ""
+            _preview_overrides(preview, db_container, redis_container)
+            if mode == "preview"
+            else ""
         )
         if "x-vault" in spec:
             raw_vault = spec.pop("x-vault")
@@ -682,17 +753,14 @@ def _compile_mapping(
             )
             _wrap_vault_service(spec, vault_opts, where, overrides)
         if mode == "preview" and preview.get("database_url") is not None:
-            depends = spec.get("depends_on", [])
-            if isinstance(depends, list):
-                spec["depends_on"] = {
-                    **{name: {"condition": "service_started"} for name in depends},
-                    _PREVIEW_DB: {"condition": "service_healthy"},
-                }
-            else:
-                depends[_PREVIEW_DB] = {"condition": "service_healthy"}
+            _add_healthy_dependency(spec, _PREVIEW_DB)
+        if mode == "preview" and preview.get("redis_url"):
+            _add_healthy_dependency(spec, _PREVIEW_REDIS)
         routes = spec.pop("x-routes", None)
         if routes is not None:
-            _route_labels(spec, _require_mapping(routes, f"{where}.x-routes"), where)
+            _route_labels(
+                spec, _require_mapping(routes, f"{where}.x-routes"), where, mode=mode
+            )
         capabilities = spec.pop("x-capabilities", None)
         if capabilities is not None:
             _apply_capabilities(spec, capabilities, where)
@@ -709,6 +777,12 @@ def _compile_mapping(
                 f"service name {_PREVIEW_DB!r} is reserved in preview"
             )
         out_services[_PREVIEW_DB] = _preview_db(db_container)
+    if mode == "preview" and wants_redis:
+        if _PREVIEW_REDIS in out_services:
+            raise ComposeCompileError(
+                f"service name {_PREVIEW_REDIS!r} is reserved in preview"
+            )
+        out_services[_PREVIEW_REDIS] = _preview_redis(redis_container)
     for spec in out_services.values():
         _apply_service_defaults(spec)
     doc["services"] = out_services

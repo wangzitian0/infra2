@@ -7009,3 +7009,75 @@ def test_post_deploy_app_hooks_injects_skip_git_sha_env_when_canary_not_deployed
     assert len(results) == len(canary_lines())
     assert captured_envs
     assert all(env.get("CANARY_SKIP_GIT_SHA_CHECK") == "1" for env in captured_envs)
+
+
+def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#2239 Slice 5: app_releases parsing, Canary App self-proof bypass, and expected_version."""
+    tags = reconcile._parse_repos_yaml_release_tags(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    role: cross-repository-contract\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v9.8.7\n"
+    )
+    assert tags == {"todo_v4_15/app": "v9.8.7"}
+
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v9.8\n",
+        encoding="utf-8",
+    )
+    assert (
+        reconcile.assert_app_sdk_version_verified(
+            "todo_v4_15/app", "v9.8.7", repo_root=tmp_path
+        )
+        == "9.8.7"
+    )
+
+    from common.deploy.canary_lines import CanaryLine
+    from common.observability import canary_verify
+
+    seen_kw: dict[str, object] = {}
+
+    def fake_verify(**kw):
+        seen_kw.update(kw)
+        ok_p = canary_verify.PillarResult(ok=True, summary="ok")
+        return canary_verify.CanaryRealityReport(
+            environment="staging",
+            all_ok=True,
+            installed_sdk="9.8.7",
+            sdk=ok_p,
+            tracking=ok_p,
+            logs=ok_p,
+            monitoring=ok_p,
+            llm=ok_p,
+        )
+
+    monkeypatch.setattr(canary_verify, "verify_canary", fake_verify)
+    ok, _ = reconcile.run_canary_reality_gate(
+        target_env="staging",
+        after="v3.99.0",
+        repo_root=tmp_path,
+        line=CanaryLine(
+            line="9.8",
+            version="9.8.7",
+            service="todo_v4_15/app",
+            instance="todo_v4_15",
+            container_prefix="todo_v4_15-app",
+            signal="todo-v4-15-app-http",
+            is_app_path=True,
+        ),
+    )
+    assert ok is True
+    assert seen_kw["expected_version"] == "v9.8.7"
+    assert seen_kw["expected_sdk"] == "9.8.7"

@@ -72,21 +72,33 @@ def update_repos_yaml_release_tags(
         if not RELEASE_TAG_RE.fullmatch(new_tag):
             raise ValueError(f"invalid release tag {new_tag!r} for {service}")
         repo_id = SERVICE_TO_APP_REPO_ID.get(service)
-        if not repo_id:
-            raise ValueError(f"unknown app service {service!r}")
-        # One entry only: the match stops before the next `- id:` line.
-        pattern = re.compile(
-            rf"(^[ \t]*-[ \t]+id:[ \t]+{re.escape(repo_id)}[ \t]*$"
-            rf"(?:(?!^[ \t]*-[ \t]+id:)[\s\S])*?^[ \t]*release_tag:[ \t]*)"
-            rf"(v[0-9]+\.[0-9]+\.[0-9]+)",
-            re.MULTILINE,
-        )
         lo, hi = _repositories_block(new_text)
-        block, count = pattern.subn(rf"\g<1>{new_tag}", new_text[lo:hi], count=1)
+        if repo_id:
+            # One entry only: the match stops before the next `- id:` line.
+            pattern = re.compile(
+                rf"(^[ \t]*-[ \t]+id:[ \t]+{re.escape(repo_id)}[ \t]*$"
+                rf"(?:(?!^[ \t]*-[ \t]+id:)[\s\S])*?^[ \t]*release_tag:[ \t]*)"
+                rf"(v[0-9]+\.[0-9]+\.[0-9]+)",
+                re.MULTILINE,
+            )
+            block, count = pattern.subn(rf"\g<1>{new_tag}", new_text[lo:hi], count=1)
+        elif service in APP_SOURCES:
+            pattern = re.compile(
+                rf"(^[ \t]*app_releases:[ \t]*$"
+                rf"(?:(?!^[ \t]*-[ \t]+id:)[\s\S])*?"
+                rf"^[ \t]+{re.escape(service)}:[ \t]*$"
+                rf"(?:(?!^[ \t]*-[ \t]+id:)(?!^[ \t]+release_tag:)[\s\S])*?"
+                rf"^[ \t]+release_tag:[ \t]*)"
+                rf"(v[0-9]+\.[0-9]+\.[0-9]+)",
+                re.MULTILINE,
+            )
+            block, count = pattern.subn(rf"\g<1>{new_tag}", new_text[lo:hi], count=1)
+        else:
+            raise ValueError(f"unknown app service {service!r}")
         new_text = new_text[:lo] + block + new_text[hi:]
         if count != 1:
             raise ValueError(
-                f"could not locate release_tag for {repo_id!r} in {HARNESS_REPOS_PATH}"
+                f"could not locate release_tag for {repo_id or service!r} in {HARNESS_REPOS_PATH}"
             )
     if new_text == text:
         return False
@@ -374,8 +386,22 @@ def sync_app_releases(
         repo_slug = APP_SOURCES.get(service)
         if not repo_slug:
             raise ValueError(f"unknown app service {service!r}")
+        release_line = ""
+        try:
+            from common.deploy.instance_names import app_row
+
+            release_line = (
+                app_row(service, repo_root / "harness" / "apps.yaml").release_line or ""
+            )
+        except (FileNotFoundError, KeyError, ValueError):
+            release_line = ""
         repo_url = git_url(repo_slug)
         main_sha, tag_shas = _query_remote_app_refs(repo_url, runner=runner)
+        if release_line:
+            line_prefix = f"{release_line}."
+            tag_shas = {
+                t: sha for t, sha in tag_shas.items() if t.startswith(line_prefix)
+            }
         sorted_tags = sorted(tag_shas, key=version_key)
         latest_tag = sorted_tags[-1] if sorted_tags else ""
         latest_tag_sha = tag_shas.get(latest_tag, "") if latest_tag else ""
@@ -408,7 +434,7 @@ def sync_app_releases(
                     service=service,
                     repo=repo_url,
                 )
-            if not dry_run:
+            if not dry_run and not release_line:
                 try:
                     assert_app_sdk_version_verified(
                         service,
@@ -553,10 +579,14 @@ def sync_sdk_pins(
         )
         target_sdk = (rel_proc.stdout or "").strip().removeprefix("v")
 
-    # The bot moves the newest Canary line; other lines keep their pins (#2239).
-    current_sdk = canary_lines(repo_root)[0].version
+    # The bot moves the newest Canary line; App-path Canary lines advance via sync_app_releases (#2239).
+    lines = canary_lines(repo_root)
+    newest_line = lines[0]
+    current_sdk = newest_line.version
     needs_canary_bump = bool(
-        target_sdk and version_key(f"v{target_sdk}") > version_key(f"v{current_sdk}")
+        not newest_line.is_app_path
+        and target_sdk
+        and version_key(f"v{target_sdk}") > version_key(f"v{current_sdk}")
     )
     if verified_versions is not None:
         verified = set(verified_versions)

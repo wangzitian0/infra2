@@ -73,10 +73,12 @@ def _repo_slug(raw_source: str) -> str:
 
 def _parse_repos_yaml_stdlib(raw_text: str) -> dict[str, object]:
     """Minimal stdlib parser for ``harness/repos.yaml`` when PyYAML is not installed."""
-    repositories: list[dict[str, str]] = []
+    repositories: list[dict[str, object]] = []
     repos_map: dict[str, dict[str, str]] = {}
     section = ""
-    current_item: dict[str, str] | None = None
+    current_item: dict[str, object] | None = None
+    in_app_releases = False
+    current_release_service = ""
     current_repo_key = ""
 
     for raw_line in raw_text.splitlines():
@@ -87,21 +89,57 @@ def _parse_repos_yaml_stdlib(raw_text: str) -> dict[str, object]:
         if indent == 0 and stripped.endswith(":"):
             section = stripped[:-1].strip()
             current_item = None
+            in_app_releases = False
+            current_release_service = ""
             current_repo_key = ""
             continue
         if section == "repositories":
             if stripped.startswith("- "):
                 current_item = {}
                 repositories.append(current_item)
+                in_app_releases = False
+                current_release_service = ""
                 kv = stripped[2:].strip()
                 if ":" in kv:
                     k, _, v = kv.partition(":")
                     current_item[k.strip()] = v.strip().strip("'\"")
             elif indent == 4 and current_item is not None and ":" in stripped:
                 k, _, v = stripped.partition(":")
+                key = k.strip()
                 val = v.strip().strip("'\"")
-                if val:
-                    current_item[k.strip()] = val
+                if key == "app_releases" and not val:
+                    in_app_releases = True
+                    current_release_service = ""
+                    current_item.setdefault("app_releases", {})
+                else:
+                    in_app_releases = False
+                    current_release_service = ""
+                    if val:
+                        current_item[key] = val
+            elif (
+                indent == 6
+                and in_app_releases
+                and current_item is not None
+                and stripped.endswith(":")
+            ):
+                current_release_service = stripped[:-1].strip().strip("'\"")
+                app_releases = current_item.setdefault("app_releases", {})
+                if isinstance(app_releases, dict):
+                    app_releases[current_release_service] = {}
+            elif (
+                indent == 8
+                and in_app_releases
+                and current_item is not None
+                and current_release_service
+                and ":" in stripped
+            ):
+                k, _, v = stripped.partition(":")
+                val = v.strip().strip("'\"")
+                app_releases = current_item.get("app_releases")
+                if val and isinstance(app_releases, dict):
+                    entry = app_releases.get(current_release_service)
+                    if isinstance(entry, dict):
+                        entry[k.strip()] = val
         elif section == "repos":
             if indent == 2 and stripped.endswith(":"):
                 current_repo_key = stripped[:-1].strip().strip("'\"")
@@ -154,16 +192,22 @@ def _load_app_sources_from_repos_yaml(
         for entry in repositories:
             if not isinstance(entry, Mapping):
                 continue
+            raw_source = str(entry.get("source") or entry.get("repo") or "").strip()
+            slug = _repo_slug(raw_source)
+            app_releases = entry.get("app_releases")
+            if slug and isinstance(app_releases, Mapping):
+                for svc_key in app_releases:
+                    svc = str(svc_key).strip()
+                    if svc:
+                        out[svc if "/" in svc else f"{svc}/app"] = slug
             if (
                 entry.get("role") != "external-application"
                 and "release_tag" not in entry
             ):
                 continue
-            raw_source = str(entry.get("source") or entry.get("repo") or "").strip()
             raw_path = str(entry.get("path") or "").strip()
             raw_id = str(entry.get("id") or "").strip()
             app_name = Path(raw_path).name if raw_path else raw_id.replace("-", "_")
-            slug = _repo_slug(raw_source)
             if app_name and slug:
                 out[f"{app_name}/app"] = slug
 
@@ -235,12 +279,18 @@ def _load_service_to_submodule_path(
         for entry in repositories:
             if not isinstance(entry, Mapping):
                 continue
+            raw_path = str(entry.get("path") or "").strip()
+            app_releases = entry.get("app_releases")
+            if raw_path and isinstance(app_releases, Mapping):
+                for svc_key in app_releases:
+                    svc = str(svc_key).strip()
+                    if svc:
+                        out[svc if "/" in svc else f"{svc}/app"] = raw_path
             if (
                 entry.get("role") != "external-application"
                 and "release_tag" not in entry
             ):
                 continue
-            raw_path = str(entry.get("path") or "").strip()
             raw_id = str(entry.get("id") or "").strip()
             app_name = Path(raw_path).name if raw_path else raw_id.replace("-", "_")
             sub_path = raw_path or (f"repos/{app_name}" if app_name else "")
@@ -298,6 +348,36 @@ SERVICE_TO_SUBMODULE_PATH: dict[str, str] = _load_service_to_submodule_path()
 PROJECT_REPOS: dict[str, str] = {
     service.split("/", 1)[0]: repo for service, repo in APP_SOURCES.items()
 }
+
+
+def parse_repos_yaml_release_tags(data: Mapping[str, object] | None) -> dict[str, str]:
+    """Extract ``{service_id: release_tag}`` from parsed ``harness/repos.yaml`` data."""
+    if not isinstance(data, Mapping):
+        return {}
+    entries = data.get("repositories") or data.get("repos")
+    if not isinstance(entries, list):
+        return {}
+    tags: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        app_releases = entry.get("app_releases")
+        if isinstance(app_releases, Mapping):
+            for svc_key, meta in app_releases.items():
+                if not isinstance(meta, Mapping):
+                    continue
+                svc = str(svc_key).strip()
+                nested_tag = meta.get("release_tag")
+                if svc and isinstance(nested_tag, str) and nested_tag.strip():
+                    tags[svc] = nested_tag.strip()
+        if entry.get("role") != "external-application":
+            continue
+        repo_id = str(entry.get("id") or "")
+        service = APP_REPO_ID_TO_SERVICE.get(repo_id)
+        release_tag = entry.get("release_tag")
+        if service and isinstance(release_tag, str) and release_tag.strip():
+            tags[service] = release_tag.strip()
+    return tags
 
 
 __all__ = [

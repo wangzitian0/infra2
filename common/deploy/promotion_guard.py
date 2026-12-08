@@ -48,16 +48,17 @@ def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str
     }
     canary_ref = str(getattr(plan, "canary_version_ref", "") or "").strip()
     changed_files = getattr(plan, "changed_files", ()) or ()
-    platform_or_shared = (
-        CANARY_SLOT_SERVICE in plan.selected
-        or matches_service_dependencies(CANARY_SLOT_SERVICE, changed_files)
+    lines = (
+        canary_lines(ref=canary_ref)
+        if canary_ref and repo_root is None
+        else (canary_lines(repo_root, ref=canary_ref) if canary_ref else ())
+    )
+    canary_services = {line.service for line in lines} | {CANARY_SLOT_SERVICE}
+    platform_or_shared = any(
+        svc in plan.selected or matches_service_dependencies(svc, changed_files)
+        for svc in canary_services
     )
     if canary_ref and platform_or_shared:
-        lines = (
-            canary_lines(ref=canary_ref)
-            if repo_root is None
-            else canary_lines(repo_root, ref=canary_ref)
-        )
         for line in lines:
             required[line.check("staging_gate")] = canary_ref
     return required
@@ -203,7 +204,12 @@ def require_upstream_post(
         text=True,
         check=True,
     ).stdout.strip()
-    if not any(gate.startswith(f"{CANARY_SLOT_SERVICE}:") for gate in required):
+    canary_services = {
+        line.service for line in canary_lines(repo_root, ref=before or after)
+    } | {CANARY_SLOT_SERVICE}
+    if not any(
+        gate.startswith(f"{svc}:") for gate in required for svc in canary_services
+    ):
         check_prod_canary_health(served_ref=before or after, repo_root=repo_root)
     assert_uv_lock_sdk_verified(after, repo_root, repo=repo, token=token)
     staging_env = stage_hook_plan("staging").stage_id

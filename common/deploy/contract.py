@@ -571,6 +571,13 @@ def default_version_ref(
     for entry in entries:
         if not isinstance(entry, Mapping):
             continue
+        app_releases = entry.get("app_releases")
+        if isinstance(app_releases, Mapping) and isinstance(
+            app_releases.get(service), Mapping
+        ):
+            nested_tag = app_releases[service].get("release_tag")
+            if isinstance(nested_tag, str) and nested_tag.strip():
+                return nested_tag.strip()
         if entry.get("role") != "external-application":
             continue
         repo_id = str(entry.get("id") or "")

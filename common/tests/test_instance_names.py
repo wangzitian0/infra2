@@ -19,7 +19,7 @@ from common.core.registry import all_services, domain_for_service
 from common.core.stack_preset_facts import preset_attrs
 from common.deploy import instance_names as names_module
 from common.deploy.compose_compile import VAULT_SIDECAR, compile_stack
-from common.deploy.app_contract import APP_HOOKS_MANIFEST_PATH
+from common.deploy.app_contract import app_hooks_manifest_path
 from common.deploy.deployer import load_deployer_class
 from common.deploy.env_config import (
     _PREVIEW_SERVICE_CONFIGS,
@@ -235,7 +235,9 @@ def live_mismatches() -> list[str]:
             {s for s in service_keys if s.split("/", 1)[0] == app},
         )
         check(
-            f"{app} hooks manifest", prod.hooks_manifest_path, APP_HOOKS_MANIFEST_PATH
+            f"{app} hooks manifest",
+            prod.hooks_manifest_path,
+            app_hooks_manifest_path(key),
         )
 
         # Dokploy. The compose of a fixed environment is read from Dokploy by its names
@@ -250,7 +252,10 @@ def live_mismatches() -> list[str]:
         )
 
         # Hosts.
-        health = repositories[row.repository]["health"]
+        repo_entry = repositories[row.repository]
+        health = (repo_entry.get("app_releases") or {}).get(key, {}).get(
+            "health"
+        ) or repo_entry.get("health", {})
         for env, names in fixed.items():
             check(
                 f"{app} {env} host (repos.yaml health)",
@@ -364,7 +369,9 @@ def live_mismatches() -> list[str]:
                         names.data_path(owner_name),
                         _deployer_data_path(_class_attr(tree, "data_path"), app, names),
                     )
-            for component, service in compose["services"].items():
+            for component, service in compiled["services"].items():
+                if component in (VAULT_SIDECAR, "db", "redis"):
+                    continue
                 live = _live_telemetry_name(service, tree)
                 if live is None:
                     continue
@@ -406,15 +413,16 @@ def live_mismatches() -> list[str]:
             ),
         )
 
-        # Routers: the label of the compose file plus ENV_DOMAIN_SUFFIX.
-        text = (REPO_ROOT / OWNER_DIRS[app]["app"] / "compose.yaml").read_text(
-            encoding="utf-8"
-        )
+        # Routers: the label of the compiled compose file plus ENV_DOMAIN_SUFFIX.
+        raw_app_compose = (
+            REPO_ROOT / OWNER_DIRS[app]["app"] / "compose.yaml"
+        ).read_text(encoding="utf-8")
+        compiled_app_text = compile_stack(raw_app_compose, vault_template="placeholder")
         routers = sorted(
             set(
                 re.findall(
                     r"traefik\.http\.routers\.([A-Za-z0-9_-]+)\$\{ENV_DOMAIN_SUFFIX\}\.rule",
-                    text,
+                    compiled_app_text,
                 )
             )
         )

@@ -77,9 +77,21 @@ def application_items(
 
         layer_paths = _LAYERS
 
+    canary_apps: set[str] = set()
+    try:
+        from common.deploy.instance_names import load_app_rows
+
+        canary_apps = {
+            f"{row.id}/app" for row in load_app_rows() if row.release_line is not None
+        }
+    except (FileNotFoundError, ValueError):
+        canary_apps = set()
+
     items: list[dict[str, str]] = []
     signoz_base: str | None = None
     for service_id in sorted(APP_SOURCES):
+        if service_id in canary_apps:
+            continue
         meta = attrs.get(service_id)
         if meta is None:
             raise ValueError(f"application {service_id} is not registered")

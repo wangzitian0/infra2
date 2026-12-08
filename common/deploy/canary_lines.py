@@ -28,12 +28,14 @@ import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from common.deploy import canary_pin
 from common.deploy.canary_pin import (
     CANARY_SLOTS_REL,
     REPO_ROOT,
+    CanaryPinError,
     CanarySlot,
-    load_canary_slots,
     slots_from_yaml_text,
 )
 
@@ -79,18 +81,32 @@ class CanaryLine:
     container_prefix: str
     signal: str
     alias: str = ""
+    telemetry_service: str = ""
+    is_app_path: bool = False
+    domain: str = ""
+    public_host_label: str = ""
+
+    @property
+    def effective_telemetry_service(self) -> str:
+        """Return telemetry service.name for ClickHouse queries."""
+        return self.telemetry_service or f"platform-todo-{self.instance}"
 
     def host(self, environment: str) -> str:
         """The public host of the line in ``staging`` or ``production``."""
+        if self.is_app_path:
+            label = self.public_host_label or self.instance.replace("_", "-")
+            dom = self.domain or "zitian.party"
+            return f"{label}{_env_suffix(environment)}.{dom}"
         return f"todo-{self.instance}{_env_suffix(environment)}.zitian.party"
 
     def sso_host(self, environment: str) -> str:
         """The host where the routes of the line need a login, or ``""``.
 
         Measured 2026-12-07: the slot hosts answer 404 to a request with no login; only the
-        alias ``todo`` (the newest slot) answers with the SSO redirect. #2239 slice 5 gives
-        the Canary App its own SSO host and deletes the alias.
+        alias ``todo`` (or an App-path Canary on its own host) serves SSO routes (#2239).
         """
+        if self.is_app_path:
+            return self.host(environment)
         if not self.alias:
             return ""
         return f"{self.alias}{_env_suffix(environment)}.zitian.party"
@@ -134,32 +150,113 @@ def line_for_slot(slot: CanarySlot) -> CanaryLine:
     )
 
 
+def line_for_app(
+    row: Any,
+    tag: str,
+    *,
+    platform_domain: str = "zitian.party",
+) -> CanaryLine:
+    """Build a CanaryLine for an App-path Canary row in ``harness/apps.yaml``."""
+    from common.deploy.instance_names import instance_names
+
+    version = tag.strip().removeprefix("v")
+    expected_line = str(row.release_line or "").strip().removeprefix("v")
+    if line_of(version) != expected_line:
+        raise ValueError(
+            f"Canary App {row.id!r} pins version {version!r} outside release_line {row.release_line!r}"
+        )
+    names = instance_names(row, "production", platform_domain=platform_domain)
+    return CanaryLine(
+        line=line_of(version),
+        version=version,
+        service=names.service_key("app"),
+        instance=row.id,
+        container_prefix=f"{row.id}-app",
+        signal=names.probe("app", "http"),
+        alias="",
+        telemetry_service=names.telemetry_name("app"),
+        is_app_path=True,
+        domain=row.domain or platform_domain,
+        public_host_label=row.label,
+    )
+
+
+def _git_show_optional(repo_root: Path, ref: str, rel_path: str) -> str | None:
+    shown = subprocess.run(
+        ["git", "-C", str(repo_root), "show", f"{ref}:{rel_path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if shown.returncode != 0:
+        return None
+    return shown.stdout
+
+
+def _app_canary_lines(repo_root: Path, *, ref: str = "") -> list[CanaryLine]:
+    import yaml
+
+    from common.core.constants import parse_repos_yaml_release_tags
+    from common.deploy.instance_names import _row
+    from common.deploy.yaml_text import safe_load_text
+
+    apps_rel = "harness/apps.yaml"
+    repos_rel = "harness/repos.yaml"
+    if ref:
+        apps_text = _git_show_optional(repo_root, ref, apps_rel)
+        repos_text = _git_show_optional(repo_root, ref, repos_rel)
+        if apps_text is None or repos_text is None:
+            return []
+    else:
+        apps_file = repo_root / apps_rel
+        repos_file = repo_root / repos_rel
+        if not apps_file.is_file() or not repos_file.is_file():
+            return []
+        apps_text = apps_file.read_text(encoding="utf-8")
+        repos_text = repos_file.read_text(encoding="utf-8")
+
+    apps_doc = safe_load_text(yaml, apps_text) or {}
+    raw_rows = apps_doc.get("apps") or ()
+    repos_doc = safe_load_text(yaml, repos_text) or {}
+    tags = parse_repos_yaml_release_tags(repos_doc)
+    out: list[CanaryLine] = []
+    for raw in raw_rows:
+        row = _row(raw)
+        if row.release_line is None:
+            continue
+        service_key = f"{row.id}/app"
+        tag = tags.get(service_key, "")
+        if not tag:
+            raise ValueError(
+                f"Canary App {service_key!r} has release_line {row.release_line!r} "
+                f"but no release_tag in {repos_rel}"
+            )
+        out.append(line_for_app(row, tag))
+    return out
+
+
 def canary_lines(
     repo_root: Path = REPO_ROOT, *, ref: str = ""
 ) -> tuple[CanaryLine, ...]:
     """The Canary of each supported line, newest line first.
 
-    With ``ref``, read the lines of that git ref of ``repo_root``; raise when the ref has no
-    slot manifest.
+    Combines App-path Canary rows from ``harness/apps.yaml`` and remaining slot rows
+    from ``platform/30.todo/slots.yaml``. With ``ref``, reads that git ref of ``repo_root``.
     """
+    lines = _app_canary_lines(repo_root, ref=ref)
     if ref:
-        shown = subprocess.run(
-            ["git", "-C", str(repo_root), "show", f"{ref}:{CANARY_SLOTS_REL}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        if shown.returncode != 0:
-            raise ValueError(
-                f"cannot read {ref}:{CANARY_SLOTS_REL}: {shown.stderr.strip()}"
-            )
-        slots = slots_from_yaml_text(shown.stdout)
+        slots_text = _git_show_optional(repo_root, ref, CANARY_SLOTS_REL)
+        slots = slots_from_yaml_text(slots_text) if slots_text is not None else ()
     else:
-        slots = load_canary_slots(repo_root)
-    lines = [line_for_slot(slot) for slot in slots]
+        slots_path = repo_root / CANARY_SLOTS_REL
+        slots = canary_pin.load_canary_slots(repo_root) if slots_path.is_file() else ()
+    lines.extend(line_for_slot(slot) for slot in slots)
+    if not lines:
+        where = f"{ref}:{CANARY_SLOTS_REL}" if ref else str(repo_root)
+        raise CanaryPinError(f"cannot read {where}")
     if len({item.line for item in lines}) != len(lines):
-        raise ValueError(f"{CANARY_SLOTS_REL} holds two Canaries of one SDK line")
+        raise ValueError("Canary configuration holds two Canaries of one SDK line")
     return tuple(
         sorted(lines, key=lambda item: version_key(item.version), reverse=True)
     )

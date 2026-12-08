@@ -51,6 +51,7 @@ from common.core.constants import (
     APP_SOURCES,
     REPO_ROOT,
     load_app_sdk_locks,
+    parse_repos_yaml_release_tags,
 )
 from common.core.registry import domain_for_service, service_attrs
 from common.deploy.app_contract import (
@@ -60,6 +61,7 @@ from common.deploy.app_contract import (
     HOOK_RUNNER_SECRET_NAMES,
     HOOK_SLOTS,
     RuntimeHooksManifest,
+    app_hooks_manifest_path,
     execute_app_hook_slot,
     fetch_hooks_manifest,
     git_url,
@@ -620,25 +622,7 @@ def iac_pinned_services() -> list[str]:
 
 def _parse_repos_yaml_release_tags(raw_text: str) -> dict[str, str]:
     data = safe_load_text(yaml, raw_text) or {}
-    entries = (
-        (data.get("repositories") or data.get("repos"))
-        if isinstance(data, Mapping)
-        else None
-    )
-    if not isinstance(entries, list):
-        return {}
-    tags: dict[str, str] = {}
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        if entry.get("role") != "external-application":
-            continue
-        repo_id = str(entry.get("id") or "")
-        service = APP_REPO_ID_TO_SERVICE.get(repo_id)
-        release_tag = entry.get("release_tag")
-        if service and isinstance(release_tag, str) and release_tag.strip():
-            tags[service] = release_tag.strip()
-    return tags
+    return parse_repos_yaml_release_tags(data)
 
 
 def load_app_release_tags(
@@ -735,6 +719,23 @@ def default_github_repository() -> str:
     return (os.environ.get("GITHUB_REPOSITORY") or "").strip() or "wangzitian0/infra2"
 
 
+def _canary_app_services(repo_root: Path = REPO_ROOT) -> frozenset[str]:
+    """Service keys of Canary Apps in ``harness/apps.yaml`` (they prove themselves)."""
+    apps_path = Path(repo_root) / "harness" / "apps.yaml"
+    if not apps_path.is_file():
+        return frozenset()
+    try:
+        from common.deploy.instance_names import load_app_rows
+
+        return frozenset(
+            f"{row.id}/app"
+            for row in load_app_rows(apps_path)
+            if row.release_line is not None
+        )
+    except (FileNotFoundError, ValueError):
+        return frozenset()
+
+
 def assert_app_sdk_version_verified(
     service: str,
     app_tag: str,
@@ -749,6 +750,8 @@ def assert_app_sdk_version_verified(
     ``sdk_version`` is the locked SDK of ``app_tag`` when the caller already read it.
     ``verdicts`` (``version -> (ok, reason)``) replaces the read of the stage records.
     """
+    if service in _canary_app_services(repo_root):
+        return app_tag.strip().removeprefix("v")
     sdk_ver = sdk_version or locked_sdk_version_for_app_ref(
         service,
         app_tag,
@@ -789,13 +792,22 @@ def assert_app_sdk_versions_verified(
     unique = list(dict.fromkeys(pins))
     if not unique:
         return {}
+    canary_svcs = _canary_app_services(repo_root)
     locked = {
-        (svc, tag): locked_sdk_version_for_app_ref(
-            svc, tag, repo_root=repo_root, runner=runner
+        (svc, tag): (
+            tag.strip().removeprefix("v")
+            if svc in canary_svcs
+            else locked_sdk_version_for_app_ref(
+                svc, tag, repo_root=repo_root, runner=runner
+            )
         )
         for svc, tag in unique
     }
-    in_range = [v for v in locked.values() if in_app_sdk_range(v)]
+    in_range = [
+        v
+        for (svc, _), v in locked.items()
+        if svc not in canary_svcs and in_app_sdk_range(v)
+    ]
     verdicts = (
         read_sdk_pin_verdicts(
             in_range, repo=default_github_repository(), repo_root=repo_root
@@ -955,9 +967,13 @@ def audit_app_hooks(
             manifest = fetch_hooks_manifest(
                 service,
                 resolved.sha.lower(),
+                hooks_path=app_hooks_manifest_path(service, repo_root),
                 manifest_fetcher=manifest_fetcher,
             )
-            source = f"{repo_slug}@{resolved.sha[:12]}:{APP_HOOKS_MANIFEST_PATH}"
+            source = (
+                f"{repo_slug}@{resolved.sha[:12]}:"
+                f"{app_hooks_manifest_path(service, repo_root)}"
+            )
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{service}: {exc}")
             checked[service] = {"ok": False, "error": str(exc)}
@@ -1394,11 +1410,16 @@ def applied_services(applied: Sequence[DeployCommand]) -> set[str]:
 def hook_prover(service: str) -> str:
     """The service whose ``smoke`` hook runs after a deploy of a service with no hooks.
 
-    The App of a companion, else the Canary Todo: its health is green only when its writes
+    The App of a companion, else the newest Canary: its health is green only when its writes
     to Postgres, Redis and S3 pass. It does not test the deployed service itself (#2181).
     """
     app = f"{service.split('/', 1)[0]}/app"
-    return app if app in APP_SOURCES else "platform/todo"
+    if app in APP_SOURCES:
+        return app
+    try:
+        return canary_lines()[0].service
+    except ValueError:
+        return CANARY_SLOT_SERVICE
 
 
 def run_post_deploy_app_hooks(
@@ -1470,13 +1491,23 @@ def run_post_deploy_app_hooks(
             )
         svc_results: list[dict[str, object]] = []
         hook_env_name = _env_name(target_env)
-        # The Canary runs its hooks once for each SDK line, on the host of that line (#2239).
+        # Canary lines run their hooks once per line with line-tagged check names (#2239).
+        canary_svcs = {CANARY_SLOT_SERVICE, *_canary_app_services(repo_root)}
+        canary_for_service = (
+            [
+                line
+                for line in deployed_canary_lines(after, repo_root)
+                if line.service == service
+            ]
+            if service in canary_svcs
+            else []
+        )
         targets = (
             [
                 (f"https://{line.host(hook_env_name)}", line.version)
-                for line in deployed_canary_lines(after, repo_root)
+                for line in canary_for_service
             ]
-            if service == CANARY_SLOT_SERVICE
+            if canary_for_service
             else [(app_url, "")]
         )
         try:
@@ -3277,14 +3308,18 @@ def run_canary_reality_gate(
 
     env_name = _env_name(target_env)
     expected_sha = ""
-    if check_git_sha:
-        shown = subprocess.run(
-            ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
+    if line.is_app_path:
+        expected_ver: str | None = f"v{line.version}"
+    else:
+        if check_git_sha:
+            shown = subprocess.run(
+                ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
+        expected_ver = expected_sha or None
 
     max_attempts = 4
     report = None
@@ -3301,7 +3336,7 @@ def run_canary_reality_gate(
                 # spend on one: the same release passed Staging (#2181, #2239).
                 require_llm=env_name == "staging" and bool(line.sso_host(env_name)),
                 require_platform_deps=True,
-                expected_version=expected_sha or None,
+                expected_version=expected_ver,
                 slot=line.instance,
                 release_ref=after,
             )
@@ -3393,7 +3428,7 @@ def _service_hash_skip_allowed(
         return True
     if not _rev_exists(repo_root, train.before) or not _rev_exists(repo_root, after):
         return False
-    if service == CANARY_SLOT_SERVICE:
+    if service in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root)):
         # Canary lines must write their Staging proof on every tag (#2262, #2265).
         return False
     app_key = service if service in APP_SOURCES else f"{service.split('/', 1)[0]}/app"
@@ -3740,9 +3775,13 @@ def run_operation(
         else set()
     )
     active_op_services = all_op_applied - skipped_op_services
-    canary_deployed = promote_prod or (
-        CANARY_SLOT_SERVICE in all_op_applied
-        and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+    canary_services = {
+        CANARY_SLOT_SERVICE,
+        *_canary_app_services(repo_root),
+    }
+    canary_deployed = promote_prod or any(
+        svc in all_op_applied and deploy_outcomes.get(svc) != "skipped"
+        for svc in canary_services
     )
     canary_kw = {"canary_deployed": False} if not canary_deployed else {}
     hooks_started = utc_now()
@@ -3779,17 +3818,24 @@ def run_operation(
         and not args.dry_run
         and not deploy_failed
         and not hooks_failed
-        and (run_staging_canary or CANARY_SLOT_SERVICE in active_op_services)
+        and (
+            run_staging_canary
+            or any(svc in active_op_services for svc in canary_services)
+        )
     ):
         # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
         for line in deployed_canary_lines(args.after, repo_root):
+            line_deployed = promote_prod or (
+                line.service in all_op_applied
+                and deploy_outcomes.get(line.service) != "skipped"
+            )
             cv_began = time.monotonic()
             cv_ok, cv_detail = run_canary_reality_gate(
                 target_env=target_env,
                 after=args.after,
                 repo_root=repo_root,
                 line=line,
-                check_git_sha=canary_deployed,
+                check_git_sha=line_deployed,
             )
             cv_duration = round(time.monotonic() - cv_began, 3)
             canary_verify_checks.append(
@@ -3835,9 +3881,13 @@ def run_operation(
         )
         hooks_failed = not ingress_ok
         # As a hook result, the alert names it, and a green run clears its page key.
+        try:
+            ingress_service = deployed_canary_lines(args.after, repo_root)[0].service
+        except ValueError:
+            ingress_service = CANARY_SLOT_SERVICE
         (green_results if ingress_ok else hook_results).append(
             {
-                "service": "platform/todo",
+                "service": ingress_service,
                 "slot": "public_ingress",
                 "environment": "production" if promote_prod else "staging",
                 "version_ref": args.after,
@@ -4014,9 +4064,13 @@ def run_post(
     active_services = all_applied - set(skipped_services)
     op_record = _load_operation_stage_record(stage)
     op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
-    canary_deployed = promote_prod or (
-        CANARY_SLOT_SERVICE in all_applied
-        and op_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+    canary_services = {
+        CANARY_SLOT_SERVICE,
+        *_canary_app_services(repo_root),
+    }
+    canary_deployed = promote_prod or any(
+        svc in all_applied and op_outcomes.get(svc) != "skipped"
+        for svc in canary_services
     )
     canary_post = not promote_prod
     if (train.applied or canary_post) and not args.dry_run and post_slots:
@@ -4061,12 +4115,25 @@ def run_post(
                     provers - {str(item["service"]) for item in proofs}
                 )
             ]
-        # #2265: every Staging tag gates Canary lines even when platform/todo stayed unchanged.
-        if canary_post and CANARY_SLOT_SERVICE not in hooked:
-            hook_results += run_hooks(
-                slot=post_slots,
-                services={CANARY_SLOT_SERVICE},
-            )
+        # #2265: every Staging tag gates Canary lines even when Canary services stayed unchanged.
+        if canary_post:
+            try:
+                post_canary_services = sorted(
+                    {
+                        line.service
+                        for line in deployed_canary_lines(args.after, repo_root)
+                    }
+                )
+            except ValueError:
+                post_canary_services = sorted(canary_services)
+            missing_canary_post = {
+                svc for svc in post_canary_services if svc not in hooked
+            }
+            if missing_canary_post:
+                hook_results += run_hooks(
+                    slot=post_slots,
+                    services=missing_canary_post,
+                )
     post_ok = not any(item.get("status") != "pass" for item in hook_results)
     if not args.dry_run:
         post_alert = (
@@ -4466,7 +4533,8 @@ def main(argv: list[str] | None = None) -> int:
                 version_ref,
                 repo_root,
             )
-            if args.hook_service == CANARY_SLOT_SERVICE
+            if args.hook_service
+            in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root))
             else {}
         )
         try:

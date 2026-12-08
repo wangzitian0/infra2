@@ -757,3 +757,93 @@ def test_update_repos_yaml_release_tags_never_reads_a_tag_of_the_next_entry(
             tmp_path, {"truealpha/app": "v0.2.0"}
         )
     assert "release_tag: v0.1.0" in path.read_text(encoding="utf-8")
+
+
+def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#2239 Slice 5: app_releases updates, release_line filtering, and sync_sdk_pins guard."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    repos_path = harness / "repos.yaml"
+    repos_path.write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.8\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {"todo_v4_15/app": "example/sdk"})
+    assert pin_sync_bot.update_repos_yaml_release_tags(
+        tmp_path, {"todo_v4_15/app": "v4.15.9"}
+    )
+    assert "release_tag: v4.15.9" in repos_path.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda *_a, **_k: (
+            "sha-main",
+            {"v4.15.9": "sha-4159", "v4.15.10": "sha-41510", "v4.16.0": "sha-4160"},
+        ),
+    )
+    result = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path, services=("todo_v4_15/app",)
+    )
+    assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
+
+    from common.deploy.canary_lines import CanaryLine
+
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "canary_lines",
+        lambda *_a, **_k: (
+            CanaryLine(
+                line="4.15",
+                version="4.15.10",
+                service="todo_v4_15/app",
+                instance="todo_v4_15",
+                container_prefix="todo_v4_15-app",
+                signal="todo-v4-15-app-http",
+                is_app_path=True,
+            ),
+        ),
+    )
+    sdk_res = pin_sync_bot.sync_sdk_pins(
+        repo_root=tmp_path, latest_sdk="v4.15.11", verified_versions={"4.15.11"}
+    )
+    assert sdk_res["needs_canary_bump"] is False

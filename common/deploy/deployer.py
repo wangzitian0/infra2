@@ -501,12 +501,91 @@ class Deployer:
             )
             return False
         observed_changed.update(getattr(report, "changed", ()) or ())
+        ok, store_changed = cls._ensure_shared_stores(c, env_name)
+        if not ok:
+            return False
+        if store_changed:
+            observed_changed.update(store_changed)
+            restart(store_changed)
         if not cls._after_secret_supply(
             c, tuple(sorted(observed_changed)), env=env_name
         ):
             return False
         success(f"{cls.service}: secret supply ok ({report.summary()})")
         return True
+
+    @classmethod
+    def _ensure_shared_stores(
+        cls, c: "Context", env_name: str
+    ) -> tuple[bool, tuple[str, ...]]:
+        """Provision shared Postgres/S3 stores declared by this service's App row."""
+        if getattr(cls, "service", "") != "app":
+            return True, ()
+        e = cls._env_for(env_name)
+        project = cls.project_name(e)
+        try:
+            from common.deploy.instance_names import app_row, instance_names
+
+            row = app_row(f"{project}/{cls.service}")
+        except (FileNotFoundError, KeyError, ValueError):
+            return True, ()
+
+        names = instance_names(row, env_name)
+        on_host = cls._on_host(c, e)
+        if row.stores.get("postgres") == "shared":
+            from common.deploy.shared_stores import ensure_shared_postgres
+
+            backend = cls.secrets_backend(env=env_name)
+            try:
+                password = (
+                    backend.get("POSTGRES_PASSWORD")
+                    or backend.get("TODO_POSTGRES_PASSWORD")
+                    or ""
+                )
+            except Exception as exc:  # noqa: BLE001 - unreadable store must stop deploy
+                error(
+                    f"{project}/{cls.service}: cannot read Postgres password from Vault: {exc}"
+                )
+                return False, ()
+            if not password:
+                error(
+                    f"{project}/{cls.service}: Vault lacks POSTGRES_PASSWORD for shared postgres"
+                )
+                return False, ()
+            if not ensure_shared_postgres(
+                c,
+                env=env_name,
+                pairs=[(names.database_role, names.database)],
+                password=password,
+                label=f"{project}/{cls.service}",
+                on_host=on_host,
+            ):
+                return False, ()
+
+        changed: list[str] = []
+        if row.release_line is not None and getattr(cls, "storage", ()):
+            from common.deploy.shared_stores import ensure_shared_s3_bucket
+
+            overrides = cls.compose_env_overrides(
+                env=env_name,
+                domain=str(e.get("INTERNAL_DOMAIN") or ""),
+                env_suffix=str(e.get("ENV_DOMAIN_SUFFIX") or ""),
+            )
+            for facet in cls.storage:
+                bucket = overrides.get("S3_BUCKET") or facet.bucket or names.bucket
+                ok, s3_changed = ensure_shared_s3_bucket(
+                    c,
+                    env=env_name,
+                    bucket=bucket,
+                    vault_project=project,
+                    vault_service=cls.service,
+                    on_host=on_host,
+                    public_download=bool(getattr(facet, "public_download", False)),
+                )
+                if not ok:
+                    return False, ()
+                changed.extend(s3_changed)
+        return True, tuple(sorted(set(changed)))
 
     @classmethod
     def _after_secret_supply(
@@ -1002,17 +1081,18 @@ class Deployer:
         return None
 
     @staticmethod
-    def _on_host(c: "Context", e: dict) -> Callable[[str], Any] | None:
+    def _on_host(c: "Context", e: dict) -> Callable[..., Any] | None:
         """Run one shell command on VPS_HOST over ssh; None without a host."""
         host = e.get("VPS_HOST")
         if not host:
             return None
         destination = shlex.quote(f"{e.get('VPS_SSH_USER') or 'root'}@{host}")
 
-        def on_host(command: str) -> Any:
-            return c.run(
-                f"ssh {destination} {shlex.quote(command)}", hide=True, warn=True
-            )
+        def on_host(command: str, *, in_stream: Any = None) -> Any:
+            kwargs: dict[str, Any] = {"hide": True, "warn": True}
+            if in_stream is not None:
+                kwargs["in_stream"] = in_stream
+            return c.run(f"ssh {destination} {shlex.quote(command)}", **kwargs)
 
         return on_host
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import re
 import time
 
 from pathlib import Path
@@ -22,21 +20,17 @@ from common.deploy.canary_pin import (
     primary_canary_slot,
 )
 from common.deploy.deployer import Deployer, make_tasks
+from common.deploy.shared_stores import (
+    PG_ATTEMPTS as _SHARED_PG_ATTEMPTS,
+    PG_CONNECTION_LIMIT as _SHARED_PG_CONNECTION_LIMIT,
+    PG_RETRY_SECONDS as _SHARED_PG_RETRY_SECONDS,
+    ensure_shared_postgres,
+    redact_password as _redact_shared_password,
+    shared_postgres_sql,
+)
 from common.deploy.step_timing import timed_step
 from common.core.constants import APP_HEALTH_PATH
 from common.core.facets import SignalFacet
-
-
-class _WholeText(io.StringIO):
-    """Give invoke the whole text on its first read.
-
-    invoke reads a stream that is not a TTY 1 character at a time, with a 10 ms sleep
-    after each read. The 5.7 kB SQL then took 75.1 s on Staging v3.2.95 (#2194).
-    The requested size is ignored on purpose.
-    """
-
-    def read(self, _size: int | None = -1, /) -> str:
-        return super().read(-1)
 
 
 def _active_slots() -> tuple[CanarySlot, ...]:
@@ -70,16 +64,9 @@ class TodoDeployer(Deployer):
     )
 
     TODO_PG_ROLE = "todo_app"
-    # Staging v3.2.22 (run 45754381410): one platform batch recreated platform-postgres and
-    # then ran this psql before the new container accepted it, so the deploy failed. The
-    # SQL is idempotent, so a failed run gets another try; 6 tries 5 s apart cover a
-    # Postgres restart. The last failure still fails the deploy.
-    PG_ATTEMPTS = 6
-    PG_RETRY_SECONDS = 5.0
-    TODO_PG_CONNECTION_LIMIT = 20
-    # token_urlsafe(32), the SDK's generator for runtime secrets, yields only these characters.
-    # A value outside this set is refused: it cannot be quoted into SQL or a URL without doubt.
-    _TODO_PG_PASSWORD = re.compile(r"[A-Za-z0-9_-]{16,128}")
+    PG_ATTEMPTS = _SHARED_PG_ATTEMPTS
+    PG_RETRY_SECONDS = _SHARED_PG_RETRY_SECONDS
+    TODO_PG_CONNECTION_LIMIT = _SHARED_PG_CONNECTION_LIMIT
 
     @classmethod
     def compose_env_base(cls, env: dict | None = None) -> dict[str, str]:
@@ -103,76 +90,22 @@ class TodoDeployer(Deployer):
         slots: tuple[CanarySlot, ...] | None = None,
     ) -> str:
         """Idempotent SQL for the roles, the slot databases and the owner of their objects."""
-        if not cls._TODO_PG_PASSWORD.fullmatch(password or ""):
-            raise ValueError(
-                "todo Postgres password must be 16-128 characters from [A-Za-z0-9_-]"
-            )
         active = _active_slots() if slots is None else slots
-        attributes = (
-            "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION "
-            f"CONNECTION LIMIT {cls.TODO_PG_CONNECTION_LIMIT}"
-        )
-        parts: list[str] = [
-            "SET log_min_error_statement = 'panic';\n",
-            "SET log_statement = 'none';\n",
-            "SET log_min_duration_statement = -1;\n",
-        ]
-        targets = [(cls.TODO_PG_ROLE, "postgres")] + [
+        pairs = [(cls.TODO_PG_ROLE, "postgres")] + [
             (s.pg_role, s.database) for s in active
         ]
-        for role, db in targets:
-            parts.append(
-                "DO $do$\nBEGIN\n"
-                f"  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '{role}') THEN\n"
-                f"    CREATE ROLE {role} {attributes};\n"
-                "  END IF;\n"
-                "END\n$do$;\n"
-                f"ALTER ROLE {role} WITH {attributes} PASSWORD '{password}';\n"
-            )
-            if db != "postgres":
-                parts.append(
-                    f"SELECT 'CREATE DATABASE {db} OWNER {role}' "
-                    f"WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{db}')\\gexec\n"
-                )
-        # The Canary image owns its schema (SCHEMA_MIGRATION_STEP in canary_pin). The slot
-        # role owns its database, and here also each table and enum type in its `public`
-        # schema, so the migrations of the image can change them. An older deploy made them
-        # as `postgres`. ALTER TABLE ... OWNER also moves the sequences of the table.
-        for s in active:
-            parts.append(
-                f"\\connect {s.database}\n"
-                "DO $own$\nDECLARE stmt text;\nBEGIN\n"
-                "  FOR stmt IN\n"
-                f"    SELECT format('ALTER TABLE %I.%I OWNER TO %I', schemaname, tablename, '{s.pg_role}')\n"
-                f"    FROM pg_tables WHERE schemaname = 'public' AND tableowner <> '{s.pg_role}'\n"
-                "    UNION ALL\n"
-                f"    SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, '{s.pg_role}')\n"
-                "    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace\n"
-                f"    WHERE n.nspname = 'public' AND t.typtype = 'e' AND t.typowner <> '{s.pg_role}'::regrole\n"
-                "  LOOP\n    EXECUTE stmt;\n  END LOOP;\nEND\n$own$;\n"
-                "\\connect postgres\n"
-            )
-        return "".join(parts)
+        return shared_postgres_sql(
+            pairs, password, connection_limit=cls.TODO_PG_CONNECTION_LIMIT
+        )
 
     @staticmethod
     def redact_password(text: str, password: str) -> str:
-        """Remove the password, and any `PASSWORD '...'` clause, from text that is printed.
-
-        psql echoes the failing statement with a caret under the error, and that statement
-        holds the password.
-        """
-        if password:
-            text = text.replace(password, "<redacted>")
-        return re.sub(r"(?i)(PASSWORD\s+)'[^']*'", r"\1<redacted>", text)
+        """Remove password literals and SQL PASSWORD clauses before printing."""
+        return _redact_shared_password(text, password)
 
     @classmethod
     def _ensure_todo_postgres_role(cls, c, env: str | None = None) -> bool:
-        """Create or refresh the Canary roles and slot databases in the platform Postgres.
-
-        The SQL goes over stdin, so the password never appears in an argument list on the
-        runner or on the VPS. Any failure returns False: the Canary cannot log in without
-        the role, and a deploy must not report that as healthy.
-        """
+        """Create or refresh the Canary roles and slot databases in platform Postgres."""
         e = cls.env()
         backend = cls.secrets_backend(env=env)
         try:
@@ -187,36 +120,23 @@ class TodoDeployer(Deployer):
                 f"{cls.service}: Vault holds no TODO_POSTGRES_PASSWORD; run the secret supply first"
             )
             return False
-        try:
-            sql = cls.todos_storage_sql(password)
-        except ValueError as exc:
-            error(f"{cls.service}: {exc}")
-            return False
-        container = f"platform-postgres{e.get('ENV_SUFFIX') or ''}"
-        for attempt in range(1, cls.PG_ATTEMPTS + 1):
-            result = c.run(
-                f"ssh root@{e['VPS_HOST']} "
-                f"'docker exec -i {container} psql -U postgres -v ON_ERROR_STOP=1 -q'",
-                in_stream=_WholeText(sql),
-                hide=True,
-                warn=True,
-            )
-            if not result.failed or attempt == cls.PG_ATTEMPTS:
-                break
-            info(
-                f"{cls.service}: psql in {container} failed (attempt {attempt} of "
-                f"{cls.PG_ATTEMPTS}); trying again in {cls.PG_RETRY_SECONDS:g} s"
-            )
-            time.sleep(cls.PG_RETRY_SECONDS)
-        if result.failed:
-            stderr_clean = cls.redact_password((result.stderr or "").strip(), password)
-            error(
-                f"{cls.service}: could not provision Postgres role {cls.TODO_PG_ROLE}: "
-                f"{stderr_clean}"
-            )
-            return False
-        info(f"{cls.service}: Postgres role {cls.TODO_PG_ROLE} is present and current")
-        return True
+        active = _active_slots()
+        pairs = [(cls.TODO_PG_ROLE, "postgres")] + [
+            (s.pg_role, s.database) for s in active
+        ]
+        return ensure_shared_postgres(
+            c,
+            env=env,
+            pairs=pairs,
+            password=password,
+            label=cls.service,
+            attempts=cls.PG_ATTEMPTS,
+            retry_seconds=cls.PG_RETRY_SECONDS,
+            env_dict=e,
+            sleep_fn=time.sleep,
+            error_fn=error,
+            info_fn=info,
+        )
 
     @classmethod
     def _after_secret_supply(

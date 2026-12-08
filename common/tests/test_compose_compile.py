@@ -745,3 +745,81 @@ def test_check_reports_an_unknown_base_before_any_file_migrates() -> None:
     report = eq.check("deadbeefnotaref")
     assert report.problems and "is not a commit" in report.problems[0], report.problems
     assert report.files == 0
+
+
+def test_x_routes_preview_false_and_x_preview_redis_url() -> None:
+    """#2239 Slice 5: x-routes `preview: false` and ephemeral preview Redis."""
+    src = """
+x-infra2:
+  vault:
+    name: todo_v4_15-app
+  preview:
+    db_container: todo_v4_15-preview-db${ENV_SUFFIX}
+    redis_container: todo_v4_15-preview-redis${ENV_SUFFIX}
+services:
+  app:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:${IMAGE_TAG}
+    command: ["python", "/app/app.py"]
+    x-vault: {}
+    x-preview:
+      database_url: postgresql
+      redis_url: true
+    x-routes:
+      service: todo-v4-15-app
+      port: 8000
+      routes:
+        - name: todo-v4-15-public
+          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && Path(`/api/health`)
+          priority: 100
+          tls: true
+        - name: todo-v4-15-app
+          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+          priority: 10
+          tls: true
+          sso: todo-v4-15-auth
+          preview: false
+"""
+    deploy_doc = yaml.safe_load(
+        compile_stack(
+            src, vault_template="secret/data/todo_v4_15/{{env}}/app", mode="deploy"
+        )
+    )
+    deploy_labels = "\n".join(deploy_doc["services"]["app"]["labels"])
+    assert "todo-v4-15-public" in deploy_labels
+    assert "todo-v4-15-app" in deploy_labels
+    assert "forwardauth" in deploy_labels
+    assert "redis" not in deploy_doc["services"]
+
+    preview_doc = yaml.safe_load(
+        compile_stack(
+            src, vault_template="secret/data/todo_v4_15/{{env}}/app", mode="preview"
+        )
+    )
+    preview_labels = "\n".join(preview_doc["services"]["app"]["labels"])
+    assert "todo-v4-15-public" in preview_labels
+    assert "todo-v4-15-app${ENV_DOMAIN_SUFFIX}.rule" not in preview_labels
+    assert "forwardauth" not in preview_labels
+    assert preview_doc["services"]["redis"]["image"] == "redis:7-alpine"
+    assert (
+        preview_doc["services"]["redis"]["container_name"]
+        == "todo_v4_15-preview-redis${ENV_SUFFIX}"
+    )
+    assert preview_doc["services"]["app"]["depends_on"]["redis"] == {
+        "condition": "service_healthy"
+    }
+    entrypoint_str = " ".join(preview_doc["services"]["app"]["entrypoint"])
+    assert (
+        'export REDIS_URL="redis://todo_v4_15-preview-redis${ENV_SUFFIX}:6379/0"'
+        in entrypoint_str
+    )
+
+    all_hidden = src.replace(
+        "priority: 100\n          tls: true",
+        "priority: 100\n          tls: true\n          preview: false",
+    )
+    with pytest.raises(ComposeSourceError, match="no route left for mode 'preview'"):
+        compile_stack(
+            all_hidden,
+            vault_template="secret/data/todo_v4_15/{{env}}/app",
+            mode="preview",
+        )

@@ -81,14 +81,29 @@ HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = (
 
 
 def _hook_context_env(
-    app_url: str, environment: str, version_ref: str
+    app_url: str,
+    environment: str,
+    version_ref: str,
+    service_id: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """Return (env name, value) pairs that the runner fills from the deploy request."""
     return (
         ("APP_URL", app_url),
         ("ENVIRONMENT", environment),
         ("APP_VERSION_REF", version_ref),
+        ("INFRA_SERVICE_ID", service_id),
     )
+
+
+def app_hooks_manifest_path(service: str, repo_root: Path = REPO_ROOT) -> str:
+    """Return the relative runtime hooks manifest path for ``service``."""
+    try:
+        from common.deploy.instance_names import app_row, instance_names
+
+        row = app_row(service, repo_root / "harness" / "apps.yaml")
+        return instance_names(row, "production").hooks_manifest_path
+    except (FileNotFoundError, KeyError, ValueError):
+        return APP_HOOKS_MANIFEST_PATH
 
 
 #: Env names that the runner adds to ``optional_env`` of every slot. A manifest cannot list
@@ -713,23 +728,24 @@ def fetch_hooks_manifest(
     source_sha: str,
     *,
     source_repository: str | None = None,
-    hooks_path: str = APP_HOOKS_MANIFEST_PATH,
+    hooks_path: str | None = None,
     manifest_fetcher: Callable[[str], bytes] | None = None,
 ) -> RuntimeHooksManifest:
     """Fetch and validate ``runtime-hooks.manifest.json`` for ``service`` at ``source_sha``."""
+    resolved_hooks_path = hooks_path or app_hooks_manifest_path(service)
     repo_slug = source_repository or APP_SOURCES.get(service, "")
     if not repo_slug:
         app_prefix = service.split("/", 1)[0]
         repo_slug = APP_SOURCES.get(f"{app_prefix}/app", "")
     if not repo_slug:
         raise ValueError(f"no source repository registered for {service!r}")
-    url = f"https://raw.githubusercontent.com/{repo_slug}/{source_sha}/{hooks_path}"
+    url = f"https://raw.githubusercontent.com/{repo_slug}/{source_sha}/{resolved_hooks_path}"
     fetch = manifest_fetcher or http_get
     try:
         body = fetch(url)
     except SystemExit as exc:
         raise ValueError(
-            f"failed to fetch hooks manifest {hooks_path} from {url}: {exc}"
+            f"failed to fetch hooks manifest {resolved_hooks_path} from {url}: {exc}"
         ) from None
     raw = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
     return parse_hooks_manifest(raw)
@@ -788,6 +804,7 @@ def _schema3_env(
     environment: str,
     version_ref: str,
     ambient_env: Mapping[str, str] | None,
+    service_id: str = "",
 ) -> tuple[RuntimeHooksManifest, dict[str, str]]:
     for name in (*manifest.required_env, *manifest.optional_env):
         if name in FORBIDDEN_HOOK_ENV_NAMES or name.startswith(
@@ -799,7 +816,10 @@ def _schema3_env(
     effective_ambient: dict[str, str] = dict(
         os.environ if ambient_env is None else ambient_env
     )
-    for env_key, default_val in _hook_context_env(app_url, environment, version_ref):
+    effective_service_id = service_id or manifest.service
+    for env_key, default_val in _hook_context_env(
+        app_url, environment, version_ref, effective_service_id
+    ):
         if not str(effective_ambient.get(env_key, "")).strip():
             effective_ambient[env_key] = default_val
     missing = [
@@ -830,6 +850,7 @@ def hook_env_for_slot(
     version_ref: str,
     cwd: Path | None = None,
     ambient_env: Mapping[str, str] | None = None,
+    service_id: str = "",
 ) -> tuple[RuntimeHooksManifest, dict[str, str]]:
     """Return the manifest and ambient env of one hook slot, or raise ``ValueError`` on a missing name."""
     if slot not in HOOK_SLOTS:
@@ -851,6 +872,7 @@ def hook_env_for_slot(
         environment=environment,
         version_ref=version_ref,
         ambient_env=ambient_env,
+        service_id=service_id,
     )
 
 
@@ -882,6 +904,7 @@ def execute_app_hook_slot(
         version_ref=version_ref,
         cwd=cwd,
         ambient_env=ambient_env,
+        service_id=service_id,
     )
     # run_cell maps the slot to its cell (smoke follows the environment).
     return run_cell(
@@ -894,7 +917,9 @@ def execute_app_hook_slot(
         ambient_env=effective_ambient,
         result_path=result_path,
         runner=runner,
-        sdk_requirement=app_hook_sdk_requirement(augmented_manifest.service, cwd),
+        sdk_requirement=app_hook_sdk_requirement(
+            service_id or augmented_manifest.service, cwd
+        ),
         stall_timeout_seconds=stall_timeout_seconds,
         service_id=service_id,
     )
@@ -904,8 +929,16 @@ def app_hook_sdk_requirement(service: str, cwd: Path | None) -> str:
     """The SDK requirement that an App locks in its checkout, for its own hook venv (#2194).
 
     An App gate must run on the SDK that the App runs, not on infra2's. A service with no
-    App lock, or a checkout without the lock file, gets "" and the shared runner Python.
+    App lock, a Canary App running on its own SDK checkout, or a checkout without the lock file,
+    gets "" and the shared runner Python.
     """
+    try:
+        from common.deploy.instance_names import app_row
+
+        if app_row(service).release_line is not None:
+            return ""
+    except (FileNotFoundError, KeyError, ValueError):
+        pass
     lock_rel = APP_SDK_LOCKS.get(service)
     if not lock_rel or cwd is None:
         return ""
