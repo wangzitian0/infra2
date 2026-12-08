@@ -12,6 +12,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from invoke import Collection, Task
 from common.console import success, error, warning
+from common.deploy.instance_names import task_prefixes
 
 # Load optional local overrides if present.
 load_dotenv()
@@ -183,8 +184,8 @@ def load_all():
 
     # Load app layers (nested structure: <app>/<app>/)
     # Prefixes avoid conflicts with platform/postgres, platform/redis
-    _load_project(ns, root / "finance_report", "finance_report", prefix="fr-")
-    _load_project(ns, root / "truealpha", "truealpha", prefix="ta-")
+    for app, prefix in task_prefixes(root).items():
+        _load_project(ns, root / app, app, prefix=prefix)
 
     # Load tools
     _load_tools(ns, root)

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common.core.constants import PRODUCTION, REPO_ROOT
+from common.deploy.instance_names import app_layers
 from common.core.stack_preset_facts import preset_defaults
 from common.core.facets import (
     FACET_CLASSES,
@@ -38,12 +39,9 @@ from common.core.facets import (
 
 
 # (layer name, layer path) — the single source of truth; common.deploy.deployer
-# and tools/loader.py both derive from this instead of hand-copying it.
-_LAYERS: dict[str, Path] = {
-    "platform": REPO_ROOT / "platform",
-    "finance_report": REPO_ROOT / "finance_report" / "finance_report",
-    "truealpha": REPO_ROOT / "truealpha" / "truealpha",
-}
+# and tools/loader.py both derive from this instead of hand-copying it. Each App row of
+# the App table gives one layer (common.deploy.instance_names.app_layers).
+_LAYERS: dict[str, Path] = {"platform": REPO_ROOT / "platform", **app_layers(REPO_ROOT)}
 
 _EXTERNAL_COMPONENT_IDS = {
     "1password-connect": "bootstrap/1password",

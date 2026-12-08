@@ -4,8 +4,8 @@ The App table is ``apps:`` in ``harness/repos.yaml``. ``instance_names(row, env,
 gives each name of the instance ``(app, env)``, or ``(app, alias)`` on preview. A live
 name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
 
-Slice 2 adds the table, this module and its test. The readers still use their own
-sources; slice 3 moves them here.
+Each table of infra2 that holds a name of an App reads the App table through this module
+(``app_layers``, ``common.deploy.contract.SERVICES``, ``common.deploy.env_config``).
 """
 
 from __future__ import annotations
@@ -33,13 +33,14 @@ ENV_MANIFEST = "env.manifest.json"
 _ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
 _RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+_TASK_PREFIX = re.compile(r"[a-z][a-z0-9-]*-\Z")
 # The canonical aliases of common.deploy.env_config.preview_alias().
 _ALIAS = re.compile(r"(pr-[1-9][0-9]*|branch-[a-z0-9_-]+)\Z")
 _RESERVED_IDS = ("platform", "bootstrap")
 _RESERVED_COMPANIONS = frozenset({"app", "postgres", "redis", "preview"})
 _RESERVED_COMPONENTS = frozenset({"postgres", "redis", "preview-db"})
 _REQUIRED_KEYS = frozenset({"id", "repository", "path", "stores", "images"})
-_OPTIONAL_KEYS = frozenset({"companions", "release_line", "host"})
+_OPTIONAL_KEYS = frozenset({"companions", "release_line", "host", "task_prefix"})
 # The databases that each Postgres server has (rule 3 of §4.8.1).
 _BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 
@@ -49,6 +50,8 @@ _BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 # the part before the suffix.
 EXCEPTIONS: dict[tuple[str, str, str], str] = {
     ("finance_report", "bucket", "production"): "statements",
+    # The identity of the service ``<id>/app`` is the telemetry name of component ``app``.
+    ("finance_report", "telemetry", "app"): "finance-report-backend",
     ("finance_report", "telemetry", "prefect-worker"): "finance-report-worker",
     ("truealpha", "host", "production"): "truealpha.club",
     # The code default of truealpha/truealpha/10.app/deploy.py; S3_BUCKET in Vault wins.
@@ -74,10 +77,16 @@ class AppRow:
     release_line: str | None = None
     host_label: str | None = None
     domain: str | None = None
+    task_prefix: str | None = None
 
     @property
     def dash(self) -> str:
         return self.id.replace("_", "-")
+
+    @property
+    def tasks(self) -> str:
+        """The prefix of the invoke tasks of the App layer, such as ``fr-``."""
+        return self.task_prefix or f"{self.dash}-"
 
     @property
     def label(self) -> str:
@@ -111,6 +120,7 @@ def _row(raw: Mapping[str, Any]) -> AppRow:
         release_line=raw.get("release_line"),
         host_label=host.get("label"),
         domain=host.get("domain"),
+        task_prefix=raw.get("task_prefix"),
     )
 
 
@@ -154,6 +164,7 @@ def validate_rows(
     problems: list[str] = []
     ids = [row.id for row in rows]
     labels: dict[str, str] = {}
+    prefixes: dict[str, str] = {}
     for row in rows:
         where = f"App row {row.id!r}"
         if not _ID.match(row.id):
@@ -208,7 +219,23 @@ def validate_rows(
             )
         if not row.images:
             problems.append(f"{where}: the row has no image")
+        if not _TASK_PREFIX.match(row.tasks):
+            problems.append(
+                f"{where}: the task prefix {row.tasks!r} does not match [a-z][a-z0-9-]*-"
+            )
+        if row.tasks in prefixes:
+            problems.append(
+                f"{where}: the task prefix {row.tasks!r} is also the prefix of {prefixes[row.tasks]!r}"
+            )
+        prefixes[row.tasks] = row.id
     return problems
+
+
+def _refuse_reserved(component: str) -> None:
+    if component in _RESERVED_COMPONENTS or component.endswith("vault-agent"):
+        raise ValueError(
+            f"component {component!r} is reserved: use the store or Vault Agent names"
+        )
 
 
 @dataclass(frozen=True)
@@ -268,10 +295,7 @@ class InstanceNames:
         )
 
     def container(self, component: str) -> str:
-        if component in _RESERVED_COMPONENTS or component.endswith("vault-agent"):
-            raise ValueError(
-                f"component {component!r} is reserved: use the store or Vault Agent names"
-            )
+        _refuse_reserved(component)
         base = self._exception("container", component) or f"{self.row.id}-{component}"
         return base + self.suffix
 
@@ -361,9 +385,11 @@ class InstanceNames:
         return self.alias if self.env == "preview" else self.vault_env
 
     def telemetry_name(self, component: str) -> str:
+        _refuse_reserved(component)
         return self._exception("telemetry", component) or f"{self.row.dash}-{component}"
 
     def probe(self, component: str, kind: str) -> str:
+        _refuse_reserved(component)
         return f"{self.row.dash}-{component}-{kind}"
 
     def public_route_probe(self, route: str) -> str:
@@ -405,6 +431,18 @@ def instance_names(
 
         platform_domain = infra_domain()
     return InstanceNames(row=row, env=env, alias=alias, platform_domain=platform_domain)
+
+
+def app_layers(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, Path]:
+    """The stack directory of each App: ``<root>/<id>/<id>``, in the order of the table."""
+    rows = load_app_rows(path or root / "harness" / "repos.yaml")
+    return {row.id: root / row.id / row.id for row in rows}
+
+
+def task_prefixes(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, str]:
+    """The prefix of the invoke tasks of each App layer (``AppRow.tasks``)."""
+    rows = load_app_rows(path or root / "harness" / "repos.yaml")
+    return {row.id: row.tasks for row in rows}
 
 
 def platform_host_labels(root: Path = REPO_ROOT) -> frozenset[str]:

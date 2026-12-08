@@ -19,6 +19,7 @@ apps:
     stores: {postgres: own, redis: own}
     images: [finance_report-backend, finance_report-frontend]
     host: {label: report}
+    task_prefix: fr-
 
   - id: truealpha
     repository: truealpha
@@ -27,6 +28,7 @@ apps:
     images: [truealpha-app-web, truealpha-llm-service]
     companions: [data_engine]
     host: {label: truealpha, domain: truealpha.club}
+    task_prefix: ta-
 
 repositories:
   - id: infra2

@@ -425,8 +425,8 @@ def live_mismatches() -> list[str]:
         at_least(f"{app} telemetry names", exporting)
         at_least(f"{app} probes", probes)
         check(
-            f"{app} identity_service_name",
-            spec.identity_service_name,
+            f"{app} telemetry name of the service",
+            prod.telemetry_name("app"),
             _class_attr(app_tree, "telemetry_service_name"),
         )
 
