@@ -18,6 +18,7 @@ from common.core.environ import infra_domain
 from common.core.registry import all_services, domain_for_service
 from common.core.stack_preset_facts import preset_attrs
 from common.deploy import instance_names as names_module
+from common.deploy.compose_compile import VAULT_SIDECAR, compile_stack
 from common.deploy.app_contract import APP_HOOKS_MANIFEST_PATH
 from common.deploy.deployer import load_deployer_class
 from common.deploy.env_config import (
@@ -280,13 +281,19 @@ def live_mismatches() -> list[str]:
         exporting = 0
         probes = 0
         for owner_name, owner_dir in OWNER_DIRS[app].items():
-            compose = _compose(owner_dir)
+            compose_text = (REPO_ROOT / owner_dir / "compose.yaml").read_text(
+                encoding="utf-8"
+            )
+            compose = yaml.safe_load(compose_text)
+            compiled = yaml.safe_load(
+                compile_stack(compose_text, vault_template="placeholder")
+            )
             containers = {
                 component: service["container_name"]
                 for component, service in compose["services"].items()
                 if "container_name" in service
             }
-            vault_name = compose["x-infra2"]["vault"]["name"]
+            vault_agent_template = compiled["services"][VAULT_SIDECAR]["container_name"]
             is_store = owner_name in row.stores
             if (app, owner_name) not in secret_pairs:
                 out.append(
@@ -299,7 +306,7 @@ def live_mismatches() -> list[str]:
                 check(
                     f"{app} {owner_name} {env} Vault Agent",
                     names.vault_agent_container(owner_name),
-                    f"{vault_name}-vault-agent{sfx}",
+                    vault_agent_template.replace("${ENV_SUFFIX}", sfx),
                 )
                 rendered = {
                     c: name.replace("${ENV_SUFFIX}", sfx)
@@ -632,3 +639,72 @@ def test_a_canary_row_gets_the_names_of_the_ssot_example() -> None:
         platform_databases=platform_database_names(),
     )
     assert any("rule 3" in p for p in problems) and any("rule 4" in p for p in problems)
+
+
+def test_app_standard_rules_and_observability_match_derived_telemetry_names() -> None:
+    """#2245 slice 4: standard rules, alert rules, and dashboards use derived names."""
+    import json
+
+    from common.alerting.standard_rules import build_app_standard_rules
+
+    by_id = {rule["service_id"]: rule for rule in build_app_standard_rules()}
+    for row in load_app_rows():
+        prod = instance_names(row, "production", platform_domain=infra_domain())
+        known_telemetry = {
+            prod.telemetry_name(svc.replace("_", "-")) for svc in row.services
+        }
+        for svc in row.services:
+            service_key = prod.service_key(svc)
+            assert service_key in by_id
+            assert by_id[service_key]["service_name"] == prod.telemetry_name(
+                svc.replace("_", "-")
+            )
+            for component in _compose(OWNER_DIRS[row.id][svc])["services"]:
+                known_telemetry.add(prod.telemetry_name(component))
+
+        obs_dir = REPO_ROOT / row.id / row.id / "observability"
+        rules_file = obs_dir / "alert_rules.json"
+        if rules_file.is_file():
+            rules_doc = json.loads(rules_file.read_text(encoding="utf-8"))
+            for rule in rules_doc["rules"]:
+                assert rule["service_name"] in known_telemetry
+        dash_file = obs_dir / "dashboard.json"
+        if dash_file.is_file():
+            dash_text = dash_file.read_text(encoding="utf-8")
+            referenced = set(re.findall(r"service\.name\s*=\s*'([^']+)'", dash_text))
+            for group in re.findall(r"service\.name\s+IN\s+\[([^\]]+)\]", dash_text):
+                referenced.update(re.findall(r"'([^']+)'", group))
+            assert referenced and referenced <= known_telemetry
+
+
+def test_adding_one_app_row_derives_all_names_with_no_other_edit(tmp_path) -> None:
+    """#2245 done-when: adding one App row derives layers, prefixes, and alert rules."""
+    from common.alerting.standard_rules import build_app_standard_rules
+
+    apps_file = tmp_path / "apps.yaml"
+    apps_file.write_text(
+        "schema_version: 1\n"
+        "apps:\n"
+        "  - id: sample_app\n"
+        "    repository: sample-repo\n"
+        "    path: .\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [sample_app-backend]\n",
+        encoding="utf-8",
+    )
+    rows = load_app_rows(apps_file)
+    assert len(rows) == 1
+    names = instance_names(rows[0], "staging", platform_domain="zitian.party")
+    assert names.host == "sample-app-staging.zitian.party"
+    assert names.telemetry_name("app") == "sample-app-app"
+    assert names_module.app_layers(REPO_ROOT, apps_file) == {
+        "sample_app": REPO_ROOT / "sample_app" / "sample_app"
+    }
+    assert names_module.task_prefixes(REPO_ROOT, apps_file) == {
+        "sample_app": "sample-app-"
+    }
+    rules = build_app_standard_rules(apps_file)
+    assert len(rules) == 1
+    assert rules[0]["alert_name"] == "SampleAppAppErrorLogs"
+    assert rules[0]["service_id"] == "sample_app/app"
+    assert rules[0]["service_name"] == "sample-app-app"

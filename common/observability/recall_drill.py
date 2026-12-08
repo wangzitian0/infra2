@@ -18,6 +18,15 @@ from common.observability.watchdog_audit import LAYER_OF_OWNER, _load_inventory
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SIGNALS_FILE = REPO_ROOT / "docs" / "ssot" / "watchdog-signals.yaml"
 
+
+def _default_service_health_target() -> str:
+    from common.deploy.instance_names import app_row, instance_names
+
+    return instance_names(
+        app_row("finance_report"), "production", platform_domain="zitian.party"
+    ).telemetry_name("app")
+
+
 SIMULATED_FAILURES: dict[str, dict[str, Any]] = {
     "host-reachability": {
         "signal_id": "production.dokploy.public-route",
@@ -52,7 +61,7 @@ SIMULATED_FAILURES: dict[str, dict[str, Any]] = {
     "service-health": {
         "signal_id": "production.signoz.public-route",
         "level": "P1",
-        "target": "finance-report-backend",
+        "target": _default_service_health_target(),
         "symptom": "Backend emitted more than 10 error logs in 15 minutes.",
         "since": "2026-10-28 12:00:00 UTC+8",
         "impact": "Application service error rate degraded.",
