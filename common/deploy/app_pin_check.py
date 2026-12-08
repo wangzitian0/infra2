@@ -5,7 +5,8 @@ not on the ``main`` of its App, or it locks an infra2-sdk version that the Canar
 in Staging. Both facts exist when a pull request moves the pin in ``harness/repos.yaml``. This
 check calls the same two functions at that time, so the refusal comes before the merge.
 
-Exit code 1: a check refuses a pin, or ``harness/repos.yaml`` is not readable. Exit code 0 with
+Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, or the checkout
+holds no release tag (the step needs the tag history, #2276). Exit code 0 with
 ``SKIPPED``: a remote source is not readable; the ``pre`` phase stays the gate. Exit code 0 with
 ``ok``: each moved pin passes, or the pull request moves no pin.
 """
@@ -50,6 +51,7 @@ def check_pins(
     sdk_verified: Callable[..., object] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``(refusals, unread)``: one line for each refused pin and for each unreadable source."""
+    from common.deploy.canary_lines import NoReleaseTagError
     from common.deploy.preflight import assert_app_version_ref_on_main
     from common.deploy.reconcile_iac_inputs import (
         UnverifiedSdkError,
@@ -71,6 +73,9 @@ def check_pins(
         sdk_verified(list(pins.items()), repo_root=root)
     except UnverifiedSdkError as exc:
         refusals.append(f"{exc}. {CANARY_FIRST}")
+    except NoReleaseTagError as exc:
+        # The cause is the checkout of this step, not a remote source: fail, do not skip.
+        refusals.append(f"infra2-sdk versions: {exc}")
     except Exception as exc:  # noqa: BLE001 - a lock or the stage records are unread
         unread.append(f"infra2-sdk versions: {type(exc).__name__}: {exc}")
     return refusals, unread

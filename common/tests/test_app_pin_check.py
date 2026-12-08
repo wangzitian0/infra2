@@ -110,6 +110,19 @@ def test_a_tag_that_is_off_the_app_main_fails(checkout, train, capsys) -> None:
     )
 
 
+def test_a_checkout_with_no_release_tag_fails_and_is_not_skipped(
+    checkout, train, capsys
+) -> None:
+    """A step with a shallow checkout must fail: a skip would pass each pin (#2276)."""
+    from common.deploy.canary_lines import NoReleaseTagError
+
+    train[1]["sdk"] = NoReleaseTagError("this checkout holds no infra2 release tag")
+    assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 1
+    out = capsys.readouterr().out
+    assert "holds no infra2 release tag" in out
+    assert "SKIPPED" not in out
+
+
 @pytest.mark.parametrize(
     ("check", "error"),
     [
