@@ -110,14 +110,14 @@ def test_audit_rejects_handwritten_internal_entries(tmp_path, monkeypatch) -> No
 
 
 def test_probe_declaring_services_all_carry_a_signal_facet() -> None:
-    """The Infra-012.10 gap is closed and stays closed: every registry service
-    that declares ProbeFacets also declares its SignalFacet classification."""
+    """Every registry service that declares ProbeFacets also declares its
+    SignalFacet classification."""
     for service_id, meta in service_attrs().items():
         if meta.probes:
             assert meta.signals, (
                 f"{service_id} declares probes but no SignalFacet — the "
                 f"derived watchdog-signals entries would be unclassified "
-                f"(Infra-012.10 / #425 T5)"
+                f"(#425 T5)"
             )
 
 

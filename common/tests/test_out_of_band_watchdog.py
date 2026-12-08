@@ -20,7 +20,6 @@ WORKFLOW = ROOT / ".github/workflows/ops-checks.yml"
 WATCHDOG_WORKFLOW = ROOT / ".github/workflows/watchdog.yml"
 WATCHDOG = ROOT / "common/observability/out_of_band_watchdog.py"
 ALERTING_README = ROOT / "platform/12.alerting/README.md"
-ALERTING_SSOT = ROOT / "docs/ssot/ops.observability.md"
 
 
 #: #908: a configured report path; without it the watchdog pages its own config.
@@ -595,7 +594,7 @@ def test_main_sends_feishu_only_when_a_paging_check_fails(monkeypatch) -> None:
 
 
 def test_http_checks_retry_transient_failure(monkeypatch) -> None:
-    """Infra-012.1: transient HTTP failure should recover within retry window."""
+    """Transient HTTP failure should recover within retry window."""
     watchdog = _load_watchdog()
     target = watchdog.HttpTarget(
         name="infra2-public-entrypoint",
@@ -636,7 +635,7 @@ def test_http_checks_retry_transient_failure(monkeypatch) -> None:
 
 
 def test_main_structured_check_logs_include_attempt_count(monkeypatch) -> None:
-    """Infra-012.4: structured check logs include attempt_count and timestamp."""
+    """Structured check logs include attempt_count and timestamp."""
     watchdog = _load_watchdog()
     emitted: list[dict] = []
 
@@ -720,7 +719,7 @@ def test_main_uses_default_retry_values_when_env_is_blank(monkeypatch) -> None:
 
 
 def test_main_records_delivery_failure_event_instead_of_crashing(monkeypatch) -> None:
-    """Infra-012.5: delivery failures must emit fallback diagnostic event."""
+    """Delivery failures must emit fallback diagnostic event."""
     watchdog = _load_watchdog()
     emitted: list[dict] = []
 
@@ -777,7 +776,7 @@ def test_main_records_delivery_failure_event_instead_of_crashing(monkeypatch) ->
 def test_main_records_delivery_success_event_for_weekly_recall_audit(
     monkeypatch,
 ) -> None:
-    """Infra-012.8: delivery success is logged so weekly digest can audit recall."""
+    """Delivery success is logged so weekly digest can audit recall."""
     watchdog = _load_watchdog()
     emitted: list[dict] = []
     delivered: list[str] = []
@@ -887,7 +886,7 @@ def test_webhook_mode_error_mentions_primary_and_fallback_env_names() -> None:
 
 
 def test_emit_structured_log_adds_timestamp(capsys) -> None:
-    """Infra-012.4: structured log helper injects timestamp when omitted."""
+    """Structured log helper injects timestamp when omitted."""
     watchdog = _load_watchdog()
 
     watchdog._emit_structured_log({"event": "watchdog.check", "name": "probe-a"})
@@ -900,7 +899,7 @@ def test_emit_structured_log_adds_timestamp(capsys) -> None:
 
 
 def test_create_delivery_fallback_issue_returns_none_without_token() -> None:
-    """Infra-012.12: fallback issue creation requires GitHub token and repo."""
+    """Fallback issue creation requires GitHub token and repo."""
     watchdog = _load_watchdog()
     issue_url = watchdog.create_delivery_fallback_issue(
         {},
@@ -921,14 +920,11 @@ def test_docs_do_not_resurrect_route_canary_in_fallback_scope() -> None:
     """#543: docs must match the code-owned fallback watchdog scope.
 
     The hourly synthetic-compose route canary is retired; the README must not
-    advertise it as fallback coverage, and the SSOT may only mention it in the
-    SOP-007 retirement note.
+    advertise it as fallback coverage.
     """
     readme = ALERTING_README.read_text(encoding="utf-8")
-    ssot = ALERTING_SSOT.read_text(encoding="utf-8")
     assert "route canary" not in readme.lower()
     assert "ops-checks.yml" in readme
-    assert "已退役" in ssot.split("SOP-007:", 1)[1].split("SOP-007B", 1)[0]
 
 
 def _dokploy_projects_fixture():

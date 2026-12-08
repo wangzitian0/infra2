@@ -9,17 +9,12 @@ App 的统一开发 workspace。Harness 只拥有 infra2、SDK 协作边界和 w
 ## Workspace Harness
 
 ```bash
-# 初始化 workspace checkout
 git submodule update --init --recursive
-
-# 只读验证仓库角色、authority 路径与自治边界
 uv run python -m tools.harness check
-
-# 刷新 remote refs 并显示 pin/HEAD/ahead-behind/dirty/release（不 checkout/pull）
 uv run python -m tools.harness status --fetch
 ```
 
-各仓库的架构、工作与验证入口见 [harness/README.md](harness/README.md#repository-entry-points)，架构真源见
+Options: `uv run python -m tools.harness --help`. 各仓库的架构、工作与验证入口见 [harness/README.md](harness/README.md#repository-entry-points)，架构真源见
 [Harness Control Plane SSOT](docs/ssot/core.harness.md)。
 
 ## 🚀 Quick Start
@@ -45,126 +40,24 @@ invoke check-env
 invoke --list
 ```
 
-## 🧭 CLI 运行方式
-
 本文示例默认使用 `invoke`；若未激活虚拟环境，请使用 `uv run invoke` 代替。
+Commands: `invoke --list`. Deploy: `python -m tools.deploy_v2 --help`. Secrets: `invoke --help env.get` and `invoke --help env.set`.
 
-## 📁 项目结构
-
-```
-infra2/
-├── harness/          # Workspace 清单与通用协作/设计偏好
-├── bootstrap/        # L1 - 基础层 (1Password, Vault)
-├── platform/         # L2 - 平台层 (PostgreSQL, Redis, Authentik)
-├── finance_report/   # L4 - 业务应用 IaC 编排 (Finance Report Deployer)
-├── truealpha/        # L4 - 业务应用 IaC 编排 (TrueAlpha Deployer)
-├── repos/            # 统一开发 workspace (git submodules)
-├── cloudflare/       # Cloudflare Worker (infra-watchdog)
-├── scripts/          # 一次性/引导 shell 脚本
-├── playground/       # 探索性验证脚本 (非生产)
-├── e2e_regressions/  # E2E 测试
-├── common/           # infra2 own importable logic (docs/ssot/core.harness.md §5.3)
-├── tools/            # thin CLI entry points; logic lives in common/
-└── docs/             # 文档
-    ├── ssot/         # SSOT 真理源
-    └── project/      # 项目追踪
-```
+## Repository boundary
 
 跨仓库稳定契约由固定版本
 [`infra2-sdk`](https://github.com/wangzitian0/infra2-sdk/releases) 提供。`repos/`
 submodules 只作为统一开发 workspace；生产部署仍由 infra tag、SDK SemVer 和 App image
-版本独立确定。使用 `git submodule update --init --recursive` 初始化该 workspace。
-App 的本地规范、CI 与发布流程保持自治。详见 [Workspace Harness](harness/README.md)、
+版本独立确定。App 的本地规范、CI 与发布流程保持自治。详见 [Workspace Harness](harness/README.md)、
 [Workspace repositories](repos/README.md) 和
 [Core repository boundary](docs/ssot/core.md#31-repository-dependency-boundary)。
 
 ## 📚 文档入口
 
-| 入口 | 路径 | 用途 |
-|------|------|------|
-| **Onboarding** | [docs/onboarding/README.md](docs/onboarding/README.md) | 新手/应用接入 |
-| **SSOT 索引** | [docs/ssot/README.md](docs/ssot/README.md) | 技术真理源 |
-| **项目追踪** | [docs/project/README.md](docs/project/README.md) | 任务管理 |
-| **AI 行为准则** | [AGENTS.md](AGENTS.md) | AI 协作规范 |
-| **文档索引** | [docs/README.md](docs/README.md) | 文档总入口 |
-
-## 🔧 环境变量体系
-
-三层结构对应 Dokploy Project/Environment/Service，**无本地存储**，远端优先。
-
-| 项目 | 环境变量 SSOT | 密钥 SSOT |
-|-----|--------------|-----------|
-| `bootstrap` | 1Password | 1Password |
-| `platform` | Dokploy | Vault |
-
-> 详见 [docs/ssot/bootstrap.vars_and_secrets.md](docs/ssot/bootstrap.vars_and_secrets.md) 与 [docs/ssot/platform.automation.md](docs/ssot/platform.automation.md)
-
-### 多环境部署
-
-- 使用 `DEPLOY_ENV` 选择环境（如 `staging`）。必须显式设置：没有默认值，未设置时任务报错；生产环境写 `DEPLOY_ENV=production`
-- 容器名/域名/数据路径会自动追加 `ENV_SUFFIX`（如 `-staging`）
-
-示例：
-```bash
-python -m tools.deploy_v2 --service platform/postgres --type staging --iac-ref vX.Y.Z --domain zitian.party
-```
-
-## 🛠️ 常用命令
-
-### 密钥管理 (env_tool)
-
-| 命令 | 说明 |
-|------|------|
-| `invoke env.get KEY --project=<project> --env=<env> --service=<service>` | 读取密钥 |
-| `invoke env.set KEY=VAL --project=<project> --env=<env> --service=<service> --type=root_vars` | 写入 1Password 根密钥 |
-| `invoke env.list-all --project=<project> --service=<service>` | 列出密钥（masked） |
-| `invoke env.init-status` | 查看 init/env_vars |
-
-> 省略 `--service` 表示读取/写入环境级（`{project}/{env}`）密钥。
-
-### 本地工具 (local)
-
-```bash
-invoke local.check
-invoke local.init
-invoke local.bootstrap
-invoke local.phase
-invoke local.version
-```
-
-### 服务部署
-
-```bash
-# Platform / backing services deploy through deploy_v2 with a pinned infra2 ref.
-python -m tools.deploy_v2 --service platform/postgres --type staging --iac-ref vX.Y.Z --domain zitian.party
-python -m tools.deploy_v2 --service platform/redis --type staging --iac-ref vX.Y.Z --domain zitian.party
-
-# Finance Report app deploys with both app version_ref and infra2 iac_ref pinned.
-python -m tools.deploy_v2 --service finance_report/app --type staging --version-ref vX.Y.Z --iac-ref vX.Y.Z --domain zitian.party
-```
-
-### 健康检查
-
-```bash
-# Platform 服务
-DEPLOY_ENV=production invoke postgres.shared.status
-DEPLOY_ENV=production invoke redis.shared.status
-
-# Finance Report 应用
-DEPLOY_ENV=production invoke fr-postgres.shared.status
-DEPLOY_ENV=production invoke fr-redis.shared.status
-DEPLOY_ENV=production invoke fr-app.shared.status
-```
-
-## 📦 业务应用接入与部署（Finance Report / TrueAlpha）
-
-应用仓库（`repos/finance_report`、`repos/truealpha`）保持独立发布节奏，由 `infra2` 的拉取式发布列车（`harness/repos.yaml` + `tools/reconcile_iac_inputs.py`）和统一前门 `python -m tools.deploy_v2` 完成部署。完整契约与操作手册见：
-
-- **应用部署与交付模型**：[docs/ssot/ops.pipeline.md](docs/ssot/ops.pipeline.md)
-- **环境隔离与四轴坐标（`deploy_v2`）**：[docs/ssot/core.environments.md](docs/ssot/core.environments.md)
-- **服务准入与退役原子 Saga（`service.onboard`）**：[docs/ssot/ops.service-lifecycle.md](docs/ssot/ops.service-lifecycle.md)
-- **Finance Report 模块说明**：[finance_report/README.md](finance_report/README.md) · [Infra-009 归档记录](docs/project/archive/README.md#infra-009)
-- **TrueAlpha 模块说明**：[truealpha/README.md](truealpha/README.md) · [TrueAlpha Data Engine SSOT](docs/ssot/core.truealpha_runtime.md)
+- Navigation index: [docs/README.md](docs/README.md). Agent rules: [AGENTS.md](AGENTS.md).
+- Environments and secrets: [docs/ssot/core.environments.md](docs/ssot/core.environments.md) and [docs/ssot/bootstrap.vars_and_secrets.md](docs/ssot/bootstrap.vars_and_secrets.md).
+- Delivery model: [docs/ssot/ops.pipeline.md](docs/ssot/ops.pipeline.md). Service onboarding and retirement: [docs/ssot/ops.service-lifecycle.md](docs/ssot/ops.service-lifecycle.md).
+- Apps: [finance_report/README.md](finance_report/README.md) and [truealpha/README.md](truealpha/README.md).
 
 ## 🔗 相关链接
 

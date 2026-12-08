@@ -23,13 +23,13 @@ This repository is both the implementation/deployment control plane for `infra2`
 3. **Preferences are not cross-repository commands:** Default GitHub, collaboration, and design preferences live in [`harness/workspace/`](harness/workspace/). More specific rules in the target repository prevail.
 4. **Dependency boundary:** A submodule is a development snapshot, not a package, runtime, deployment, or configuration-hash dependency. Stable cross-repository code contracts travel only through a published `infra2-sdk` version.
 5. **Submodule development boundary:** Submodule checkouts in `repos/` must remain detached or on tracked commits matching parent pins. Develop submodule changes in independent checkouts or worktrees outside the harness working tree.
-6. **Canary role:** This repository is the first consumer and Canary proving ground for released `infra2-sdk` versions before downstream adoption. The Canary is the multi-slot Canary Todo service (`platform/30.todo`, `slots.yaml` — `v4-14`, `v4-15`). Its SSOT is [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md). Probes read each slot's `/api/canary/status` every 60 s to prove Redis writes, Postgres logins, and S3 writes.
+6. **Canary role:** This repository is the first consumer and Canary proving ground for released `infra2-sdk` versions before downstream adoption. The Canary is the multi-slot Canary Todo service (`platform/30.todo`; slot names: `platform/30.todo/slots.yaml`). Its SSOT is [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md). Its probes prove Redis writes, Postgres logins, and S3 writes for each slot.
 
-## Core mandatory principles (SSOT first)
+## Core mandatory principles (one upstream per fact)
 
-1. **SSOT is authoritative:** [`docs/ssot/`](docs/ssot/README.md) is the only authority for infrastructure facts.
-2. **Define truth before implementation:** Specify a new component's architecture, constraints, and SOP in `docs/ssot/` before implementing it.
-3. **No hidden drift:** When code and SSOT disagree, correct the mismatch immediately; do not let the SSOT decay.
+1. **One upstream:** Each fact has one upstream. Code holds behavior, a skill or tool `--help` holds a procedure, the live system holds state, and git and issues hold history.
+2. **SSOT holds the rest:** [`docs/ssot/`](docs/ssot/README.md) holds only the facts that no other place holds. The owner's standing decisions D1-D7 are in the Workspace tier, section `Standing decisions`.
+3. **Name, do not copy:** A doc names the upstream key or file and does not repeat its value. Delete each copy that you find in the same change.
 4. **Key List Protocol:** Check `docs/ssot/MANIFEST.yaml` first; reuse existing components or register new keys in the same PR (`init` skill §1).
 
 ## Merge gate (minimum decision criteria)
@@ -44,10 +44,7 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 
    **Release train skill:** `release-train` owns Staging batching and the open production decision scan.
 
-   **Three-stage lifecycle -- merge != deploy (owner instruction, 2026-09-25):**
-   - **Stage 1 -- Code Merge:** `git merge` lands commits on `main` (zero service impact).
-   - **Stage 2 -- Staging Deploy:** Triggered by pushing tag `vX.Y.Z` (auto-deploys staging soak only).
-   - **Stage 3 -- Production Deploy:** Requires explicit dispatch (`reconcile-iac-inputs.yml promote_prod=true`) after [`deploy-evidence`](.agents/skills/deploy-evidence/SKILL.md) and the `close` skill.
+   **Lifecycle:** a merge deploys nothing. The Workspace tier section on the infra2 release train defines the stages. Production promotion is the dispatch `reconcile-iac-inputs.yml promote_prod=true`, after the [`deploy-evidence`](.agents/skills/deploy-evidence/SKILL.md) skill and the `close` skill.
 6. **Review set and production paths** (owner instructions, 2026-09-22, 2026-10-06, 2026-10-08 and 2026-10-20). The gate verifies the GitHub `production` environment lock and `common/gate/production_contract.py` on every open PR, printing `production lock verified` (`lock_state=verified`) when satisfied (`ops.merge-gate.md`). The review set is the closure of rule 5 and the contract tables; edits in the review set are the agent's after an independent review of the head SHA (clearing exit 3 `review_required`) and a clean main gate checkout. These edits are production changes in this repository, whatever the exit code. First, an edit to the settings of the `production` environment. Second, an edit to the jobs `host-hygiene-schedule` or `facet-reconcile` of `ops-checks.yml`, or to `tools/host_hygiene_schedule.py` or `tools/facet_reconcile.py`. Third, an edit to a workflow or to the release code when the verdict does not print `production lock verified`. Without the lock, such an edit can reach production with no reviewer. An edit that makes the contract or the lock facts gate fewer production jobs follows the Root self-guard. `common/gate/self_governance.py` owns `_direction_proof_for()`; do not copy its list.
 
 ## Security and hard boundaries
@@ -66,9 +63,9 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 | Read architectural charter, Canary SDK role, and IaC layer boundaries | [`init.md`](init.md) |
 | Overall engineering overview and quick start | [`README.md`](README.md) |
 | Open a PR, decide merge readiness, or merge | [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.md) |
-| Write code/docs, split tasks with STAR, or apply operating principles | [`docs/ssot/core.engineering.md`](docs/ssot/core.engineering.md) |
+| Write code or docs, or apply operating principles | [`docs/ssot/core.engineering.md`](docs/ssot/core.engineering.md) |
 | Find technical truth, architecture, or SOPs | [`docs/ssot/README.md`](docs/ssot/README.md), generated from `MANIFEST.yaml` |
 | Batch the Staging train, or read open production decisions | [`release-train`](.agents/skills/release-train/SKILL.md) |
-| Find the current task | [`docs/project/README.md`](docs/project/README.md) |
+| Find the current task | The GitHub issues of this repository |
 | Integrate an App or onboard | [`docs/onboarding/README.md`](docs/onboarding/README.md) |
 | Change an infrastructure layer | Its README: [bootstrap](bootstrap/README.md), [platform](platform/README.md), [tools](tools/README.md), or [common](common/README.md) |

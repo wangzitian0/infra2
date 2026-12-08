@@ -36,7 +36,7 @@ class _Response:
 
 
 def test_summarize_weekly_runs_filters_old_runs() -> None:
-    """Infra-012.8: digest only counts runs in last 7 days."""
+    """Digest only counts runs in last 7 days."""
     digest = _load_module()
     now = datetime(2026, 6, 9, 0, 0, tzinfo=UTC)
     runs = [
@@ -67,7 +67,7 @@ def test_summarize_weekly_runs_filters_old_runs() -> None:
 def test_fetch_recent_runs_filters_ops_checks_to_watchdog_jobs_and_paginates(
     monkeypatch,
 ) -> None:
-    """Infra-012.8: digest only selects watchdog job runs from ops-checks pages."""
+    """Digest only selects watchdog job runs from ops-checks pages."""
     digest = _load_module()
     now = datetime(2026, 6, 9, 0, 0, tzinfo=UTC)
     workflow_pages = {
@@ -340,7 +340,7 @@ def test_build_digest_message_omits_stale_issues_section_when_empty() -> None:
 
 
 def test_build_digest_message_contains_runbook_and_counts() -> None:
-    """Infra-012.8: digest message must include counts and actionable runbook."""
+    """Digest message must include counts and actionable runbook."""
     digest = _load_module()
     message = digest.build_digest_message(
         {
@@ -380,7 +380,7 @@ def test_build_digest_message_contains_runbook_and_counts() -> None:
 
 
 def test_summarize_watchdog_log_events_counts_alert_recall_evidence() -> None:
-    """Infra-012.8: weekly digest reviews watchdog logs for alert recall evidence."""
+    """Weekly digest reviews watchdog logs for alert recall evidence."""
     digest = _load_module()
     logs = {
         "run-1": "\n".join(
@@ -416,7 +416,7 @@ def test_summarize_watchdog_log_events_counts_alert_recall_evidence() -> None:
 
 
 def test_summarize_watchdog_log_events_flags_missing_alert_evidence() -> None:
-    """Infra-012.8: a failed run without delivery/fallback evidence is a recall gap."""
+    """A failed run without delivery/fallback evidence is a recall gap."""
     digest = _load_module()
 
     audit = digest.summarize_watchdog_log_events(
@@ -455,7 +455,7 @@ def test_report_only_failures_are_not_unrecalled_alerts() -> None:
 
 
 def test_weekly_digest_workflow_schedule_and_dispatch_contract() -> None:
-    """Infra-012.8: weekly digest workflow keeps fixed weekly schedule + manual dry-run."""
+    """Weekly digest workflow keeps fixed weekly schedule + manual dry-run."""
     workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
 
     assert {"cron": "0 1 * * 1"} in workflow["on"]["schedule"]
