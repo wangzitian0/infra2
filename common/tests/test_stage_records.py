@@ -1904,8 +1904,7 @@ def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
 def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#2193: when operation records deploy_outcomes[svc]=='skipped' with unchanged pin, post skips
-    staging_gate (0s) and emits a truthful non-empty <service>:hash_skip CheckVerdict (#2183)."""
+    """#2193/#2262/#2265: an App with unchanged pin hash-skips in post, while platform/todo never skips."""
     records = tmp_path / "records"
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
@@ -1915,13 +1914,23 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "901")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
     monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
-    # The release before holds the Canary lines of the checkout, as the release after.
     monkeypatch.setattr(
         reconcile, "canary_lines", lambda root, *, ref="": canary_lines(root)
     )
-    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True})
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda *_a, **_k: {"finance_report/app": "v0.3.25"},
+    )
+    monkeypatch.setattr(
+        reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True, "errors": []}
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "assert_runner_sdk_covers_ref",
+        lambda *_a, **_k: "runner ok",
+    )
     monkeypatch.setattr(
         reconcile,
         "run_deploy_commands",
@@ -1933,7 +1942,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
                 "stdout": json.dumps(
                     {
                         "results": [
-                            {"service": "platform/todo", "action": "skipped"},
+                            {"service": "finance_report/app", "action": "skipped"},
                         ]
                     }
                 ),
@@ -1946,15 +1955,15 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.setattr(
         reconcile,
         "run_canary_reality_gate",
-        lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.3)"),
+        lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.8)"),
     )
-    hook_calls: list[tuple[list[str], str]] = []
+    hook_calls: list[tuple[list[str], str, bool]] = []
 
-    def _forbid_post_hook(_plan, applied, *, slot, services=None, **_kw):
+    def _post_hook(_plan, applied, *, slot, services=None, canary_deployed=True, **_kw):
         target_svcs = sorted(
             services if services is not None else reconcile.applied_services(applied)
         )
-        hook_calls.append((target_svcs, slot))
+        hook_calls.append((target_svcs, slot, canary_deployed))
         return [
             {
                 "service": svc,
@@ -1967,7 +1976,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
             for svc in target_svcs
         ]
 
-    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _forbid_post_hook)
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _post_hook)
     common_argv = [
         "--before",
         "v9.9.1",
@@ -1976,31 +1985,32 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         "--env",
         "staging",
         "--changed-file",
-        "platform/30.todo/compose.yaml",
+        "finance_report/finance_report/10.app/compose.yaml",
     ]
     assert reconcile.main(["--phase", "operation", *common_argv]) == 0
     hook_calls.clear()
     assert reconcile.main(["--phase", "post", *common_argv]) == 0
 
-    # Zero staging_gate subprocess hooks ran in `post` because `platform/todo` was hash-skipped!
-    assert hook_calls == []
+    # finance_report/app was hash-skipped in post, while platform/todo still ran staging_gate (#2265).
+    assert hook_calls == [(["platform/todo"], "staging_gate", False)]
 
     op_rec = StageRecord.from_dict(
         json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
     )
-    assert op_rec.deploy_outcomes == {"platform/todo": "skipped"}
+    assert op_rec.deploy_outcomes == {"finance_report/app": "skipped"}
+    assert any("canary_verify" in c.name for c in op_rec.checks)
 
     post_rec = StageRecord.from_dict(
         json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
     )
     assert post_rec.verdict == "pass"
-    assert len(post_rec.checks) == 1
-    assert post_rec.checks[0].name == "platform/todo:hash_skip"
-    assert post_rec.checks[0].ok is True
+    by_name = {c.name: c for c in post_rec.checks}
+    assert by_name["finance_report/app:hash_skip"].ok is True
     assert (
-        post_rec.checks[0].detail
-        == "[v9.9.2] unchanged config/image hash; deploy and gate skipped"
+        by_name["finance_report/app:hash_skip"].detail
+        == "[v0.3.25] unchanged config/image hash; deploy and gate skipped"
     )
+    assert by_name["platform/todo:staging_gate"].ok is True
     assert post_rec.uncovered == ()
 
 
@@ -2060,47 +2070,9 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
     assert reconcile.default_github_repository() == "wangzitian0/infra2"
 
 
-def _raise(error: Exception):
-    def _reader(*_a, **_k):
-        raise error
-
-    return _reader
-
-
-_NO_MANIFEST = ValueError("cannot read v9.9.1:platform/30.todo/slots.yaml")
-_GIT_TIMEOUT = subprocess.TimeoutExpired("git", 30)
-
-
-@pytest.mark.parametrize(
-    ("before_reader", "after_reader", "allowed"),
-    [
-        (None, None, True),
-        (lambda *_a, **_k: canary_lines()[:1], None, False),
-        (_raise(_NO_MANIFEST), None, False),
-        (_raise(_GIT_TIMEOUT), None, False),
-        (None, _raise(_NO_MANIFEST), False),
-        (None, _raise(_GIT_TIMEOUT), False),
-        (_raise(_NO_MANIFEST), _raise(_NO_MANIFEST), False),
-    ],
-)
-def test_a_canary_hash_skip_needs_two_readable_and_equal_slot_manifests(
-    monkeypatch, before_reader, after_reader, allowed
-) -> None:
-    """An unreadable slot manifest is not proof that the Canary lines are the same (#2239).
-
-    ### Mutation evidence
-    - A reader that gives no line for an unreadable manifest allows the last case and fails.
-    - A rule that does not catch `subprocess.SubprocessError` raises in the timeout cases.
-    """
-    assert len(canary_lines()) >= 2, "the checkout must hold two Canary lines"
+def test_canary_never_hash_skips_even_when_manifests_match(monkeypatch) -> None:
+    """#2262/#2265: Canary lines always run their Staging gates and never hash-skip."""
     monkeypatch.setattr(reconcile, "_rev_exists", lambda *_a, **_k: True)
-    monkeypatch.setattr(
-        reconcile,
-        "canary_lines",
-        before_reader or (lambda root, *, ref="": canary_lines(root)),
-    )
-    if after_reader:
-        monkeypatch.setattr(reconcile, "deployed_canary_lines", after_reader)
     train = reconcile.TrainPlan(
         plan=reconcile.build_plan(["platform/12.alerting/compose.yaml"]),
         commands=[],
@@ -2116,7 +2088,7 @@ def test_a_canary_hash_skip_needs_two_readable_and_equal_slot_manifests(
             after="v9.9.2",
             repo_root=ROOT,
         )
-        is allowed
+        is False
     )
 
 

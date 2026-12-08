@@ -6,7 +6,8 @@
   ],
   "optional_env": [
     "TARGET_URL",
-    "CANARY_LINE_VERSION"
+    "CANARY_LINE_VERSION",
+    "CANARY_SKIP_GIT_SHA_CHECK"
   ],
   "checks": [
     {

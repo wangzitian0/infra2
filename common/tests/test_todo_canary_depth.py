@@ -926,6 +926,41 @@ def test_probe_health_gate_fails_on_red_canary_and_sha_mismatch(
     )  # no gate: status only
 
 
+def test_probe_health_gate_skips_only_git_sha_when_requested(monkeypatch) -> None:
+    """#2265: CANARY_SKIP_GIT_SHA_CHECK=1 waives git_sha when Canary did not redeploy."""
+    from types import SimpleNamespace
+
+    probe = _load("probe_health_skip_sha", SERVICE_DIR / "probe_health.py")
+    monkeypatch.chdir(ROOT)
+    pinned = canary_lines()[0].version
+    monkeypatch.setenv("CANARY_SKIP_GIT_SHA_CHECK", "1")
+    monkeypatch.setenv("CANARY_LINE_VERSION", pinned)
+    good = {
+        "ok": True,
+        "service": "platform/todo",
+        "git_sha": "0" * 40,
+        "sdk_version": pinned,
+        "canary": {"ok": True, "checked_at": _now()},
+    }
+
+    def run(body: dict) -> int:
+        monkeypatch.setattr(
+            probe,
+            "poll_until_healthy",
+            lambda *a, **k: SimpleNamespace(body=json.dumps(body)),
+        )
+        return probe.main(["https://x.example", "--gate", "HEAD"])
+
+    assert run(good) == 0
+    for bad in (
+        {**good, "sdk_version": "0.0.0"},
+        {**good, "canary": {"ok": False, "checked_at": _now()}},
+        {**good, "canary": {"ok": True, "checked_at": "2000-01-01T00:00:00Z"}},
+    ):
+        with pytest.raises(AssertionError):
+            run(bad)
+
+
 def test_probe_health_gate_waits_for_a_verdict_not_a_pass(monkeypatch) -> None:
     """#1635: gate mode polls until a verdict exists; a red verdict ends the wait at once."""
     from types import SimpleNamespace

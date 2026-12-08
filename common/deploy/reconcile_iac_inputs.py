@@ -1416,6 +1416,7 @@ def run_post_deploy_app_hooks(
     verdict_cache_path: Path | None = None,
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
+    canary_deployed: bool = True,
 ) -> list[dict[str, object]]:
     """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
 
@@ -1479,6 +1480,11 @@ def run_post_deploy_app_hooks(
             else [(app_url, "")]
         )
         try:
+            extra_hook_env = (
+                {"CANARY_SKIP_GIT_SHA_CHECK": "1"}
+                if service == CANARY_SLOT_SERVICE and not canary_deployed
+                else {}
+            )
             for target_url, line_version in targets:
                 for single_slot in slots:
                     res, entry = _run_hook_slot_with_dedup(
@@ -1496,6 +1502,11 @@ def run_post_deploy_app_hooks(
                         line=line_version,
                         cwd=hook_cwd,
                         runner=runner,
+                        **(
+                            {"ambient_env": {**os.environ, **extra_hook_env}}
+                            if extra_hook_env
+                            else {}
+                        ),
                     )
                     svc_results.append(entry)
                     if res.status != "pass":
@@ -3180,20 +3191,6 @@ def deployed_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]
     return _release_canary_lines(after, Path(repo_root))
 
 
-def _canary_lines_unchanged(before: str, after: str, repo_root: Path) -> bool:
-    """True when the releases ``before`` and ``after`` hold the same Canary lines.
-
-    False when the slot manifest of ``before`` or of ``after`` cannot be read: an unreadable
-    manifest is not proof that the lines are the same.
-    """
-    try:
-        return canary_lines(repo_root, ref=before) == deployed_canary_lines(
-            after, repo_root
-        )
-    except (ValueError, OSError, subprocess.SubprocessError):
-        return False
-
-
 def _manual_canary_line_env(
     app_url: str, target_env: str, version_ref: str, repo_root: Path
 ) -> dict[str, str]:
@@ -3272,19 +3269,22 @@ def run_canary_reality_gate(
     after: str,
     repo_root: Path,
     line: CanaryLine,
+    check_git_sha: bool = True,
     sleep_fn=time.sleep,
 ) -> tuple[bool, str]:
     """Run ``tools.canary_verify`` reality checks on the Canary of one line after its deploy."""
     from common.observability.canary_verify import verify_canary
 
     env_name = _env_name(target_env)
-    shown = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
+    expected_sha = ""
+    if check_git_sha:
+        shown = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
 
     max_attempts = 4
     report = None
@@ -3396,14 +3396,15 @@ def _service_hash_skip_allowed(
         return True
     if not _rev_exists(repo_root, train.before) or not _rev_exists(repo_root, after):
         return False
+    if service == CANARY_SLOT_SERVICE:
+        # Canary lines must write their Staging proof on every tag (#2262, #2265).
+        return False
     app_key = service if service in APP_SOURCES else f"{service.split('/', 1)[0]}/app"
     if app_key in APP_SOURCES:
         before_tags = load_app_release_tags(repo_root, rev=train.before)
         after_tag = train.plan.app_release_tags.get(app_key, "")
         if not before_tags or not after_tag or before_tags.get(app_key) != after_tag:
             return False
-    elif service == CANARY_SLOT_SERVICE:
-        return _canary_lines_unchanged(train.before, after, repo_root)
     return True
 
 
@@ -3652,56 +3653,56 @@ def run_operation(
     results: list[dict] = []
     hook_results: list[dict[str, object]] = []
     operation_slots, post_slots = split_hook_slots(train.slots, target_env)
-    if train.applied and not args.dry_run:
+    if (train.applied or not promote_prod) and not args.dry_run:
         try:
-            with timed_check(checks, "hook_env"):
-                hook_services = sorted(
-                    {
-                        svc
-                        for cmd in train.applied
-                        for svc in (s.strip() for s in cmd.service.split(","))
-                        if svc in APP_SOURCES
-                    }
-                )
-                errors: list[object] = []
-                for slots in (operation_slots, post_slots):
-                    if hook_services and slots:
-                        errors += audit_app_hooks(
-                            repo_root,
-                            services=hook_services,
-                            ambient_env=os.environ,
-                            pinned_tags=train.plan.app_release_tags,
-                            slots=_parse_hook_slots(slots),
-                            target_env=target_env,
-                        )["errors"]  # type: ignore[call-overload]
-                if errors:
-                    raise SystemExit(
-                        "::error::app hook env check failed: "
-                        + "; ".join(map(str, errors))
+            if train.applied:
+                with timed_check(checks, "hook_env"):
+                    hook_services = sorted(
+                        {
+                            svc
+                            for cmd in train.applied
+                            for svc in (s.strip() for s in cmd.service.split(","))
+                            if svc in APP_SOURCES
+                        }
                     )
-            # Before any deploy unit: the runner SDK must compile the composes of the ref.
-            # The green verdict keeps its detail, so a "runner SDK unknown" warning shows.
-            sdk_began = time.monotonic()
-            sdk_ok, sdk_detail = False, ""
-            try:
-                sdk_detail = assert_runner_sdk_covers_ref(args.after, repo_root)
-                sdk_ok = True
-            except BaseException as exc:
-                sdk_detail = str(exc) or type(exc).__name__
-                raise
-            finally:
-                checks.append(
-                    CheckVerdict(
-                        "runner_sdk",
-                        sdk_ok,
-                        sdk_detail[:300],
-                        seconds=round(time.monotonic() - sdk_began, 3),
+                    errors: list[object] = []
+                    for slots in (operation_slots, post_slots):
+                        if hook_services and slots:
+                            errors += audit_app_hooks(
+                                repo_root,
+                                services=hook_services,
+                                ambient_env=os.environ,
+                                pinned_tags=train.plan.app_release_tags,
+                                slots=_parse_hook_slots(slots),
+                                target_env=target_env,
+                            )["errors"]  # type: ignore[call-overload]
+                    if errors:
+                        raise SystemExit(
+                            "::error::app hook env check failed: "
+                            + "; ".join(map(str, errors))
+                        )
+                # Before any deploy unit: the runner SDK must compile the composes of the ref.
+                # The green verdict keeps its detail, so a "runner SDK unknown" warning shows.
+                sdk_began = time.monotonic()
+                sdk_ok, sdk_detail = False, ""
+                try:
+                    sdk_detail = assert_runner_sdk_covers_ref(args.after, repo_root)
+                    sdk_ok = True
+                except BaseException as exc:
+                    sdk_detail = str(exc) or type(exc).__name__
+                    raise
+                finally:
+                    checks.append(
+                        CheckVerdict(
+                            "runner_sdk",
+                            sdk_ok,
+                            sdk_detail[:300],
+                            seconds=round(time.monotonic() - sdk_began, 3),
+                        )
                     )
-                )
             # Before any deploy unit: the Canary lines of the release are readable. The
             # hooks, canary_verify and public_ingress (which runs after each deploy) read
-            # them after the deploy; a failed read there would leave a deploy with no
-            # operation record (#2239).
+            # them; a failed read there would leave a deploy with no operation record (#2239, #2265).
             with timed_check(checks, "canary_lines"):
                 try:
                     deployed_canary_lines(args.after, repo_root)
@@ -3742,6 +3743,11 @@ def run_operation(
         else set()
     )
     active_op_services = all_op_applied - skipped_op_services
+    canary_deployed = promote_prod or (
+        CANARY_SLOT_SERVICE in all_op_applied
+        and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+    )
+    canary_kw = {"canary_deployed": False} if not canary_deployed else {}
     hooks_started = utc_now()
     if train.applied and not args.dry_run and not deploy_failed and operation_slots:
         if not skipped_op_services:
@@ -3753,6 +3759,7 @@ def run_operation(
                 target_env=target_env,
                 domain=args.domain,
                 slot=operation_slots,
+                **canary_kw,
             )
         elif active_op_services:
             hook_results = run_post_deploy_app_hooks(
@@ -3764,16 +3771,18 @@ def run_operation(
                 target_env=target_env,
                 domain=args.domain,
                 slot=operation_slots,
+                **canary_kw,
             )
     hooks_failed = any(item.get("status") != "pass" for item in hook_results)
     canary_verify_checks: list[CheckVerdict] = []
     green_results: list[dict[str, object]] = []
+    run_staging_canary = not promote_prod
     if (
-        train.applied
+        (train.applied or run_staging_canary)
         and not args.dry_run
         and not deploy_failed
         and not hooks_failed
-        and CANARY_SLOT_SERVICE in active_op_services
+        and (run_staging_canary or CANARY_SLOT_SERVICE in active_op_services)
     ):
         # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
         for line in deployed_canary_lines(args.after, repo_root):
@@ -3783,6 +3792,7 @@ def run_operation(
                 after=args.after,
                 repo_root=repo_root,
                 line=line,
+                check_git_sha=canary_deployed,
             )
             cv_duration = round(time.monotonic() - cv_began, 3)
             canary_verify_checks.append(
@@ -4005,7 +4015,15 @@ def run_post(
         args, repo_root, stage, train, promote_prod=promote_prod
     )
     active_services = all_applied - set(skipped_services)
-    if train.applied and not args.dry_run and post_slots:
+    op_record = _load_operation_stage_record(stage)
+    op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
+    canary_deployed = promote_prod or (
+        CANARY_SLOT_SERVICE in all_applied
+        and op_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+    )
+    canary_post = not promote_prod
+    if (train.applied or canary_post) and not args.dry_run and post_slots:
+        canary_post_kw = {"canary_deployed": False} if not canary_deployed else {}
         run_hooks = functools.partial(
             run_post_deploy_app_hooks,
             train.plan,
@@ -4014,9 +4032,11 @@ def run_post(
             after=args.after,
             target_env=target_env,
             domain=args.domain,
+            **canary_post_kw,
         )
         if not skipped_services:
-            hook_results = run_hooks(slot=post_slots)
+            if train.applied:
+                hook_results = run_hooks(slot=post_slots)
         elif active_services:
             hook_results = run_hooks(slot=post_slots, services=active_services)
         hooked = {str(item["service"]) for item in hook_results}
@@ -4044,6 +4064,12 @@ def run_post(
                     provers - {str(item["service"]) for item in proofs}
                 )
             ]
+        # #2265: every Staging tag gates Canary lines even when platform/todo stayed unchanged.
+        if canary_post and CANARY_SLOT_SERVICE not in hooked:
+            hook_results += run_hooks(
+                slot=post_slots,
+                services={CANARY_SLOT_SERVICE},
+            )
     post_ok = not any(item.get("status") != "pass" for item in hook_results)
     if not args.dry_run:
         post_alert = (
