@@ -1,15 +1,15 @@
-"""Cut the next infra2 release tag on ``origin/main``, at most one tag in 30 minutes (#1644 Q3).
+"""Cut the next infra2 release tag on ``origin/main``, at most one tag per ``MIN_INTERVAL`` (#1644 Q3).
 
 A release tag starts the Staging train. On 2026-11-27 the repository got 23 release tags in
 9.5 hours, one tag after each fix. Tag v3.2.60 was made 4 minutes after v3.2.59, waited
 behind it, and was refused for the red Canary check of v3.2.59. This tool cuts no tag:
 
 * when the newest release tag is the head of ``origin/main``;
-* in the 30 minutes after the newest release tag was made.
+* within ``MIN_INTERVAL`` after the newest release tag was made.
 
 The longest tag train of that day took 26 minutes (v3.2.62). A train that takes more than
-30 minutes makes the next tag wait behind it in the concurrency group of the train
-workflow. The pull requests that merge in the 30 minutes ride one tag.
+``MIN_INTERVAL`` makes the next tag wait behind it in the concurrency group of the train
+workflow. The pull requests that merge within ``MIN_INTERVAL`` ride one tag.
 
 The tool reads git only. It lists no workflow run: a run listing is eventually consistent,
 and the code of the release train must not decide from it (#970, #1646,

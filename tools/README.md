@@ -17,7 +17,7 @@ reusable logic belongs in `common/` (see the division-of-labor note below):
    / `watchdog_issue_trail.py` / `watchdog_weekly_digest.py` (scheduled
    watchdogs), `delivery_board.py` (the daily delivery board: one Lark card and one SigNoz
    record, #1644), `app_pin_check.py` (the train `pre` pin checks on a pull request,
-   #1644), `release_tag.py` (cut the next release tag, at most one in 30 minutes, #1644), `dokploy_config_drift.py` (drift reports), `pr_merge_gate.py` (the AGENTS.md
+   #1644), `release_tag.py` (cut the next release tag, at most one per `MIN_INTERVAL`, #1644), `dokploy_config_drift.py` (drift reports), `pr_merge_gate.py` (the AGENTS.md
    session merge authority as a check: checks, threads, settling, protected and
    deploy-triggering paths, plus GitHub's own `mergeable`/`mergeStateStatus`
    and a stale-green guard -- green proves the tree the checks ran on, so a
@@ -163,14 +163,14 @@ judged by exit code only (0 ready, 2 owner); their output is discarded, and a ga
 carrying `--merge`, `--request-review`, `--admin` or `--auto`, or an abbreviation argparse
 would expand to one, is refused. Exit codes: 0 nothing needs you, 1 action, 2 an item
 finished while others wait (watch only), 3 stall, 4 could not evaluate (including usage
-and watch-list errors), 5 watch budget spent. `--interval` (90 s), `--heartbeat` (240 s),
-`--max-minutes` (0 = never) and `--unknown-tolerance` (1 sweep) tune the watch.
+and watch-list errors), 5 watch budget spent. `--interval`, `--heartbeat`,
+`--max-minutes` and `--unknown-tolerance` tune the watch; `python -m tools.harness sweep --help` prints their defaults.
 
 The watch list is `{"items": [...]}`; every item may carry `label` and `stall_minutes`:
 
 | `kind` | Fields | Reads |
 |---|---|---|
-| `pr` | `repo`, `number` or `head` (branch), optional `gate: {argv, cwd}` with `{number}` placeholder, `settle_minutes` (12) | `gh pr view`, `gh pr checks`, review threads (GraphQL), the gate's exit code |
+| `pr` | `repo`, `number` or `head` (branch), optional `gate: {argv, cwd}` with `{number}` placeholder, `settle_minutes` (default `QUIET_MINUTES`) | `gh pr view`, `gh pr checks`, review threads (GraphQL), the gate's exit code |
 | `workflow` | `repo`, `workflow`, optional `branch`, `event`, `expect_branch_head` | `gh run list`; with `expect_branch_head`, the run of the branch head's commit (only for workflows that run on every push) |
 | `release_log` | `path`, optional `pid` or `process_match`, `done_lines`, `fail_prefixes` | the log file (an `exit=N` line decides first), `pgrep` |
 | `agent` | `name`, `output` (the task output file) | `stat` only; the transcript is never opened |
