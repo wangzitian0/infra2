@@ -2826,7 +2826,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
     bad_legacy = (
         "=== OPENPANEL ===\n"
         '{"html_ok": true, "has_set_global": false, "has_op1": true, '
-        '"has_client_id": true, "has_legacy_init_global": true, '
+        '"has_client_id": true, "has_legacy_init_global": true, "has_legacy_args_push": true, '
         '"todo_post_status": null, "todo_delete_status": null, "error": ""}\n'
         "CH_EVENT_COUNT=0\n"
     )
@@ -2838,6 +2838,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
     assert "openpanel" in fail_legacy.red_pillars()
     assert "setGlobalProperties" in fail_legacy.openpanel.summary
     assert "legacy globalProperties" in fail_legacy.openpanel.summary
+    assert "push(arguments)" in fail_legacy.openpanel.summary
 
     bad_ch = (
         "=== OPENPANEL ===\n"
