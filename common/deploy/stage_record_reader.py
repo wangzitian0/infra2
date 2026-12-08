@@ -59,9 +59,13 @@ EXIT_PASS, EXIT_REFUSED, EXIT_UNREADABLE = 0, 1, 4
 #: ``compare/main...<sha>`` says ``behind`` or ``identical`` when ``sha`` is on main.
 ON_MAIN = ("behind", "identical")
 _RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"
+# The stage ids in this module are keys of `stages` in the SDK `stages.yaml`. The writer
+# reads them from `infra2_sdk.delivery.CELL_POLICIES`. This module uses only the standard
+# library, so it keeps them as literals.
+_STAGING_ENV = "staging.release_validation"
 #: env -> (workflow path, events that may write its records)
 WRITERS: dict[str, tuple[str, frozenset[str]]] = {
-    "staging.release_validation": (
+    _STAGING_ENV: (
         _RECONCILE,
         frozenset({"push", "workflow_dispatch"}),
     ),
@@ -392,7 +396,7 @@ def canary_proof_records(
     ``operation``.
     """
     began, read = time.monotonic(), 0
-    prefix = _env_prefix("staging.release_validation")
+    prefix = _env_prefix(_STAGING_ENV)
     try:
         for tag in list(tags)[:MAX_PROOF_TAGS]:
             for phase in ("post", "operation"):

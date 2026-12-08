@@ -36,7 +36,7 @@ import re
 from dataclasses import dataclass, replace
 
 from common.core.environ import normalize_env_name
-from common.core.constants import PREVIEW_KINDS
+from common.core.constants import APP_HEALTH_PATH, PREVIEW_KINDS
 
 # data default per env. Non-prod defaults to `staging` data (operator choice); prod is
 # always real prod data. A PR sha never runs on prod data and prod data never leaves
@@ -335,7 +335,7 @@ class PreviewServiceConfig:
         str  # e.g. "report" / "truealpha" — must match ServiceSpec.base_subdomain
     )
     readiness_probes: tuple[PreviewReadinessProbe, ...] = (
-        PreviewReadinessProbe("/api/health"),
+        PreviewReadinessProbe(APP_HEALTH_PATH),
     )
     secret_env: str = "staging"  # which env's Vault app-secrets path a preview borrows (no per-alias path)
     # Names of secrets the render generates for each slot. A non-empty tuple marks an
@@ -354,7 +354,7 @@ _PREVIEW_SERVICE_CONFIGS: dict[str, PreviewServiceConfig] = {
         db_name="finance_report",
         base_subdomain="report",
         readiness_probes=(
-            PreviewReadinessProbe("/api/health", ("git_sha", "version")),
+            PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
             PreviewReadinessProbe(
                 "/frontend-version.json",
                 ("git_sha", "version"),

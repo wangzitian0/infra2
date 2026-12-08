@@ -1312,11 +1312,13 @@ def test_facet_steps_page_report_and_resolve(step_env, tmp_path) -> None:
     )
 
     monkeypatch.setattr(entry, "run_all", lambda: sections(compose_blocked=True))
+    fr.write_observation(sections(compose_blocked=True))
     assert _execute("facet-reconcile", alert) == 0
     assert ch.pages[-1].startswith("✅ [已恢复] 每日 facet 对账")
     assert api.open_titles() == []
 
     monkeypatch.setattr(entry, "run_all", lambda: sections("missing again"))
+    fr.write_observation(sections("missing again"))
     assert _execute("facet-reconcile", alert) == 0
     pages = len(ch.pages)
     observation.unlink(missing_ok=True)

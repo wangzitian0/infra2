@@ -26,6 +26,14 @@ DOCKER_LABEL_PREFIX = "party.zitian.infra"
 IDENTITY_SCHEMA_VERSION = "v1"
 PREVIEW_KINDS = ("branch", "pr")
 
+# The health route of an App and of the Canary Todo. It answers GET with no login.
+# It is in `infra2_sdk._core.PROBE_PATHS`. That SDK name is private, so this copy stays.
+APP_HEALTH_PATH = "/api/health"
+
+# The tries, and the pause between tries, of the public edge and ingress checks.
+PUBLIC_PROBE_ATTEMPTS = 4
+PUBLIC_PROBE_PAUSE_SECONDS = 3.0
+
 # GitHub Repository Configuration
 GITHUB_OWNER = "wangzitian0"
 GITHUB_REPO = "infra2"

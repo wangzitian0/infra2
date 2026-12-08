@@ -2684,7 +2684,7 @@ def _emit_scheduled_audit_stage_record(
             os.environ.get("GITHUB_ACTIONS") or os.environ.get("STAGE_RECORD_DIR")
         )
         return write_stage_record(
-            env="staging.provider_regression",
+            env=stage_hook_plan("schedule").stage_id,
             phase="post",
             subject=f"sha:{sha}",
             ref=ref,

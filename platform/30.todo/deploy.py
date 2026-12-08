@@ -23,6 +23,7 @@ from common.deploy.canary_pin import (
 )
 from common.deploy.deployer import Deployer, make_tasks
 from common.deploy.step_timing import timed_step
+from common.core.constants import APP_HEALTH_PATH
 from common.core.facets import SignalFacet
 
 
@@ -313,7 +314,7 @@ def _check_status(c):
     return check_service(
         c,
         primary_canary_slot().container_prefix,
-        "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\"",
+        f"python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000{APP_HEALTH_PATH}')\"",
     )
 
 

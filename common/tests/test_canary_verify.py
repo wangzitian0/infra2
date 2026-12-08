@@ -2760,7 +2760,7 @@ def test_public_ingress_needs_health_200_and_a_protected_summary(
     ok, detail = cv.probe_public_ingress("todo.zitian.party", sleep=pauses.append)
     assert ok is expected_ok, detail
     assert len(answers) - len(queue) == tries
-    assert pauses == [3.0] * (tries - 1)
+    assert pauses == [cv.PUBLIC_PROBE_PAUSE_SECONDS] * (tries - 1)
     assert detail.startswith("todo.zitian.party: GET /api/health ")
 
 
@@ -2794,7 +2794,7 @@ def test_public_edge_passes_any_http_answer_and_fails_none(
     ok, detail = cv.probe_public_edge("todo-staging.zitian.party", sleep=pauses.append)
     assert ok is expected_ok, detail
     assert len(answers) - len(queue) == tries
-    assert pauses == [3.0] * (tries - 1)
+    assert pauses == [cv.PUBLIC_PROBE_PAUSE_SECONDS] * (tries - 1)
     if not ok:
         assert detail.startswith(
             "external: no HTTP answer from the edge of todo-staging"

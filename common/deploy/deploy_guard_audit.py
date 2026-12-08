@@ -47,7 +47,7 @@ from common.deploy.dependencies import (  # noqa: E402
     fanout_coverage_violations,
     service_key_from_path,
 )
-from common.deploy.stage_record import RECORD_DIR  # noqa: E402
+from common.deploy.stage_record import RECORD_DIR, SCHEDULED_AUDIT_ENV  # noqa: E402
 
 # Canonical service roots whose layout service_key_from_path understands.
 _CANONICAL_SERVICE_ROOTS = CANONICAL_SERVICE_ROOTS
@@ -556,7 +556,7 @@ def _load_hook_results(
         else Path(current.get("STAGE_RECORD_DIR") or RECORD_DIR)
     )
     if base.is_dir():
-        candidates = sorted(base.glob("stage-staging.provider_regression-post-*.json"))
+        candidates = sorted(base.glob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
         if not candidates:
             return None
         target = candidates[-1]
@@ -569,7 +569,7 @@ def _load_hook_results(
         record = StageRecord.from_dict(raw)
     except (OSError, ValueError):
         return None
-    if record.env != "staging.provider_regression":
+    if record.env != SCHEDULED_AUDIT_ENV:
         return None
     return _hook_items_from_stage_record(record)
 

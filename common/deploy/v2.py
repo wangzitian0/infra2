@@ -41,7 +41,7 @@ from common.deploy.iac_runner_client import (
     status_poll_attempts,
     trigger_platform_deploy,
 )
-from common.core.constants import APP_SOURCES, REPO_ROOT
+from common.core.constants import APP_HEALTH_PATH, APP_SOURCES, REPO_ROOT
 from common.deploy.contract import (
     DeployTarget,
     DeployTypeSpec,
@@ -1287,7 +1287,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-verify-smoke",
         action="store_true",
-        help="skip the post-swap public /api/health version-identity check (default: verify)",
+        help=f"skip the post-swap public {APP_HEALTH_PATH} version-identity check (default: verify)",
     )
     parser.add_argument(
         "--verify-ingestion",

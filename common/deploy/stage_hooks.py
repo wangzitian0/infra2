@@ -34,6 +34,7 @@ from common.security.manifest_model import EnvironmentManifest
 
 POLICY_VERSION = int(STAGE_METADATA["policy_version"])
 BOOTSTRAP_CAP_SECONDS = int(STAGE_METADATA["bootstrap_cap_seconds"])
+# The same value as `infra2_sdk._runner.STALL_SECONDS`. That SDK name is private, so this copy stays.
 DEFAULT_STALL_TIMEOUT_SECONDS: float = 90.0
 FORBIDDEN_HOOK_ENV_NAMES: frozenset[str] = frozenset(
     {

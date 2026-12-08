@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from common.core._sdk_wire import sdk_version_from_lock_text
-from common.core.constants import APP_SOURCES
+from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
 from common.deploy.canary_lines import (
     CANARY_SLOT_SERVICE,
     canary_lines,
@@ -80,7 +80,7 @@ def check_prod_canary_health(
     )
     for line in lines:
         _check_prod_canary_url(
-            f"https://{line.host('production')}/api/health", http_get=http_get
+            f"https://{line.host('production')}{APP_HEALTH_PATH}", http_get=http_get
         )
 
 

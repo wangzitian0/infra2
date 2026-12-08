@@ -16,6 +16,7 @@ from typing import Any
 
 from common.console import warning
 from common.core import registry as _registry
+from common.core.constants import APP_HEALTH_PATH
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
 from common.deploy import schema_gate
@@ -857,7 +858,7 @@ def execute_fixed_rollout(
                 )
                 if opt.verify_smoke:
                     verify_public_health(
-                        f"{app_url.rstrip('/')}/api/health",
+                        f"{app_url.rstrip('/')}{APP_HEALTH_PATH}",
                         expected_version=image_tag,
                         timeout=0,
                         interval=1,
@@ -930,7 +931,7 @@ def execute_fixed_rollout(
                 if opt.verify_smoke:
                     try:
                         verify_public_health(
-                            f"{app_url.rstrip('/')}/api/health",
+                            f"{app_url.rstrip('/')}{APP_HEALTH_PATH}",
                             expected_version=image_tag,
                             timeout=opt.timeout,
                             http_get=dep.http_get,
@@ -939,7 +940,7 @@ def execute_fixed_rollout(
                         if not opt.force_promote:
                             raise
                         print(
-                            f"[AUDIT] force_promote=True: bypassing public /api/health "
+                            f"[AUDIT] force_promote=True: bypassing public {APP_HEALTH_PATH} "
                             f"gate for {opt.service} ({image_tag}): {smoke_exc}",
                             file=sys.stderr,
                         )

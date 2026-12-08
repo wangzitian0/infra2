@@ -42,6 +42,11 @@ from typing import Any
 
 import yaml
 
+from common.core.constants import (
+    APP_HEALTH_PATH,
+    PUBLIC_PROBE_ATTEMPTS,
+    PUBLIC_PROBE_PAUSE_SECONDS,
+)
 from common.deploy.vps_ssh import resolve_ssh_credentials as _resolve_ssh_credentials
 from common.deploy.vps_ssh import ssh_cmd as _ssh_cmd
 from common.deploy.yaml_text import safe_load_text
@@ -154,7 +159,7 @@ def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
     """The status of the public `GET /api/health` (the route that needs no login)."""
     opener = urllib.request.build_opener(_NoRedirectHandler())
     req = urllib.request.Request(
-        f"https://{domain}/api/health",
+        f"https://{domain}{APP_HEALTH_PATH}",
         headers={"User-Agent": "tools.canary_verify/1.0"},
     )
     try:
@@ -187,8 +192,8 @@ def _public_edge_status(domain: str, timeout: float = 5.0) -> int | str:
 def probe_public_edge(
     domain: str,
     *,
-    attempts: int = 4,
-    pause_seconds: float = 3.0,
+    attempts: int = PUBLIC_PROBE_ATTEMPTS,
+    pause_seconds: float = PUBLIC_PROBE_PAUSE_SECONDS,
     sleep=time.sleep,
 ) -> tuple[bool, str]:
     """Prove that the Cloudflare edge of the host `domain` answers (#2194). Code outside infra2.
@@ -216,8 +221,8 @@ def probe_public_edge(
 def probe_public_ingress(
     domain: str,
     *,
-    attempts: int = 4,
-    pause_seconds: float = 3.0,
+    attempts: int = PUBLIC_PROBE_ATTEMPTS,
+    pause_seconds: float = PUBLIC_PROBE_PAUSE_SECONDS,
     sleep=time.sleep,
 ) -> tuple[bool, str]:
     """Prove the result of a deploy on the public SSO host `domain` (#2194).
@@ -230,7 +235,9 @@ def probe_public_ingress(
     for attempt in range(1, attempts + 1):
         health = _public_health_status(domain)
         sso_ok, sso = _probe_public_summary_sso(domain)
-        detail = f"{domain}: GET /api/health {health}, summary without login {sso}"
+        detail = (
+            f"{domain}: GET {APP_HEALTH_PATH} {health}, summary without login {sso}"
+        )
         if health == 200 and sso_ok:
             return True, f"{detail} (attempt {attempt} of {attempts})"
         if attempt < attempts:
@@ -1256,7 +1263,7 @@ def verify_canary(
     health_reason = ""
     try:
         req = urllib.request.Request(
-            f"https://{domain}/api/health",
+            f"https://{domain}{APP_HEALTH_PATH}",
             headers={"User-Agent": "tools.canary_verify/1.0"},
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -1678,7 +1685,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-version",
         default=None,
-        help="The version or git_sha that /api/health must report",
+        help=f"The version or git_sha that {APP_HEALTH_PATH} must report",
     )
     parser.add_argument(
         "--release-ref",
