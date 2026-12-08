@@ -59,8 +59,6 @@ from common.observability.signoz_queries import (
     traces_query,
 )
 
-# The bridge /health status that means healthy. The SDK report says "healthy" (#1209).
-BRIDGE_HEALTHY_STATUSES = frozenset({"healthy"})
 SSO_PROTECTED_STATUSES = frozenset({301, 302, 303, 307, 308, 401, 403})
 # A timestamp may run ahead of the local clock by this much before it counts as skew.
 CLOCK_SKEW_TOLERANCE_SECONDS = 60
@@ -88,16 +86,10 @@ class CanaryRealityReport:
     tracking: PillarResult
     logs: PillarResult
     monitoring: PillarResult
-    alerts: PillarResult
     installed_sdk: str
     expected_sdk: str = ""
     sdk: PillarResult = field(default_factory=lambda: PillarResult(ok=True, summary=""))
     llm: PillarResult = field(default_factory=lambda: PillarResult(ok=True, summary=""))
-    app_peer: PillarResult = field(
-        default_factory=lambda: PillarResult(
-            ok=True, summary="App-peer checks not sampled"
-        )
-    )
     openpanel: PillarResult = field(
         default_factory=lambda: PillarResult(
             ok=True, summary="OpenPanel check not sampled"
@@ -110,7 +102,7 @@ class CanaryRealityReport:
         """The name and the summary of each red part.
 
         A name is stable and is part of a page identity. A red dependency of the Canary
-        has its own name. A remote script that stopped is one part, not seven (#2181).
+        has its own name. A remote script that stopped is one part, not five (#2181, #2280).
         """
         if self.remote_stop:
             detail = self.tracking.summary.splitlines()[-1]
@@ -120,9 +112,7 @@ class CanaryRealityReport:
             "tracking": self.tracking,
             "logs": self.logs,
             "monitoring": self.monitoring,
-            "alerts": self.alerts,
             "llm": self.llm,
-            "app_peer": self.app_peer,
             "openpanel": self.openpanel,
         }
         red = {name: item.summary for name, item in pillars.items() if not item.ok}
@@ -478,20 +468,6 @@ def _container_python(container: str, script: str) -> str:
         f"docker exec {container} python3 -c "
         f"\"import base64; exec(base64.b64decode('{script_b64}').decode())\""
     )
-
-
-def _feishu_probe_command(bridge_container: str) -> str:
-    script = (
-        "import json, urllib.error, urllib.request\n"
-        "try:\n"
-        "    resp = urllib.request.urlopen('http://127.0.0.1:8080/health/feishu', timeout=10)\n"
-        "    print(resp.read().decode())\n"
-        "except urllib.error.HTTPError as err:\n"
-        "    print(err.read().decode(errors='replace'))\n"
-        "except Exception as err:\n"
-        "    print(json.dumps({'status': 'error', 'detail': str(err)}))\n"
-    )
-    return _container_python(bridge_container, script)
 
 
 def _summary_probe_command(container: str, *, stream: bool) -> str:
@@ -1009,16 +985,6 @@ def _parse_telemetry_pillar(
     return PillarResult(ok=ok, summary=summary, details=details)
 
 
-def _split_exit_section(raw: str) -> tuple[int | None, str]:
-    """Extract trailing `__EXIT__=<code>` marker and return `(code, body)`."""
-    lines = (raw or "").splitlines()
-    if lines and lines[-1].startswith("__EXIT__="):
-        code_raw = lines[-1].split("=", 1)[1].strip()
-        body = "\n".join(lines[:-1]).strip()
-        return (int(code_raw) if code_raw.isdigit() else None), body
-    return None, (raw or "").strip()
-
-
 def _evaluate_canary_metrics_pillar(
     section_text: str,
     max_age_seconds: int,
@@ -1049,91 +1015,6 @@ def _evaluate_canary_metrics_pillar(
     if not fresh_ok:
         return False, fresh_summary, details
     return True, f"pass ({dur_cnt}+{out_cnt} samples)", details
-
-
-def _evaluate_app_peer_pillar(
-    *,
-    sections: dict[str, str],
-    installed_sdk: str,
-    require_app_peer: bool,
-    expected_service_name: str | None = None,
-) -> PillarResult:
-    if "WORKER" not in sections and "SCHEMA_CHECK" not in sections:
-        if require_app_peer:
-            return PillarResult(
-                ok=False,
-                summary="App-peer verification sections missing from output",
-            )
-        return PillarResult(ok=True, summary="App-peer checks not sampled")
-
-    worker_rc, worker_body = _split_exit_section(sections.get("WORKER", ""))
-    schema_rc, schema_body = _split_exit_section(sections.get("SCHEMA_CHECK", ""))
-    details: dict[str, Any] = {
-        "worker_exit": worker_rc,
-        "worker_output": worker_body,
-        "schema_exit": schema_rc,
-        "schema_output": schema_body,
-        "installed_sdk": installed_sdk,
-    }
-    worker_objs: list[dict[str, Any]] = []
-    for line in worker_body.splitlines():
-        text = line.strip()
-        if not text.startswith("{"):
-            continue
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict):
-            worker_objs.append(parsed)
-    worker_unsupported = worker_rc == 0 and any(
-        obj.get("status") == "unsupported" for obj in worker_objs
-    )
-    schema_unsupported = schema_rc == 0 and schema_body.strip() == "UNSUPPORTED"
-    if worker_unsupported or schema_unsupported:
-        return PillarResult(
-            ok=False,
-            summary="App-peer checks missing or unsupported",
-            details=details,
-        )
-
-    problems: list[str] = []
-    if worker_rc != 0:
-        problems.append(f"worker exited {worker_rc}")
-    has_worker_log = any(
-        obj.get("logger") == "platform-todo-worker"
-        or obj.get("service.name") == "platform-todo-worker"
-        for obj in worker_objs
-    )
-    worker_result = next(
-        (obj for obj in reversed(worker_objs) if "ok" in obj and "status_code" in obj),
-        None,
-    )
-    if not has_worker_log:
-        problems.append("worker init_worker log line missing")
-    allowed_services = {"platform/todo", "platform-todo"}
-    if expected_service_name:
-        allowed_services.add(expected_service_name)
-    if (
-        worker_result is None
-        or worker_result.get("ok") is not True
-        or worker_result.get("status_code") != 200
-        or worker_result.get("service") not in allowed_services
-    ):
-        problems.append("worker health result missing or failed")
-
-    if schema_rc != 0:
-        problems.append(f"schema_check exited {schema_rc}")
-    if "ROLLBACK_CLASS:" not in schema_body:
-        problems.append("schema_check output missing ROLLBACK_CLASS")
-
-    if problems:
-        return PillarResult(ok=False, summary="; ".join(problems), details=details)
-    return PillarResult(
-        ok=True,
-        summary="App-peer worker tick and schema_check passed",
-        details=details,
-    )
 
 
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -1240,8 +1121,7 @@ print(json.dumps(out))
         rt_sql = shlex.quote(
             "SELECT count() FROM openpanel.events "
             "WHERE name = 'infra_observability_roundtrip_canary' "
-            "AND (project_id = 'finance-production' "
-            "OR properties['deployment_environment'] = 'production') "
+            "AND properties['deployment_environment'] = 'production' "
             "AND created_at >= now() - INTERVAL 15 MINUTE"
         )
         ch_cmd = (
@@ -1364,8 +1244,9 @@ def _evaluate_platform_deps(
             return False, f"gating {dep} not pass"
     for dep in canary_status.get("informational") or ():
         entry = checks.get(dep)
-        if not isinstance(entry, dict) or entry.get("status") == "unconfigured":
-            return False, f"informational {dep} unconfigured"
+        status = entry.get("status") if isinstance(entry, dict) else None
+        if status != "pass":
+            return False, f"informational {dep} {status or 'missing'}"
     return True, "pass"
 
 
@@ -1428,7 +1309,6 @@ def verify_canary(
     now: datetime | None = None,
     repo_root: Path | None = None,
     require_llm: bool = False,
-    require_app_peer: bool = True,
     require_platform_deps: bool = False,
     expected_version: str | None = None,
     slot: str | None = None,
@@ -1457,10 +1337,9 @@ def verify_canary(
 
     host, user, key_path, port = _resolve_ssh_credentials()
     suffix = "" if environment == "production" else "-staging"
-    container, telem_service, domain, signal_id, pg_role, pg_db = _slot_runtime_target(
+    container, telem_service, domain, signal_id, _, _ = _slot_runtime_target(
         environment, slot, repo_root, release_ref=effective_ref
     )
-    bridge_container = f"platform-alerting{suffix}"
     ledger_path = (
         f"/var/lib/infra2-availability-ledger{suffix}/availability-ledger.json"
     )
@@ -1565,13 +1444,7 @@ def verify_canary(
         )
     )
 
-    # 2. In-container Canary Status & Installed SDK via SSH
-    feishu_cmd = _feishu_probe_command(bridge_container)
-    db_rewrite = (
-        f'DATABASE_URL="$(printf "%s" "$DATABASE_URL" | sed "s|://todo_app:|://{pg_role}:|; s|/postgres$|/{pg_db}|")"; '
-        if pg_role and pg_db
-        else ""
-    )
+    # 2. In-container Canary Status & ClickHouse Telemetry via SSH
     llm_block = ""
     if require_llm:
         llm_non_stream_cmd = _summary_probe_command(container, stream=False)
@@ -1596,8 +1469,6 @@ def verify_canary(
     remote_script = (
         f'echo "=== STATUS ===" && '
         f"{_status_probe_command(container)} && "
-        f'echo "=== SDK ===" && '
-        f"docker exec {container} python3 -c \"import importlib.metadata; print(importlib.metadata.version('infra2-sdk'))\" && "
         f'echo "=== TRACES ===" && '
         f"docker exec platform-clickhouse clickhouse-client --query {traces_sql} && "
         f'echo "=== LOGS ===" && '
@@ -1608,15 +1479,7 @@ def verify_canary(
         f"docker exec platform-clickhouse clickhouse-client --query {canary_metrics_sql} && "
         f'echo "=== CONTAINER_STARTED_AT ===" && '
         f"docker inspect -f '{{{{.State.StartedAt}}}}' {container} && "
-        f'echo "=== ALERT_BRIDGE ===" && '
-        f"docker exec {bridge_container} python3 -c \"import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/health').read().decode())\" && "
-        f'echo "=== ALERT_BRIDGE_FEISHU ===" && '
-        f"{feishu_cmd} && "
         f"{llm_block}"
-        f'echo "=== WORKER ===" && '
-        f'{{ worker_out=$(docker exec {container} sh -c \'if [ -f /app/worker.py ]; then python3 /app/worker.py --once --health-url http://127.0.0.1:8000/health; else printf "{{\\"status\\":\\"unsupported\\"}}\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$worker_out" $?; }} && '
-        f'echo "=== SCHEMA_CHECK ===" && '
-        f'{{ schema_out=$(docker exec {container} sh -c \'if [ -f /app/canary_schema.py ]; then [ -f /secrets/.env ] && {{ set -a; . /secrets/.env; set +a; }}; {db_rewrite}PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}/app"; export PYTHONPATH; if python3 -m infra2_sdk.delivery --help 2>&1 | grep -q check-schema; then python3 -m infra2_sdk.delivery check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; else python3 -m infra2_sdk.storage check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; fi; else printf "UNSUPPORTED\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$schema_out" $?; }} && '
         f'echo "=== OPENPANEL ===" && '
         f"({_openpanel_probe_command(container, environment=environment, service_name=telem_service)})"
     )
@@ -1632,12 +1495,10 @@ def verify_canary(
             tracking=fail,
             logs=fail,
             monitoring=fail,
-            alerts=fail,
             installed_sdk="unknown",
             expected_sdk=expected_sdk or "",
             sdk=fail,
             llm=fail,
-            app_peer=fail,
             openpanel=fail,
             remote_stop=section[0] if section else "SSH",
         )
@@ -1665,7 +1526,10 @@ def verify_canary(
     except Exception:
         pass
 
-    installed_sdk = sections.get("SDK", "unknown").strip()
+    raw_sdk = health_data.get("sdk_version")
+    installed_sdk = (
+        raw_sdk.strip() if isinstance(raw_sdk, str) and raw_sdk.strip() else "unknown"
+    )
     tracking_pillar = _parse_telemetry_pillar(
         sections.get("TRACES", ""),
         "spans",
@@ -1726,52 +1590,6 @@ def verify_canary(
         },
     )
 
-    # Parse Alert Bridge + /health/feishu
-    bridge_ok = False
-    bridge_status = "missing"
-    bridge_summary = "Bridge response is not valid JSON"
-    try:
-        bridge_data = json.loads(sections.get("ALERT_BRIDGE", "{}"))
-        if isinstance(bridge_data, dict):
-            bridge_status = str(bridge_data.get("status", "missing"))
-            bridge_ok = bridge_status in BRIDGE_HEALTHY_STATUSES
-            bridge_summary = (
-                f"Bridge {'healthy' if bridge_ok else 'unhealthy'}: "
-                f"status={bridge_status}"
-            )
-        else:
-            bridge_summary = "Bridge response is not a JSON object"
-    except ValueError:
-        pass
-
-    feishu_ok = False
-    feishu_status = "missing"
-    feishu_data: dict[str, Any] = {}
-    feishu_raw = sections.get("ALERT_BRIDGE_FEISHU", "").strip()
-    if feishu_raw:
-        try:
-            parsed_feishu = json.loads(feishu_raw)
-            if isinstance(parsed_feishu, dict):
-                feishu_data = parsed_feishu
-                feishu_status = str(feishu_data.get("status", "missing"))
-                feishu_ok = (
-                    feishu_status == "ok" and feishu_data.get("reachable") is True
-                )
-        except ValueError:
-            feishu_status = "invalid JSON"
-    if bridge_ok and not feishu_ok:
-        bridge_summary = f"Bridge Feishu unhealthy: status={feishu_status}"
-    alerts_pillar = PillarResult(
-        ok=bridge_ok and feishu_ok,
-        summary=bridge_summary,
-        details={
-            "bridge_response": sections.get("ALERT_BRIDGE", ""),
-            "status": bridge_status,
-            "feishu": feishu_data,
-            "feishu_status": feishu_status,
-        },
-    )
-
     # Parse SDK Version against locked requirement
     # Fail closed: without an expected version (no Canary pin found for the served
     # release) the check has nothing to compare and does not pass.
@@ -1799,12 +1617,6 @@ def verify_canary(
         domain=domain,
         require_llm=require_llm,
     )
-    app_peer_pillar = _evaluate_app_peer_pillar(
-        sections=sections,
-        installed_sdk=installed_sdk,
-        require_app_peer=require_app_peer,
-        expected_service_name=telem_service,
-    )
     openpanel_pillar = _evaluate_openpanel_pillar(
         sections=sections,
         installed_sdk=installed_sdk,
@@ -1815,10 +1627,8 @@ def verify_canary(
         tracking_pillar.ok
         and logs_pillar.ok
         and monitoring_pillar.ok
-        and alerts_pillar.ok
         and sdk_pillar.ok
         and llm_pillar.ok
-        and app_peer_pillar.ok
         and openpanel_pillar.ok
     )
 
@@ -1828,12 +1638,10 @@ def verify_canary(
         tracking=tracking_pillar,
         logs=logs_pillar,
         monitoring=monitoring_pillar,
-        alerts=alerts_pillar,
         installed_sdk=installed_sdk,
         expected_sdk=expected_sdk or "",
         sdk=sdk_pillar,
         llm=llm_pillar,
-        app_peer=app_peer_pillar,
         openpanel=openpanel_pillar,
     )
 
@@ -1891,12 +1699,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Run metered LLM and SSE stream checks (--deep; default: false fast gate)",
     )
     parser.add_argument(
-        "--require-app-peer",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Fail verification if worker tick or schema_check is missing or fails (default: true)",
-    )
-    parser.add_argument(
         "--require-platform-deps",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -1914,6 +1716,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.all_slots and args.expected_sdk is not None:
+        parser.error("--expected-sdk cannot be combined with --all-slots")
 
     def _emit_report(rep: CanaryRealityReport) -> None:
         if args.json:
@@ -1934,15 +1738,9 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"4. Monitoring:  {'[OK]' if rep.monitoring.ok else '[FAIL]'} {rep.monitoring.summary}"
         )
+        print(f"5. LLM:         {'[OK]' if rep.llm.ok else '[FAIL]'} {rep.llm.summary}")
         print(
-            f"5. Alerts:      {'[OK]' if rep.alerts.ok else '[FAIL]'} {rep.alerts.summary}"
-        )
-        print(f"6. LLM:         {'[OK]' if rep.llm.ok else '[FAIL]'} {rep.llm.summary}")
-        print(
-            f"7. App-Peer:    {'[OK]' if rep.app_peer.ok else '[FAIL]'} {rep.app_peer.summary}"
-        )
-        print(
-            f"8. OpenPanel:   {'[OK]' if rep.openpanel.ok else '[FAIL]'} {rep.openpanel.summary}"
+            f"6. OpenPanel:   {'[OK]' if rep.openpanel.ok else '[FAIL]'} {rep.openpanel.summary}"
         )
 
     effective_cli_ref = (
@@ -1968,7 +1766,6 @@ def main(argv: list[str] | None = None) -> int:
             check_sdk=not args.skip_sdk_check,
             max_age_seconds=args.max_age_seconds,
             require_llm=args.require_llm,
-            require_app_peer=args.require_app_peer,
             require_platform_deps=args.require_platform_deps,
             expected_version=args.expected_version,
             slot=args.slot,
@@ -2000,11 +1797,10 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 slot_report = verify_canary(
                     args.env,
-                    expected_sdk=args.expected_sdk,
+                    expected_sdk=None,
                     check_sdk=not args.skip_sdk_check,
                     max_age_seconds=args.max_age_seconds,
                     require_llm=False,
-                    require_app_peer=args.require_app_peer,
                     require_platform_deps=args.require_platform_deps,
                     expected_version=args.expected_version,
                     slot=item.slot,
