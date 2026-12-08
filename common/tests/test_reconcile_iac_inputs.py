@@ -253,47 +253,6 @@ def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> 
     assert reconcile._staging_before_tag(["v3.2.67", "v3.2.66", "v3.2.65"]) == "v3.2.66"
 
 
-def test_canary_lines_unchanged_reads_both_releases_and_fails_closed(
-    monkeypatch, tmp_path
-) -> None:
-    """Two real git reads: equal lines, changed lines, and a release with no slot manifest."""
-    monkeypatch.setattr(reconcile, "deployed_canary_lines", _REAL_DEPLOYED_CANARY_LINES)
-    reconcile._release_canary_lines.cache_clear()
-
-    def _git(*args: str) -> None:
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, timeout=60)
-
-    _git("init", "-q")
-    _git("config", "user.email", "t@e.invalid")
-    _git("config", "user.name", "t")
-    (tmp_path / "readme").write_text("no slots\n", encoding="utf-8")
-    _git("add", "-A")
-    _git("commit", "-q", "-m", "no slots")
-    _git("tag", "v0.0.1")
-    slots = tmp_path / CANARY_SLOTS_REL
-    slots.parent.mkdir(parents=True)
-    slots.write_text((ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"), "utf-8")
-    _git("add", "-A")
-    _git("commit", "-q", "-m", "slots")
-    _git("tag", "v0.0.2")
-    manifest = yaml.safe_load((ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"))
-    assert len(manifest["slots"]) >= 2, "the checkout must hold two Canary lines"
-    manifest["slots"] = [slot for slot in manifest["slots"] if slot.get("primary")]
-    slots.write_text(yaml.safe_dump(manifest), encoding="utf-8")
-    _git("add", "-A")
-    _git("commit", "-q", "-m", "one slot")
-    _git("tag", "v0.0.3")
-    try:
-        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.2", tmp_path) is True
-        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.3", tmp_path) is False
-        assert reconcile._canary_lines_unchanged("v0.0.1", "v0.0.2", tmp_path) is False
-        assert reconcile._canary_lines_unchanged("v0.0.2", "v0.0.1", tmp_path) is False
-        # No release holds a slot manifest: that is not proof of equal lines.
-        assert reconcile._canary_lines_unchanged("v0.0.1", "v0.0.1", tmp_path) is False
-    finally:
-        reconcile._release_canary_lines.cache_clear()
-
-
 def test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release(
     tmp_path, monkeypatch
 ) -> None:
@@ -1598,6 +1557,9 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
         encoding="utf-8",
     )
 
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile,
@@ -1674,10 +1636,29 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
                 "staging",
                 "v0.2.80",
             ),
+            (
+                "staging_gate",
+                "https://todo-v4-14-staging.zitian.party",
+                "staging",
+                "v3.1.23",
+            ),
+            (
+                "staging_gate",
+                "https://todo-v4-15-staging.zitian.party",
+                "staging",
+                "v3.1.23",
+            ),
         ]
     )
-    app_hooks = [h for h in out["hook_results"] if h.get("slot") != "public_ingress"]
-    assert len(app_hooks) == 4
+    app_hooks = [
+        h
+        for h in out["hook_results"]
+        if h.get("slot") not in {"public_ingress", "canary_verify"}
+    ]
+    assert len(app_hooks) == 6
+    assert [
+        h["status"] for h in out["hook_results"] if h.get("slot") == "canary_verify"
+    ] == ["pass", "pass"]
     # Each deploy adds the result check on the public path (#2194).
     assert [
         h["status"] for h in out["hook_results"] if h.get("slot") == "public_ingress"
@@ -1704,6 +1685,9 @@ def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(
         encoding="utf-8",
     )
 
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_kw: "v3.1.22"
@@ -1785,6 +1769,9 @@ PROMOTION_ARGV = [
 def _run_promotion_main(monkeypatch, capsys, record, returncode=0, extra_args=()):
     """Drive a prod promotion of v3.1.23: every deploy returns `returncode`."""
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_kw: "v3.1.22"
@@ -2702,6 +2689,9 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
         )
 
     # 2. main() non-dry-run deploy fails closed before running deploy_v2
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile,
@@ -3154,6 +3144,9 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
         encoding="utf-8",
     )
     deploy_calls: list[object] = []
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile, "assert_app_version_ref_on_main", lambda *_a, **_kw: None
@@ -3222,6 +3215,9 @@ def _hook_env_run(monkeypatch, tmp_path, *, slot: str, promote: bool) -> list[ob
     deploys: list[object] = []
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
     monkeypatch.setenv("TA_EMAIL", "set")
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_kw: "v9.9.8"
@@ -4537,6 +4533,9 @@ def test_pre_apply_guard_runs_train_version_match_before_any_unit_deploys(
     )
 
     deploy_calls: list[list[str]] = []
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_kw: "v3.1.49"
@@ -5002,6 +5001,9 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     )
 
     monkeypatch.setattr(reconcile, "validate_iac_ref_form", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
+    )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         reconcile,
@@ -5474,12 +5476,14 @@ def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
     assert calls == [
         ("staging_gate", None),
         ("smoke", ["finance_report/app", "platform/todo"]),
+        ("staging_gate", ["platform/todo"]),
     ]
     assert outcome.ok is True
     assert [(check["name"], check["ok"]) for check in record["checks"]] == [
         ("truealpha/app:staging_gate", True),
         ("finance_report/app:smoke", True),
         ("platform/todo:smoke", True),
+        ("platform/todo:staging_gate", True),
     ]
     assert "infra:platform/redis" in record["uncovered"]
 
@@ -5491,7 +5495,14 @@ def test_post_phase_is_red_when_no_prover_passes(
     """#2181: a deploy with no check is not a pass, and the alert names the service."""
 
     def hooks(_plan, _applied, *, slot, services=None, **_kw):
-        if services is None or prover_result == "none":
+        if services is None:
+            return []
+        if slot == "staging_gate":
+            return [
+                {"service": name, "slot": slot, "status": "pass", "summary": "ok"}
+                for name in services
+            ]
+        if prover_result == "none":
             return []
         if prover_result == "error":
             raise RuntimeError("manifest fetch failed")
@@ -5509,7 +5520,8 @@ def test_post_phase_is_red_when_no_prover_passes(
     assert outcome.ok is False
     # The same name in each case: a later green `smoke` of the prover clears the page.
     assert [(check["name"], check["ok"]) for check in record["checks"]] == [
-        ("platform/todo:smoke", False)
+        ("platform/todo:smoke", False),
+        ("platform/todo:staging_gate", True),
     ]
     assert record["uncovered"] == ["infra:platform/redis"]
     alert = reconcile.failure_alert_text(
@@ -5769,6 +5781,9 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
         "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.47\n"
         "  - id: truealpha\n    role: external-application\n    release_tag: v0.2.89\n",
         encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda *_a, **_kw: (True, "ok")
     )
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
     monkeypatch.setattr(
@@ -6757,3 +6772,235 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
     assert reconcile.check_public_ingress("staging") == "; ".join(sso)
     # The place of `public_edge` in `pre` and of `public_ingress` after the deploy is
     # pinned by the stage record tests.
+
+
+def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
+    monkeypatch, tmp_path
+) -> None:
+    """#2265: Staging runs canary_verify (check_git_sha=False) and staging_gate
+    (CANARY_SKIP_GIT_SHA_CHECK=1) even when platform/todo was not deployed; Prod skips
+    unconditional canary_verify when platform/todo was not deployed."""
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setattr(reconcile, "check_public_edge", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"errors": []})
+    monkeypatch.setattr(
+        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_k: "4.15.8"
+    )
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_k: canary_lines()
+    )
+    monkeypatch.setattr(reconcile, "check_public_ingress", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+
+    cmd = reconcile.DeployCommand(
+        service="finance_report/app", deploy_type="staging", argv=["true"]
+    )
+    train = reconcile.TrainPlan(
+        plan=build_plan([]),
+        commands=[cmd],
+        applied=[cmd],
+        slots="smoke,staging_gate",
+        before="v3.1.22",
+    )
+    stage = reconcile.StageRun(
+        env=reconcile.stage_hook_plan("staging").stage_id,
+        subject="tag:v3.1.23",
+        dry_run=False,
+        units=["app:finance_report/app"],
+    )
+    args = argparse.Namespace(after="v3.1.23", domain="zitian.party", dry_run=False)
+
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda cmds, **_kw: [
+            {
+                "service": c.service,
+                "type": c.deploy_type,
+                "returncode": 0,
+                "stdout": "{}",
+            }
+            for c in cmds
+        ],
+    )
+    gate_calls: list[bool] = []
+    monkeypatch.setattr(
+        reconcile,
+        "run_canary_reality_gate",
+        lambda **kw: (gate_calls.append(bool(kw["check_git_sha"])), (True, "ok"))[1],
+    )
+    hook_calls: list[tuple[str, tuple[str, ...] | None, bool]] = []
+
+    def fake_hooks(
+        _plan, _applied, *, slot, services=None, canary_deployed=True, **_kw
+    ):
+        hook_calls.append(
+            (
+                slot,
+                None if services is None else tuple(sorted(services)),
+                canary_deployed,
+            )
+        )
+        names = ["finance_report/app"] if services is None else sorted(services)
+        return [
+            {"service": n, "slot": slot, "status": "pass", "summary": "ok"}
+            for n in names
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", fake_hooks)
+
+    op = reconcile.run_operation(
+        args, ROOT, stage, train, promote_prod=False, target_env="staging"
+    )
+    assert op.ok is True
+    assert gate_calls == [False] * len(canary_lines())
+
+    post = reconcile.run_post(
+        args, ROOT, stage, train, promote_prod=False, target_env="staging"
+    )
+    assert post.ok is True
+    assert hook_calls == [
+        ("smoke", None, False),
+        ("staging_gate", None, False),
+        ("staging_gate", ("platform/todo",), False),
+    ]
+
+    # Production without platform/todo must not invoke run_canary_reality_gate.
+    gate_calls.clear()
+    prod_stage = reconcile.StageRun(
+        env=reconcile.stage_hook_plan("prod").stage_id,
+        subject="tag:v3.1.23",
+        dry_run=False,
+        units=["app:finance_report/app"],
+    )
+    prod_op = reconcile.run_operation(
+        args, ROOT, prod_stage, train, promote_prod=True, target_env="prod"
+    )
+    assert prod_op.ok is True
+    assert gate_calls == []
+
+
+def test_staging_canary_hash_skip_keeps_gates_and_propagates_skip_sha(
+    monkeypatch, tmp_path
+) -> None:
+    """#2262 + #2265: when Staging hash-skips platform/todo deploy in operation,
+    neither operation nor post hash-skips Canary hooks, and both set check_git_sha=False /
+    CANARY_SKIP_GIT_SHA_CHECK=1."""
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setattr(reconcile, "check_public_edge", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"errors": []})
+    monkeypatch.setattr(
+        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_k: "4.15.8"
+    )
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_k: canary_lines()
+    )
+    monkeypatch.setattr(reconcile, "check_public_ingress", lambda *_a, **_k: "ok")
+
+    cmd = reconcile.DeployCommand(
+        service="platform/todo", deploy_type="staging", argv=["true"]
+    )
+    train = reconcile.TrainPlan(
+        plan=build_plan([]),
+        commands=[cmd],
+        applied=[cmd],
+        slots="smoke,staging_gate",
+        before="v3.1.22",
+    )
+    stage = reconcile.StageRun(
+        env=reconcile.stage_hook_plan("staging").stage_id,
+        subject="tag:v3.1.23",
+        dry_run=False,
+        units=["infra:platform/todo"],
+    )
+    args = argparse.Namespace(after="v3.1.23", domain="zitian.party", dry_run=False)
+
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda cmds, **_kw: [
+            {
+                "service": c.service,
+                "type": c.deploy_type,
+                "returncode": 0,
+                "stdout": json.dumps({"skipped": True}),
+            }
+            for c in cmds
+        ],
+    )
+    gate_calls: list[bool] = []
+    monkeypatch.setattr(
+        reconcile,
+        "run_canary_reality_gate",
+        lambda **kw: (gate_calls.append(bool(kw["check_git_sha"])), (True, "ok"))[1],
+    )
+    hook_calls: list[tuple[str, tuple[str, ...] | None, bool]] = []
+
+    def fake_hooks(
+        _plan, _applied, *, slot, services=None, canary_deployed=True, **_kw
+    ):
+        hook_calls.append(
+            (
+                slot,
+                None if services is None else tuple(sorted(services)),
+                canary_deployed,
+            )
+        )
+        return [
+            {
+                "service": "platform/todo",
+                "slot": slot,
+                "status": "pass",
+                "summary": "ok",
+            }
+        ]
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", fake_hooks)
+
+    op = reconcile.run_operation(
+        args, ROOT, stage, train, promote_prod=False, target_env="staging"
+    )
+    assert op.ok is True
+    assert gate_calls == [False] * len(canary_lines())
+
+    post = reconcile.run_post(
+        args, ROOT, stage, train, promote_prod=False, target_env="staging"
+    )
+    assert post.ok is True
+    assert hook_calls == [
+        ("smoke", None, False),
+        ("staging_gate", None, False),
+    ]
+
+
+def test_post_deploy_app_hooks_injects_skip_git_sha_env_when_canary_not_deployed(
+    monkeypatch,
+) -> None:
+    """#2265: run_post_deploy_app_hooks passes CANARY_SKIP_GIT_SHA_CHECK=1 when
+    canary_deployed=False for platform/todo."""
+    captured_envs: list[dict[str, str]] = []
+
+    def fake_runner(argv, *, env=None, **_kw):
+        captured_envs.append(dict(env or {}))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_k: canary_lines()
+    )
+    results = reconcile.run_post_deploy_app_hooks(
+        build_plan([]),
+        [],
+        services={reconcile.CANARY_SLOT_SERVICE},
+        repo_root=ROOT,
+        after="HEAD",
+        target_env="staging",
+        domain="zitian.party",
+        slot="smoke",
+        runner=fake_runner,
+        canary_deployed=False,
+    )
+    assert len(results) == len(canary_lines())
+    assert captured_envs
+    assert all(env.get("CANARY_SKIP_GIT_SHA_CHECK") == "1" for env in captured_envs)

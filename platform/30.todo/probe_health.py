@@ -283,7 +283,10 @@ def main(
         age = _verdict_age_seconds(canary.get("checked_at"))
         if age is None or age < -60 or age > GATE_MAX_VERDICT_AGE_SECONDS:
             raise AssertionError(f"canary verdict is stale or unreadable: {canary!r}")
-        if payload.get("git_sha") != expected:
+        if (
+            os.environ.get("CANARY_SKIP_GIT_SHA_CHECK") != "1"
+            and payload.get("git_sha") != expected
+        ):
             raise AssertionError(f"git_sha {payload.get('git_sha')!r} != {expected}")
         # The check name of the train holds the line version; the container must run it
         # and REF must pin it (infra2-sdk#247, #2239).
