@@ -4314,6 +4314,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         out_payload = {"scheduled_audit_results": hook_results}
         print(json.dumps(out_payload, sort_keys=True))
+        if args.artifacts_dir:
+            artifacts_root = Path(args.artifacts_dir)
+            artifacts_root.mkdir(parents=True, exist_ok=True)
+            (artifacts_root / "scheduled-audit-result.json").write_text(
+                json.dumps(out_payload, indent=2), encoding="utf-8"
+            )
         if args.output_json:
             Path(args.output_json).write_text(
                 json.dumps(out_payload, indent=2), encoding="utf-8"
