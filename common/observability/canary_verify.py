@@ -99,6 +99,11 @@ class CanaryRealityReport:
             ok=True, summary="App-peer checks not sampled"
         )
     )
+    openpanel: PillarResult = field(
+        default_factory=lambda: PillarResult(
+            ok=True, summary="OpenPanel check not sampled"
+        )
+    )
     #: The remote script stopped in this section, so no pillar has a result of its own.
     remote_stop: str = ""
 
@@ -119,6 +124,7 @@ class CanaryRealityReport:
             "alerts": self.alerts,
             "llm": self.llm,
             "app_peer": self.app_peer,
+            "openpanel": self.openpanel,
         }
         red = {name: item.summary for name, item in pillars.items() if not item.ok}
         status = (self.monitoring.details or {}).get("canary_status") or {}
@@ -1149,6 +1155,180 @@ def _evaluate_app_peer_pillar(
 
 
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_CANARY_TODO_OPENPANEL_TITLE = "__canary_verify_openpanel__"
+
+
+def _openpanel_probe_command(
+    container: str, *, environment: str, service_name: str
+) -> str:
+    """Build remote shell block probing Canary HTML injection + OpenPanel ClickHouse."""
+    py_script = f"""import json, os, urllib.request
+out = {{
+    "html_ok": False,
+    "has_set_global": False,
+    "has_op1": False,
+    "has_client_id": False,
+    "has_legacy_init_global": False,
+    "todo_post_status": None,
+    "todo_delete_status": None,
+    "error": "",
+}}
+try:
+    cid = (os.environ.get("OPENPANEL_CLIENT_ID") or "").strip()
+    html = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=10).read().decode("utf-8", "replace")
+    out["html_ok"] = True
+    out["has_set_global"] = "window.op('setGlobalProperties'" in html or 'window.op("setGlobalProperties"' in html
+    out["has_op1"] = "/op1.js" in html
+    out["has_client_id"] = bool(cid) and cid in html
+    out["has_legacy_init_global"] = '"globalProperties"' in html
+    if {environment == "staging"!r} and out["has_set_global"]:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8000/api/todos",
+            data=json.dumps({{"title": {_CANARY_TODO_OPENPANEL_TITLE!r}, "capability": "general"}}).encode(),
+            headers={{
+                "Content-Type": "application/json",
+                "X-Authentik-Username": "canary-verify",
+                "X-Authentik-Email": "canary-verify@zitian.party",
+            }},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            out["todo_post_status"] = int(resp.status)
+            body = json.loads(resp.read().decode())
+        tid = body.get("id")
+        if tid is not None:
+            dreq = urllib.request.Request(
+                f"http://127.0.0.1:8000/api/todos/{{tid}}",
+                headers={{"X-Authentik-Username": "canary-verify"}},
+                method="DELETE",
+            )
+            with urllib.request.urlopen(dreq, timeout=10) as dresp:
+                out["todo_delete_status"] = int(dresp.status)
+except Exception as exc:
+    out["error"] = str(exc)
+print(json.dumps(out))
+"""
+    encoded = base64.b64encode(py_script.encode("utf-8")).decode("ascii")
+    quoted_service = service_name.replace("'", "''")
+    if environment == "staging":
+        ch_sql = shlex.quote(
+            "SELECT count() FROM openpanel.events "
+            "WHERE name = 'canary_todo_created' "
+            f"AND properties['service'] = '{quoted_service}' "
+            "AND properties['deployment_environment'] = 'staging' "
+            "AND created_at >= now() - INTERVAL 3 MINUTE"
+        )
+        ch_cmd = (
+            f"op_ch=0; "
+            f'case "$op_json" in *\'"todo_post_status": 201\'*|*\'"todo_post_status":201\'*) '
+            f"for _i in 1 2 3 4 5; do "
+            f"op_ch=$(docker exec platform-openpanel-ch clickhouse-client --query {ch_sql} 2>/dev/null | tr -dc '0-9'); "
+            f'[ "${{op_ch:-0}}" -ge 1 ] 2>/dev/null && break; sleep 2; done ;; esac; '
+            f'printf "CH_EVENT_COUNT=%s\\n" "${{op_ch:-0}}"'
+        )
+    else:
+        rt_sql = shlex.quote(
+            "SELECT count() FROM openpanel.events "
+            "WHERE name = 'infra_observability_roundtrip_canary' "
+            "AND (project_id = 'finance-production' "
+            "OR properties['deployment_environment'] = 'production') "
+            "AND created_at >= now() - INTERVAL 15 MINUTE"
+        )
+        ch_cmd = (
+            f"op_rt=$(docker exec platform-openpanel-ch clickhouse-client --query {rt_sql} 2>/dev/null | tr -dc '0-9'); "
+            f'printf "CH_ROUNDTRIP_COUNT=%s\\n" "${{op_rt:-0}}"'
+        )
+    return (
+        f'op_json=$(docker exec {container} python3 -c "import base64; exec(base64.b64decode(\'{encoded}\').decode())" 2>&1 || printf \'{{"error":"exec failed"}}\'); '
+        f'printf "%s\\n" "$op_json"; '
+        f"{ch_cmd}"
+    )
+
+
+def _evaluate_openpanel_pillar(
+    *,
+    sections: dict[str, str],
+    installed_sdk: str,
+    environment: str,
+) -> PillarResult:
+    raw = sections.get("OPENPANEL", "").strip()
+    if not raw:
+        return PillarResult(ok=True, summary="OpenPanel check not sampled")
+    ver_match = re.match(r"^\s*(\d+)\.(\d+)\.(\d+)", installed_sdk)
+    parsed_ver = tuple(int(g) for g in ver_match.groups()) if ver_match else ()
+    if parsed_ver and parsed_ver < (4, 15, 7):
+        return PillarResult(
+            ok=True,
+            summary=f"OpenPanel check skipped for legacy SDK {installed_sdk}",
+        )
+
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    data: dict[str, Any] = {}
+    ch_event_count = 0
+    ch_roundtrip_count = 0
+    for line in lines:
+        if line.startswith("CH_EVENT_COUNT="):
+            ch_event_count = int(line.split("=", 1)[1] or "0")
+        elif line.startswith("CH_ROUNDTRIP_COUNT="):
+            ch_roundtrip_count = int(line.split("=", 1)[1] or "0")
+        elif line.startswith("{"):
+            try:
+                loaded = json.loads(line)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except ValueError:
+                pass
+
+    details = {
+        **data,
+        "ch_event_count": ch_event_count,
+        "ch_roundtrip_count": ch_roundtrip_count,
+    }
+    if not data:
+        return PillarResult(
+            ok=False,
+            summary="OpenPanel probe returned invalid JSON",
+            details=details,
+        )
+    problems: list[str] = []
+    if data.get("error"):
+        problems.append(str(data["error"]))
+    if data.get("html_ok") is not True:
+        problems.append("UI HTML fetch failed")
+    if data.get("has_client_id") is not True:
+        problems.append("OPENPANEL_CLIENT_ID missing from UI HTML")
+    if data.get("has_op1") is not True:
+        problems.append("op1.js tag missing from UI HTML")
+    if data.get("has_set_global") is not True:
+        problems.append("setGlobalProperties missing from UI HTML")
+    if data.get("has_legacy_init_global") is True:
+        problems.append("legacy globalProperties in init detected")
+    if environment == "staging":
+        if data.get("todo_post_status") != 201:
+            problems.append(f"todo POST status={data.get('todo_post_status')}")
+        if data.get("todo_delete_status") != 200:
+            problems.append(f"todo DELETE status={data.get('todo_delete_status')}")
+        if ch_event_count < 1:
+            problems.append("0 canary_todo_created events in openpanel.events")
+    else:
+        if ch_roundtrip_count < 1:
+            problems.append(
+                "0 infra_observability_roundtrip_canary events in openpanel.events"
+            )
+
+    if problems:
+        return PillarResult(ok=False, summary="; ".join(problems), details=details)
+    if environment == "staging":
+        return PillarResult(
+            ok=True,
+            summary=f"OpenPanel HTML setGlobalProperties ok, ClickHouse canary_todo_created={ch_event_count}",
+            details=details,
+        )
+    return PillarResult(
+        ok=True,
+        summary=f"OpenPanel HTML setGlobalProperties ok, roundtrip_events={ch_roundtrip_count}",
+        details=details,
+    )
 
 
 def _evaluate_platform_deps(
@@ -1454,7 +1634,9 @@ def verify_canary(
         f'echo "=== WORKER ===" && '
         f'{{ worker_out=$(docker exec {container} sh -c \'if [ -f /app/worker.py ]; then python3 /app/worker.py --once --health-url http://127.0.0.1:8000/health; else printf "{{\\"status\\":\\"unsupported\\"}}\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$worker_out" $?; }} && '
         f'echo "=== SCHEMA_CHECK ===" && '
-        f'{{ schema_out=$(docker exec {container} sh -c \'if [ -f /app/canary_schema.py ]; then [ -f /secrets/.env ] && {{ set -a; . /secrets/.env; set +a; }}; {db_rewrite}PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}/app"; export PYTHONPATH; if python3 -m infra2_sdk.delivery --help 2>&1 | grep -q check-schema; then python3 -m infra2_sdk.delivery check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; else python3 -m infra2_sdk.storage check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; fi; else printf "UNSUPPORTED\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$schema_out" $?; }}'
+        f'{{ schema_out=$(docker exec {container} sh -c \'if [ -f /app/canary_schema.py ]; then [ -f /secrets/.env ] && {{ set -a; . /secrets/.env; set +a; }}; {db_rewrite}PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}/app"; export PYTHONPATH; if python3 -m infra2_sdk.delivery --help 2>&1 | grep -q check-schema; then python3 -m infra2_sdk.delivery check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; else python3 -m infra2_sdk.storage check-schema --metadata canary_schema:METADATA --db-url "$DATABASE_URL" --label platform/todo; fi; else printf "UNSUPPORTED\\n"; fi\' 2>&1); printf "%s\\n__EXIT__=%d\\n" "$schema_out" $?; }} && '
+        f'echo "=== OPENPANEL ===" && '
+        f"({_openpanel_probe_command(container, environment=environment, service_name=telem_service)})"
     )
 
     code, stdout, stderr = _ssh_cmd(remote_script, host, user, key_path, port)
@@ -1474,6 +1656,7 @@ def verify_canary(
             sdk=fail,
             llm=fail,
             app_peer=fail,
+            openpanel=fail,
             remote_stop=section[0] if section else "SSH",
         )
 
@@ -1640,6 +1823,11 @@ def verify_canary(
         require_app_peer=require_app_peer,
         expected_service_name=telem_service,
     )
+    openpanel_pillar = _evaluate_openpanel_pillar(
+        sections=sections,
+        installed_sdk=installed_sdk,
+        environment=environment,
+    )
 
     all_ok = (
         tracking_pillar.ok
@@ -1649,6 +1837,7 @@ def verify_canary(
         and sdk_pillar.ok
         and llm_pillar.ok
         and app_peer_pillar.ok
+        and openpanel_pillar.ok
     )
 
     return CanaryRealityReport(
@@ -1663,6 +1852,7 @@ def verify_canary(
         sdk=sdk_pillar,
         llm=llm_pillar,
         app_peer=app_peer_pillar,
+        openpanel=openpanel_pillar,
     )
 
 
@@ -1768,6 +1958,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"6. LLM:         {'[OK]' if rep.llm.ok else '[FAIL]'} {rep.llm.summary}")
         print(
             f"7. App-Peer:    {'[OK]' if rep.app_peer.ok else '[FAIL]'} {rep.app_peer.summary}"
+        )
+        print(
+            f"8. OpenPanel:   {'[OK]' if rep.openpanel.ok else '[FAIL]'} {rep.openpanel.summary}"
         )
 
     effective_cli_ref = (
