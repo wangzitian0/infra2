@@ -715,7 +715,7 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
 def test_update_repos_yaml_release_tags_changes_only_the_repository_of_the_service(
     tmp_path: Path, service: str
 ) -> None:
-    """The real file has an `apps:` row with the same id before `repositories:` (#2245)."""
+    """An edit of the real file changes the `release_tag` of one repository and no other value."""
     import yaml
 
     (tmp_path / "harness").mkdir()

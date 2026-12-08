@@ -38,6 +38,7 @@ from common.deploy.dokploy_adapter import (
     read_deployment_log_tail,
     started_before_trigger,
 )
+from common.deploy.compose_id_drift import resolve_compose_id
 from common.deploy.env_config import app_compose_env_config, otel_env
 from common.deploy.env_util import RUNTIME_ENV_KEYS_TO_PRESERVE, _parse_env_text
 from common.deploy.evidence import VERSION_KEYS, default_http_get, poll_until_healthy
@@ -463,10 +464,6 @@ def validate_fixed_preconditions(
             f"{env!r} is a per-PR dynamic env with no fixed compose; "
             "deploy through preview mode instead."
         )
-    if cfg.compose_id is None:
-        raise ValueError(
-            f"{service!r} has no Dokploy compose registered for env {env!r}"
-        )
     if cfg.requires_staging_first and not staging_validated and not break_glass:
         raise ValueError(
             f"{env!r} requires a staging deploy of digest {sha} first "
@@ -803,7 +800,8 @@ def execute_fixed_rollout(
         staging_validated=opt.staging_validated,
         break_glass=opt.break_glass or opt.force_promote,
     )
-    assert_approle_creds_present(opt.service, dep.client, cfg.compose_id)
+    compose_id = resolve_compose_id(dep.client, opt.service, env)
+    assert_approle_creds_present(opt.service, dep.client, compose_id)
     ensure_generated_secrets(opt.service, deploy_environment)
 
     image_tag = opt.image_ref or sha[:7]
@@ -827,7 +825,6 @@ def execute_fixed_rollout(
     config_hash = _compute_fixed_rollout_hash(image_tag, source_fields, env_vars)
     env_vars["CONFIGURATION_SHA256"] = config_hash
 
-    compose_id = cfg.compose_id
     app_url = cfg.app_url(domain=dep.domain)
     with compose_write_lock(compose_id):
         existing_env: dict[str, str] = {}

@@ -46,9 +46,14 @@ import yaml
 from common.deploy.git_refs import classify_ref
 from common.deploy.routing import is_preview_alias
 
-from common.core.constants import APP_REPO_ID_TO_SERVICE, REPO_ROOT
+from common.core.constants import APP_REPO_ID_TO_SERVICE, APP_SOURCES, REPO_ROOT
 from common.core import registry as service_registry
 from common.deploy.env_config import env_config, preview_alias
+from common.deploy.instance_names import (
+    AppRow,
+    instance_names,
+    load_app_rows,
+)
 
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")  # a resolved, image-addressable commit sha
 # The PR form of a version_ref (#1781). infra2_sdk.refs.classify_ref classifies all forms.
@@ -145,47 +150,54 @@ def worker_telemetry_env(
     }
 
 
-# finance_report and truealpha/app use fixed-compose deploy_v2 + ephemeral preview slots.
+# The App services ``<id>/app`` use fixed-compose deploy_v2 + ephemeral preview slots.
 # EVERY OTHER service is ``iac_pinned`` and routes to the
 # iac_runner /deploy webhook — and its facts (subdomain, prod_only) are DERIVED from its
 # deploy.py Deployer class via common.core.registry, the single source of truth
 # (Infra-013: never hand-copy service facts into a parallel list).
-_APP_KEY = "finance_report/app"
-_TRUEALPHA_APP_KEY = "truealpha/app"
+_WORKER_COMPONENT = "prefect-worker"
 
-SERVICES: dict[str, ServiceSpec] = {
-    _APP_KEY: ServiceSpec(
-        key=_APP_KEY,
-        base_subdomain="report",
-        web_facing=True,
-        image_repositories=(
-            "ghcr.io/wangzitian0/finance_report-backend",
-            "ghcr.io/wangzitian0/finance_report-frontend",
-        ),
-        identity_service_name="finance-report-backend",
-        worker_identity_service_name="finance-report-worker",
-        artifact_source="app",
-    ),
-    # #500: version-pinned staging promotion (finance_report's fixed-compose path,
-    # generalized). #522: preview/canary wired via env_config.preview_service_config; truealpha's
-    # own ephemeral-DB template is truealpha/truealpha/preview/compose.yaml). Production
-    # went live 2026-07-19 (AppRole + secrets + MinIO bucket provisioned, postgres + app
-    # deployed, health-checked at https://truealpha.zitian.party — compose_id registered
-    # in deploy_env_config._APP_COMPOSE_OVERRIDES) and runs through the automated
-    # cross-repo app-deploy-request receiver (#569).
-    _TRUEALPHA_APP_KEY: ServiceSpec(
-        key=_TRUEALPHA_APP_KEY,
-        base_subdomain="truealpha",
-        web_facing=True,
-        image_repositories=(
-            "ghcr.io/wangzitian0/truealpha-app-web",
-            "ghcr.io/wangzitian0/truealpha-llm-service",
-        ),
-        identity_service_name="truealpha-app",
-        companions=("truealpha/data_engine",),
-        artifact_source="app",
-    ),
-}
+
+def _has_worker(row: AppRow, root: Path) -> bool:
+    """True when the compose file of ``<id>/app`` has the service ``prefect-worker``."""
+    compose = root / row.stack_directory("app") / "compose.yaml"
+    data = safe_load_text(yaml, compose.read_text(encoding="utf-8")) or {}
+    return _WORKER_COMPONENT in (data.get("services") or {})
+
+
+def app_service_specs(root: Path = REPO_ROOT) -> dict[str, ServiceSpec]:
+    """The spec of ``<id>/app`` for each App row (core.environments §4.8).
+
+    The host label, the images, the companions and the telemetry names come from the row
+    and ``instance_names()``. The image owner is the owner of the App repository. The
+    worker identity is the telemetry name of component ``prefect-worker`` when the compose
+    file of the App has that service.
+    """
+    specs: dict[str, ServiceSpec] = {}
+    for row in load_app_rows(root / "harness" / "apps.yaml"):
+        names = instance_names(row, "production", platform_domain="")
+        key = names.service_key()
+        owner = APP_SOURCES[key].split("/", 1)[0]
+        specs[key] = ServiceSpec(
+            key=key,
+            base_subdomain=row.label,
+            web_facing=True,
+            image_repositories=tuple(
+                f"ghcr.io/{owner}/{image}" for image in row.images
+            ),
+            identity_service_name=names.telemetry_name("app"),
+            worker_identity_service_name=(
+                names.telemetry_name(_WORKER_COMPONENT)
+                if _has_worker(row, root)
+                else ""
+            ),
+            companions=tuple(names.service_key(c) for c in row.companions),
+            artifact_source="app",
+        )
+    return specs
+
+
+SERVICES: dict[str, ServiceSpec] = app_service_specs()
 
 
 _APP_COMPANION_KEYS: frozenset[str] = frozenset(

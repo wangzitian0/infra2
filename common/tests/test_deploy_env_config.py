@@ -13,42 +13,54 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_staging_config():
     cfg = ec.env_config("staging")
-    assert cfg.compose_id == "A6V-hbJlgHMwgPDoTDnhH"
     assert cfg.env_suffix == "-staging"
     assert cfg.data_default == "staging"
     assert cfg.gates_prod is True
     assert cfg.requires_staging_first is False
-    assert cfg.app_url(domain="zitian.party") == "https://report-staging.zitian.party"
+    app_cfg = ec.app_compose_env_config("finance_report/app", "staging")
+    assert (
+        app_cfg.app_url(domain="zitian.party") == "https://report-staging.zitian.party"
+    )
 
 
 def test_prod_config():
     cfg = ec.env_config("prod")
-    assert cfg.compose_id == "lNn9gVS1Zyw79Jzw5dlbu"
     assert cfg.env_suffix == ""
     assert cfg.data_default == "prod"  # prod is always real prod data
     assert cfg.requires_staging_first is True
-    assert cfg.app_url(domain="zitian.party") == "https://report.zitian.party"
+    app_cfg = ec.app_compose_env_config("finance_report/app", "prod")
+    assert app_cfg.app_url(domain="zitian.party") == "https://report.zitian.party"
 
 
 def test_production_alias_is_normalized_to_prod():
     cfg = ec.env_config("production")
     assert cfg.name == "prod"
-    assert cfg.compose_id == "lNn9gVS1Zyw79Jzw5dlbu"
+    assert cfg == ec.env_config("prod")
 
     app_cfg = ec.app_compose_env_config("truealpha/app", "production")
     assert app_cfg.name == "prod"
-    assert app_cfg.compose_id == "j-gIAk0GfF0bGOitZN-og"
+    assert app_cfg == ec.app_compose_env_config("truealpha/app", "prod")
+
+    target = ec.app_compose_target("truealpha/app", "production")
+    assert target.env == "prod"
+    assert target == ec.app_compose_target("truealpha/app", "prod")
 
 
 def test_preview_is_dynamic_and_defaults_to_staging_data():
     cfg = ec.env_config("preview")
     assert cfg.dynamic is True
-    assert cfg.compose_id is None  # per-PR, resolved by the lifecycle
     assert cfg.data_default == "staging"  # non-prod default (operator choice)
+    app_cfg = ec.app_compose_env_config("finance_report/app", "preview")
     assert (
-        cfg.app_url(domain="zitian.party", number=42)
+        app_cfg.app_url(domain="zitian.party", number=42)
         == "https://report-pr-42.zitian.party"
     )
+
+
+def test_a_bare_env_config_has_no_app_url():
+    # The URL comes from the App row. The env regime has none.
+    with pytest.raises(ValueError, match="has no App URL"):
+        ec.env_config("staging").app_url(domain="zitian.party")
 
 
 def test_unknown_env_raises():
@@ -56,52 +68,52 @@ def test_unknown_env_raises():
         ec.env_config("qa")
 
 
-def test_every_non_dynamic_env_has_a_compose_id():
-    for name in ec.ENVIRONMENTS:
-        cfg = ec.env_config(name)
-        if not cfg.dynamic:
-            assert cfg.compose_id, f"{name} must declare a compose_id"
+# --- app_compose_targets (#524, #2245): the Dokploy names of each App compose -------
 
 
-# --- bespoke_app_compose_targets (#524 live drift verification) --------------------
+def test_app_compose_targets_name_each_app_in_staging_and_prod():
+    # The module holds no compose id: a target is the Dokploy names only.
+    assert ec.app_compose_targets() == (
+        ec.ComposeTarget(
+            service="finance_report/app",
+            env="staging",
+            project_name="finance_report",
+            compose_name="app",
+            dokploy_env_name="staging",
+        ),
+        ec.ComposeTarget(
+            service="finance_report/app",
+            env="prod",
+            project_name="finance_report",
+            compose_name="app",
+            dokploy_env_name="production",
+        ),
+        ec.ComposeTarget(
+            service="truealpha/app",
+            env="staging",
+            project_name="truealpha",
+            compose_name="app",
+            dokploy_env_name="staging",
+        ),
+        ec.ComposeTarget(
+            service="truealpha/app",
+            env="prod",
+            project_name="truealpha",
+            compose_name="app",
+            dokploy_env_name="production",
+        ),
+    )
 
 
-def test_bespoke_app_compose_targets_includes_finance_report_staging_and_prod():
-    targets = {(t.service, t.env): t for t in ec.bespoke_app_compose_targets()}
-    staging = targets[("finance_report/app", "staging")]
-    assert staging.project_name == "finance_report"
-    assert staging.compose_name == "app"
-    assert staging.dokploy_env_name == "staging"
-    assert staging.compose_id == "A6V-hbJlgHMwgPDoTDnhH"
-
-    prod = targets[("finance_report/app", "prod")]
-    assert prod.project_name == "finance_report"
-    assert prod.compose_name == "app"
-    assert prod.dokploy_env_name == "production"  # normalize_env_name("prod")
-    assert prod.compose_id == "lNn9gVS1Zyw79Jzw5dlbu"
-
-
-def test_bespoke_app_compose_targets_includes_registered_overrides():
-    targets = {(t.service, t.env): t for t in ec.bespoke_app_compose_targets()}
-    truealpha_staging = targets[("truealpha/app", "staging")]
-    assert truealpha_staging.project_name == "truealpha"
-    assert truealpha_staging.compose_name == "app"
-    assert truealpha_staging.dokploy_env_name == "staging"
-    assert truealpha_staging.compose_id == "w4zo_fm9d2PnUY8ULzNO7"
-
-
-def test_bespoke_app_compose_targets_skips_unregistered_and_dynamic_entries():
-    targets = {(t.service, t.env) for t in ec.bespoke_app_compose_targets()}
-    # truealpha/app prod went live 2026-07-19 — now a registered target.
-    assert ("truealpha/app", "prod") in targets
-    # preview is dynamic/per-PR — never a fixed target.
-    assert ("finance_report/app", "preview") not in targets
-
-
-def test_bespoke_app_compose_targets_count_matches_registered_non_none_entries():
-    # 2 finance_report envs (staging, prod) + 2 truealpha envs (staging, prod) = 4.
-    # A drift check silently skipping an entry would under-count.
-    assert len(ec.bespoke_app_compose_targets()) == 4
+def test_app_compose_target_refuses_preview_and_a_service_that_is_not_an_app():
+    # Preview is per-PR: it has no fixed compose.
+    with pytest.raises(ValueError, match="per-PR dynamic env"):
+        ec.app_compose_target("finance_report/app", "preview")
+    # Only the service "app" of an App row has a target.
+    with pytest.raises(ValueError, match="no compose target for service"):
+        ec.app_compose_target("platform/redis", "staging")
+    with pytest.raises(ValueError, match="no compose target for service"):
+        ec.app_compose_target("finance_report/postgres", "staging")
 
 
 # --- preview alias model (multi-alias preview env) -------------------------------
@@ -165,13 +177,11 @@ def test_preview_alias_is_frozen():
 
 def test_app_compose_env_config_rejects_unregistered_service():
     with pytest.raises(
-        ValueError,
-        match=r"no compose target registered.*expected 'finance_report/app'",
+        ValueError, match="no compose target for service 'unregistered_service'"
     ):
         ec.app_compose_env_config("unregistered_service", "staging")
     with pytest.raises(
-        ValueError,
-        match=r"no compose target registered.*expected 'finance_report/app'",
+        ValueError, match="no compose target for service 'platform/redis'"
     ):
         ec.app_compose_env_config("platform/redis", "staging")
 

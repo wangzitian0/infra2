@@ -764,8 +764,8 @@ signals:
     type: report
 
   # Daily facet reconcile (#542 task 4): ONE reality-vs-declaration run absorbing
-  # the three formerly separate drift jobs (bespoke-app compose_id — previously
-  # signal-less; config-hash drift; dns drift). ops-checks.yml `facet-reconcile`
+  # the three formerly separate drift jobs (the Dokploy compose of each App compose
+  # target, read by its names — previously signal-less; config-hash drift; dns drift). ops-checks.yml `facet-reconcile`
   # (cron "17 7 * * *") running tools/facet_reconcile.py. primary_owner=self: it
   # delivers its own daily report (self-proving, #425) and pages Feishu directly
   # only on confirmed findings (#524 discipline) -- and, since #962, only when the

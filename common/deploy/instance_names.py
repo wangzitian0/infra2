@@ -1,11 +1,14 @@
 """Every name of a deployed App instance, from one App row (core.environments §4.8, #2245).
 
-The App table is ``apps:`` in ``harness/repos.yaml``. ``instance_names(row, env, alias)``
+The App table is ``apps:`` in ``harness/apps.yaml``. ``instance_names(row, env, alias)``
 gives each name of the instance ``(app, env)``, or ``(app, alias)`` on preview. A live
 name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
 
-Slice 2 adds the table, this module and its test. The readers still use their own
-sources; slice 3 moves them here.
+These tables read the App table through this module: ``app_layers``,
+``common.deploy.contract.SERVICES`` and ``common.deploy.env_config``. The secret registry
+(``common/security/registry.py``) stays plain data, because a script with only the standard
+library imports it; ``common/tests/test_instance_names.py`` fails when an owner of an App
+row has no entry there.
 """
 
 from __future__ import annotations
@@ -19,27 +22,32 @@ from typing import Any
 import yaml
 
 from common.deploy.yaml_text import safe_load_text
-from common.security.backends import policy_name, vault_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
+APPS_YAML = REPO_ROOT / "harness" / "apps.yaml"
 
 ENVIRONMENTS = ("production", "staging", "preview")
 STORES = ("postgres", "redis")
 PLACES = ("own", "shared")
+# The number of each stack directory of an App tree, ``{nn}.{service}``
+# (docs/ssot/ops.standards.md): an own store, then ``app``, then each companion.
+_STORE_STACK_NUMBERS: Mapping[str, int] = {"postgres": 1, "redis": 2}
+_APP_STACK_NUMBER = 10
+_COMPANION_STACK_STEP = 10
 HOOKS_MANIFEST = "runtime-hooks.manifest.json"
 ENV_MANIFEST = "env.manifest.json"
 
 _ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
 _RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+_TASK_PREFIX = re.compile(r"[a-z][a-z0-9-]*-\Z")
 # The canonical aliases of common.deploy.env_config.preview_alias().
 _ALIAS = re.compile(r"(pr-[1-9][0-9]*|branch-[a-z0-9_-]+)\Z")
 _RESERVED_IDS = ("platform", "bootstrap")
 _RESERVED_COMPANIONS = frozenset({"app", "postgres", "redis", "preview"})
 _RESERVED_COMPONENTS = frozenset({"postgres", "redis", "preview-db"})
 _REQUIRED_KEYS = frozenset({"id", "repository", "path", "stores", "images"})
-_OPTIONAL_KEYS = frozenset({"companions", "release_line", "host"})
+_OPTIONAL_KEYS = frozenset({"companions", "release_line", "host", "task_prefix"})
 # The databases that each Postgres server has (rule 3 of §4.8.1).
 _BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 
@@ -49,6 +57,8 @@ _BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 # the part before the suffix.
 EXCEPTIONS: dict[tuple[str, str, str], str] = {
     ("finance_report", "bucket", "production"): "statements",
+    # The identity of the service ``<id>/app`` is the telemetry name of component ``app``.
+    ("finance_report", "telemetry", "app"): "finance-report-backend",
     ("finance_report", "telemetry", "prefect-worker"): "finance-report-worker",
     ("truealpha", "host", "production"): "truealpha.club",
     # The code default of truealpha/truealpha/10.app/deploy.py; S3_BUCKET in Vault wins.
@@ -74,10 +84,21 @@ class AppRow:
     release_line: str | None = None
     host_label: str | None = None
     domain: str | None = None
+    task_prefix: str | None = None
 
     @property
     def dash(self) -> str:
         return self.id.replace("_", "-")
+
+    @property
+    def preview_slug(self) -> str:
+        """The Dokploy compose name of a Preview, before the alias."""
+        return f"{self.dash}-preview"
+
+    @property
+    def tasks(self) -> str:
+        """The prefix of the invoke tasks of the App layer, such as ``fr-``."""
+        return self.task_prefix or f"{self.dash}-"
 
     @property
     def label(self) -> str:
@@ -86,6 +107,29 @@ class AppRow:
     @property
     def services(self) -> tuple[str, ...]:
         return ("app", *self.companions)
+
+    @property
+    def owners(self) -> tuple[str, ...]:
+        """Each own store, then each service: the names that have a stack directory."""
+        own = (store for store, place in self.stores.items() if place == "own")
+        return (*own, *self.services)
+
+    def stack_directory(self, owner: str) -> str:
+        """The stack directory ``<id>/<id>/<nn>.<owner>`` of an own store or a service.
+
+        The result is a rule of the App table and reads no file, so each file set gives
+        the same directories. ``common/tests/test_instance_names.py`` compares them
+        with the tree.
+        """
+        if owner in self.services:
+            number = _APP_STACK_NUMBER + _COMPANION_STACK_STEP * self.services.index(
+                owner
+            )
+        elif self.stores.get(owner) == "own" and owner in _STORE_STACK_NUMBERS:
+            number = _STORE_STACK_NUMBERS[owner]
+        else:
+            raise ValueError(f"App {self.id!r} has no stack directory for {owner!r}")
+        return f"{self.id}/{self.id}/{number:02d}.{owner}"
 
 
 def _row(raw: Mapping[str, Any]) -> AppRow:
@@ -111,10 +155,11 @@ def _row(raw: Mapping[str, Any]) -> AppRow:
         release_line=raw.get("release_line"),
         host_label=host.get("label"),
         domain=host.get("domain"),
+        task_prefix=raw.get("task_prefix"),
     )
 
 
-def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
+def load_app_rows(path: Path = APPS_YAML) -> tuple[AppRow, ...]:
     data = safe_load_text(yaml, path.read_text(encoding="utf-8")) or {}
     raws = data.get("apps") or ()
     if not raws:
@@ -122,7 +167,7 @@ def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
     return tuple(_row(raw) for raw in raws)
 
 
-def app_row(app: str, path: Path = REPOS_YAML) -> AppRow:
+def app_row(app: str, path: Path = APPS_YAML) -> AppRow:
     """The row of App id ``app``, or of the service key ``<app>/<service>``."""
     app_id = app.split("/", 1)[0]
     for row in load_app_rows(path):
@@ -154,6 +199,7 @@ def validate_rows(
     problems: list[str] = []
     ids = [row.id for row in rows]
     labels: dict[str, str] = {}
+    prefixes: dict[str, str] = {}
     for row in rows:
         where = f"App row {row.id!r}"
         if not _ID.match(row.id):
@@ -208,7 +254,23 @@ def validate_rows(
             )
         if not row.images:
             problems.append(f"{where}: the row has no image")
+        if not _TASK_PREFIX.match(row.tasks):
+            problems.append(
+                f"{where}: the task prefix {row.tasks!r} does not match [a-z][a-z0-9-]*-"
+            )
+        if row.tasks in prefixes:
+            problems.append(
+                f"{where}: the task prefix {row.tasks!r} is also the prefix of {prefixes[row.tasks]!r}"
+            )
+        prefixes[row.tasks] = row.id
     return problems
+
+
+def _refuse_reserved(component: str) -> None:
+    if component in _RESERVED_COMPONENTS or component.endswith("vault-agent"):
+        raise ValueError(
+            f"component {component!r} is reserved: use the store or Vault Agent names"
+        )
 
 
 @dataclass(frozen=True)
@@ -255,7 +317,7 @@ class InstanceNames:
 
     def dokploy_compose(self, service: str = "app") -> str:
         if self.env == "preview":
-            return f"{self.row.dash}-preview-{self.alias}"
+            return f"{self.row.preview_slug}-{self.alias}"
         return service
 
     @property
@@ -268,10 +330,7 @@ class InstanceNames:
         )
 
     def container(self, component: str) -> str:
-        if component in _RESERVED_COMPONENTS or component.endswith("vault-agent"):
-            raise ValueError(
-                f"component {component!r} is reserved: use the store or Vault Agent names"
-            )
+        _refuse_reserved(component)
         base = self._exception("container", component) or f"{self.row.id}-{component}"
         return base + self.suffix
 
@@ -322,9 +381,13 @@ class InstanceNames:
         return base + self.suffix
 
     def vault_path(self, service: str = "app") -> str:
+        from common.security.backends import vault_path
+
         return vault_path(self.row.id, self.vault_env, service)
 
     def vault_policy(self, service: str = "app") -> str:
+        from common.security.backends import policy_name
+
         return policy_name(self.row.id, self.vault_env, service)
 
     @property
@@ -361,9 +424,11 @@ class InstanceNames:
         return self.alias if self.env == "preview" else self.vault_env
 
     def telemetry_name(self, component: str) -> str:
+        _refuse_reserved(component)
         return self._exception("telemetry", component) or f"{self.row.dash}-{component}"
 
     def probe(self, component: str, kind: str) -> str:
+        _refuse_reserved(component)
         return f"{self.row.dash}-{component}-{kind}"
 
     def public_route_probe(self, route: str) -> str:
@@ -405,6 +470,18 @@ def instance_names(
 
         platform_domain = infra_domain()
     return InstanceNames(row=row, env=env, alias=alias, platform_domain=platform_domain)
+
+
+def app_layers(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, Path]:
+    """The stack directory of each App: ``<root>/<id>/<id>``, in the order of the table."""
+    rows = load_app_rows(path or root / "harness" / "apps.yaml")
+    return {row.id: root / row.id / row.id for row in rows}
+
+
+def task_prefixes(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, str]:
+    """The prefix of the invoke tasks of each App layer (``AppRow.tasks``)."""
+    rows = load_app_rows(path or root / "harness" / "apps.yaml")
+    return {row.id: row.tasks for row in rows}
 
 
 def platform_host_labels(root: Path = REPO_ROOT) -> frozenset[str]:

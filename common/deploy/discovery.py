@@ -9,6 +9,8 @@ import importlib.util
 import sys
 from typing import TYPE_CHECKING, Any
 
+from common.deploy.instance_names import task_prefixes
+
 if TYPE_CHECKING:
     from common.deploy.deployer import Deployer
 
@@ -94,7 +96,7 @@ def discover_services(
             key = f"{layer}/{service_name}"
             # App layers get prefixed task names (tools/loader.py uses the same
             # prefixes) to avoid colliding with platform/postgres etc.
-            task_prefix = {"finance_report": "fr-", "truealpha": "ta-"}.get(layer, "")
+            task_prefix = task_prefixes().get(layer, "")
             # Invoke exposes collection underscores as dashes on its CLI. The runner
             # executes these values verbatim, so discovery must return the CLI name.
             task_name = service_name.replace("_", "-")

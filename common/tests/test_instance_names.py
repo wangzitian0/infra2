@@ -19,18 +19,15 @@ from common.core.registry import all_services, domain_for_service
 from common.core.stack_preset_facts import preset_attrs
 from common.deploy import instance_names as names_module
 from common.deploy.app_contract import APP_HOOKS_MANIFEST_PATH
-from common.deploy.contract import SERVICES
 from common.deploy.deployer import load_deployer_class
 from common.deploy.env_config import (
     _PREVIEW_SERVICE_CONFIGS,
     app_compose_env_config,
-    bespoke_app_compose_targets,
     preview_alias,
 )
 from common.deploy.instance_names import (
     EXCEPTIONS,
     REPO_ROOT,
-    REPOS_YAML,
     AppRow,
     instance_names,
     load_app_rows,
@@ -40,18 +37,12 @@ from common.deploy.instance_names import (
 )
 from common.security.registry import SERVICES as SECRET_SERVICES
 
-# The directory of each owner (a service or an own store) of each App today.
+REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
+
+# The stack directory of each owner (an own store or a service) of each App row.
 OWNER_DIRS = {
-    "finance_report": {
-        "app": "finance_report/finance_report/10.app",
-        "postgres": "finance_report/finance_report/01.postgres",
-        "redis": "finance_report/finance_report/02.redis",
-    },
-    "truealpha": {
-        "app": "truealpha/truealpha/10.app",
-        "postgres": "truealpha/truealpha/01.postgres",
-        "data_engine": "truealpha/truealpha/20.data_engine",
-    },
+    row.id: {owner: row.stack_directory(owner) for owner in row.owners}
+    for row in load_app_rows()
 }
 FIXED = ("staging", "production")
 ENVS = (*FIXED, "preview")
@@ -130,14 +121,11 @@ def _environment(service: dict) -> dict[str, str]:
     return {str(k): str(v) for k, v in env.items() if v is not None}
 
 
-def _live_telemetry_name(
-    service: dict, deploy_tree: ast.AST, spec: object
-) -> str | None:
+def _live_telemetry_name(service: dict, deploy_tree: ast.AST) -> str | None:
     """The ``service.name`` of one compose service, or None when it exports no telemetry.
 
     ``${VAR:-default}``: the deploy sets ``OTEL_SERVICE_NAME`` from the deployer
-    ``telemetry_service_name`` and ``OTEL_WORKER_SERVICE_NAME`` from the
-    ``worker_identity_service_name`` of the service contract.
+    ``telemetry_service_name``. The default is the second holder of the name.
     """
     raw = _environment(service).get("OTEL_SERVICE_NAME")
     if not raw:
@@ -148,7 +136,6 @@ def _live_telemetry_name(
     var, default = match.groups()
     resolved = {
         "OTEL_SERVICE_NAME": _class_attr(deploy_tree, "telemetry_service_name"),
-        "OTEL_WORKER_SERVICE_NAME": spec.worker_identity_service_name,
     }.get(var)
     values = {v for v in (default, resolved) if v}
     if len(values) != 1:
@@ -172,10 +159,6 @@ def live_mismatches() -> list[str]:
     out: list[str] = []
     repositories = _repositories()
     domain = infra_domain()
-    targets = {
-        (t.service, "production" if t.env == "prod" else t.env): t
-        for t in bespoke_app_compose_targets()
-    }
     service_keys = set(all_services())
     signal_data = yaml.safe_load(WATCHDOG_SIGNALS.read_text(encoding="utf-8"))
     signals = {
@@ -196,8 +179,6 @@ def live_mismatches() -> list[str]:
     for row in load_app_rows():
         app = row.id
         key = f"{app}/app"
-        spec = SERVICES[key]
-        owner = repositories[row.repository]["source"].rstrip("/").split("/")[-2]
         every = {
             env: instance_names(
                 row,
@@ -213,6 +194,16 @@ def live_mismatches() -> list[str]:
         live_alias = _preview_alias(key)
         preview_config = _PREVIEW_SERVICE_CONFIGS[key]
         app_domain = domain_for_service(key) or domain
+        # The stack directories: each directory of the App layer with a deploy.py.
+        layer = REPO_ROOT / app / app
+        check(
+            f"{app} stack directories",
+            set(OWNER_DIRS[app].values()),
+            {
+                p.parent.relative_to(REPO_ROOT).as_posix()
+                for p in layer.glob("*/deploy.py")
+            },
+        )
         app_tree = _deploy_tree(OWNER_DIRS[app]["app"])
         app_deployer = load_deployer_class(key)
 
@@ -232,12 +223,6 @@ def live_mismatches() -> list[str]:
         )
 
         # Service keys, images and manifests.
-        check(f"{app} service key", prod.service_key(), spec.key)
-        check(
-            f"{app} companions",
-            tuple(prod.service_key(c) for c in row.companions),
-            spec.companions,
-        )
         check(
             f"{app} service keys (registry)",
             {prod.service_key(s) for s in row.services}
@@ -249,35 +234,11 @@ def live_mismatches() -> list[str]:
             {s for s in service_keys if s.split("/", 1)[0] == app},
         )
         check(
-            f"{app} images",
-            tuple(f"ghcr.io/{owner}/{i}" for i in row.images),
-            spec.image_repositories,
-        )
-        check(
             f"{app} hooks manifest", prod.hooks_manifest_path, APP_HOOKS_MANIFEST_PATH
         )
 
-        # Dokploy.
-        for env, names in fixed.items():
-            target = targets.get((key, env))
-            if target is None:
-                out.append(f"{app} {env}: no Dokploy compose target")
-                continue
-            check(
-                f"{app} {env} Dokploy project",
-                names.dokploy_project,
-                target.project_name,
-            )
-            check(
-                f"{app} {env} Dokploy environment",
-                names.dokploy_environment,
-                target.dokploy_env_name,
-            )
-            check(
-                f"{app} {env} Dokploy compose",
-                names.dokploy_compose(),
-                target.compose_name,
-            )
+        # Dokploy. The compose of a fixed environment is read from Dokploy by its names
+        # (common.deploy.compose_id_drift).
         check(
             f"{app} preview compose", preview.dokploy_compose(), live_alias.compose_name
         )
@@ -295,8 +256,6 @@ def live_mismatches() -> list[str]:
                 names.host,
                 urlsplit(health[env]).hostname,
             )
-            url = app_compose_env_config(key, env).app_url(domain=app_domain)
-            check(f"{app} {env} host (env_config)", names.host, urlsplit(url).hostname)
         url = live_alias.app_url(
             domain=app_domain, base_subdomain=preview_config.base_subdomain
         )
@@ -399,7 +358,7 @@ def live_mismatches() -> list[str]:
                         _deployer_data_path(_class_attr(tree, "data_path"), app, names),
                     )
             for component, service in compose["services"].items():
-                live = _live_telemetry_name(service, tree, spec)
+                live = _live_telemetry_name(service, tree)
                 if live is None:
                     continue
                 exporting += 1
@@ -425,8 +384,8 @@ def live_mismatches() -> list[str]:
         at_least(f"{app} telemetry names", exporting)
         at_least(f"{app} probes", probes)
         check(
-            f"{app} identity_service_name",
-            spec.identity_service_name,
+            f"{app} telemetry name of the service",
+            prod.telemetry_name("app"),
             _class_attr(app_tree, "telemetry_service_name"),
         )
 
@@ -496,10 +455,6 @@ def live_mismatches() -> list[str]:
 
 def test_each_derived_name_equals_the_live_name() -> None:
     assert live_mismatches() == []
-
-
-def test_each_app_service_has_an_app_row() -> None:
-    assert {f"{row.id}/app" for row in load_app_rows()} == set(SERVICES)
 
 
 def test_an_empty_app_table_is_refused(tmp_path) -> None:

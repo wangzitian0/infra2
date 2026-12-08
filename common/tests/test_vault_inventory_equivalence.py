@@ -45,9 +45,9 @@ def test_absorbed_constants_equivalence() -> None:
 def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     """The retired NOT_YET_IN_PRODUCTION constant, now derived from deploy-side
     facts — so the set FLIPS AUTOMATICALLY as reality changes, which is the
-    whole point. Verified live 2026-07-19/20: truealpha/app prod went live
-    (compose_id registered in _APP_COMPOSE_OVERRIDES) and truealpha-postgres is
-    running in prod, so app/preview/postgres left this set with zero audit-side
+    whole point. Verified live 2026-07-19/20: truealpha/app prod went live and
+    truealpha-postgres is running in prod. The Deployer of each has no flag,
+    so app/preview/postgres left this set with zero audit-side
     edits; data_engine keeps its Deployer flag (no prod containers exist).
 
     Assert the MECHANISM's current output plus the two flip properties, not a
@@ -57,8 +57,8 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     # data_engine graduated 2026-07-27 (flag removed, prod deploy in the same
     # runbook) — every truealpha service has now left the set.
     assert excluded == set()
-    # flip property 1: a prod compose_id registration removes the app AND its
-    # on-behalf preview surface, with no audit-side change
+    # flip property 1: an app without the Deployer flag is not in the set, and its
+    # on-behalf preview surface is not in the set, with no audit-side change
     assert "truealpha/app" not in excluded
     assert "truealpha/preview" not in excluded
     # flip property 2: removing the Deployer flag removes the service

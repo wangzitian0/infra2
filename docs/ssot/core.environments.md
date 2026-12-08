@@ -69,7 +69,7 @@ Platform services: `ServiceSpec.iac_pinned` and `ServiceSpec.artifact_source` (`
 <a id="instance-names"></a>
 ### 4.8 Instance names: one App row, one function (#2245)
 
-The table `apps:` in `harness/repos.yaml` holds one row for each App. `instance_names()` (`common/deploy/instance_names.py`) gives each name of an instance from its row.
+The table `apps:` in `harness/apps.yaml` holds one row for each App. `instance_names()` (`common/deploy/instance_names.py`) gives each name of an instance from its row.
 
 #### 4.8.1 The App row
 

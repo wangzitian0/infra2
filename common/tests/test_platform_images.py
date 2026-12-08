@@ -374,9 +374,11 @@ def test_the_alerting_hash_covers_each_tracked_file_that_the_dockerfile_copies()
         "common/deploy/env_util.py",
         "common/deploy/in_service.py",
         "common/deploy/ingestion_verify.py",
+        "common/deploy/instance_names.py",
         "common/deploy/queue.py",
         "common/deploy/routing.py",
         "common/deploy/yaml_text.py",
+        "harness/apps.yaml",
         "tools/infra_probe_runner.py",
         "tools/observability_roundtrip_probe.py",
     ]

@@ -112,11 +112,9 @@ class AppDeployer(Deployer):
     #      finance_report/preview's pattern) — declared with an explicit
     #      service_id, borrowing the SOURCE env's app secrets
     #      (staging's, fixed in the generated template).
-    # NOTE: production rollout is _APP_COMPOSE_OVERRIDES-gated (see
-    # common/deploy/env_config.py). The prod compose_id is registered (live since
-    # #547), so the vault audit covers this app AND its preview surface in
-    # production — the "not yet in production" derivation dropped both
-    # automatically when the compose_id landed.
+    # NOTE: the App is in production (live since #547), so the vault audit covers this
+    # app AND its preview surface in production. An App that is not in production yet
+    # sets ``not_yet_in_production`` (common.security.vault_audit).
     secrets = (
         SecretsFacet(
             vault_agent_container="truealpha-app-vault-agent${ENV_SUFFIX}",

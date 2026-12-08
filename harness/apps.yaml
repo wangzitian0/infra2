@@ -1,0 +1,26 @@
+schema_version: 1
+
+# The App table (core.environments §4.8, #2245). One row for each App. instance_names()
+# (common/deploy/instance_names.py) gives each name of an instance from its row. A row
+# holds only these inputs; §4.8.1 states the rules that keep each name unique.
+#
+# This file holds no release tag: harness/repos.yaml holds them. A change of this file
+# starts a deploy of each service whose depends_on in docs/ssot/deploy-dependencies.yaml
+# names this file. An App service reads the table at its own deploy.
+apps:
+  - id: finance_report
+    repository: finance-report
+    path: .
+    stores: {postgres: own, redis: own}
+    images: [finance_report-backend, finance_report-frontend]
+    host: {label: report}
+    task_prefix: fr-
+
+  - id: truealpha
+    repository: truealpha
+    path: .
+    stores: {postgres: own}
+    images: [truealpha-app-web, truealpha-llm-service]
+    companions: [data_engine]
+    host: {label: truealpha, domain: truealpha.club}
+    task_prefix: ta-

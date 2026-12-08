@@ -9,6 +9,7 @@
 |---|---|
 | Members, roles, governance, contract tiers, release identity | `harness/repos.yaml` |
 | App health URLs | current: `harness/repos.yaml`, key `health:`; target: the App's SDK manifest (Standing decisions D1, Workspace tier) |
+| The App table: the inputs of each App instance name | `harness/apps.yaml` (core.environments §4.8) |
 | Workspace preferences | `harness/workspace/` |
 | SDK public contracts | the released `infra2-sdk` SemVer artifact |
 | App development and domain rules | each App's own `AGENTS.md`, architecture docs, code and CI |
