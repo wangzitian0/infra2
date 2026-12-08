@@ -1,4 +1,4 @@
-"""The release tag tool (#1644 Q3): at most one release tag in 30 minutes, cut on ``origin/main``."""
+"""The release tag tool (#1644 Q3): at most one release tag per ``MIN_INTERVAL``, cut on ``origin/main``."""
 
 from __future__ import annotations
 
