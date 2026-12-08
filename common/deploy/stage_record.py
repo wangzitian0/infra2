@@ -19,13 +19,19 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from infra2_sdk.delivery import CELL_POLICIES
+
 from common.core._sdk_wire import (
     CheckVerdict,
     StageRecord,
 )
 
 RECORD_DIR = "stage-records"
-CI_ENV = "github_ci.merge_authority"
+#: The stage id (the ``env`` of a record) of each record writer. The SDK cells define them.
+CI_ENV = CELL_POLICIES["ci.post"].stage_id
+STAGING_ENV = CELL_POLICIES["staging.post"].stage_id
+PROD_ENV = CELL_POLICIES["prod.post"].stage_id
+SCHEDULED_AUDIT_ENV = CELL_POLICIES["scheduled_audit"].stage_id
 #: A job result that counts as green. GitHub counts a skipped required job as passed.
 GREEN_RESULTS = frozenset({"success", "skipped"})
 

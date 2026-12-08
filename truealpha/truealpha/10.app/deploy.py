@@ -9,6 +9,7 @@ import urllib.request
 from types import SimpleNamespace
 
 from common.common import check_service
+from common.core.constants import APP_HEALTH_PATH
 from common.core.environ import get_env, infra_domain
 from common.console import error, header, info, success, warning
 from common.deploy.deployer import Deployer, make_tasks
@@ -246,9 +247,11 @@ class AppDeployer(Deployer):
         transport half of #461 (tool surface unreachable)."""
         failures: list[str] = []
 
-        health = cls._probe_status(urllib.request.Request(f"{base_url}/api/health"))
+        health = cls._probe_status(
+            urllib.request.Request(f"{base_url}{APP_HEALTH_PATH}")
+        )
         if health != 200:
-            failures.append(f"GET /api/health -> {health} (expected 200)")
+            failures.append(f"GET {APP_HEALTH_PATH} -> {health} (expected 200)")
 
         # Bogus credentials on purpose: ANY auth-shaped 4xx proves the login
         # handler answered. 404 = the #463 shadowing class; 5xx = the #447

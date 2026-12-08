@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from common.core import registry as reg
+from common.core.constants import APP_HEALTH_PATH
 from common.core.service_identity import ServiceIdentity
 from common.deploy.canary_pin import load_canary_slots
 from common.deploy.env_config import preview_service_config
@@ -359,7 +360,7 @@ def test_contract_code_anchors_exist() -> None:
 def test_preview_readiness_probe_reads_the_app_health_version_fields() -> None:
     """The `app` reader: the finance_report preview probe compares `git_sha`/`version`."""
     probes = preview_service_config("finance_report/app").readiness_probes
-    health = [probe for probe in probes if probe.path == "/api/health"]
+    health = [probe for probe in probes if probe.path == APP_HEALTH_PATH]
     assert [probe.version_fields for probe in health] == [("git_sha", "version")]
 
 

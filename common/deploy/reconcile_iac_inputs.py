@@ -783,7 +783,7 @@ def assert_app_sdk_version_verified(
     if sdk_ver not in verified:
         raise UnverifiedSdkError(
             f"{service}@{app_tag} pins infra2-sdk {sdk_ver}, which has not passed "
-            f"platform/todo staging_gate in staging.release_validation post records "
+            f"platform/todo staging_gate in {stage_hook_plan('staging').stage_id} post records "
             f"(verified={sorted(verified)})"
         )
     return sdk_ver
@@ -2668,7 +2668,7 @@ def _emit_scheduled_audit_stage_record(
             os.environ.get("GITHUB_ACTIONS") or os.environ.get("STAGE_RECORD_DIR")
         )
         return write_stage_record(
-            env="staging.provider_regression",
+            env=stage_hook_plan("schedule").stage_id,
             phase="post",
             subject=f"sha:{sha}",
             ref=ref,

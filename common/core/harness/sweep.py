@@ -37,6 +37,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from common.gate.types import QUIET_MINUTES
+
 WAITING, DONE, ACTION, STALL, UNKNOWN = "WAITING", "DONE", "ACTION", "STALL", "UNKNOWN"
 EXIT_OK, EXIT_ACTION, EXIT_PROGRESS, EXIT_STALL, EXIT_UNKNOWN, EXIT_BUDGET = range(6)
 EXIT_CODES = {
@@ -58,7 +60,7 @@ DEFAULT_STALL_MINUTES = {
     "agent": 20,
 }
 # pr_merge_gate's clock policy settles a fresh head this long.
-DEFAULT_SETTLE_MINUTES = 12
+DEFAULT_SETTLE_MINUTES = QUIET_MINUTES
 HEAD_WITHOUT_RUN_MINUTES = 10
 COMMAND_TIMEOUT_SECONDS = 120
 MAX_PARALLEL_PROBES = 8

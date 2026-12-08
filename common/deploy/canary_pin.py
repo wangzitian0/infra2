@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from common.core.constants import APP_HEALTH_PATH
 from common.deploy.yaml_text import safe_load_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -454,7 +455,7 @@ def _promote_minor_compose_slot(
         old_x_routes["routes"] = [
             {
                 "name": f"platform-todo-{old_primary.slot}-public",
-                "rule": f"Host(`todo-{old_primary.slot}${{ENV_DOMAIN_SUFFIX}}.${{INTERNAL_DOMAIN}}`) && Path(`/api/health`)",
+                "rule": f"Host(`todo-{old_primary.slot}${{ENV_DOMAIN_SUFFIX}}.${{INTERNAL_DOMAIN}}`) && Path(`{APP_HEALTH_PATH}`)",
                 "tls": True,
                 "priority": 100,
             },
@@ -507,7 +508,7 @@ def _promote_minor_compose_slot(
                 "name": "platform-todo-public",
                 "rule": (
                     f"(Host(`todo${{ENV_DOMAIN_SUFFIX}}.${{INTERNAL_DOMAIN}}`) || "
-                    f"Host(`todo-{new_slot}${{ENV_DOMAIN_SUFFIX}}.${{INTERNAL_DOMAIN}}`)) && Path(`/api/health`)"
+                    f"Host(`todo-{new_slot}${{ENV_DOMAIN_SUFFIX}}.${{INTERNAL_DOMAIN}}`)) && Path(`{APP_HEALTH_PATH}`)"
                 ),
                 "tls": True,
                 "priority": 100,

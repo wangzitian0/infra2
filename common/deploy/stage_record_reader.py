@@ -62,9 +62,13 @@ EXIT_PASS, EXIT_REFUSED, EXIT_UNREADABLE = 0, 1, 4
 #: ``compare/main...<sha>`` says ``behind`` or ``identical`` when ``sha`` is on main.
 ON_MAIN = ("behind", "identical")
 _RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"
+# The stage ids in this module are keys of `stages` in the SDK `stages.yaml`. The writer
+# reads them from `infra2_sdk.delivery.CELL_POLICIES`. This module uses only the standard
+# library, so it keeps them as literals.
+_STAGING_ENV = "staging.release_validation"
 #: env -> (workflow path, events that may write its records)
 WRITERS: dict[str, tuple[str, frozenset[str]]] = {
-    "staging.release_validation": (
+    _STAGING_ENV: (
         _RECONCILE,
         frozenset({"push", "workflow_dispatch"}),
     ),
@@ -350,7 +354,7 @@ def _canary_sdk_verdict(rec: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """Return ``(passed_sdks, revoked_sdks)`` for one qualifying stage record."""
     phase = rec.get("phase")
     if (
-        rec.get("env") != "staging.release_validation"
+        rec.get("env") != _STAGING_ENV
         or phase not in ("post", "operation")
         or rec.get("event") not in ("tag", "push")
     ):
@@ -430,7 +434,7 @@ def verified_sdk_versions(
         resolved_repo,
         resolved_token,
         opener,
-        prefix=_env_prefix("staging.release_validation"),
+        prefix=_env_prefix(_STAGING_ENV),
         subject="",
         phase="",
         since=since,
