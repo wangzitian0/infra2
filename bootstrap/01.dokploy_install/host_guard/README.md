@@ -1,6 +1,6 @@
 # Infra-022 host guard
 
-The source of truth is [ops.pipeline.md §11.1](../../../docs/ssot/ops.pipeline.md#111-infra-022-宿主机快速防护与带外心跳). These files prepare the host changes; production acceptance requires evidence from the VPS and its external alert destination.
+This README owns the production apply and acceptance steps of the host guard. Index: [ops.pipeline.md §11.1](../../../docs/ssot/ops.pipeline.md#111-infra-022-宿主机快速防护与带外心跳). These files prepare the host changes; production acceptance requires evidence from the VPS and its external alert destination.
 
 ## Before production apply
 

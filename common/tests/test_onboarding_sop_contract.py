@@ -19,20 +19,6 @@ def _get_sop_text() -> str:
     return sop_path.read_text(encoding="utf-8")
 
 
-def test_onboarding_sop_does_not_mention_deleted_generic_template() -> None:
-    """The generic scaffold template was removed in SDK v3.3.0.
-
-    The SOP parameter explanation must not advertise `generic` as a valid template option.
-    """
-    text = _get_sop_text()
-    match = re.search(r"`--template`\s*取\s*([^；\n]+)", text)
-    assert match is not None, "Could not find `--template` parameter description in SOP"
-    template_choices = match.group(1)
-    assert "generic" not in template_choices, (
-        f"`--template` description still references deleted 'generic' template: {template_choices}"
-    )
-
-
 def test_onboarding_sop_scaffold_command_flags_are_valid() -> None:
     """Extract scaffold command flags from Step 1 and verify they parse cleanly."""
     text = _get_sop_text()

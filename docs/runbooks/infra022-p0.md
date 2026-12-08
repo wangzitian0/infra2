@@ -52,7 +52,7 @@ Use this page for the five failure classes named by [#723](https://github.com/wa
 
 **30 seconds:** Open the exact deploy run's Schema Gate output and read service, environment, `missing_in_db`, `missing_in_code`, and `ROLLBACK_CLASS`. `NOT EVALUATED` is a blocked check, not a passing schema.
 
-1. Pause the release before Dokploy changes. Compare the reviewed app metadata and the target DB's actual enum labels using the [Schema Gate contract](../project/Infra-022.production_resilience_and_dr.md#l3-发布门禁闭环与告警降噪-deploy--observability); never copy a Staging result into a Production decision.
+1. Pause the release before Dokploy changes. Compare the reviewed app metadata and the target DB's actual enum labels using the [Schema Gate contract](../../common/deploy/schema_gate.py); never copy a Staging result into a Production decision.
 2. If the code is ahead and migration is additive, review and apply the forward migration through the normal release gate. If DB has labels code removed or renamed, classify C and plan a forward-compatible fix; do not run `migrate down`.
 3. Re-run the same gate on the same exact image and target environment. Record the gate result and only then resume promotion.
 

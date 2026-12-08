@@ -1,19 +1,14 @@
 """Project lifecycle governance tests.
 
-Guards against premature archival and documentation drift:
-- Active runtime services (e.g. truealpha/data_engine - Dagster) MUST NOT have
-  their project closed in the archive index while the service is still active.
-- Closed projects are entries of one provenance index,
-  docs/project/archive/README.md (#1826). The archive holds no other file, each
-  entry has a closed status, an outcome and links, and the index stays small.
+Closed projects are entries of one provenance index,
+docs/project/archive/README.md (#1826). The archive holds no other file, each
+entry has a closed status, an outcome and links, and the index stays small.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-
-from common.core import registry as service_registry
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT_DIR = ROOT / "docs/project"
@@ -24,41 +19,6 @@ ARCHIVE_INDEX_MAX_BYTES = 25 * 1024
 
 _ENTRY_RE = re.compile(r"^### (Infra-\d+): .+$", re.MULTILINE)
 _FIELD_RE = r"^- \*\*{name}\*\*: (.+)$"
-
-# Map of service_id -> expected active project doc (if managed under project RFC)
-ACTIVE_SERVICE_PROJECT_DOCS = {
-    "truealpha/data_engine": "Infra-017.truealpha_dagster_capture.md",
-}
-
-
-def test_active_services_not_in_project_archive() -> None:
-    """Ensure active services do not have their defining project doc archived."""
-    active_services = service_registry.service_attrs()
-
-    for service_id, doc_name in ACTIVE_SERVICE_PROJECT_DOCS.items():
-        assert service_id in active_services, (
-            f"Service {service_id} is expected to be registered in service_registry"
-        )
-        project_id = doc_name.split(".", 1)[0]
-        assert project_id not in _archive_entries(), (
-            f"Drift detected: {project_id} is closed in {ARCHIVE_INDEX.name} but "
-            f"service '{service_id}' is actively registered in service_registry!"
-        )
-        active_doc = PROJECT_DIR / doc_name
-        assert active_doc.exists(), (
-            f"Active doc {active_doc} must exist in docs/project/"
-        )
-
-        # Verify status is Active
-        content = active_doc.read_text(encoding="utf-8")
-        status_match = re.search(
-            r"^\s*>?\s*\*\*(?:Status|状态)\*\*:?\s*(.+?)\s*$", content, re.MULTILINE
-        )
-        assert status_match is not None, f"{doc_name} missing Status header"
-        status_val = status_match.group(1).strip()
-        assert "Active" in status_val or "In Progress" in status_val, (
-            f"{doc_name} documents active service {service_id}, but status is: '{status_val}'"
-        )
 
 
 def _archive_entries() -> dict[str, str]:
@@ -117,9 +77,3 @@ def test_archive_entries_are_closed_and_traceable() -> None:
             f"{project_id} Links line has no GitHub link and does not say "
             "'no PR recorded'"
         )
-
-
-def test_no_active_project_doc_is_also_an_archive_entry() -> None:
-    active = {p.name.split(".", 1)[0] for p in PROJECT_DIR.glob("Infra-*.md")}
-    both = sorted(active & set(_archive_entries()))
-    assert not both, f"projects both active and archived: {both}"

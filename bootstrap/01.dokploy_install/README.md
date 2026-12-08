@@ -25,7 +25,7 @@ curl -I http://localhost:3000
 
 - 完成初始配置（创建账户）：主机防火墙不对公网开放 3000，用 SSH 隧道 `ssh -L 3000:localhost:3000 root@<VPS_IP>` 后访问 `http://localhost:3000`；配置好域名后改用 `https://cloud.<DOMAIN>`
 - 安装主机防火墙（见下节）
-- 更新 [SSOT 版本追踪表](../../docs/ssot/bootstrap.nodep.md#4-版本追踪)
+- Version record: `DOKPLOY_VERSION` in `tasks.py` ([bootstrap.nodep.md](../../docs/ssot/bootstrap.nodep.md) section 5). Change it before an upgrade.
 
 ## 主机防火墙（`hostfw/`）
 
