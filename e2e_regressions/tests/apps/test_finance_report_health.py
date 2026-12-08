@@ -13,11 +13,20 @@ _HEALTHY_CHECK_STATUSES = frozenset({"present", "healthy", "ok"})
 
 
 def _is_check_healthy(value: object) -> bool:
-    """Accept legacy bool True and K4 structured check dicts (`status`)."""
+    """Accept legacy bool True, K4 structured check dicts (`status`), and SDK v4.15 `ok` dicts."""
     if value is True:
         return True
     if isinstance(value, dict):
-        return str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
+        has_ok = "ok" in value
+        has_status = "status" in value
+        ok_healthy = value.get("ok") is True
+        status_healthy = str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
+        if has_ok and has_status:
+            return ok_healthy and status_healthy
+        if has_ok:
+            return ok_healthy
+        if has_status:
+            return status_healthy
     return False
 
 
