@@ -3300,7 +3300,6 @@ def run_canary_reality_gate(
                 # checks without the LLM, as `--all-slots` does. Production does not
                 # spend on one: the same release passed Staging (#2181, #2239).
                 require_llm=env_name == "staging" and bool(line.sso_host(env_name)),
-                require_app_peer=True,
                 require_platform_deps=True,
                 expected_version=expected_sha or None,
                 slot=line.instance,
@@ -3320,9 +3319,7 @@ def run_canary_reality_gate(
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
         red_llm_attempts += not report.llm.ok
-        hard_fail = red_llm_attempts > 1 or not (
-            report.sdk.ok and report.alerts.ok and report.app_peer.ok
-        )
+        hard_fail = red_llm_attempts > 1 or not report.sdk.ok
         if hard_fail or attempt == max_attempts:
             break
         # Name the red pillars of each try: one pass takes about 30 s, and the time of

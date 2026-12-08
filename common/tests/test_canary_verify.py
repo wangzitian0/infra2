@@ -14,7 +14,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from common.observability import local_ledger, signoz_queries
-from common.tests.ambient_env import clear_telemetry_env
 from common.observability.canary_verify import (
     CanaryRealityReport,
     PillarResult,
@@ -75,26 +74,6 @@ def _no_network(request, monkeypatch):
     monkeypatch.setattr(cv, "_resolve_served_release_ref", served)
 
 
-#: The /health document of the bridge since #1209: the `infra2_sdk.fastapi.init_service`
-#: report. `test_alert_bridge_accepts_the_health_body_the_alerting_app_serves` proves that
-#: the real app serves this shape.
-BRIDGE_HEALTHY = json.dumps(
-    {
-        "status": "healthy",
-        "checks": {
-            "database": {
-                "status": "present",
-                "detail": "delivery config valid",
-                "duration_ms": 0.03,
-                "required": True,
-            }
-        },
-        "reasons": [],
-        "service": "platform-alerting",
-    }
-)
-
-
 def _relative_ts(offset_seconds: float, now: datetime) -> str:
     """Return a timestamp string `offset_seconds` before the injected `now`."""
     target = now - timedelta(seconds=offset_seconds)
@@ -111,18 +90,13 @@ def _canned_stdout(
     *,
     traces: str,
     logs: str,
-    bridge: str = BRIDGE_HEALTHY,
-    feishu: str = '{"status": "ok", "reachable": true, "mode": "feishu_app"}',
     canary_metrics: str | None = None,
     ledger: str = DEFAULT_LEDGER_LINE,
     status: str = HEALTHY_STATUS_LINE,
-    sdk: str | None = None,
     environment: str = "production",
     container_started_at: str | None = None,
+    **_ignored: object,
 ) -> str:
-    sdk_version = (
-        sdk if sdk is not None else _resolve_locked_sdk_version(environment=environment)
-    )
     metrics_line = canary_metrics or f"6\t6\t{_relative_ts(30, now=FIXED_NOW)}"
     started_section = (
         f"=== CONTAINER_STARTED_AT ===\n{container_started_at}\n"
@@ -132,8 +106,6 @@ def _canned_stdout(
     return (
         "=== STATUS ===\n"
         f"{status}\n"
-        "=== SDK ===\n"
-        f"{sdk_version}\n"
         "=== TRACES ===\n"
         f"{traces}\n"
         "=== LOGS ===\n"
@@ -143,10 +115,6 @@ def _canned_stdout(
         "=== CANARY_METRICS ===\n"
         f"{metrics_line}\n"
         f"{started_section}"
-        "=== ALERT_BRIDGE ===\n"
-        f"{bridge}\n"
-        "=== ALERT_BRIDGE_FEISHU ===\n"
-        f"{feishu}\n"
         "=== LLM_SUMMARY ===\n"
         '{"status": "pass", "input_tokens": 120, "output_tokens": 35}\n'
         "=== LLM_SUMMARY_STREAM ===\n"
@@ -157,13 +125,6 @@ def _canned_stdout(
         "1\t1\t2\t0\t1\n"
         "=== GEN_AI_METRICS ===\n"
         "2\t2\n"
-        "=== WORKER ===\n"
-        '{"logger": "platform-todo-worker", "service.name": "platform-todo-worker"}\n'
-        '{"ok": true, "status_code": 200, "service": "platform-todo"}\n'
-        "__EXIT__=0\n"
-        "=== SCHEMA_CHECK ===\n"
-        "ROLLBACK_CLASS: A\n"
-        "__EXIT__=0\n"
     )
 
 
@@ -188,6 +149,15 @@ def _verify_with_canned_ssh(
         commands.append(command)
         return 0, stdout, ""
 
+    default_sdk = (
+        kwargs.get("expected_sdk")
+        if kwargs.get("expected_sdk") is not None
+        else _resolve_locked_sdk_version(
+            environment=environment,
+            repo_root=kwargs.get("repo_root"),  # type: ignore[arg-type]
+            slot=kwargs.get("slot"),  # type: ignore[arg-type]
+        )
+    )
     with contextlib.ExitStack() as stack:
         mock_url = stack.enter_context(patch("urllib.request.urlopen"))
         stack.enter_context(
@@ -203,7 +173,9 @@ def _verify_with_canned_ssh(
         mock_resp = MagicMock()
         mock_resp.status = 200
         mock_resp.read.return_value = json.dumps(
-            {"ok": True} if health_body is None else health_body
+            {"ok": True, "sdk_version": default_sdk}
+            if health_body is None
+            else health_body
         ).encode()
         mock_resp.__enter__.return_value = mock_resp
         mock_url.return_value = mock_resp
@@ -253,7 +225,6 @@ def test_verify_canary_happy_path() -> None:
     assert report.logs.ok is True
     assert "fresh:" in report.logs.summary
     assert report.monitoring.ok is True
-    assert report.alerts.ok is True
 
 
 @pytest.mark.parametrize(
@@ -271,7 +242,7 @@ def test_verify_canary_happy_path() -> None:
         ),
         ("logs", {"logs": "0\t\n"}, "0 log entries recorded"),
         ("logs", {"logs": "100\tnot-a-valid-timestamp\n"}, "Malformed timestamp"),
-        ("sdk", {"sdk": "0.0.1-mismatch"}, "0.0.1-mismatch"),
+        ("sdk", {"health_sdk": "0.0.1-mismatch"}, "0.0.1-mismatch"),
         (
             "monitoring",
             {
@@ -286,9 +257,18 @@ def test_verify_canary_pillar_rejections(
 ) -> None:
     traces = stdout_kwargs.get("traces", f"500\t{_relative_ts(60, now=FIXED_NOW)}")
     logs = stdout_kwargs.get("logs", f"100\t{_relative_ts(120, now=FIXED_NOW)}")
-    kwargs = {k: v for k, v in stdout_kwargs.items() if k not in ("traces", "logs")}
+    health_body = (
+        {"ok": True, "sdk_version": stdout_kwargs["health_sdk"]}
+        if "health_sdk" in stdout_kwargs
+        else None
+    )
+    kwargs = {
+        k: v
+        for k, v in stdout_kwargs.items()
+        if k not in ("traces", "logs", "health_sdk")
+    }
     stdout = _canned_stdout(traces=traces, logs=logs, **kwargs)
-    report, _ = _verify_with_canned_ssh("staging", stdout)
+    report, _ = _verify_with_canned_ssh("staging", stdout, health_body=health_body)
     assert report.all_ok is False
     result = getattr(report, pillar)
     assert result.ok is False
@@ -372,7 +352,6 @@ def _fake_report(ok: bool = True, sdk: str = "1.0.0") -> CanaryRealityReport:
         tracking=p,
         logs=p,
         monitoring=p,
-        alerts=p,
         installed_sdk=sdk,
         expected_sdk=sdk,
         sdk=PillarResult(ok=True, summary=f"matches locked release {sdk}"),
@@ -528,111 +507,6 @@ def test_alert_bridge_summary_reports_the_real_status() -> None:
 
     report, _commands = _verify_with_canned_ssh("production", stdout)
 
-    assert report.alerts.ok is True
-    assert report.alerts.summary == "Bridge healthy: status=healthy"
-    assert report.alerts.details["status"] == "healthy"
-    assert "debounce" not in report.alerts.summary
-    assert "firing" not in report.alerts.summary
-
-
-@pytest.mark.parametrize(
-    ("environment", "bridge", "todo"),
-    [
-        ("production", "platform-alerting", "platform-todo-v4-15"),
-        ("staging", "platform-alerting-staging", "platform-todo-v4-15-staging"),
-    ],
-)
-def test_the_ssh_command_asks_the_bridge_of_the_same_environment(
-    environment: str, bridge: str, todo: str
-) -> None:
-    """The container suffix is `-staging` outside production (compose `container_name:
-    platform-alerting${ENV_SUFFIX}`). A staging run once asked the production bridge."""
-    stdout = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-    )
-
-    _report, commands = _verify_with_canned_ssh(environment, stdout)
-
-    (command,) = commands
-    bridge_part = command.split('echo "=== ALERT_BRIDGE ===" && ')[1]
-    assert bridge_part.startswith(f"docker exec {bridge} python3 -c "), bridge_part
-    status_part = command.split('echo "=== STATUS ===" && ')[1]
-    assert status_part.startswith(f"docker exec {todo} python3 -c "), status_part
-
-
-def test_alert_bridge_accepts_the_health_body_the_alerting_app_serves(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Read the status from the document the real app serves, not from a canned copy."""
-    import importlib.util
-    from pathlib import Path
-
-    from starlette.testclient import TestClient
-
-    clear_telemetry_env(monkeypatch)
-    path = Path(__file__).resolve().parents[2] / "platform/12.alerting/app.py"
-    spec = importlib.util.spec_from_file_location("alerting_for_canary_verify", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setenv("ALERT_DELIVERY_MODE", "feishu_app")
-    monkeypatch.setenv("FEISHU_APP_ID", "cli_test")
-    monkeypatch.setenv("FEISHU_APP_SECRET", "app-secret")
-    monkeypatch.setenv("FEISHU_CHAT_ID", "oc_pager")
-    served = TestClient(module.fastapi_app).get("/health")
-    assert served.status_code == 200
-
-    stdout = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-        bridge=served.text,
-    )
-    report, _commands = _verify_with_canned_ssh("production", stdout)
-
-    assert report.alerts.ok is True
-    assert report.alerts.details["status"] == "healthy"
-
-
-def test_alert_bridge_rejects_legacy_ok_status() -> None:
-    """The bridge must report status=healthy; the legacy ok status is rejected."""
-    stdout = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-        bridge='{"status": "ok", "mode": "feishu_app"}',
-    )
-
-    report, _commands = _verify_with_canned_ssh("production", stdout)
-
-    assert report.alerts.ok is False
-    assert report.alerts.summary == "Bridge unhealthy: status=ok"
-
-
-@pytest.mark.parametrize(
-    ("bridge", "expected"),
-    [
-        ('{"status": "unhealthy", "reasons": ["database: bad"]}', "status=unhealthy"),
-        ('{"status": "degraded", "mode": "log_only"}', "status=degraded"),
-        ('{"mode": "log_only"}', "status=missing"),
-        ("not-json", "not valid JSON"),
-    ],
-)
-def test_alert_bridge_unhealthy_reports_what_it_read(
-    bridge: str, expected: str
-) -> None:
-    stdout = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-        bridge=bridge,
-    )
-
-    report, _commands = _verify_with_canned_ssh("production", stdout)
-
-    assert report.alerts.ok is False
-    assert report.all_ok is False
-    assert expected in report.alerts.summary
-    assert "Bridge healthy" not in report.alerts.summary
-
 
 # --- Query builders (issue #1205) -------------------------------------------
 
@@ -716,7 +590,6 @@ def test_window_default_is_shared_by_function_and_cli() -> None:
         tracking=PillarResult(ok=True, summary="t"),
         logs=PillarResult(ok=True, summary="l"),
         monitoring=PillarResult(ok=True, summary="m"),
-        alerts=PillarResult(ok=True, summary="a"),
         installed_sdk="x",
     )
     with patch(
@@ -1055,7 +928,12 @@ def test_canary_verify_reads_expected_sdk_from_release_ref_canary_pin(tmp_path) 
         logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
         sdk="3.6.0",
     )
-    prod_report, _ = _verify_with_canned_ssh("production", prod_stdout, repo_root=repo)
+    prod_report, _ = _verify_with_canned_ssh(
+        "production",
+        prod_stdout,
+        health_body={"ok": True, "sdk_version": "3.6.0"},
+        repo_root=repo,
+    )
     assert prod_report.sdk.ok is True
     assert prod_report.expected_sdk == "3.6.0"
     assert prod_report.all_ok is True
@@ -1066,7 +944,10 @@ def test_canary_verify_reads_expected_sdk_from_release_ref_canary_pin(tmp_path) 
         check=True,
     )
     mutated_report, _ = _verify_with_canned_ssh(
-        "production", prod_stdout, repo_root=repo
+        "production",
+        prod_stdout,
+        health_body={"ok": True, "sdk_version": "3.6.0"},
+        repo_root=repo,
     )
     assert mutated_report.sdk.ok is False
     assert mutated_report.expected_sdk == "3.7.1"
@@ -1433,331 +1314,11 @@ def test_an_unknown_expected_sdk_fails_the_sdk_check() -> None:
     assert skipped.sdk.ok is True
 
 
-def _with_app_peer_sections(
-    base_stdout: str,
-    *,
-    worker: str,
-    schema_check: str,
-) -> str:
-    return (
-        base_stdout
-        + "=== WORKER ===\n"
-        + f"{worker}\n"
-        + "=== SCHEMA_CHECK ===\n"
-        + f"{schema_check}\n"
-    )
-
-
-def test_app_peer_pillar_passes_on_460_and_enforces_fail_closed() -> None:
-    base = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-        environment="staging",
-        sdk="4.6.0",
-    )
-    worker_ok = (
-        '{"timestamp":"2026-11-24T00:00:00Z","level":"INFO","logger":"platform-todo-worker",'
-        '"service.name":"platform-todo","message":"canary worker tick ok"}\n'
-        '{"ok":true,"status_code":200,"service":"platform/todo"}\n'
-        "__EXIT__=0"
-    )
-    schema_ok = "ROLLBACK_CLASS: A\n__EXIT__=0"
-    report_ok, _ = _verify_with_canned_ssh(
-        "staging",
-        _with_app_peer_sections(base, worker=worker_ok, schema_check=schema_ok),
-        expected_sdk="4.6.0",
-        require_app_peer=True,
-    )
-    assert report_ok.app_peer.ok is True
-    assert report_ok.all_ok is True
-
-    # Missing ROLLBACK_CLASS or non-zero schema_check exit fails closed.
-    bad_schema, _ = _verify_with_canned_ssh(
-        "staging",
-        _with_app_peer_sections(
-            base, worker=worker_ok, schema_check="DRIFT\n__EXIT__=1"
-        ),
-        expected_sdk="4.6.0",
-    )
-    assert bad_schema.app_peer.ok is False
-    assert bad_schema.all_ok is False
-    assert "schema_check exited 1" in bad_schema.app_peer.summary
-
-    # Missing init_worker log or non-zero worker exit fails closed.
-    bad_worker, _ = _verify_with_canned_ssh(
-        "staging",
-        _with_app_peer_sections(
-            base,
-            worker='{"ok":true,"status_code":200,"service":"platform/todo"}\n__EXIT__=1',
-            schema_check=schema_ok,
-        ),
-        expected_sdk="4.6.0",
-    )
-    assert bad_worker.app_peer.ok is False
-    assert "worker exited 1" in bad_worker.app_peer.summary
-    assert "log line missing" in bad_worker.app_peer.summary
-
-    # Unsupported fails on >= 4.6.0.
-    missing_460, _ = _verify_with_canned_ssh(
-        "staging",
-        _with_app_peer_sections(
-            base,
-            worker='{"status":"unsupported"}\n__EXIT__=0',
-            schema_check="UNSUPPORTED\n__EXIT__=0",
-        ),
-        expected_sdk="4.6.0",
-    )
-    assert missing_460.app_peer.ok is False
-    assert "unsupported" in missing_460.app_peer.summary
-
-
-def test_schema_check_command_uses_storage_check_schema(tmp_path: Path) -> None:
-    """Emitted SCHEMA_CHECK shell runs infra2_sdk.storage check-schema without passing --app-path."""
-    import os
-    import re
-    import sys
-
-    _, commands = _verify_with_canned_ssh(
-        "staging",
-        _canned_stdout(
-            traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-            logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-            environment="staging",
-            sdk="4.12.0",
-        ),
-    )
-    assert len(commands) == 1
-    match = re.search(
-        r"schema_out=\$\(docker exec [^\s]+ sh -c ('.+?') 2>&1\)",
-        commands[0],
-    )
-    assert match is not None, commands[0]
-    (inner_sh,) = shlex.split(match.group(1))
-
-    app_dir = tmp_path / "app"
-    app_dir.mkdir()
-    (app_dir / "canary_schema.py").write_text("METADATA = object()\n")
-    secrets_env = tmp_path / "secrets.env"
-    secrets_env.write_text("DATABASE_URL=postgresql://u:p@h:5432/db\n")
-    rewritten_sh = inner_sh.replace("/app", str(app_dir)).replace(
-        "/secrets/.env", str(secrets_env)
-    )
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    py_shim = bin_dir / "python3"
-    py_shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
-    py_shim.chmod(0o755)
-
-    sdk_stub = tmp_path / "sdk_stub"
-    (sdk_stub / "infra2_sdk").mkdir(parents=True)
-    (sdk_stub / "infra2_sdk" / "__init__.py").write_text("")
-    (sdk_stub / "infra2_sdk" / "storage.py").write_text(
-        "import json, sys\n"
-        "args = sys.argv[1:]\n"
-        "assert args[0] == 'check-schema', args\n"
-        "assert '--app-path' not in args, args\n"
-        "import canary_schema  # noqa: F401 - verifies PYTHONPATH includes app dir\n"
-        "print(json.dumps(args))\n"
-    )
-    res = subprocess.run(
-        ["sh", "-c", rewritten_sh],
-        capture_output=True,
-        text=True,
-        env={
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "PYTHONPATH": str(sdk_stub),
-        },
-        timeout=30,
-    )
-    assert res.returncode == 0, res.stderr
-    assert json.loads(res.stdout) == [
-        "check-schema",
-        "--metadata",
-        "canary_schema:METADATA",
-        "--db-url",
-        "postgresql://u:p@h:5432/db",
-        "--label",
-        "platform/todo",
-    ]
-
-    # v4.15+: infra2_sdk.delivery owns check-schema; storage exits 0 with no output.
-    (sdk_stub / "infra2_sdk" / "storage.py").write_text("")
-    (sdk_stub / "infra2_sdk" / "delivery.py").write_text(
-        "import json, sys\n"
-        "args = sys.argv[1:]\n"
-        "if args == ['--help']:\n"
-        "    print('usage: check-schema poll check-hooks')\n"
-        "    raise SystemExit(0)\n"
-        "assert args[0] == 'check-schema', args\n"
-        "import canary_schema  # noqa: F401 - verifies PYTHONPATH includes app dir\n"
-        "print(json.dumps({'entry': 'delivery', 'args': args}))\n"
-    )
-    res_v415 = subprocess.run(
-        ["sh", "-c", rewritten_sh],
-        capture_output=True,
-        text=True,
-        env={
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "PYTHONPATH": str(sdk_stub),
-        },
-        timeout=30,
-    )
-    assert res_v415.returncode == 0, res_v415.stderr
-    assert json.loads(res_v415.stdout) == {
-        "entry": "delivery",
-        "args": [
-            "check-schema",
-            "--metadata",
-            "canary_schema:METADATA",
-            "--db-url",
-            "postgresql://u:p@h:5432/db",
-            "--label",
-            "platform/todo",
-        ],
-    }
-
-
-def test_app_peer_pillar_rejects_unsupported_and_accepts_platform_todo_service() -> (
-    None
-):
-    pre_base = _canned_stdout(
-        traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-        logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-        environment="production",
-        sdk="4.9.1",
-    )
-    stdout = _with_app_peer_sections(
-        pre_base,
-        worker='{"status":"unsupported"}\n__EXIT__=0',
-        schema_check="UNSUPPORTED\n__EXIT__=0",
-    )
-    strict, _ = _verify_with_canned_ssh("production", stdout, expected_sdk="4.9.1")
-    assert strict.app_peer.ok is False
-    assert strict.all_ok is False
-    assert "unsupported" in strict.app_peer.summary
-
-    # /health returns service="platform-todo" while legacy /api/health returned "platform/todo".
-    health_ok, _ = _verify_with_canned_ssh(
-        "production",
-        _with_app_peer_sections(
-            pre_base,
-            worker=(
-                '{"logger":"platform-todo-worker","service.name":"platform-todo-worker"}\n'
-                '{"ok":true,"status_code":200,"service":"platform-todo"}\n'
-                "__EXIT__=0"
-            ),
-            schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
-        ),
-        expected_sdk="4.9.1",
-    )
-    assert health_ok.app_peer.ok is True
-    assert health_ok.all_ok is True
-
-    # Error prose containing "unsupported" must fail with non-zero exit.
-    false_unsupported, _ = _verify_with_canned_ssh(
-        "production",
-        _with_app_peer_sections(
-            pre_base,
-            worker='{"level":"ERROR","message":"unsupported protocol"}\n__EXIT__=1',
-            schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
-        ),
-        expected_sdk="4.9.1",
-    )
-    assert false_unsupported.app_peer.ok is False
-    assert "worker exited 1" in false_unsupported.app_peer.summary
-
-
-def test_app_peer_remote_script_uses_health_and_passes_valid_shell_syntax() -> None:
-    captured: list[str] = []
-
-    def fake_ssh(script, host, user, key_path, port):
-        captured.append(script)
-        return (
-            0,
-            _with_app_peer_sections(
-                _canned_stdout(
-                    traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-                    logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-                    environment="staging",
-                    sdk="4.9.1",
-                ),
-                worker=(
-                    '{"logger":"platform-todo-worker","service.name":"platform-todo-worker"}\n'
-                    '{"ok":true,"status_code":200,"service":"platform-todo"}\n'
-                    "__EXIT__=0"
-                ),
-                schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
-            ),
-            "",
-        )
-
-    with (
-        patch(
-            "common.observability.canary_verify._resolve_ssh_credentials",
-            return_value=("h", "u", "/tmp/k", 22),
-        ),
-        patch("common.observability.canary_verify._ssh_cmd", side_effect=fake_ssh),
-        patch(
-            "common.observability.canary_verify._probe_public_summary_sso",
-            return_value=(True, 302),
-        ),
-        patch("common.observability.canary_verify.urllib.request.urlopen") as mock_open,
-    ):
-        resp = MagicMock()
-        resp.status = 200
-        resp.read.return_value = json.dumps({"ok": True, "version": "abc1234"}).encode()
-        resp.__enter__.return_value = resp
-        resp.__exit__.return_value = False
-        mock_open.return_value = resp
-        report = verify_canary(
-            "staging",
-            expected_sdk="4.9.1",
-            now=FIXED_NOW,
-            require_app_peer=True,
-        )
-
-    assert report.all_ok is True
-    assert len(captured) == 1
-    script = captured[0]
-    assert "http://127.0.0.1:8000/health" in script
-    assert (
-        "python3 /app/worker.py --once --health-url http://127.0.0.1:8000/health"
-        in script
-    )
-    assert "--service-name" not in script
-    assert "infra2_sdk.storage check-schema" in script
-    assert "--metadata canary_schema:METADATA" in script
-    assert '--db-url "$DATABASE_URL"' in script
-    assert "--label platform/todo" in script
-    assert "service.version" in script and "'abc1234'" in script
-    for shell in ("sh", "bash"):
-        res = subprocess.run(
-            [shell, "-n", "-c", script], capture_output=True, text=True
-        )
-        assert res.returncode == 0, f"{shell} syntax error: {res.stderr}"
-
-
-def test_canary_verify_hardening_gates_feishu_metrics_ledger_day_and_platform_deps() -> (
-    None
-):
+def test_canary_verify_hardening_gates_metrics_ledger_day_and_platform_deps() -> None:
     """Verify hardened Phase 2 gates fail closed under single mutations."""
     fresh = _relative_ts(60, now=FIXED_NOW)
-    # 1. Feishu bridge degraded fails alerts pillar.
-    bad_feishu, _ = _verify_with_canned_ssh(
-        "staging",
-        _canned_stdout(
-            traces=f"500\t{fresh}",
-            logs=f"100\t{fresh}",
-            environment="staging",
-            feishu='{"status": "unreachable", "detail": "feishu host TCP 443"}',
-        ),
-    )
-    assert bad_feishu.alerts.ok is False
-    assert bad_feishu.all_ok is False
-    assert "Feishu unhealthy" in bad_feishu.alerts.summary
 
-    # 2. Missing canary metrics fails monitoring pillar.
+    # 1. Missing canary metrics fails monitoring pillar.
     bad_metrics, _ = _verify_with_canned_ssh(
         "staging",
         _canned_stdout(
@@ -1842,28 +1403,15 @@ def test_canary_verify_hardening_gates_feishu_metrics_ledger_day_and_platform_de
     match_ver, _ = _verify_with_canned_ssh(
         "staging",
         base_ok,
-        health_body={"ok": True, "version": "abc1234"},
+        health_body={
+            "ok": True,
+            "version": "abc1234",
+            "sdk_version": _resolve_locked_sdk_version(environment="staging"),
+        },
         expected_version="abc1234",
     )
     assert match_ver.monitoring.ok is True
     assert match_ver.all_ok is True
-
-
-def test_require_app_peer_cli_flag_forwards_to_verify_canary() -> None:
-    pass_report = CanaryRealityReport(
-        environment="staging",
-        all_ok=True,
-        tracking=PillarResult(ok=True, summary="t"),
-        logs=PillarResult(ok=True, summary="l"),
-        monitoring=PillarResult(ok=True, summary="m"),
-        alerts=PillarResult(ok=True, summary="a"),
-        installed_sdk="4.6.0",
-    )
-    with patch(
-        "common.observability.canary_verify.verify_canary", return_value=pass_report
-    ) as mock_verify:
-        assert main(["--env", "staging", "--require-app-peer"]) == 0
-    assert mock_verify.call_args.kwargs["require_app_peer"] is True
 
 
 def _with_llm_stream_section(stream_body: str) -> str:
@@ -1954,7 +1502,6 @@ def test_fast_gate_default_omits_llm_queries_and_deep_enables_them() -> None:
         tracking=PillarResult(ok=True, summary="t"),
         logs=PillarResult(ok=True, summary="l"),
         monitoring=PillarResult(ok=True, summary="m"),
-        alerts=PillarResult(ok=True, summary="a"),
         installed_sdk="4.13.0",
     )
     with patch(
@@ -1966,16 +1513,11 @@ def test_fast_gate_default_omits_llm_queries_and_deep_enables_them() -> None:
         assert mock_verify.call_args.kwargs["require_llm"] is True
 
     fresh = _relative_ts(30, now=FIXED_NOW)
-    base_stdout = _canned_stdout(
+    fast_stdout = _canned_stdout(
         traces=f"500\t{fresh}",
         logs=f"100\t{fresh}",
         environment="staging",
-    )
-    fast_stdout = (
-        base_stdout.split("=== LLM_SUMMARY ===")[0]
-        + "=== WORKER ==="
-        + base_stdout.split("=== WORKER ===")[1]
-    )
+    ).split("=== LLM_SUMMARY ===")[0]
     fast_report, fast_commands = _verify_with_canned_ssh(
         "staging", fast_stdout, require_llm=False
     )
@@ -1996,13 +1538,13 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
     def report(**red: str) -> CanaryRealityReport:
         pillars = {
             name: PillarResult(ok=False, summary=red[name]) if name in red else ok
-            for name in ("tracking", "logs", "monitoring", "alerts", "llm")
+            for name in ("tracking", "logs", "monitoring", "sdk", "llm")
         }
         return CanaryRealityReport(
             environment="staging", all_ok=not red, installed_sdk="4.14.3", **pillars
         )
 
-    reports = [report(llm="no provider", alerts="bridge down"), report(logs="stale")]
+    reports = [report(llm="no provider", sdk="wrong sdk"), report(logs="stale")]
     monkeypatch.setattr(
         "common.observability.canary_verify.verify_canary",
         lambda *_a, **_k: reports.pop(0),
@@ -2014,7 +1556,7 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
     monkeypatch.setenv(deploy_guard_audit.FINDINGS_ENV, str(path))
     assert main(["--env", "staging", "--all-slots"]) == 1
     assert json.loads(path.read_text()) == {
-        "v4-14:alerts": "bridge down",
+        "v4-14:sdk": "wrong sdk",
         "v4-14:llm": "no provider",
         "v4-13:logs": "stale",
     }
@@ -2024,8 +1566,8 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
     ("answer", "finding"),
     [
         (
-            (1, "=== STATUS ===\n{}\n=== SDK ===\n", "Traceback:\nNo module\n"),
-            {"remote:SDK": "No module"},
+            (1, "=== STATUS ===\n{}\n=== TRACES ===\n", "Traceback:\nNo module\n"),
+            {"remote:TRACES": "No module"},
         ),
         (
             (255, "", "Connection refused"),
@@ -2075,7 +1617,6 @@ def test_a_red_dependency_has_its_own_finding() -> None:
                 tracking=ok,
                 logs=ok,
                 monitoring=monitoring,
-                alerts=ok,
                 installed_sdk="4.15.1",
             ).red_pillars()
         )
@@ -2173,8 +1714,6 @@ def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
     assert report.all_ok is True, report
     assert "platform-todo-v4-13-staging" in cmd
     assert "'platform-todo-v4-13'" in cmd
-    assert "todo_v4_13_app" in cmd
-    assert "todo_v4_13" in cmd
     assert "todo-v4-13-canary-status" in cmd
 
 
@@ -2207,7 +1746,6 @@ def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None
         tracking=PillarResult(ok=True, summary="t"),
         logs=PillarResult(ok=True, summary="l"),
         monitoring=PillarResult(ok=True, summary="m"),
-        alerts=PillarResult(ok=True, summary="a"),
         installed_sdk="4.13.0",
     )
     with patch(
@@ -2219,46 +1757,6 @@ def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None
     assert mock_verify.call_args_list[0].kwargs["require_llm"] is True
     assert mock_verify.call_args_list[1].kwargs["slot"] == "v4-13"
     assert mock_verify.call_args_list[1].kwargs["require_llm"] is False
-
-
-def test_app_peer_pillar_accepts_versioned_slot_service_name_and_rejects_other_slot() -> (
-    None
-):
-    """_evaluate_app_peer_pillar accepts the target slot's service name and rejects a mismatched slot."""
-    from common.observability.canary_verify import _evaluate_app_peer_pillar
-
-    worker_v413 = (
-        '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-13"}\n'
-        '{"ok":true,"status_code":200,"service":"platform-todo-v4-13"}\n'
-        "__EXIT__=0"
-    )
-    ok_res = _evaluate_app_peer_pillar(
-        sections={
-            "WORKER": worker_v413,
-            "SCHEMA_CHECK": "ROLLBACK_CLASS: A\n__EXIT__=0",
-        },
-        installed_sdk="4.13.0",
-        require_app_peer=True,
-        expected_service_name="platform-todo-v4-13",
-    )
-    assert ok_res.ok is True, ok_res.summary
-
-    worker_v411 = (
-        '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-11"}\n'
-        '{"ok":true,"status_code":200,"service":"platform-todo-v4-11"}\n'
-        "__EXIT__=0"
-    )
-    bad_res = _evaluate_app_peer_pillar(
-        sections={
-            "WORKER": worker_v411,
-            "SCHEMA_CHECK": "ROLLBACK_CLASS: A\n__EXIT__=0",
-        },
-        installed_sdk="4.13.0",
-        require_app_peer=True,
-        expected_service_name="platform-todo-v4-13",
-    )
-    assert bad_res.ok is False
-    assert "worker health result missing or failed" in bad_res.summary
 
 
 def test_verify_canary_matches_expected_version_against_git_sha_and_queries_observed_service_version() -> (
@@ -2274,7 +1772,12 @@ def test_verify_canary_matches_expected_version_against_git_sha_and_queries_obse
     matched, commands = _verify_with_canned_ssh(
         "staging",
         base_ok,
-        health_body={"ok": True, "version": "v4.13.0", "git_sha": "397af77f"},
+        health_body={
+            "ok": True,
+            "version": "v4.13.0",
+            "git_sha": "397af77f",
+            "sdk_version": _resolve_locked_sdk_version(environment="staging"),
+        },
         expected_version="397af77f",
     )
     assert matched.monitoring.ok is True, matched.monitoring.summary
@@ -2528,19 +2031,10 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         captured.append(script)
         return (
             0,
-            _with_app_peer_sections(
-                _canned_stdout(
-                    traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
-                    logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
-                    environment="production",
-                    sdk="4.14.4",
-                ),
-                worker=(
-                    '{"logger":"platform-todo-worker","service.name":"platform-todo-v4-14"}\n'
-                    '{"ok":true,"status_code":200,"service":"platform-todo-v4-14"}\n'
-                    "__EXIT__=0"
-                ),
-                schema_check="ROLLBACK_CLASS: A\n__EXIT__=0",
+            _canned_stdout(
+                traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
+                logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
+                environment="production",
             ),
             "",
         )
@@ -2555,7 +2049,9 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     ):
         resp = MagicMock()
         resp.status = 200
-        resp.read.return_value = json.dumps({"ok": True}).encode()
+        resp.read.return_value = json.dumps(
+            {"ok": True, "sdk_version": "4.14.4"}
+        ).encode()
         resp.__enter__.return_value = resp
         resp.__exit__.return_value = False
         mock_open.return_value = resp
@@ -2579,7 +2075,6 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         tracking=PillarResult(ok=True, summary="t"),
         logs=PillarResult(ok=True, summary="l"),
         monitoring=PillarResult(ok=True, summary="m"),
-        alerts=PillarResult(ok=True, summary="a"),
         installed_sdk="4.14.4",
     )
     with (
@@ -2896,6 +2391,7 @@ def test_canary_verify_openpanel_pillar_production_read_only() -> None:
     assert prod_ok.openpanel.ok is True
     assert "roundtrip_events=2" in prod_ok.openpanel.summary
     assert "infra_observability_roundtrip_canary" in cmds[0]
+    assert "finance-production" not in cmds[0]
 
     prod_fail_sec = prod_ok_sec.replace("CH_ROUNDTRIP_COUNT=2", "CH_ROUNDTRIP_COUNT=0")
     prod_fail, _ = _verify_with_canned_ssh(
@@ -2904,3 +2400,97 @@ def test_canary_verify_openpanel_pillar_production_read_only() -> None:
     assert prod_fail.all_ok is False
     assert prod_fail.openpanel.ok is False
     assert "infra_observability_roundtrip_canary" in prod_fail.openpanel.summary
+
+
+def test_evaluate_platform_deps_rejects_failed_informational_dep() -> None:
+    """#2280: informational deps must report pass (not just non-unconfigured) when required."""
+    from common.observability.canary_verify import _evaluate_platform_deps
+
+    status = {
+        "ok": True,
+        "failed": [],
+        "unconfigured": [],
+        "gating": ["postgres", "redis", "s3"],
+        "informational": ["signoz"],
+        "checks": {
+            "postgres": {"status": "pass"},
+            "redis": {"status": "pass"},
+            "s3": {"status": "pass"},
+            "signoz": {"status": "fail"},
+        },
+    }
+    ok, detail = _evaluate_platform_deps(status, require_platform_deps=True)
+    assert ok is False
+    assert "informational signoz fail" in detail
+
+
+def test_sdk_reads_health_payload_and_omits_legacy_ssh_sections() -> None:
+    """#2280 + #2173: installed_sdk comes from /api/health sdk_version with no ALERT_BRIDGE/WORKER/SCHEMA_CHECK/SDK SSH sections."""
+    fresh = _relative_ts(30, now=FIXED_NOW)
+    stdout = _canned_stdout(
+        traces=f"500\t{fresh}",
+        logs=f"100\t{fresh}",
+        environment="staging",
+    )
+    ok_report, commands = _verify_with_canned_ssh(
+        "staging",
+        stdout,
+        health_body={"ok": True, "sdk_version": "4.15.8"},
+        expected_sdk="4.15.8",
+    )
+    assert ok_report.sdk.ok is True
+    assert ok_report.installed_sdk == "4.15.8"
+    for marker in (
+        "=== SDK ===",
+        "=== ALERT_BRIDGE ===",
+        "=== ALERT_BRIDGE_FEISHU ===",
+        "=== WORKER ===",
+        "=== SCHEMA_CHECK ===",
+    ):
+        assert marker not in commands[0]
+
+    missing_sdk, _ = _verify_with_canned_ssh(
+        "staging", stdout, health_body={"ok": True}, expected_sdk="4.15.8"
+    )
+    assert missing_sdk.installed_sdk == "unknown"
+    assert missing_sdk.sdk.ok is False
+
+    err_sdk, _ = _verify_with_canned_ssh(
+        "staging",
+        stdout,
+        health_error=OSError("connection refused"),
+        expected_sdk="4.15.8",
+    )
+    assert err_sdk.installed_sdk == "unknown"
+    assert err_sdk.sdk.ok is False
+
+
+def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
+    monkeypatch,
+) -> None:
+    """#2280: --all-slots cannot share one --expected-sdk and passes expected_sdk=None per slot."""
+    from common.deploy import canary_pin
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--env", "staging", "--all-slots", "--expected-sdk", "4.15.8"])
+    assert excinfo.value.code != 0
+
+    monkeypatch.setattr(
+        canary_pin, "load_canary_slots", lambda root=None: _synthetic_two_slots()
+    )
+    pass_report = CanaryRealityReport(
+        environment="staging",
+        all_ok=True,
+        tracking=PillarResult(ok=True, summary="t"),
+        logs=PillarResult(ok=True, summary="l"),
+        monitoring=PillarResult(ok=True, summary="m"),
+        installed_sdk="4.14.0",
+    )
+    with patch(
+        "common.observability.canary_verify.verify_canary", return_value=pass_report
+    ) as mock_verify:
+        assert main(["--env", "staging", "--all-slots"]) == 0
+    assert [c.kwargs["expected_sdk"] for c in mock_verify.call_args_list] == [
+        None,
+        None,
+    ]

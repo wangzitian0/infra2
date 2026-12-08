@@ -6105,7 +6105,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         lambda tag, *_a, **_k: marker_calls.append(tag) or f"production/{tag}",
     )
 
-    fail_pillar = cv.PillarResult(ok=False, summary="Feishu unreachable")
+    fail_pillar = cv.PillarResult(ok=False, summary="SDK mismatch")
     ok_pillar = cv.PillarResult(ok=True, summary="ok")
     fail_report = cv.CanaryRealityReport(
         environment="production",
@@ -6113,12 +6113,11 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         tracking=ok_pillar,
         logs=ok_pillar,
         monitoring=ok_pillar,
-        alerts=fail_pillar,
-        installed_sdk="4.9.1",
+        installed_sdk="0.0.0",
         expected_sdk="4.9.1",
-        sdk=ok_pillar,
+        sdk=fail_pillar,
         llm=ok_pillar,
-        app_peer=ok_pillar,
+        openpanel=ok_pillar,
     )
     pass_report = cv.CanaryRealityReport(
         environment="production",
@@ -6126,16 +6125,14 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         tracking=ok_pillar,
         logs=ok_pillar,
         monitoring=ok_pillar,
-        alerts=ok_pillar,
         installed_sdk="4.9.1",
         expected_sdk="4.9.1",
         sdk=ok_pillar,
         llm=ok_pillar,
-        app_peer=ok_pillar,
     )
 
     # environment, require_llm: Staging calls the real LLM, Production does not (#2181).
-    production = ("production", False, True, True, "v3.2.11")
+    production = ("production", False, True, "v3.2.11")
     seen: list[tuple[object, ...]] = []
 
     def fake_verify(environment="production", **kwargs):
@@ -6144,7 +6141,6 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
             (
                 environment,
                 kwargs.get("require_llm"),
-                kwargs.get("require_app_peer"),
                 kwargs.get("require_platform_deps"),
                 kwargs.get("release_ref"),
             )
@@ -6193,7 +6189,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     assert rc_stg_fail == 1
     # Only the line of the SSO host makes the LLM call; the call needs its login route.
     assert seen == [
-        ("staging", bool(line.sso_host("staging")), True, True, "v3.2.11")
+        ("staging", bool(line.sso_host("staging")), True, "v3.2.11")
         for line in canary_lines()
     ]
     assert [entry[1] for entry in seen].count(True) == 1
@@ -6258,7 +6254,7 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     import common.observability.canary_verify as cv
 
     def report(**red: bool) -> cv.CanaryRealityReport:
-        names = ("tracking", "logs", "monitoring", "alerts", "sdk", "llm", "app_peer")
+        names = ("tracking", "logs", "monitoring", "sdk", "llm")
         pillars = {name: cv.PillarResult(name not in red, name) for name in names}
         return cv.CanaryRealityReport(
             environment="staging", all_ok=not red, installed_sdk="4.15.1", **pillars
@@ -6297,7 +6293,7 @@ def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> N
     import common.observability.canary_verify as cv
 
     def report(**red: bool) -> cv.CanaryRealityReport:
-        names = ("tracking", "logs", "monitoring", "alerts", "sdk", "llm", "app_peer")
+        names = ("tracking", "logs", "monitoring", "sdk", "llm")
         pillars = {name: cv.PillarResult(name not in red, name) for name in names}
         return cv.CanaryRealityReport(
             environment="staging", all_ok=not red, installed_sdk="4.15.1", **pillars

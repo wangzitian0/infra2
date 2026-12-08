@@ -163,7 +163,7 @@ no `/health` of its own. `/health` answers with the SDK report
 and 200 when the delivery config is valid. It answers 503 with `"status": "unhealthy"` and
 the reason when the config is not valid. Readers of the status code are the container
 healthcheck, the probe runner (`alert-bridge-http`), `invoke alerting.status` and the
-out-of-band watchdog. `tools/canary_verify.py` also reads `status`. `/health/feishu` keeps
+out-of-band watchdog. `/health/feishu` keeps
 the delivery mode and the Feishu reachability.
 
 `AlertingDeployer.telemetry_service_name = "platform-alerting"` makes the deploy issue
