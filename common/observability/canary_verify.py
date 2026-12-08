@@ -1138,6 +1138,32 @@ def _evaluate_app_peer_pillar(
 
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _CANARY_TODO_OPENPANEL_TITLE = "__canary_verify_openpanel__"
+_OPENPANEL_COMPOSE = Path("platform") / "24.openpanel" / "compose.yaml"
+_OPENPANEL_READ_GAP_SECONDS = 2
+
+
+def _openpanel_event_reads() -> int:
+    """The number of count reads, ``_OPENPANEL_READ_GAP_SECONDS`` apart, for one test event.
+
+    The OpenPanel store gets events in one flush each ``BATCH_INTERVAL`` milliseconds (the
+    compose file of the OpenPanel stack; measured, #2278), so a row can be one interval late.
+    Counted from the first read: one read each gap until one interval is gone, then 2 more
+    reads for a late flush.
+    """
+    path = Path(__file__).resolve().parents[2] / _OPENPANEL_COMPOSE
+    compose = safe_load_text(yaml, path.read_text(encoding="utf-8"))
+    intervals = {
+        str(service["environment"]["BATCH_INTERVAL"])
+        for service in (compose.get("services") or {}).values()
+        if isinstance(service.get("environment"), dict)
+        and "BATCH_INTERVAL" in service["environment"]
+    }
+    if len(intervals) != 1:
+        raise ValueError(
+            f"{_OPENPANEL_COMPOSE}: expected one BATCH_INTERVAL, found {sorted(intervals)}"
+        )
+    flush_seconds = -(-int(intervals.pop()) // 1000)
+    return flush_seconds // _OPENPANEL_READ_GAP_SECONDS + 3
 
 
 def _openpanel_probe_command(
@@ -1205,9 +1231,9 @@ print(json.dumps(out))
         ch_cmd = (
             f"op_ch=0; "
             f'case "$op_json" in *\'"todo_post_status": 201\'*|*\'"todo_post_status":201\'*) '
-            f"for _i in 1 2 3 4 5; do "
+            f"for _i in {' '.join(map(str, range(1, _openpanel_event_reads() + 1)))}; do "
             f"op_ch=$(docker exec platform-openpanel-ch clickhouse-client --query {ch_sql} 2>/dev/null | tr -dc '0-9'); "
-            f'[ "${{op_ch:-0}}" -ge 1 ] 2>/dev/null && break; sleep 2; done ;; esac; '
+            f'[ "${{op_ch:-0}}" -ge 1 ] 2>/dev/null && break; sleep {_OPENPANEL_READ_GAP_SECONDS}; done ;; esac; '
             f'printf "CH_EVENT_COUNT=%s\\n" "${{op_ch:-0}}"'
         )
     else:
