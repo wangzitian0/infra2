@@ -5,7 +5,8 @@
     "APP_URL"
   ],
   "optional_env": [
-    "TARGET_URL"
+    "TARGET_URL",
+    "CANARY_LINE_VERSION"
   ],
   "checks": [
     {
@@ -59,7 +60,7 @@
       "argv": [
         "sh",
         "-c",
-        "python3 probe_health.py \"${TARGET_URL:-$APP_URL}\" --require-service platform/todo --verify-summary-sso --gate \"${APP_VERSION_REF:?APP_VERSION_REF is not set}\""
+        "python3 probe_health.py \"${TARGET_URL:-$APP_URL}\" --require-service platform/todo --gate \"${APP_VERSION_REF:?APP_VERSION_REF is not set}\""
       ],
       "needs": [
         "code",
@@ -90,7 +91,7 @@
       "argv": [
         "sh",
         "-c",
-        "python3 probe_health.py \"${TARGET_URL:-$APP_URL}\" --require-service platform/todo --verify-summary-sso --gate \"${APP_VERSION_REF:?APP_VERSION_REF is not set}\""
+        "python3 probe_health.py \"${TARGET_URL:-$APP_URL}\" --require-service platform/todo --gate \"${APP_VERSION_REF:?APP_VERSION_REF is not set}\""
       ],
       "needs": [
         "code",

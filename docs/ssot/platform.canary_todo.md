@@ -16,7 +16,7 @@
 | Runtime verification hooks | `platform/30.todo/runtime-hooks.manifest.json` |
 | Reality check and promotion guard | `tools/canary_verify.py` (`--help`), `common/observability/canary_verify.py`, `common/deploy/promotion_guard.py` |
 | Alert and dashboard | `platform/30.todo/alert_rules.json`, `platform/30.todo/dashboard.json` |
-| Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_canary_verify.py` |
+| Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_canary_verify.py`, `common/tests/test_canary_lines.py` |
 
 Division of work: current: infra2 keeps the deploy declaration, the hooks and environment manifests and the image pin of the Canary by hand in `platform/30.todo/`; target: the Canary publishes its facts in its SDK manifest, and infra2 reads them and writes none by hand (Standing decisions D1, Workspace tier).
 
@@ -24,7 +24,7 @@ Division of work: current: infra2 keeps the deploy declaration, the hooks and en
 
 Plan, slices and state: issue #2239.
 
-Proof rule for an App SDK pin: the Staging train accepts the pin only when the newest Staging gate record of `platform/todo` for that SDK version is green (`verified_sdk_versions` in `common/deploy/stage_record_reader.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`).
+Canary of each SDK line (service key, hosts, check names) and proof rule for an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
 
 ## 2. What Each Check Proves
 

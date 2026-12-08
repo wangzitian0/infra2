@@ -99,7 +99,7 @@ def probe(
     before = production_before(after, root) or ""
     changed = changed_files_from_git(root, before or None, after)
     plan = build_plan(changed, repo_root=root, before=before or None, after=after)
-    required = required_staging_gates(plan)
+    required = required_staging_gates(plan, root)
     try:
         guard(
             after,

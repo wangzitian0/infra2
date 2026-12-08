@@ -141,15 +141,6 @@ def slots_from_yaml_text(text: str) -> tuple[CanarySlot, ...]:
     return slots
 
 
-def max_canary_slot_version(repo_root: Path = REPO_ROOT) -> str | None:
-    """Return the highest ``version`` declared in ``slots.yaml``, or ``None`` if absent."""
-    slots_path = repo_root / CANARY_SLOTS_REL
-    if not slots_path.is_file():
-        return None
-    slots = load_canary_slots(repo_root)
-    return max((s.version for s in slots), key=_version_tuple)
-
-
 def load_canary_slots(repo_root: Path = REPO_ROOT) -> tuple[CanarySlot, ...]:
     """Load and validate ``platform/30.todo/slots.yaml`` against ``compose.yaml``."""
     slots_path = repo_root / CANARY_SLOTS_REL
@@ -293,16 +284,6 @@ def canary_image_from_compose_text(text: str) -> tuple[str, str, str]:
         return preferred
     # Highest semantic version wins across multi-slot compose files.
     return max(candidates, key=lambda item: _version_tuple(item[1]))
-
-
-def canary_sdk_version(repo_root: Path = REPO_ROOT) -> str:
-    """The primary SDK version that the Canary stack of this checkout proves."""
-    return primary_canary_slot(repo_root).version
-
-
-def canary_sdk_unit(repo_root: Path = REPO_ROOT) -> str:
-    """Stage record unit ``sdk:<version>`` of the primary Canary image. Fail closed on error."""
-    return f"sdk:{canary_sdk_version(repo_root)}"
 
 
 CANARY_COMPOSE_RELS: tuple[str, ...] = (

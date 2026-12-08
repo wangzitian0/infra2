@@ -14,14 +14,21 @@ import pytest
 
 import common.deploy.pin_sync_bot as pin_sync_bot
 import common.deploy.reconcile_iac_inputs as reconcile
+from common.deploy.canary_lines import canary_lines
 from common.deploy.canary_pin import (
     CANARY_COMPOSE_RELS,
     CANARY_SLOTS_REL,
     CanaryImageMissing,
-    canary_sdk_version,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _newest_line_version(root: Path) -> str:
+    """The pin of the newest Canary line: the one pin that the SDK bot moves."""
+    return canary_lines(root)[0].version
+
+
 SHA = "a" * 40
 _FAKE_COPY = "finance_report/finance_report/10.app/env.manifest.json"
 
@@ -315,12 +322,14 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
     held_res = pin_sync_bot.sync_app_releases(
         tmp_path,
         apply_repos_yaml=True,
-        verified_sdk_versions_override={"0.0.1"},
+        sdk_verdicts_override={
+            locked_ver: (False, "Canary line has red checks staging_gate#test")
+        },
         runner=_runner,
     )
     assert held_res["updates"] == {}
     assert held_res["repos_yaml_updated"] is False
-    assert "staging_gate" in str(
+    assert "red checks staging_gate#test" in str(
         held_res["apps"]["finance_report/app"]["sdk_held_reason"]
     )
     assert repos_yaml.read_text(encoding="utf-8") == initial_yaml
@@ -329,7 +338,7 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
     ok_res = pin_sync_bot.sync_app_releases(
         tmp_path,
         apply_repos_yaml=True,
-        verified_sdk_versions_override={locked_ver},
+        sdk_verdicts_override={locked_ver: (True, "proved")},
         runner=_runner,
     )
     assert ok_res["updates"] == {"finance_report/app": "v0.2.70"}
@@ -400,8 +409,10 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_test_token")
     monkeypatch.setattr(
         reconcile,
-        "verified_sdk_versions",
-        lambda **_kw: (_ for _ in ()).throw(json.JSONDecodeError("bad json", "{", 1)),
+        "read_sdk_pin_verdicts",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            json.JSONDecodeError("bad json", "{", 1)
+        ),
     )
     with pytest.raises(json.JSONDecodeError):
         pin_sync_bot.sync_app_releases(
@@ -419,7 +430,7 @@ def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
     for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
+    current = _newest_line_version(tmp_path)
     major, minor, patch = (int(part) for part in current.split("."))
     monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {})
 
@@ -450,7 +461,7 @@ def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
     )
     assert res["needs_canary_bump"] is True
     assert res["canary_image_published"] is False and res["pr_created"] is False
-    assert canary_sdk_version(tmp_path) == current
+    assert _newest_line_version(tmp_path) == current
 
     def server_error(version: str) -> str:
         raise urllib.error.HTTPError("u", 503, "unavailable", None, None)
@@ -469,11 +480,11 @@ def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
 def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Skip verified_sdk_versions during a Canary bump and pass wanted={target_sdk} when current."""
+    """Read no stage record during a Canary bump; read the verdict of the target when current."""
     for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
+    current = _newest_line_version(tmp_path)
     major, minor, patch = (int(part) for part in current.split("."))
     newer = f"{major}.{minor}.{patch + 1}"
     monkeypatch.setattr(
@@ -483,10 +494,10 @@ def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
     )
     monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
 
-    def fail_if_scanned(**_kw):
-        raise AssertionError("verified_sdk_versions must not be called during bump")
+    def fail_if_scanned(*_a, **_kw):
+        raise AssertionError("read_sdk_pin_verdicts must not be called during bump")
 
-    monkeypatch.setattr(pin_sync_bot, "verified_sdk_versions", fail_if_scanned)
+    monkeypatch.setattr(pin_sync_bot, "read_sdk_pin_verdicts", fail_if_scanned)
     res_bump = pin_sync_bot.sync_sdk_pins(
         tmp_path,
         create_pr=False,
@@ -498,20 +509,21 @@ def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
     assert res_bump["held_apps"] == ["finance_report/app", "truealpha/app"]
     assert res_bump["eligible_apps"] == []
 
-    calls: list[dict[str, object]] = []
+    calls: list[tuple[list[str], dict[str, object]]] = []
 
-    def fake_verified(**kw):
-        calls.append(kw)
-        return {current}
+    def fake_verdicts(versions, **kw):
+        calls.append((list(versions), kw))
+        return {current: (True, "proved")}
 
-    monkeypatch.setattr(pin_sync_bot, "verified_sdk_versions", fake_verified)
+    monkeypatch.setattr(pin_sync_bot, "read_sdk_pin_verdicts", fake_verdicts)
     res_match = pin_sync_bot.sync_sdk_pins(
         tmp_path,
         create_pr=False,
         latest_sdk=current,
         verified_versions=None,
     )
-    assert calls == [{"repo": "wangzitian0/infra2", "wanted": {current}}]
+    wanted = ([current], {"repo": "wangzitian0/infra2", "repo_root": tmp_path})
+    assert calls == [wanted]
     assert res_match["needs_canary_bump"] is False
     assert res_match["canary_verified"] is True
     assert res_match["held_apps"] == []
@@ -519,8 +531,10 @@ def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
 
     monkeypatch.setattr(
         pin_sync_bot,
-        "verified_sdk_versions",
-        lambda **kw: calls.append(kw) or set(),
+        "read_sdk_pin_verdicts",
+        lambda versions, **kw: (
+            calls.append((list(versions), kw)) or {current: (False, "red")}
+        ),
     )
     res_unverified = pin_sync_bot.sync_sdk_pins(
         tmp_path,
@@ -528,7 +542,7 @@ def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
         latest_sdk=current,
         verified_versions=None,
     )
-    assert calls[-1] == {"repo": "wangzitian0/infra2", "wanted": {current}}
+    assert calls[-1] == wanted
     assert res_unverified["canary_verified"] is False
     assert res_unverified["held_apps"] == ["finance_report/app", "truealpha/app"]
     assert res_unverified["eligible_apps"] == []
@@ -541,7 +555,7 @@ def test_sync_sdk_pins_holds_app_prs_until_canary_verified(
     for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tmp_path / rel)
-    current = canary_sdk_version(tmp_path)
+    current = _newest_line_version(tmp_path)
     major, minor, patch = (int(part) for part in current.split("."))
     target = f"{major}.{minor}.{patch + 1}"
     digest = "sha256:" + "b" * 64
@@ -587,7 +601,7 @@ def test_sync_sdk_pins_holds_app_prs_until_canary_verified(
     assert resolved == [target]
     for rel in CANARY_COMPOSE_RELS:
         assert f"infra2-canary-todo:v{target}@{digest}" in (tmp_path / rel).read_text()
-    assert canary_sdk_version(tmp_path) == target
+    assert _newest_line_version(tmp_path) == target
     assert ["uv", "lock"] not in calls
     added = [argv for argv in calls if argv[:2] == ["git", "add"]]
     assert added and all(rel in added[0] for rel in CANARY_COMPOSE_RELS)

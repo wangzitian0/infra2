@@ -34,7 +34,7 @@ from common.security import registry as secrets_registry
 from common.core import registry as reg
 from common.observability.probe_specs import render_probe_spec_text
 from common.tests.ambient_env import clear_telemetry_env
-from common.deploy.canary_pin import canary_sdk_version
+from common.deploy.canary_lines import canary_lines
 from common.tests.compose_env import compose_services, resolve
 from common.tests.docker_host import DockerHost
 from common.tests.traefik_rules import routers_from_labels, serving_router
@@ -797,7 +797,8 @@ def test_todo_runtime_hooks_manifest_declares_all_five_slots(tmp_path) -> None:
         assert command.endswith(
             ' --gate "${APP_VERSION_REF:?APP_VERSION_REF is not set}"'
         ), gate
-        # An empty ref stops the shell before probe_health runs (#1853 review).
+        # An empty ref stops the shell before probe_health runs (#1853). probe_health
+        # reads CANARY_LINE_VERSION itself and stops when it is empty (#2239).
         empty = subprocess.run(
             ["sh", "-c", command.replace("python3 probe_health.py", "echo")],
             env={
@@ -810,9 +811,9 @@ def test_todo_runtime_hooks_manifest_declares_all_five_slots(tmp_path) -> None:
             timeout=10,
             check=False,
         )
-        assert empty.returncode != 0 and "APP_VERSION_REF is not set" in empty.stderr, (
-            gate
-        )
+        assert empty.returncode != 0, gate
+        assert "APP_VERSION_REF is not set" in empty.stderr, gate
+    assert "CANARY_LINE_VERSION" in manifest.optional_env
     assert "--gate" not in checks["smoke"].argv[-1]
     assert (SERVICE_DIR / "probe_health.py").is_file()
 
@@ -871,8 +872,9 @@ def test_probe_health_gate_fails_on_red_canary_and_sha_mismatch(
         cwd=ROOT,
     ).stdout.strip()
     monkeypatch.chdir(ROOT)
-    pinned = canary_sdk_version()
-    assert probe.pinned_canary_sdk("HEAD") == pinned
+    lines = canary_lines()
+    assert probe.pinned_canary_sdks("HEAD") == {line.version for line in lines}
+    pinned = lines[0].version
     base = {
         "ok": True,
         "service": "platform/todo",
@@ -889,7 +891,26 @@ def test_probe_health_gate_fails_on_red_canary_and_sha_mismatch(
         return probe.main(["https://x.example", *flags])
 
     good = {**base, "canary": {"ok": True, "checked_at": _now()}}
+    gate = ("--gate", "HEAD", "--sdk-version", pinned)
+    assert run(good, *gate) == 0
+    # Each line gates its own SDK; a container of one line fails the gate of another.
+    for line in lines:
+        flags = ("--gate", "HEAD", "--sdk-version", line.version)
+        assert run({**good, "sdk_version": line.version}, *flags) == 0
+        for other in lines:
+            if other.version != line.version:
+                with pytest.raises(AssertionError, match="Canary line SDK"):
+                    run({**good, "sdk_version": other.version}, *flags)
+    # The train gives the line version as CANARY_LINE_VERSION; --sdk-version overrides it.
+    monkeypatch.setenv("CANARY_LINE_VERSION", pinned)
     assert run(good, "--gate", "HEAD") == 0
+    for empty in ("", "  "):
+        monkeypatch.setenv("CANARY_LINE_VERSION", empty)
+        with pytest.raises(SystemExit):
+            run(good, "--gate", "HEAD")  # --gate requires a line version
+    monkeypatch.delenv("CANARY_LINE_VERSION")
+    with pytest.raises(SystemExit):
+        run(good, "--gate", "HEAD")
     for bad in (
         {**base, "canary": {"ok": False, "checked_at": _now()}},
         dict(base),
@@ -899,7 +920,7 @@ def test_probe_health_gate_fails_on_red_canary_and_sha_mismatch(
         {key: value for key, value in good.items() if key != "sdk_version"},
     ):
         with pytest.raises(AssertionError):
-            run(bad, "--gate", "HEAD")
+            run(bad, *gate)
     assert (
         run({**base, "canary": {"ok": False, "checked_at": "t"}}) == 0
     )  # no gate: status only
@@ -938,7 +959,7 @@ def test_probe_health_gate_waits_for_a_verdict_not_a_pass(monkeypatch) -> None:
                     {
                         "ok": True,
                         "git_sha": sha,
-                        "sdk_version": canary_sdk_version(),
+                        "sdk_version": canary_lines()[0].version,
                         "canary": next(calls, canaries[-1]),
                     }
                 )
@@ -949,19 +970,20 @@ def test_probe_health_gate_waits_for_a_verdict_not_a_pass(monkeypatch) -> None:
     green = {"ok": True, "checked_at": _now()}
     red = {"ok": False, "checked_at": _now()}
 
+    gate = ["--gate", "HEAD", "--sdk-version", canary_lines()[0].version]
     serve([pending, pending, green])
-    assert probe.main(["https://x.example", "--gate", "HEAD"]) == 0
+    assert probe.main(["https://x.example", *gate]) == 0
     assert sleeps == [10, 10]
 
     sleeps.clear()
     serve([red])
     with pytest.raises(AssertionError):
-        probe.main(["https://x.example", "--gate", "HEAD"])
+        probe.main(["https://x.example", *gate])
     assert sleeps == []
 
     serve([pending])
     with pytest.raises(AssertionError, match="no canary verdict after 90s"):
-        probe.main(["https://x.example", "--gate", "HEAD"])
+        probe.main(["https://x.example", *gate])
     assert sum(sleeps) >= 90
 
 
@@ -988,7 +1010,8 @@ def test_probe_health_gate_refuses_stale_verdict_and_missing_field_without_wait(
     monkeypatch.setattr(probe.time, "sleep", sleeps.append)
 
     def run(canary) -> int:
-        body = {"ok": True, "git_sha": sha, "sdk_version": canary_sdk_version()}
+        pinned = canary_lines()[0].version
+        body = {"ok": True, "git_sha": sha, "sdk_version": pinned}
         if canary is not None:
             body["canary"] = canary
         monkeypatch.setattr(
@@ -996,7 +1019,9 @@ def test_probe_health_gate_refuses_stale_verdict_and_missing_field_without_wait(
             "poll_until_healthy",
             lambda *a, **k: SimpleNamespace(body=json.dumps(body)),
         )
-        return probe.main(["https://x.example", "--gate", "HEAD"])
+        return probe.main(
+            ["https://x.example", "--gate", "HEAD", "--sdk-version", pinned]
+        )
 
     assert run({"ok": True, "checked_at": _now(-60)}) == 0
     with pytest.raises(AssertionError, match="stale"):
@@ -1153,17 +1178,13 @@ def test_probe_health_gate_fails_closed_for_a_release_without_a_pin(
         "poll_until_healthy",
         lambda *a, **k: SimpleNamespace(body=json.dumps(body)),
     )
-    with pytest.raises(AssertionError, match="no Canary SDK pin found"):
-        probe.main(["https://x.example", "--gate", "HEAD"], pin_reader=lambda _ref: "")
-    with pytest.raises(AssertionError, match="pinned Canary SDK 9.9.9"):
-        probe.main(
-            [
-                "https://x.example",
-                "--gate",
-                "HEAD",
-            ],
-            pin_reader=lambda _ref: "9.9.9",
-        )
+    gate = ["https://x.example", "--gate", "HEAD", "--sdk-version", "9.9.9"]
+    with pytest.raises(AssertionError, match="pins no Canary of SDK 9.9.9"):
+        probe.main(gate, pin_reader=lambda _ref: frozenset())
+    with pytest.raises(AssertionError, match="pins no Canary of SDK 9.9.9"):
+        probe.main(gate, pin_reader=lambda _ref: frozenset({"9.9.8"}))
+    with pytest.raises(AssertionError, match="Canary line SDK 9.9.9"):
+        probe.main(gate, pin_reader=lambda _ref: frozenset({"9.9.9"}))
     monkeypatch.setattr(
         probe,
         "poll_until_healthy",
@@ -1178,18 +1199,14 @@ def test_probe_health_gate_fails_closed_for_a_release_without_a_pin(
         ),
     )
     with pytest.raises(AssertionError, match="stale or unreadable"):
-        probe.main(
-            ["https://x.example", "--gate", "HEAD"], pin_reader=lambda _ref: "9.9.9"
-        )
+        probe.main(gate, pin_reader=lambda _ref: frozenset({"9.9.9"}))
     monkeypatch.setattr(
         probe,
         "poll_until_healthy",
         lambda *a, **k: SimpleNamespace(body="not-json"),
     )
     with pytest.raises(AssertionError, match="invalid JSON"):
-        probe.main(
-            ["https://x.example", "--gate", "HEAD"], pin_reader=lambda _ref: "9.9.9"
-        )
+        probe.main(gate, pin_reader=lambda _ref: frozenset({"9.9.9"}))
 
 
 def test_probe_health_retries_transient_http_zero_and_fails_when_exhausted(

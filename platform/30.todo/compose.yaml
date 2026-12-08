@@ -33,6 +33,7 @@ services:
       S3_KEY_PREFIX: canary/v4-14/
       REDIS_KEY_PREFIX: 'canary:v4-14:probe:'
       CANARY_SERVICE_ID: platform/todo
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
       CANARY_SERVICE_NAME: platform-todo-v4-14
       CANARY_DOMAIN: todo-v4-14${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
@@ -94,7 +95,7 @@ services:
       S3_BUCKET: platform-canary
       S3_KEY_PREFIX: canary/v4-15/
       REDIS_KEY_PREFIX: 'canary:v4-15:probe:'
-      INFRA_SERVICE_ID: platform/todo
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
       CANARY_SERVICE_NAME: platform-todo-v4-15
       CANARY_DOMAIN: todo${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133

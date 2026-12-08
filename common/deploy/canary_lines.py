@@ -1,0 +1,340 @@
+"""The Canary of each supported infra2-sdk line, and the proof rule of an SDK pin (#2239).
+
+``canary_lines()`` is the one reader of the Canary lines. The proof rule, the post hooks,
+``canary_verify``, the public edge and ingress checks and the production promotion check
+read it (#2239 slice 4). Today each line is one slot of ``platform/todo``
+(``platform/30.todo/slots.yaml``).
+
+Proof rule (``sdk_pin_verdicts``): the Staging records of Canary line ``X.Y`` are read newest
+first. The newest proof of the line decides: a record with each check of the line green and a
+``staging_gate`` at version ``P``. A pin passes when it is ``<= P`` and no newer record has a
+red check of the line at a version ``<= P``. A red check at version ``V`` refuses each pin
+``>= V`` at once. An all-green record with no ``staging_gate`` decides nothing. The scan of a
+line ends at its newest proof. A red check of one line does not touch the proof of another
+line.
+
+A record holds a ``staging_gate`` of a line only when its tag deploys the Canary and the
+deploy is not hash-skipped. The smoke prover writes ``smoke`` of each line on a tag that
+deploys a service with no hooks: a red one is a red check of the line, and a green one is
+no proof. The scan reads a window of release tags (``canary_proof_records``), so a line
+has no proof when no tag of that window deployed its Canary (#2265).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from common.deploy.canary_pin import (
+    CANARY_SLOTS_REL,
+    REPO_ROOT,
+    CanarySlot,
+    load_canary_slots,
+    slots_from_yaml_text,
+)
+
+#: The service key of the slots of today. #2239 slice 5 gives line 4.15 its own App row.
+CANARY_SLOT_SERVICE = "platform/todo"
+#: Hook checks that belong to a Canary line. A proof needs ``staging_gate``.
+LINE_CHECKS = frozenset({"smoke", "staging_gate", "prod_gate", "canary_verify"})
+_LINE_CHECK = re.compile(
+    r"(?P<service>[a-z0-9_/-]+):(?P<check>[a-z_]+)#(?P<version>\d+\.\d+\.\d+)\Z"
+)
+_VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
+#: Records written before #2239 slice 4 name no line in a check. Their ``sdk:`` unit names
+#: the one line that their Canary checks proved. #2239 slice 5 deletes this reading.
+_UNLINED_CANARY_CHECKS = {
+    "canary_verify": "canary_verify",
+    f"{CANARY_SLOT_SERVICE}:staging_gate": "staging_gate",
+    f"{CANARY_SLOT_SERVICE}:canary_verify": "canary_verify",
+}
+
+
+def version_key(version: str) -> tuple[int, int, int]:
+    """``X.Y.Z`` as three ints. Raise on any other text."""
+    if not _VERSION.fullmatch(version):
+        raise ValueError(f"infra2-sdk version {version!r} is not X.Y.Z")
+    major, minor, patch = (int(part) for part in version.split("."))
+    return major, minor, patch
+
+
+def line_of(version: str) -> str:
+    """The SDK line ``X.Y`` of release ``X.Y.Z``."""
+    major, minor, _ = version_key(version)
+    return f"{major}.{minor}"
+
+
+@dataclass(frozen=True)
+class CanaryLine:
+    """The Canary of one SDK line: what it deploys, where it answers, how its checks are named."""
+
+    line: str
+    version: str
+    service: str
+    instance: str
+    container_prefix: str
+    signal: str
+    alias: str = ""
+
+    def host(self, environment: str) -> str:
+        """The public host of the line in ``staging`` or ``production``."""
+        return f"todo-{self.instance}{_env_suffix(environment)}.zitian.party"
+
+    def sso_host(self, environment: str) -> str:
+        """The host where the routes of the line need a login, or ``""``.
+
+        Measured 2026-12-07: the slot hosts answer 404 to a request with no login; only the
+        alias ``todo`` (the newest slot) answers with the SSO redirect. #2239 slice 5 gives
+        the Canary App its own SSO host and deletes the alias.
+        """
+        if not self.alias:
+            return ""
+        return f"{self.alias}{_env_suffix(environment)}.zitian.party"
+
+    def public_host(self, environment: str) -> str:
+        """The host that people and the public probes use: the SSO host, else the line host."""
+        return self.sso_host(environment) or self.host(environment)
+
+    def container(self, environment: str) -> str:
+        return f"{self.container_prefix}{_env_suffix(environment)}"
+
+    def check(self, hook: str) -> str:
+        """The stage record check name of ``hook`` for this line."""
+        if hook not in LINE_CHECKS:
+            raise ValueError(f"{hook!r} is not a Canary line check")
+        return f"{self.service}:{hook}#{self.version}"
+
+
+def _env_suffix(environment: str) -> str:
+    if environment in ("production", "prod"):
+        return ""
+    if environment == "staging":
+        return "-staging"
+    raise ValueError(f"unknown Canary environment: {environment!r}")
+
+
+def line_for_slot(slot: CanarySlot) -> CanaryLine:
+    """The Canary line that one slot of ``platform/todo`` serves."""
+    return CanaryLine(
+        line=line_of(slot.version),
+        version=slot.version,
+        service=CANARY_SLOT_SERVICE,
+        instance=slot.slot,
+        container_prefix=slot.container_prefix,
+        # TodoDeployer names the probe of the primary slot without the slot (#2239 slice 5
+        # deletes the primary slot).
+        signal="todo-canary-status"
+        if slot.primary
+        else f"todo-{slot.slot}-canary-status",
+        alias="todo" if slot.primary else "",
+    )
+
+
+def canary_lines(
+    repo_root: Path = REPO_ROOT, *, ref: str = ""
+) -> tuple[CanaryLine, ...]:
+    """The Canary of each supported line, newest line first.
+
+    With ``ref``, read the lines of that git ref of ``repo_root``; raise when the ref has no
+    slot manifest.
+    """
+    if ref:
+        shown = subprocess.run(
+            ["git", "-C", str(repo_root), "show", f"{ref}:{CANARY_SLOTS_REL}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if shown.returncode != 0:
+            raise ValueError(
+                f"cannot read {ref}:{CANARY_SLOTS_REL}: {shown.stderr.strip()}"
+            )
+        slots = slots_from_yaml_text(shown.stdout)
+    else:
+        slots = load_canary_slots(repo_root)
+    lines = [line_for_slot(slot) for slot in slots]
+    if len({item.line for item in lines}) != len(lines):
+        raise ValueError(f"{CANARY_SLOTS_REL} holds two Canaries of one SDK line")
+    return tuple(
+        sorted(lines, key=lambda item: version_key(item.version), reverse=True)
+    )
+
+
+def record_line_checks(record: Mapping) -> dict[str, list[tuple[str, str, bool]]]:
+    """``line -> [(check, version, ok)]`` for each Canary line check of one stage record."""
+    found: dict[str, list[tuple[str, str, bool]]] = {}
+    unlined: list[tuple[str, bool]] = []
+    for chk in record.get("checks") or ():
+        if not isinstance(chk, Mapping):
+            continue
+        name = str(chk.get("name") or "")
+        ok = chk.get("ok") is True
+        if match := _LINE_CHECK.fullmatch(name):
+            if match["check"] in LINE_CHECKS:
+                version = match["version"]
+                found.setdefault(line_of(version), []).append(
+                    (match["check"], version, ok)
+                )
+        elif name in _UNLINED_CANARY_CHECKS:
+            unlined.append((_UNLINED_CANARY_CHECKS[name], ok))
+    if unlined and not found:
+        for unit in record.get("units") or ():
+            version = (
+                str(unit).removeprefix("sdk:") if str(unit).startswith("sdk:") else ""
+            )
+            if _VERSION.fullmatch(version):
+                found.setdefault(line_of(version), []).extend(
+                    (check, version, ok) for check, ok in unlined
+                )
+    return found
+
+
+def _line_decision(
+    line: str, checks: list[tuple[str, str, bool]], subject: str
+) -> tuple[bool, str, str] | None:
+    """``(ok, reason, version)`` when this record decides pins of ``line``, else ``None``.
+
+    A red check gives ``ok`` false; ``version`` is the oldest red version. Each check green
+    with a ``staging_gate`` gives ``ok`` true; ``version`` is the proved version. Each check
+    green with no ``staging_gate`` (an ``operation`` record) does not decide.
+    """
+    red = sorted(
+        ((check, ver) for check, ver, ok in checks if not ok),
+        key=lambda item: (version_key(item[1]), item[0]),
+    )
+    if red:
+        names = ", ".join(sorted(f"{check}#{ver}" for check, ver in red))
+        return (
+            False,
+            f"a Staging record of Canary line {line} ({subject}) has red checks {names}",
+            red[0][1],
+        )
+    gated = [ver for check, ver, _ in checks if check == "staging_gate"]
+    if not gated:
+        return None
+    proved = max(gated, key=version_key)
+    return True, f"Canary line {line} proved {proved} in {subject}", proved
+
+
+def sdk_pin_verdicts(
+    versions: Iterable[str],
+    records: Iterable[Mapping],
+    lines: Iterable[CanaryLine],
+) -> dict[str, tuple[bool, str]]:
+    """``version -> (ok, reason)`` for each pinned SDK version (the proof rule).
+
+    A version needs a supported Canary line (``lines``). ``records`` are Staging records,
+    newest first; they are read once and only until each wanted version is decided.
+
+    - A red check at version ``V`` refuses each open pin ``>= V``. This refusal does not wait
+      for the proof of the line: each proof gives such a pin the same verdict.
+    - The newest proof of the line, of version ``P``, decides each open pin of the line. When
+      a newer record has a red check at a version ``<= P``, each open pin is refused: the
+      proof is not true now. If not, each pin ``<= P`` passes and each pin ``> P`` is refused.
+
+    Thus a red Canary release does not stop an App that pins an older patch that the newest
+    proof covers (#2239), no pin passes on a proof that a newer record made red, and the scan
+    of a line ends at its newest proof.
+    """
+    supported = {item.line for item in lines}
+    wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
+    open_pins = {v for v, line in wanted.items() if line in supported}
+    verdicts: dict[str, tuple[bool, str]] = {}
+    #: line -> (the oldest red version of the records read, the reason of that record).
+    red_seen: dict[str, tuple[str, str]] = {}
+    for record in records if open_pins else ():
+        subject = str(record.get("subject") or "?")
+        for line, checks in record_line_checks(record).items():
+            pins = sorted(v for v in open_pins if wanted[v] == line)
+            decision = _line_decision(line, checks, subject) if pins else None
+            if not decision:
+                continue
+            ok, reason, version = decision
+            if not ok:
+                decided = [p for p in pins if version_key(p) >= version_key(version)]
+                verdicts.update(dict.fromkeys(decided, (False, reason)))
+                if line not in red_seen or version_key(version) < version_key(
+                    red_seen[line][0]
+                ):
+                    red_seen[line] = (version, reason)
+            else:
+                decided = pins
+                red_version, red_reason = red_seen.get(line, ("", ""))
+                for pin in pins:
+                    if red_version and version_key(red_version) <= version_key(version):
+                        verdicts[pin] = (
+                            False,
+                            f"{red_reason}; that record is newer than the proof of "
+                            f"{version} in {subject}",
+                        )
+                    elif version_key(version) < version_key(pin):
+                        verdicts[pin] = (False, f"{reason}, older than {pin}")
+                    else:
+                        verdicts[pin] = (True, reason)
+            open_pins.difference_update(decided)
+        if not open_pins:
+            break
+    for version, line in wanted.items():
+        if line not in supported:
+            verdicts[version] = (
+                False,
+                f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",
+            )
+        elif version in open_pins and line in red_seen:
+            verdicts[version] = (
+                False,
+                f"{red_seen[line][1]}, and no older Staging record that was read proves "
+                f"Canary line {line}",
+            )
+        elif version in open_pins:
+            verdicts[version] = (
+                False,
+                f"no Staging record holds a staging_gate of Canary line {line}",
+            )
+    return {version: verdicts[version] for version in wanted}
+
+
+def read_sdk_pin_verdicts(
+    versions: Iterable[str],
+    *,
+    repo: str = "",
+    token: str = "",
+    opener: Callable | None = None,
+    lines: Iterable[CanaryLine] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, tuple[bool, str]]:
+    """``sdk_pin_verdicts`` over the Staging records of the GitHub repository ``repo``."""
+    from common.deploy.stage_record_reader import canary_proof_records, open_url
+
+    resolved_repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
+    resolved_token = (
+        token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN", "")
+    )
+    if not (resolved_repo and resolved_token):
+        raise ValueError("read_sdk_pin_verdicts requires repo and token")
+    return sdk_pin_verdicts(
+        versions,
+        canary_proof_records(
+            resolved_repo,
+            resolved_token,
+            release_tags_newest_first(repo_root),
+            opener or open_url,
+        ),
+        canary_lines(repo_root) if lines is None else lines,
+    )
+
+
+def release_tags_newest_first(repo_root: Path = REPO_ROOT) -> list[str]:
+    """The infra2 release tags merged into HEAD of ``repo_root``, newest first."""
+    from common.deploy.release_markers import RELEASE_TAG_RE, _merged_release_tags
+
+    return [
+        tag
+        for tag in _merged_release_tags("v*.*.*", repo_root=repo_root)
+        if RELEASE_TAG_RE.fullmatch(tag)
+    ]

@@ -10,6 +10,7 @@ the fake GitHub of test_stage_records.py.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import subprocess
@@ -18,9 +19,12 @@ from pathlib import Path
 import pytest
 
 from common.deploy import promotion_guard as guard
+from common.deploy.canary_lines import canary_lines
+from common.deploy.canary_pin import CANARY_SLOTS_REL
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
+from common.tests.test_canary_lines import two_line_repo
 from common.tests.test_stage_records import FakeGitHub, _record
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +55,11 @@ def repo(tmp_path) -> Path:
         "schema_version: 1\nrepositories:\n"
         "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.61\n",
         encoding="utf-8",
+    )
+    # The promotion reads the Canary lines at the release tag (#2239).
+    (root / CANARY_SLOTS_REL).parent.mkdir(parents=True)
+    (root / CANARY_SLOTS_REL).write_text(
+        (ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"), encoding="utf-8"
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", ".")
@@ -105,12 +114,15 @@ def _green(
     st = _record(subject=f"tag:{TAG}", run=1)
     st["checks"] = [
         *st["checks"],
-        {
-            "name": "platform/todo:staging_gate",
-            "ok": True,
-            "detail": f"[{TAG}] todo gate ok",
-            "seconds": 1.0,
-        },
+        *(
+            {
+                "name": line.check("staging_gate"),
+                "ok": True,
+                "detail": f"[{TAG}] todo gate ok",
+                "seconds": 1.0,
+            }
+            for line in canary_lines()
+        ),
     ]
     world.add(st, run=1, **(staging or {}))
     ci_record = _record(env=writer.CI_ENV, subject=f"sha:{world.commit}", run=2)
@@ -467,9 +479,10 @@ def test_the_guard_reads_only_the_artifact_and_run_endpoints() -> None:
     }, endpoints
 
 
-def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_changes() -> (
-    None
-):
+def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_changes(
+    tmp_path,
+) -> None:
+    lines_repo = two_line_repo(tmp_path)
     for changed in (
         "platform/12.alerting/compose.yaml",
         "common/deploy/reconcile_iac_inputs.py",
@@ -479,8 +492,20 @@ def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_ch
     ):
         plan = reconcile.build_plan([changed], after="v3.2.14", app_release_tags={})
         assert "platform/todo" in plan.selected, changed
-        assert guard.required_staging_gates(plan) == {"platform/todo": "v3.2.14"}, (
-            changed
+        assert plan.canary_version_ref == "v3.2.14", changed
+        # One gate of each Canary line of the staged release, not of the checkout (#2239).
+        staged = dataclasses.replace(plan, canary_version_ref="v1.0.0")
+        assert guard.required_staging_gates(staged, lines_repo) == {
+            "platform/todo:staging_gate#4.14.4": "v1.0.0"
+        }, changed
+        head = dataclasses.replace(plan, canary_version_ref="HEAD")
+        assert guard.required_staging_gates(head, lines_repo) == {
+            "platform/todo:staging_gate#4.15.6": "HEAD",
+            "platform/todo:staging_gate#4.14.4": "HEAD",
+        }, changed
+    with pytest.raises(ValueError, match="cannot read v9.9.9"):
+        guard.required_staging_gates(
+            dataclasses.replace(plan, canary_version_ref="v9.9.9"), lines_repo
         )
 
 
@@ -488,21 +513,31 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     tmp_path, monkeypatch
 ) -> None:
     """Phase 3: live Prod /api/health failure and unverified/revoked uv.lock SDK refuse."""
-    guard.check_prod_canary_health(
-        domain="example.test",
-        http_get=lambda _u, _t: (
-            200,
-            json.dumps({"ok": True, "canary": {"ok": True}}),
-        ),
-    )
+    served = two_line_repo(tmp_path)
+    probed: list[str] = []
+    ok_reply = (200, json.dumps({"ok": True, "canary": {"ok": True}}))
+    for ref, hosts in (
+        ("v1.0.0", ["todo-v4-14.zitian.party"]),
+        ("HEAD", ["todo-v4-15.zitian.party", "todo-v4-14.zitian.party"]),
+    ):
+        probed.clear()
+        guard.check_prod_canary_health(
+            served_ref=ref,
+            repo_root=served,
+            http_get=lambda url, _t: probed.append(url) or ok_reply,
+        )
+        # The production host of each line of the served release (#2239).
+        assert probed == [f"https://{host}/api/health" for host in hosts], ref
     for bad in (
         (503, json.dumps({"ok": False, "canary": {"ok": False}})),
         (200, json.dumps({"ok": True, "canary": {"ok": False}})),
         (200, "not-json"),
     ):
-        with pytest.raises(SystemExit, match="live prod todo canary"):
+        with pytest.raises(SystemExit, match="live prod canary"):
             guard.check_prod_canary_health(
-                domain="example.test", http_get=lambda _u, _t, reply=bad: reply
+                served_ref="v1.0.0",
+                repo_root=served,
+                http_get=lambda _u, _t, reply=bad: reply,
             )
 
     repo = tmp_path / "uvrepo"
@@ -516,12 +551,20 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     _git(repo, "commit", "-q", "-m", "lock 4.9.1")
     _git(repo, "tag", "v3.2.14")
 
-    with pytest.raises(SystemExit, match="no unrevoked Canary staging_gate pass"):
+    with pytest.raises(SystemExit, match=r"sdk 4\.9\.1: red line"):
         guard.assert_uv_lock_sdk_verified(
-            "v3.2.14", repo, repo="o/r", token="tok", verified_versions={"4.9.0"}
+            "v3.2.14",
+            repo,
+            repo="o/r",
+            token="tok",
+            verdicts={"4.9.0": (True, "x"), "4.9.1": (False, "red line")},
+        )
+    with pytest.raises(SystemExit, match=r"sdk 4\.9\.1: no verdict"):
+        guard.assert_uv_lock_sdk_verified(
+            "v3.2.14", repo, repo="o/r", token="tok", verdicts={"4.9.0": (True, "x")}
         )
     guard.assert_uv_lock_sdk_verified(
-        "v3.2.14", repo, repo="o/r", token="tok", verified_versions={"4.9.1"}
+        "v3.2.14", repo, repo="o/r", token="tok", verdicts={"4.9.1": (True, "x")}
     )
 
     # If uv.lock exists on disk in repo but is missing at `after`, fail closed.
@@ -531,8 +574,38 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     (repo / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="cannot read v3.2.15:uv.lock"):
         guard.assert_uv_lock_sdk_verified(
-            "v3.2.15", repo, repo="o/r", token="tok", verified_versions={"4.9.1"}
+            "v3.2.15", repo, repo="o/r", token="tok", verdicts={"4.9.1": (True, "x")}
         )
+
+
+def test_require_upstream_post_checks_the_canary_of_the_release_that_production_serves(
+    repo, monkeypatch
+) -> None:
+    """`before` is the release that production serves until the deploy; a promotion probe
+    has no `before` and checks the candidate (#2239).
+
+    ### Mutation evidence
+    - `served_ref=after` fails this test.
+    """
+    seen: list[str] = []
+
+    def _stop(*, served_ref: str, **_k):
+        seen.append(served_ref)
+        raise SystemExit("::error::stop after the health check")
+
+    monkeypatch.setattr(guard, "check_prod_canary_health", _stop)
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
+    for before in ("v0.9.0", ""):
+        with pytest.raises(SystemExit, match="stop after the health check"):
+            guard.require_upstream_post(
+                TAG,
+                repo,
+                before=before,
+                required={"finance_report/app": "v0.2.61"},
+                releases=lambda *_a, **_k: [],
+                env=env,
+            )
+    assert seen == ["v0.9.0", TAG]
 
 
 def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlock(
@@ -577,7 +650,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
         TAG,
         repo,
         before="",
-        required={"platform/todo": TAG},
+        required={canary_lines()[0].check("staging_gate"): TAG},
         releases=lambda *_a, **_k: [],
         env=env,
     )

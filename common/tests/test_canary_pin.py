@@ -14,11 +14,10 @@ from common.deploy.canary_pin import (
     CANARY_IMAGE_REPOSITORY,
     CanaryPinError,
     canary_image_from_compose_text,
-    canary_sdk_unit,
-    canary_sdk_version,
     in_app_sdk_range,
 )
 from common.deploy import reconcile_iac_inputs as reconcile
+from common.deploy.canary_lines import canary_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DIGEST = "sha256:" + "a" * 64
@@ -35,7 +34,7 @@ def test_the_checkout_pins_one_published_canary_image() -> None:
     assert ref == f"{CANARY_IMAGE_REPOSITORY}:v{version}@{digest}"
     assert re.fullmatch(r"\d+\.\d+\.\d+", version)
     assert in_app_sdk_range(version)
-    assert canary_sdk_version() == version
+    assert canary_lines()[0].version == version
 
 
 def test_the_preview_compose_runs_the_same_canary_image() -> None:
@@ -75,9 +74,10 @@ def test_an_invalid_pin_fails_closed(todo: str, reason: str) -> None:
         canary_image_from_compose_text(_compose(todo))
 
 
-def test_the_sdk_unit_names_the_canary_image_not_the_runner(
+def test_the_line_checks_name_the_canary_image_not_the_runner(
     tmp_path, monkeypatch
 ) -> None:
+    """A Canary check names the SDK of the slot image; the plan writes no ``sdk:`` unit (#2239)."""
     compose = tmp_path / "platform/30.todo/compose.yaml"
     compose.parent.mkdir(parents=True)
     compose.write_text(
@@ -104,11 +104,10 @@ def test_the_sdk_unit_names_the_canary_image_not_the_runner(
         "  primary: true\n",
         encoding="utf-8",
     )
-    assert canary_sdk_unit(tmp_path) == "sdk:9.8.7"
-    monkeypatch.setattr(canary_pin, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(reconcile, "canary_sdk_unit", lambda: canary_sdk_unit(tmp_path))
+    (line,) = canary_lines(tmp_path)
+    assert line.check("staging_gate") == "platform/todo:staging_gate#9.8.7"
     plan = reconcile.build_plan(["platform/12.alerting/compose.yaml"])
-    assert reconcile.plan_units(plan)[-1] == "sdk:9.8.7"
+    assert not [u for u in reconcile.plan_units(plan) if u.startswith("sdk:")]
 
 
 def _one_slot_tree(tmp_path: Path, command: str) -> Path:
@@ -159,7 +158,7 @@ def test_a_slot_command_with_the_migration_step_last_loads(tmp_path: Path) -> No
 
 def test_an_unreadable_pin_fails_closed(tmp_path) -> None:
     with pytest.raises((FileNotFoundError, CanaryPinError)):
-        canary_sdk_unit(tmp_path)
+        canary_lines(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -366,7 +365,7 @@ def test_a_verified_sdk_outside_the_range_is_still_held(monkeypatch) -> None:
         reconcile.UnverifiedSdkError, match="outside the accepted app range"
     ):
         reconcile.assert_app_sdk_version_verified(
-            "finance_report/app", "v0.0.1", verified_versions={"4.4.0"}
+            "finance_report/app", "v0.0.1", verdicts={"4.4.0": (True, "test")}
         )
 
 
@@ -374,25 +373,22 @@ def test_an_sdk_inside_the_range_still_needs_the_canary(monkeypatch) -> None:
     monkeypatch.setattr(
         reconcile, "locked_sdk_version_for_app_ref", lambda *a, **k: "4.10.0"
     )
-    with pytest.raises(reconcile.UnverifiedSdkError, match="has not passed"):
+    with pytest.raises(reconcile.UnverifiedSdkError, match="4.10.0: red line"):
         reconcile.assert_app_sdk_version_verified(
-            "finance_report/app", "v0.0.1", verified_versions={"4.9.0"}
+            "finance_report/app",
+            "v0.0.1",
+            verdicts={"4.9.0": (True, "test"), "4.10.0": (False, "red line")},
+        )
+    with pytest.raises(reconcile.UnverifiedSdkError, match="4.10.0: no verdict"):
+        reconcile.assert_app_sdk_version_verified(
+            "finance_report/app", "v0.0.1", verdicts={"4.9.0": (True, "test")}
         )
     assert (
         reconcile.assert_app_sdk_version_verified(
-            "finance_report/app", "v0.0.1", verified_versions={"4.10.0"}
+            "finance_report/app", "v0.0.1", verdicts={"4.10.0": (True, "proved")}
         )
         == "4.10.0"
     )
-
-
-def test_plan_units_fail_closed_when_the_pin_is_unreadable(
-    tmp_path, monkeypatch
-) -> None:
-    monkeypatch.setattr(reconcile, "canary_sdk_unit", lambda: canary_sdk_unit(tmp_path))
-    plan = reconcile.build_plan(["platform/12.alerting/compose.yaml"])
-    with pytest.raises((FileNotFoundError, CanaryPinError)):
-        reconcile.plan_units(plan)
 
 
 def test_canary_verify_production_fallback_never_reads_the_new_pin(tmp_path) -> None:
@@ -431,7 +427,7 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
     slots = load_canary_slots(REPO_ROOT)
     assert set(probe.CANARY_PIN_RE.findall(real)) == {s.version for s in slots}
     primary = next(s.version for s in slots if s.primary)
-    assert canary_image_from_compose_text(real)[1] == canary_sdk_version() == primary
+    assert canary_image_from_compose_text(real)[1] == primary
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",
@@ -463,37 +459,29 @@ def test_rewrite_canary_pin_replaces_exactly_one_pin() -> None:
         rewrite_canary_pin(text, "latest", new_digest)
 
 
-def test_app_sdk_check_fails_fast_when_newer_than_active_canary_slots(
-    monkeypatch, tmp_path
+def test_an_app_sdk_of_a_line_with_no_canary_fails_before_any_record_read(
+    monkeypatch,
 ) -> None:
-    """Versions strictly newer than slots.yaml fail closed before any stage-record scan."""
-    import shutil
-    from common.deploy.canary_pin import (
-        CANARY_SLOTS_REL,
-        REPO_ROOT,
-        max_canary_slot_version,
-    )
+    """A version of a line that no Canary serves fails closed with no stage-record read."""
+    from common.deploy import canary_lines as lines_mod
+    from common.deploy import stage_record_reader
 
-    (tmp_path / CANARY_SLOTS_REL).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(REPO_ROOT / CANARY_SLOTS_REL, tmp_path / CANARY_SLOTS_REL)
-    max_slot = max_canary_slot_version(tmp_path)
-    assert max_slot is not None
-    major, minor, patch = (int(p) for p in max_slot.split("."))
-    unverified_future = f"{major}.{minor}.{patch + 1}"
+    newest = canary_lines()[0].version
+    major, minor, _ = (int(p) for p in newest.split("."))
+    no_canary_line = f"{major}.{minor + 1}.0"
 
+    def no_read(*_a, **_k):
+        pytest.fail("must refuse without a read of the stage records")
+        yield {}
+
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(stage_record_reader, "canary_proof_records", no_read)
+    monkeypatch.setattr(lines_mod, "release_tags_newest_first", lambda *_a: [])
     monkeypatch.setattr(
-        reconcile, "locked_sdk_version_for_app_ref", lambda *_a, **_k: unverified_future
+        reconcile, "locked_sdk_version_for_app_ref", lambda *_a, **_k: no_canary_line
     )
-    monkeypatch.setattr(
-        reconcile,
-        "verified_sdk_versions",
-        lambda **_k: pytest.fail("must short-circuit without scanning stage records"),
-    )
-    with pytest.raises(reconcile.UnverifiedSdkError, match="newer than active"):
-        reconcile.assert_app_sdk_versions_verified(
-            [("finance_report/app", "v9.9.9")],
-            repo_root=tmp_path,
-        )
+    with pytest.raises(reconcile.UnverifiedSdkError, match="no Canary serves SDK line"):
+        reconcile.assert_app_sdk_versions_verified([("finance_report/app", "v9.9.9")])
 
 
 def test_resolve_canary_digest_reads_the_registry_header() -> None:

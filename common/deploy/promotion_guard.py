@@ -18,12 +18,12 @@ from typing import Any
 
 from common.core._sdk_wire import sdk_version_from_lock_text
 from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
-from common.deploy.canary_pin import (
-    APP_SDK_RANGE,
-    _version_tuple,
-    in_app_sdk_range,
-    max_canary_slot_version,
+from common.deploy.canary_lines import (
+    CANARY_SLOT_SERVICE,
+    canary_lines,
+    read_sdk_pin_verdicts,
 )
+from common.deploy.canary_pin import APP_SDK_RANGE, in_app_sdk_range
 from common.deploy.dependencies import matches_service_dependencies
 from common.deploy.stage_record import CI_ENV
 from common.deploy.stage_record_reader import (
@@ -31,13 +31,16 @@ from common.deploy.stage_record_reader import (
     open_url,
     read_record,
     staging_gates_verdict,
-    verified_sdk_versions,
 )
 from common.deploy.stage_hooks import stage_hook_plan
 
 
-def required_staging_gates(plan: Any) -> dict[str, str]:
-    """``service -> release tag`` of each App or platform/todo release this promotion carries (#1563)."""
+def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str, str]:
+    """``gate -> release tag`` of each App or Canary release this promotion carries (#1563).
+
+    A Canary release needs the ``staging_gate`` of each Canary line of that release, read at
+    the release tag, not in this checkout (#2239).
+    """
     required = {
         svc: tag
         for svc in sorted(plan.selected)
@@ -46,21 +49,46 @@ def required_staging_gates(plan: Any) -> dict[str, str]:
     canary_ref = str(getattr(plan, "canary_version_ref", "") or "").strip()
     changed_files = getattr(plan, "changed_files", ()) or ()
     platform_or_shared = (
-        "platform/todo" in plan.selected
-        or matches_service_dependencies("platform/todo", changed_files)
+        CANARY_SLOT_SERVICE in plan.selected
+        or matches_service_dependencies(CANARY_SLOT_SERVICE, changed_files)
     )
     if canary_ref and platform_or_shared:
-        required["platform/todo"] = canary_ref
+        lines = (
+            canary_lines(ref=canary_ref)
+            if repo_root is None
+            else canary_lines(repo_root, ref=canary_ref)
+        )
+        for line in lines:
+            required[line.check("staging_gate")] = canary_ref
     return required
 
 
 def check_prod_canary_health(
     *,
-    domain: str = "zitian.party",
+    served_ref: str,
+    repo_root: Path | None = None,
     http_get: Callable[[str, float], tuple[int, str]] | None = None,
 ) -> None:
-    """Require live production Canary Todo /api/health and canary verdict to pass."""
-    url = f"https://todo.{domain.strip()}{APP_HEALTH_PATH}"
+    """Require the live production /api/health and canary verdict of each Canary line to pass.
+
+    The lines are those of ``served_ref``, the release that production serves (#2239).
+    """
+    lines = (
+        canary_lines(ref=served_ref)
+        if repo_root is None
+        else canary_lines(repo_root, ref=served_ref)
+    )
+    for line in lines:
+        _check_prod_canary_url(
+            f"https://{line.host('production')}{APP_HEALTH_PATH}", http_get=http_get
+        )
+
+
+def _check_prod_canary_url(
+    url: str,
+    *,
+    http_get: Callable[[str, float], tuple[int, str]] | None = None,
+) -> None:
     try:
         if http_get is not None:
             status, raw = http_get(url, 10.0)
@@ -73,17 +101,17 @@ def check_prod_canary_health(
                 raw = resp.read().decode("utf-8", errors="replace")
     except Exception as exc:  # noqa: BLE001
         raise SystemExit(
-            f"::error::upstream_post refused: live prod todo canary health failed ({exc})"
+            f"::error::upstream_post refused: live prod canary {url} failed ({exc})"
         ) from exc
     if status != 200:
         raise SystemExit(
-            f"::error::upstream_post refused: live prod todo canary returned HTTP {status}"
+            f"::error::upstream_post refused: live prod canary {url} returned HTTP {status}"
         )
     try:
         body = json.loads(raw)
     except ValueError as exc:
         raise SystemExit(
-            f"::error::upstream_post refused: live prod todo canary returned invalid JSON ({exc})"
+            f"::error::upstream_post refused: live prod canary {url} returned invalid JSON ({exc})"
         ) from exc
     canary = body.get("canary") if isinstance(body, dict) else None
     if (
@@ -93,7 +121,7 @@ def check_prod_canary_health(
         or canary.get("ok") is not True
     ):
         raise SystemExit(
-            f"::error::upstream_post refused: live prod todo canary unhealthy ({body!r})"
+            f"::error::upstream_post refused: live prod canary {url} unhealthy ({body!r})"
         )
 
 
@@ -103,9 +131,9 @@ def assert_uv_lock_sdk_verified(
     *,
     repo: str,
     token: str,
-    verified_versions: set[str] | None = None,
+    verdicts: Mapping[str, tuple[bool, str]] | None = None,
 ) -> None:
-    """When ``uv.lock`` exists at ``after``, require its infra2-sdk version to be Canary-verified."""
+    """When ``uv.lock`` exists at ``after``, require the Canary proof of its infra2-sdk version."""
     shown = subprocess.run(
         ["git", "-C", str(repo_root), "show", f"{after}:uv.lock"],
         capture_output=True,
@@ -130,26 +158,18 @@ def assert_uv_lock_sdk_verified(
             f"::error::upstream_post refused: {after}:uv.lock pins infra2-sdk {sdk_ver}, "
             f"outside range [{low}, {high})"
         )
-    if verified_versions is None:
-        max_canary = max_canary_slot_version(repo_root)
-        if max_canary is not None and _version_tuple(sdk_ver) > _version_tuple(
-            max_canary
-        ):
-            raise SystemExit(
-                f"::error::upstream_post refused: {after}:uv.lock pins infra2-sdk {sdk_ver}, "
-                f"newer than active Canary slots (max={max_canary})"
-            )
-    verified = (
-        set(verified_versions)
-        if verified_versions is not None
-        else verified_sdk_versions(
-            repo=repo, token=token, opener=open_url, wanted={sdk_ver}
+    found = (
+        dict(verdicts)
+        if verdicts is not None
+        else read_sdk_pin_verdicts(
+            [sdk_ver], repo=repo, token=token, opener=open_url, repo_root=repo_root
         )
     )
-    if sdk_ver not in verified:
+    ok, reason = found.get(sdk_ver, (False, "no verdict"))
+    if not ok:
         raise SystemExit(
-            f"::error::upstream_post refused: {after}:uv.lock pins infra2-sdk {sdk_ver}, "
-            f"which has no unrevoked Canary staging_gate pass (verified={sorted(verified)})"
+            f"::error::upstream_post refused: {after}:uv.lock pins infra2-sdk {sdk_ver}: "
+            f"{reason}"
         )
 
 
@@ -183,9 +203,8 @@ def require_upstream_post(
         text=True,
         check=True,
     ).stdout.strip()
-    domain = (env.get("INTERNAL_DOMAIN") or "zitian.party").strip()
-    if "platform/todo" not in required:
-        check_prod_canary_health(domain=domain)
+    if not any(gate.startswith(f"{CANARY_SLOT_SERVICE}:") for gate in required):
+        check_prod_canary_health(served_ref=before or after, repo_root=repo_root)
     assert_uv_lock_sdk_verified(after, repo_root, repo=repo, token=token)
     staging_env = stage_hook_plan("staging").stage_id
 
