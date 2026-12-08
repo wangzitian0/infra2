@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from common.core.constants import _load_service_to_submodule_path, load_app_sdk_locks
+from common.core.constants import (
+    PROD_PROMPT_AGE_HOURS,
+    PROD_PROMPT_PRS,
+    _load_service_to_submodule_path,
+    load_app_sdk_locks,
+)
 from common.core.harness.prod_queue import ProductionQueue, render_queue_lines
 from common.core.harness.manifest import (
     HEALTH_ENVIRONMENTS,
@@ -553,7 +558,7 @@ def _compute_train_gate(
             oldest_hours = age
     if not per_repo:
         return None
-    prompt = total_prs >= 15 or oldest_hours >= 48.0
+    prompt = total_prs >= PROD_PROMPT_PRS or oldest_hours >= PROD_PROMPT_AGE_HOURS
     return {
         "total_unpromoted_prs": total_prs,
         "oldest_unpromoted_age_hours": oldest_hours,

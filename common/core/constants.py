@@ -34,6 +34,11 @@ APP_HEALTH_PATH = "/api/health"
 PUBLIC_PROBE_ATTEMPTS = 4
 PUBLIC_PROBE_PAUSE_SECONDS = 3.0
 
+# The production promotion question (`[PROD GATEKEEPER]`). The train asks it when this many
+# merged PRs wait after the served production release, or when the oldest of them waits this long.
+PROD_PROMPT_PRS = 16
+PROD_PROMPT_AGE_HOURS = 48.0
+
 # GitHub Repository Configuration
 GITHUB_OWNER = "wangzitian0"
 GITHUB_REPO = "infra2"
