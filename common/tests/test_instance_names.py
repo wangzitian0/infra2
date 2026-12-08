@@ -28,7 +28,6 @@ from common.deploy.env_config import (
 from common.deploy.instance_names import (
     EXCEPTIONS,
     REPO_ROOT,
-    REPOS_YAML,
     AppRow,
     instance_names,
     load_app_rows,
@@ -37,6 +36,8 @@ from common.deploy.instance_names import (
     validate_rows,
 )
 from common.security.registry import SERVICES as SECRET_SERVICES
+
+REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
 
 # The stack directory of each owner (an own store or a service) of each App row.
 OWNER_DIRS = {

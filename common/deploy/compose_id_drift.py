@@ -42,7 +42,7 @@ def compose_ids(client, target: ComposeTarget, projects=None) -> list[str]:
         if project.get("name") != target.project_name:
             continue
         for env in project.get("environments") or ():
-            if normalize_env_name(env.get("name") or "") != target.dokploy_env_name:
+            if _env_name(env) != target.dokploy_env_name:
                 continue
             for compose in env.get("compose") or ():
                 if compose.get("name") != target.compose_name:
@@ -54,6 +54,17 @@ def compose_ids(client, target: ComposeTarget, projects=None) -> list[str]:
                     )
                 found.append(str(compose_id))
     return found
+
+
+def _env_name(env) -> str | None:
+    """The normalized name of a Dokploy environment. A blank or invalid name is no target."""
+    name = str(env.get("name") or "").strip()
+    if not name:
+        return None
+    try:
+        return normalize_env_name(name)
+    except ValueError:
+        return None
 
 
 def _where(target: ComposeTarget) -> str:

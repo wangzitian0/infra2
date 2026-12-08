@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 
 from common.core._sdk_wire import field_store_key, parse_env_manifest_dict
 from common.core.constants import REPO_ROOT
-from common.deploy.instance_names import load_app_rows
 
 # The SERVICES table is plain data and is read by contexts without the SDK (the ops-checks
 # vault audit installs neither the SDK nor a manifest loader); only manifest loading needs
@@ -66,7 +65,7 @@ class Service:
         return self.source_env is not None
 
 
-_INFRA_SERVICES: tuple[Service, ...] = (
+SERVICES: tuple[Service, ...] = (
     Service(
         "bootstrap/06.iac_runner",
         "bootstrap",
@@ -129,71 +128,68 @@ _INFRA_SERVICES: tuple[Service, ...] = (
         "todo",
         ("platform/30.todo/env.manifest.json",),
     ),
-)
-
-# The facts of an App service that are not names. A key is a service key of the App table.
-_APP_SERVICE_OPTIONS: dict[str, dict[str, tuple[str, ...]]] = {
-    "finance_report/app": {
+    Service(
+        "finance_report/finance_report/01.postgres",
+        "finance_report",
+        "postgres",
+        ("finance_report/finance_report/01.postgres/env.manifest.json",),
+    ),
+    Service(
+        "finance_report/finance_report/02.redis",
+        "finance_report",
+        "redis",
+        ("finance_report/finance_report/02.redis/env.manifest.json",),
+    ),
+    Service(
+        "truealpha/truealpha/01.postgres",
+        "truealpha",
+        "postgres",
+        ("truealpha/truealpha/01.postgres/env.manifest.json",),
+    ),
+    # App stacks: the stack baseline manifest lives in the stack directory (#1320);
+    # at deploy time the receiver merges the deployed release manifest on top of it
+    # to render the Vault Agent template. Environment-specific config (S3 endpoint,
+    # rate limits, telemetry) lives in the compose file / Deployer, not in the template.
+    Service(
+        "finance_report/finance_report/10.app",
+        "finance_report",
+        "app",
+        ("finance_report/finance_report/10.app/env.manifest.json",),
         # _ensure_s3_bucket reads the bucket name back to decide whether the scoped
         # user already exists; the compose supplies the same name to the container.
-        "store_only_keys": ("S3_BUCKET",),
-        "preview_exclude_envs": ("DATABASE_URL", "REDIS_URL", "PREVIEW_DATABASE_URL"),
-    },
-    "truealpha/app": {
+        store_only_keys=("S3_BUCKET",),
+        preview_source_env="staging",
+        preview_exclude_envs=("DATABASE_URL", "REDIS_URL", "PREVIEW_DATABASE_URL"),
+    ),
+    Service(
+        "truealpha/truealpha/10.app",
+        "truealpha",
+        "app",
+        ("truealpha/truealpha/10.app/env.manifest.json",),
         # same bucket-provisioning read as finance_report/app
-        "store_only_keys": ("S3_BUCKET",),
-        "mirror_to_1password_keys": ("MCP_BEARER_TOKEN",),
-        "preview_exclude_envs": (
+        store_only_keys=("S3_BUCKET",),
+        mirror_to_1password_keys=("MCP_BEARER_TOKEN",),
+        preview_source_env="staging",
+        preview_exclude_envs=(
             "DATABASE_URL",
             "MIGRATIONS_DATABASE_URL",
             "PREVIEW_DATABASE_URL",
         ),
-    },
-    "truealpha/data_engine": {
+    ),
+    Service(
+        "truealpha/truealpha/20.data_engine",
+        "truealpha",
+        "data_engine",
+        ("truealpha/truealpha/20.data_engine/env.manifest.json",),
         # Capture governance approval and bucket name remain in Vault until migrated
         # to the release/decision plane; immutable release coordinates (IMAGE_DIGEST,
         # GIT_COMMIT_SHA, RELEASE_ID) resolve at deploy time from DEPLOY_VERSION_REF.
-        "store_only_keys": ("CAPTURE_APPROVED_BY", "S3_BUCKET"),
-    },
-}
-
-
-def app_services(root: Path = ROOT, table: Path | None = None) -> tuple[Service, ...]:
-    """The services of each App row: each own store, then ``app`` and each companion.
-
-    The App table gives the project, the service and the stack directory
-    (``AppRow.stack_directory``); the manifest is ``env.manifest.json`` there. The
-    service ``app`` has a Preview that reads the staging secrets. No file is read, so a
-    file set without the App trees gives the same services.
-    """
-    rows = load_app_rows(table or root / "harness" / "repos.yaml")
-    stores: list[Service] = []
-    services: list[Service] = []
-    for row in rows:
-        for name in row.owners:
-            directory = row.stack_directory(name)
-            options: dict[str, object] = dict(
-                _APP_SERVICE_OPTIONS.get(f"{row.id}/{name}", {})
-            )
-            if name == "app":
-                options["preview_source_env"] = "staging"
-            (services if name in row.services else stores).append(
-                Service(
-                    directory,
-                    row.id,
-                    name,
-                    (f"{directory}/env.manifest.json",),
-                    **options,  # type: ignore[arg-type]
-                )
-            )
-    return (*stores, *services)
-
-
-# App stacks: the stack baseline manifest lives in the stack directory (#1320);
-# at deploy time the receiver merges the deployed release manifest on top of it
-# to render the Vault Agent template. Environment-specific config (S3 endpoint,
-# rate limits, telemetry) lives in the compose file / Deployer, not in the template.
-SERVICES: tuple[Service, ...] = (*_INFRA_SERVICES, *app_services())
+        store_only_keys=(
+            "CAPTURE_APPROVED_BY",
+            "S3_BUCKET",
+        ),
+    ),
+)
 
 
 def manifest_file(path: str, *, root: Path = ROOT) -> Path:

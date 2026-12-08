@@ -77,7 +77,7 @@ services:
       - tools/infra_probe_runner.py
       - tools/observability_roundtrip_probe.py
       - tools/sdk_requirement.py
-      - harness/repos.yaml
+      - harness/apps.yaml
       - platform/*/deploy.py
       - platform/30.todo/slots.yaml
       - finance_report/finance_report/*/deploy.py
@@ -85,24 +85,21 @@ services:
       - uv.lock
 
   # platform/signoz renders otel-collector-config.yaml on the host (#1438). The
-  # CORS allow-list in that file comes from `cors_allowed_origins()`, which reads
-  # `env_config.py` and, through `service_spec()`, `contract.py`. Both read the App
-  # table (`instance_names.py`, `harness/repos.yaml`). A change to one of them
-  # changes the rendered file, so it must flip this hash. The test
-  # `test_rendered_template_source_modules_are_hash_dependencies` derives this list
-  # from the `_render*` functions of the deploy.py and fails when a module is missing.
+  # CORS allow-list in that file comes from `cors_allowed_origins()` of `env_config.py`,
+  # which reads the App table (`instance_names.py`, `harness/apps.yaml`). A change to
+  # one of them changes the rendered file, so it must flip this hash. The table file
+  # holds no release tag, so an App release does not flip it.
   platform/signoz:
     depends_on:
       - common/deploy/env_config.py
-      - common/deploy/contract.py
       - common/deploy/instance_names.py
-      - harness/repos.yaml
+      - harness/apps.yaml
 
   # platform/portal renders the "Applications" group of config.yml from the service
   # registry (#1467): each app's public route (its Deployer), the SigNoz host, and the
   # `observability/dashboard.json` files the dashboard links exist for. A change to any
-  # of them changes the rendered file, so it must flip this hash. The test
-  # `test_rendered_template_source_modules_are_hash_dependencies` checks the modules.
+  # of them changes the rendered file, so it must flip this hash. `registry.py` reads
+  # the App table (`instance_names.py`, `harness/apps.yaml`) for the App layers.
   platform/portal:
     depends_on:
       - common/observability/portal_apps.py
@@ -110,7 +107,7 @@ services:
       - common/core/registry.py
       - common/core/constants.py
       - common/deploy/instance_names.py
-      - harness/repos.yaml
+      - harness/apps.yaml
       - platform/11.signoz/deploy.py
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py

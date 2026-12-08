@@ -1,6 +1,6 @@
 """Every name of a deployed App instance, from one App row (core.environments §4.8, #2245).
 
-The App table is ``apps:`` in ``harness/repos.yaml``. ``instance_names(row, env, alias)``
+The App table is ``apps:`` in ``harness/apps.yaml``. ``instance_names(row, env, alias)``
 gives each name of the instance ``(app, env)``, or ``(app, alias)`` on preview. A live
 name that differs from its formula is an exception (§4.8.3, ``EXCEPTIONS``).
 
@@ -19,10 +19,9 @@ from typing import Any
 import yaml
 
 from common.deploy.yaml_text import safe_load_text
-from common.security.backends import policy_name, vault_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REPOS_YAML = REPO_ROOT / "harness" / "repos.yaml"
+APPS_YAML = REPO_ROOT / "harness" / "apps.yaml"
 
 ENVIRONMENTS = ("production", "staging", "preview")
 STORES = ("postgres", "redis")
@@ -157,7 +156,7 @@ def _row(raw: Mapping[str, Any]) -> AppRow:
     )
 
 
-def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
+def load_app_rows(path: Path = APPS_YAML) -> tuple[AppRow, ...]:
     data = safe_load_text(yaml, path.read_text(encoding="utf-8")) or {}
     raws = data.get("apps") or ()
     if not raws:
@@ -165,7 +164,7 @@ def load_app_rows(path: Path = REPOS_YAML) -> tuple[AppRow, ...]:
     return tuple(_row(raw) for raw in raws)
 
 
-def app_row(app: str, path: Path = REPOS_YAML) -> AppRow:
+def app_row(app: str, path: Path = APPS_YAML) -> AppRow:
     """The row of App id ``app``, or of the service key ``<app>/<service>``."""
     app_id = app.split("/", 1)[0]
     for row in load_app_rows(path):
@@ -379,9 +378,13 @@ class InstanceNames:
         return base + self.suffix
 
     def vault_path(self, service: str = "app") -> str:
+        from common.security.backends import vault_path
+
         return vault_path(self.row.id, self.vault_env, service)
 
     def vault_policy(self, service: str = "app") -> str:
+        from common.security.backends import policy_name
+
         return policy_name(self.row.id, self.vault_env, service)
 
     @property
@@ -468,13 +471,13 @@ def instance_names(
 
 def app_layers(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, Path]:
     """The stack directory of each App: ``<root>/<id>/<id>``, in the order of the table."""
-    rows = load_app_rows(path or root / "harness" / "repos.yaml")
+    rows = load_app_rows(path or root / "harness" / "apps.yaml")
     return {row.id: root / row.id / row.id for row in rows}
 
 
 def task_prefixes(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, str]:
     """The prefix of the invoke tasks of each App layer (``AppRow.tasks``)."""
-    rows = load_app_rows(path or root / "harness" / "repos.yaml")
+    rows = load_app_rows(path or root / "harness" / "apps.yaml")
     return {row.id: row.tasks for row in rows}
 
 

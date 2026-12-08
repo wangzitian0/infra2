@@ -40,8 +40,8 @@ COPY common/deploy/__init__.py \
     common/deploy/routing.py \
     common/deploy/yaml_text.py \
     /app/common/deploy/
-# common/deploy/instance_names.py reads the App table from this file (#2245).
-COPY harness/repos.yaml /app/harness/repos.yaml
+# common/deploy/env_config.py reads the App table through instance_names.py (#2245).
+COPY harness/apps.yaml /app/harness/apps.yaml
 COPY tools/infra_probe_runner.py tools/observability_roundtrip_probe.py /app/tools/
 
 ENV PYTHONPATH=/app

@@ -174,7 +174,7 @@ def app_service_specs(root: Path = REPO_ROOT) -> dict[str, ServiceSpec]:
     file of the App has that service.
     """
     specs: dict[str, ServiceSpec] = {}
-    for row in load_app_rows(root / "harness" / "repos.yaml"):
+    for row in load_app_rows(root / "harness" / "apps.yaml"):
         names = instance_names(row, "production", platform_domain="")
         key = names.service_key()
         owner = APP_SOURCES[key].split("/", 1)[0]

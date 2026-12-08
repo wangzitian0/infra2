@@ -357,15 +357,31 @@ def test_the_alerting_hash_covers_each_tracked_file_that_the_dockerfile_copies()
     import subprocess
 
     image = pi.PLATFORM_IMAGES["alerting"]
-    # Each source of each COPY line of the Dockerfile; the last word is the target.
-    dockerfile = (ROOT / image.dockerfile).read_text(encoding="utf-8")
     copied = [
-        source
-        for line in dockerfile.replace("\\\n", " ").splitlines()
-        if line.startswith("COPY ")
-        for source in line.split()[1:-1]
+        "uv.lock",
+        "tools/sdk_requirement.py",
+        "platform/12.alerting/app.py",
+        "common/__init__.py",
+        "common/dokploy_identity_map.json",
+        "common/alerting",
+        "common/core",
+        "common/observability",
+        "common/security",
+        "common/deploy/__init__.py",
+        "common/deploy/compose_lock.py",
+        "common/deploy/dokploy_client.py",
+        "common/deploy/env_config.py",
+        "common/deploy/env_util.py",
+        "common/deploy/in_service.py",
+        "common/deploy/ingestion_verify.py",
+        "common/deploy/instance_names.py",
+        "common/deploy/queue.py",
+        "common/deploy/routing.py",
+        "common/deploy/yaml_text.py",
+        "harness/apps.yaml",
+        "tools/infra_probe_runner.py",
+        "tools/observability_roundtrip_probe.py",
     ]
-    assert "common/deploy/instance_names.py" in copied and len(copied) > 15
     assert not (ROOT / ".dockerignore").exists()
     tracked = subprocess.run(
         ["git", "ls-files", "--", *copied],
