@@ -217,7 +217,7 @@ invoke dokploy.env-ensure --project=platform --env=staging --description="stagin
 ## host_backup.sh
 
 On-host weekly backup (installed as `/usr/local/sbin/infra2-host-backup.sh`,
-cron in [SOP-006](../docs/ssot/ops.recovery.md#sop-006-on-host-scheduled-backup-runner-logical-dumps)).
+cron in [SOP-006](../docs/ssot/ops.recovery.md#sop-006-on-host-scheduled-backup-runner-logical-dumps--tiered-retention)).
 Postgres dumps run first and busy path archives (s3) last. Every service is
 attempted: a failing one is named on stderr as `FAILED <service_id>`, left out of
 the manifest, and the run exits 1 and keeps its local run directory. `tar` exit 1 (a live

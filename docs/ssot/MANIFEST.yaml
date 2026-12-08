@@ -31,33 +31,34 @@ families:
 entries:
   core:
     owner: docs/ssot/core.md
-    summary: 架构 + 目录 + 环境 + 变量 + 网络
-    description: Repository architecture, layers, environments, variables, and networks.
+    summary: 部署分层与层间依赖约束
+    description: >-
+      Deploy layers (L1, L2, L4), the dependency rules between layers, and the
+      repository dependency boundary. A table names the upstream of each other
+      architecture fact.
     proofs:
       - common/tests/test_sdk_contract_adoption.py
       - common/tests/test_app_contract.py
       - e2e_regressions/tests/bootstrap/network_layer/test_network.py
   core.engineering:
     owner: docs/ssot/core.engineering.md
-    summary: 代码风格、收敛红线、文档四分类、STAR 框架
+    summary: 代码风格、文档准则、运营准则
     description: >-
-      Engineering and documentation process for this repository — code style, the
-      no-new-wheels convergence red lines and their CI enforcers, the four document
-      categories with the AI authoring constraints, and the STAR task-breakdown
-      framework. AGENTS.md keeps only the invariants and points here.
+      Code style (with the no-new-wheels rules and their CI enforcer), document
+      rules, and operating rules of this repository. AGENTS.md keeps the invariants
+      and points here.
     proofs:
       - common/tests/test_no_new_wheels_lint.py
       - common/tests/test_generated_doc_indexes_are_guarded.py
       - common/tests/test_docs_lint.py
   core.environments:
     owner: docs/ssot/core.environments.md
-    summary: 环境分类、隔离与命名
+    summary: 环境隔离、遥测标识与提交标识契约
     description: >-
-      Environment DEFINITIONS — taxonomy, isolation, naming, preview-alias model,
-      telemetry identity, the commit identity contract (§4.5.1), the deploy_v2
-      four-axis coordinate contract (§4.7), and the instance names of an App
-      row (§4.8).
-      Deploy TRIGGERS / what-is-live / release model are owned by ops.pipeline.
+      Environment facts that no code holds: the telemetry identity fields (§4.5)
+      and the commit identity contract (§4.5.1). A table names the code of the
+      environment regimes, the deploy_v2 coordinate (§4.7) and the App instance
+      names (§4.8). Triggers and the release model: ops.pipeline.
     proofs:
       - common/tests/test_deploy_contract.py
       - common/tests/test_identity_contract.py
@@ -69,11 +70,9 @@ entries:
     summary: Workspace harness scope, repository autonomy, and coordination boundary
     description: >-
       Workspace control-plane contract: infra2 and infra2-sdk are the harness focus;
-      application repositories remain autonomous checkouts; common GitHub, coordination,
-      and software-design guidance is preference-level rather than cross-repository policy.
-      The read-only orchestrator sweep classifies watched work by allow-listed facts
-      and gate exit codes. `harness status --online` reads the release that each App
-      serves in staging and production from the health URLs in harness/repos.yaml.
+      App repositories stay autonomous checkouts; GitHub, coordination and design
+      guidance are preferences, not cross-repository policy. Harness commands:
+      `python -m tools.harness --help` (code: common/core/harness/).
     proofs:
       - common/tests/test_harness_manifest.py
       - common/tests/test_harness_status.py
@@ -82,11 +81,12 @@ entries:
       - common/tests/test_tools_thin.py
   core.truealpha_runtime:
     owner: docs/ssot/core.truealpha_runtime.md
-    summary: TrueAlpha Dagster artifact binding, environment isolation, and host-only OpenD boundary
+    summary: TrueAlpha data-engine environment isolation and ops surface split
     description: >-
-      TrueAlpha data-engine deployment contract: digest-pinned Dagster roles,
-      per-environment state and credentials, loopback-only OpenD/Postgres/UI access,
-      persistent metadata, resource limits, and runtime-applied verification.
+      TrueAlpha data-engine environment contract: per-environment isolation,
+      Dagster metadata in Postgres only, loopback-only OpenD and Postgres, and the
+      L0-L4 split of telemetry and ops surfaces. Values, Vault fields and proof
+      commands: the truealpha deployer files.
     proofs:
       - common/tests/test_truealpha_data_engine.py
       - truealpha/truealpha/20.data_engine/compose.yaml
@@ -217,33 +217,25 @@ entries:
       - platform/03.clickhouse/deploy.py
       - common/tests/test_clickhouse_config.py
       - common/tests/test_clickhouse_memory_caps.py
-  # vault.self_refresh_inventory retired (#542): the audit inventory is DERIVED
-  # from each service Deployer's SecretsFacet declarations (common/core/facets.py
-  # -> common/security/vault_audit.load_inventory); the former handwritten
-  # docs/ssot/vault-self-refresh-inventory.yaml is deleted
-  # (derivation tests: common/tests/test_vault_inventory_equivalence.py).
 
   ops.standards:
     owner: docs/ssot/ops.standards.md
     summary: 命名/标签规范、资源评估、防御性运维守则
     description: >-
       Infrastructure naming and labeling conventions, resource-assessment priority,
-      and defensive operations standards (including the no-bare-:latest image-pin
-      rule enforced by tools/lint_compose_resource_limits.py in infra-ci).
+      and defensive operations rules.
     proofs:
       - common/tests/test_image_pins.py
       - common/tests/test_lint_compose_resource_limits.py
       - docs/ssot/compose-resource-baseline.json
   ops.pipeline:
     owner: docs/ssot/ops.pipeline.md
-    summary: CI/CD 流程、GitOps
+    summary: 部署触发、发布机制与交付流程
     description: >-
-      Delivery contract (single owner) — CI/CD, environment TRIGGER model,
-      tag-driven reconcile, deploy_v2 front door, the RELEASE model
-      (infra2 = independently-released artifact; tag = the staging candidate;
-      newest production/v* marker = the live production version),
-      and the T3 config-drift reconcile (§12: prod CONFIGURATION_SHA256 vs release marker,
-      daily report-only via ops-checks.yml's facet-reconcile job, #542).
+      Delivery: what starts a deploy, what production must run, how infra2
+      releases (tag, production marker, hotfix, exact-release rollback), and the
+      delivery procedures that no skill or tool help holds. A table names the
+      code and skills of the release train.
     proofs:
       - common/tests/test_iac_runner_deploy_result.py
       - common/tests/test_delivery_stages.py
@@ -279,15 +271,15 @@ entries:
       - docs/ssot/coverage-baseline.json
   ops.recovery:
     owner: docs/ssot/ops.recovery.md
-    summary: 故障恢复、Vault Unseal
-    description: Recovery, Vault unseal, and incident operations.
+    summary: 故障恢复、Vault 解封、备份与还原演练
+    description: Recovery paths, Vault unseal, break-glass access, and the backup, restore and rehearsal procedures.
     proofs:
       - common/tests/test_vault_unsealer.py
       - common/tests/test_backup_verification.py
   ops.storage:
     owner: docs/ssot/ops.storage.md
-    summary: 备份策略、Google Drive 加密同步与还原演练
-    description: Storage, Google Drive encrypted backup, and restore rehearsal policy.
+    summary: 数据目录、磁盘扩容与宿主机隔离回收
+    description: Where each stateful service keeps its data on the host, disk growth, data moves, and the host quarantine with delayed purge. Backup and restore are in ops.recovery.
     proofs:
       - common/tests/test_host_quarantine_script.py
   ops.deploy_dependencies:
@@ -304,22 +296,19 @@ entries:
     owner: docs/ssot/ci-gate-inventory.yaml
     summary: infra CI gate 坐标清单（(stage,task_category)→workflow:job）
     description: >-
-      Coordinate-ized inventory of infra CI gates, validated fail-closed against the shared
-      schema and the actual workflows by tools/ci_gate_audit.py. Gate ids carry the infra_ci.
-      prefix so the app and infra inventories cannot overlap. The stage vocabulary derives
-      from `infra2_sdk.delivery.CELL_POLICIES` (`stages.yaml`) through `common.core.ci_contract.load_delivery_stages`; infra2 keeps no copy.
+      Inventory of the infra CI gates: each gate is one coordinate (stage, task_category)
+      to one workflow:job. Audit: common/core/ci_gate_audit.py. Stage names come from
+      `infra2_sdk.delivery.CELL_POLICIES` through `common.core.ci_contract.load_delivery_stages`.
     proofs:
       - common/tests/test_ci_gate_meta.py
       - common/tests/test_delivery_stages.py
   ops.merge_gate:
     owner: docs/ssot/ops.merge-gate.md
-    summary: 可合流条件逐条、常设合流权及其 owner 保留项、PR 准则、发布晋升
+    summary: 合流门禁的运行、独立核验评论、review set、生产锁
     description: >-
-      The full AI-merge gate for this repository: every mergeable condition, the
-      standing merge authority and the classes of change that still need the owner,
-      PR submission rules, and the release/promotion path. AGENTS.md keeps the minimal fail-closed decision core
-      and points here; the machine-readable check inventory stays in
-      ci-gate-inventory.yaml.
+      How to run the merge gate of this repository, the independent verification
+      comment, the review set, and the production lock. AGENTS.md keeps the
+      fail-closed decision core. The check inventory is ci-gate-inventory.yaml.
     proofs:
       - common/tests/test_pr_merge_gate.py
   ops.obs:
@@ -329,7 +318,7 @@ entries:
       Observability (single owner) — telemetry collection (SigNoz/logs/traces),
       alerting (rules, severity, watchdog routing, on-call), reporting (availability
       ledger / positive proof), and the cadence-tier model (minute/hour/day/month;
-      alert vs report). Absorbs the former ops.alerting and ops.availability_ledger.
+      alert vs report).
     proofs:
       - common/tests/test_alerting.py
       - common/tests/test_stage_card.py
@@ -359,11 +348,11 @@ entries:
       - common/tests/test_watchdog_consistency_audit.py
   ops.service_lifecycle:
     owner: docs/ssot/ops.service-lifecycle.md
-    summary: 服务准入与退役原子 Saga（1Password + Postgres + Vault + Dokploy）
+    summary: 服务准入与退役：安全原则与代码入口
     description: >-
-      Service lifecycle automation — atomic zero-compromise onboarding and symmetrical offboarding
-      in common/core/service_onboard.py and common/core/service_offboard.py, managing 1Password root SSOT,
-      PostgreSQL connection-capped user isolation, Vault AppRole synthesis, and Dokploy env injection.
+      Service onboarding and offboarding: the security principle, the production
+      boundary of a run, and the code of each step (common/core/service_onboard.py,
+      common/core/service_offboard.py).
     proofs:
       - common/tests/test_service_onboard.py
       - common/tests/test_dynamic_vault_targets.py

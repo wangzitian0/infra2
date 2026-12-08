@@ -161,9 +161,6 @@ def _generator_inputs() -> list[str]:
         gen_ssot_index.MANIFEST,
         gen_ssot_index.README,
     ]
-    docs = gen_project_index._project_docs(gen_project_index.PROJECT_DIR)
-    assert docs, f"no project doc under {gen_project_index.PROJECT_DIR}"
-    paths.append(docs[0])
     # Not a generator input, but its guard (test_project_lifecycle_governance)
     # also runs only when the classifier sees a non-doc change (#1826).
     paths.append(gen_project_index.PROJECT_DIR / "archive" / "README.md")
@@ -198,9 +195,7 @@ def _tree(tmp_path: Path) -> Path:
     """
     root = (tmp_path / "tree").resolve()
     (root / "tools").mkdir(parents=True)
-    for name in ("tools/gen_project_index.py", "tools/gen_ssot_index.py"):
-        shutil.copy2(ROOT / name, root / name)
-    shutil.copytree(ROOT / "docs/project", root / "docs/project")
+    shutil.copy2(ROOT / "tools/gen_ssot_index.py", root / "tools/gen_ssot_index.py")
     (root / "docs/ssot").mkdir(parents=True)
     for name in ("MANIFEST.yaml", "README.md"):
         shutil.copy2(ROOT / "docs/ssot" / name, root / "docs/ssot" / name)
@@ -218,39 +213,18 @@ def _run(generator: str, root: Path) -> int:
     ).returncode
 
 
-def _edit_in_place(generator: str, root: Path) -> None:
+def _edit_in_place(root: Path) -> None:
     """Drift that changes no line count -- the shape a cheaper check misses."""
-    if generator == "tools/gen_project_index.py":
-        # The generator's own input function, not a bare glob: it skips
-        # *.TODOWRITE.md and *.SUMMARY.md, and drifting one of those would
-        # change nothing and make this assertion fail for the wrong reason.
-        doc = gen_project_index._project_docs(root / "docs" / "project")[0]
-        text = doc.read_text(encoding="utf-8")
-        drifted = re.sub(
-            r"^(\s*>?\s*\*\*(?:Status|状态)\*\*:?\s*).+$",
-            r"\1Fixture drift",
-            text,
-            count=1,
-            flags=re.MULTILINE,
-        )
-        assert drifted != text, f"no Status line to drift in {doc.name}"
-        doc.write_text(drifted, encoding="utf-8")
-    else:
-        manifest = root / "docs/ssot/MANIFEST.yaml"
-        text = manifest.read_text(encoding="utf-8")
-        drifted = re.sub(
-            r"^(\s+summary: ).+$", r"\1fixture drift", text, count=1, flags=re.MULTILINE
-        )
-        assert drifted != text, "no summary line to drift in MANIFEST.yaml"
-        manifest.write_text(drifted, encoding="utf-8")
+    manifest = root / "docs/ssot/MANIFEST.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    drifted = re.sub(
+        r"^(\s+summary: ).+$", r"\1fixture drift", text, count=1, flags=re.MULTILINE
+    )
+    assert drifted != text, "no summary line to drift in MANIFEST.yaml"
+    manifest.write_text(drifted, encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    "generator", ("tools/gen_project_index.py", "tools/gen_ssot_index.py")
-)
-def test_a_generator_detects_drift_that_changes_no_line_count(
-    generator: str, tmp_path: Path
-) -> None:
+def test_a_generator_detects_drift_that_changes_no_line_count(tmp_path: Path) -> None:
     """The guarding tests only read an exit code, so the comparison must bite.
 
     ``test_generated_index_equals_committed`` run the
@@ -261,9 +235,10 @@ def test_a_generator_detects_drift_that_changes_no_line_count(
     and an edit in place is the commonest drift there is: it is what
     Infra-004/005 did in #505.
     """
+    generator = "tools/gen_ssot_index.py"
     root = _tree(tmp_path)
     assert _run(generator, root) == 0, f"{generator} calls a clean tree stale"
-    _edit_in_place(generator, root)
+    _edit_in_place(root)
     assert _run(generator, root) != 0, (
         f"{generator} reports an index as in sync after an entry was edited in "
         "place; its comparison is not looking at content"

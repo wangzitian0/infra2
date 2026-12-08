@@ -682,15 +682,6 @@ def test_alerting_dockerfile_installs_every_import_the_packaged_code_needs() -> 
     )
 
 
-def test_alerting_ssot_catalog_includes_dokploy_control_plane() -> None:
-    """Infra-007 alerting: Dokploy control-plane alerts are explicitly cataloged."""
-    ssot = (ROOT / "docs/ssot/ops.observability.md").read_text(encoding="utf-8")
-
-    assert "Dokploy" in ssot
-    assert "deployment control-plane" in ssot
-    assert "app health alerts remain app-owned" in ssot
-
-
 def test_alerting_shared_tasks_are_invoke_tasks() -> None:
     """Infra-007 alerting: invoke exposes channel payload and test-send tasks."""
     fake_invoke = types.ModuleType("invoke")

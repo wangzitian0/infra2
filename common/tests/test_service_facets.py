@@ -1,6 +1,6 @@
 """#541 convergence part 1: facet declarations on Deployer classes, the AST
 facet reader in the service registry, and the service × facet completeness
-matrix (including the Infra-012.10 counterfactual the matrix must flag)."""
+matrix (including the probe-without-signal counterfactual the matrix must flag)."""
 
 from __future__ import annotations
 
@@ -208,7 +208,7 @@ def test_cell_states_declared_exempt_missing() -> None:
 
 
 def test_matrix_flags_critical_probe_without_signal_facet() -> None:
-    """The Infra-012.10 counterfactual (issue #541 AC): a Deployer declaring a
+    """The probe-without-signal counterfactual (issue #541 AC): a Deployer declaring a
     critical ProbeFacet with no SignalFacet tier/debounce MUST be flagged."""
     attrs = {
         "platform/pager": _meta(

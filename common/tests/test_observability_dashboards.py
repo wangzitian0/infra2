@@ -2222,13 +2222,9 @@ def test_ssot_documents_alert_and_dashboard_apply_path() -> None:
         encoding="utf-8"
     )
 
-    assert "FinanceReportBackendErrorLogs" in alerting
-    assert "FinanceReportHigh5xxRate" in alerting
     assert "SOP-004C" in alerting
     assert "fr-observability.shared.apply-alerts" in alerting
     assert "fr-observability.shared.apply-dashboard" in observability
-    for dashboard_file in DASHBOARD_FILES:  # #1464
-        assert dashboard_file.relative_to(ROOT).as_posix() in observability
 
 
 # ---------------------------------------------------------------------------

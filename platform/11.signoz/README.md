@@ -79,7 +79,7 @@ OTLP directly. This is an intentionally **unauthenticated public ingest**; abuse
 by the collector limits (`memory_limiter`) in `otel-collector-config.yaml` and the edge
 rate-limit TODO — not by access control. Keep the CORS allowlist in sync with the FE
 origins. Edge per-IP rate limiting is a documented TODO (to be added as a Dokploy-managed
-Traefik middleware, never a hand-written compose label). See `docs/ssot/ops.observability.md`.
+Traefik middleware, never a hand-written compose label). This README owns the ingest design; `docs/ssot/ops.observability.md` section 4.4 points here.
 
 Both domains are **Dokploy-managed** (no hand-written Traefik labels in `compose.yaml`):
 `SigNozDeployer` registers the Web UI domain from `subdomain="signoz"` /

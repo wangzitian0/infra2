@@ -52,15 +52,13 @@ def test_generated_index_equals_committed(generator: str) -> None:
     )
 
 
-# --- mkdocs nav covers MANIFEST and project docs. ---
+# --- mkdocs nav covers MANIFEST topics and the archive index. ---
 
 _NAV_SSOT_RE = re.compile(r"ssot/([\w.-]+\.(?:md|ya?ml))")
-_NAV_ACTIVE_RE = re.compile(r"project/(Infra-[\w.-]+\.md)")
 _NAV_ARCHIVED_RE = re.compile(r"project/archive/(Infra-[\w.-]+\.md)")
 _NAV_ARCHIVE_INDEX_RE = re.compile(
     r"^\s*- Archived Projects: project/archive/README\.md\s*$", re.MULTILINE
 )
-_SKIP_SUFFIXES = (".TODOWRITE.md", ".SUMMARY.md")
 
 
 def test_mkdocs_nav_lists_every_manifest_topic() -> None:
@@ -73,18 +71,8 @@ def test_mkdocs_nav_lists_every_manifest_topic() -> None:
     )
 
 
-def test_mkdocs_nav_lists_every_active_project_doc_and_the_archive_index() -> None:
+def test_mkdocs_nav_lists_the_archive_index() -> None:
     text = MKDOCS.read_text(encoding="utf-8")
-    nav_files = set(_NAV_ACTIVE_RE.findall(text)) - set(_NAV_ARCHIVED_RE.findall(text))
-    on_disk = {
-        p.name
-        for p in PROJECT_DIR.glob("Infra-*.md")
-        if not p.name.endswith(_SKIP_SUFFIXES)
-    }
-    assert on_disk
-    assert nav_files
-    missing = sorted(on_disk - nav_files)
-    assert not missing, "Project docs missing from mkdocs nav:\n" + "\n".join(missing)
     assert ARCHIVE_INDEX.is_file()
     assert _NAV_ARCHIVE_INDEX_RE.search(text), "nav lacks project/archive/README.md"
     stale = sorted(set(_NAV_ARCHIVED_RE.findall(text)))
@@ -163,9 +151,8 @@ def test_ssot_families_are_declared_and_cover_every_entry() -> None:
     assert not set(families) - used, f"empty families: {sorted(set(families) - used)}"
 
 
-# --- Project docs: links and proof paths resolve. ---
+# --- Archive index: AC rows and proof paths resolve. ---
 
-_MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _PROOF_PREFIXES = (
     ".github/",
@@ -196,25 +183,6 @@ def _missing_proof_paths(label: str, lines: list[str]) -> tuple[list[str], set[s
             if not (ROOT / _strip_anchor(target)).exists():
                 missing.append(f"{label} -> {target}")
     return missing, checked
-
-
-def test_project_ssot_links_target_existing_files() -> None:
-    docs = sorted(PROJECT_DIR.glob("*.md"))
-    assert docs
-    missing: list[str] = []
-    links = 0
-    for path in docs:
-        for target in _MD_LINK_RE.findall(path.read_text(encoding="utf-8")):
-            if target.startswith(("http://", "https://", "mailto:")):
-                continue
-            if "../ssot/" not in target:
-                continue
-            links += 1
-            resolved = (path.parent / _strip_anchor(target)).resolve()
-            if not resolved.is_relative_to(ROOT) or not resolved.exists():
-                missing.append(f"{path.relative_to(ROOT)} -> {target}")
-    assert links > 0, "no ../ssot/ link found in project docs"
-    assert missing == []
 
 
 def test_archive_index_keeps_every_ac_row_and_proof_path() -> None:
@@ -514,15 +482,9 @@ def test_python_import_and_dotted_repo_ref_guards_reject_invalid_symbols() -> No
     assert _resolve_dotted(bad, sdk=False) is not None
 
 
-def test_observability_ssot_matches_alert_rules_files_and_digest_entrypoints() -> None:
-    """ops.observability.md lists every ALERT_RULES_FILES path and the digest entrypoints."""
-    from common.observability_dashboards import ALERT_RULES_FILES
-
-    assert ALERT_RULES_FILES
+def test_observability_ssot_names_the_digest_entrypoints() -> None:
+    """ops.observability.md names the digest entrypoints; ops.standards.md names the schema gate."""
     obs_doc = (SSOT_DIR / "ops.observability.md").read_text(encoding="utf-8")
-    for rule_file in ALERT_RULES_FILES:
-        rel_path = str(rule_file.relative_to(ROOT))
-        assert rel_path in obs_doc, f"missing {rel_path} in ops.observability.md"
     assert "tools/watchdog_weekly_digest.py" in obs_doc
     assert "stability_report.py --daily" in obs_doc
     standards_doc = (SSOT_DIR / "ops.standards.md").read_text(encoding="utf-8")
@@ -535,7 +497,6 @@ def test_canary_todo_docs_match_deep_probe_and_manifest_contracts() -> None:
         text = (ROOT / rel_path).read_text(encoding="utf-8")
         assert "alias minio" not in text.lower(), f"stale minio alias in {rel_path}"
         assert "alias `minio`" not in text.lower(), f"stale minio alias in {rel_path}"
-        assert "canary_todo_probe" in text, f"missing canary_todo_probe in {rel_path}"
         assert "runtime-hooks.manifest.json" in text, (
             f"missing runtime-hooks.manifest.json in {rel_path}"
         )

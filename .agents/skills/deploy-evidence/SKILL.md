@@ -5,13 +5,12 @@ description: Infra2 Platform Deploy Evidence & Reality Guard. Automates Touch Re
 
 # Infra2 Platform Deploy Evidence & Reality Guard
 
-> **Core Axiom (`AGENTS.md` Merge gate §5 & `close` skill)**:
-> *"Stage 1 merge closes the implementation sub-issue only with a passing `smoke` reality probe; Staging deploy is tag-driven soak; claiming any release is deployed on Staging or Production requires Touch Reality physical proof."*
+> **Core Axiom**: a claim that a release runs on Staging or Production needs Touch Reality physical proof. When a task is done: Standing decisions D4 (Workspace tier).
 
 ## 1. When to Activate This Skill
 - Before claiming a release tag is deployed/healthy on Staging or Production, or promoting `vX.Y.Z` to Production.
-- After Stage 2/3 deployment workflows touching `platform/`, `bootstrap/`, or release-train promotion.
-- Sub-issue Stage 1 closure follows the `smoke` + `close` skills; `release-train` tracks Staging verification and reopens on regression.
+- After a Staging or Production deploy workflow that touches `platform/` or `bootstrap/`, or after a release-train promotion.
+- Closing a sub-issue after its merge follows the `smoke` and `close` skills; `release-train` tracks Staging verification and reopens on regression.
 
 ## 2. Four-Phase Verification Protocol
 
@@ -20,19 +19,11 @@ Confirm release tag triggered staging reconcile and passed soak:
 ```bash
 # Verify reconcile run for tag
 gh run list --workflow reconcile-iac-inputs.yml --branch vX.Y.Z --limit 1
-# Check soak status and health (must be >= 10m without crashloop)
+# The soak passes when the staging post record of the tag is green (common/deploy/promotion_guard.py)
 ```
 
 ### Phase 2: Prod Gatekeeper Checkpoint
-If owner has not provided explicit prod disposition, format the 3-stage report (matching the `close` skill §3) and ask:
-```text
-[PROD GATEKEEPER]
-- Stage 1 merge: release tag vX.Y.Z = commit <sha>
-- Stage 2 staging: run <url>, soak <duration>, health <result>
-- Stage 2/3 served releases: paste the rows of `uv run python -m tools.harness status --fetch --online` (staging, production, marker lag)
-- Stage 3 production: platform container digest <digest>, watchdog <state>
-Authorize production deployment of vX.Y.Z? Reply "deploy vX.Y.Z" or "hold".
-```
+When to ask: Standing decisions D3 (Workspace tier). Ask once with the `[PROD GATEKEEPER]` template of the Workspace tier. Under it, paste the rows of `uv run python -m tools.harness status --fetch --online` (staging, production, marker lag).
 
 ### Phase 3: Prod Promote Dispatch
 A "deploy" covers only the tag it names. Immediately before dispatch, get a live reply from the owner in this session; an earlier or asynchronous answer is not enough. The Root section `Production reservation` defines this step. Then trigger the official promote:
