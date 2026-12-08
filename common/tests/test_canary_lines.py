@@ -414,6 +414,15 @@ def test_a_line_with_no_deciding_record_is_refused() -> None:
     )
 
 
+def test_a_checkout_with_no_release_tag_raises_its_own_error(monkeypatch) -> None:
+    """A shallow clone holds no tag: the scan must not answer "no proof" (#2276)."""
+    monkeypatch.setattr(lines_mod, "release_tags_newest_first", lambda *_a: [])
+    with pytest.raises(
+        lines_mod.NoReleaseTagError, match="holds no infra2 release tag"
+    ):
+        lines_mod.read_sdk_pin_verdicts(["4.15.5"], repo="o/r", token="t", lines=LINES)
+
+
 def test_read_sdk_pin_verdicts_needs_a_repo_and_a_token(monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)

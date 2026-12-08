@@ -299,6 +299,10 @@ def sdk_pin_verdicts(
     return {version: verdicts[version] for version in wanted}
 
 
+class NoReleaseTagError(RuntimeError):
+    """The checkout holds no infra2 release tag, so the proof scan can read no record."""
+
+
 def read_sdk_pin_verdicts(
     versions: Iterable[str],
     *,
@@ -317,14 +321,23 @@ def read_sdk_pin_verdicts(
     )
     if not (resolved_repo and resolved_token):
         raise ValueError("read_sdk_pin_verdicts requires repo and token")
+
+    def records() -> Iterable[Mapping]:
+        # Read only when a pin needs the scan. A checkout with no release tag (a shallow
+        # clone) cannot read a proof: that is not a missing proof (#2276).
+        tags = release_tags_newest_first(repo_root)
+        if not tags:
+            raise NoReleaseTagError(
+                "this checkout holds no infra2 release tag, so the proof scan can read no "
+                "Staging record; fetch the tags (actions/checkout fetch-depth: 0)"
+            )
+        yield from canary_proof_records(
+            resolved_repo, resolved_token, tags, opener or open_url
+        )
+
     return sdk_pin_verdicts(
         versions,
-        canary_proof_records(
-            resolved_repo,
-            resolved_token,
-            release_tags_newest_first(repo_root),
-            opener or open_url,
-        ),
+        records(),
         canary_lines(repo_root) if lines is None else lines,
     )
 
