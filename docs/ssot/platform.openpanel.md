@@ -8,7 +8,7 @@
 - Image contract, start order, `/api` routing and the reason for the dedicated ClickHouse `op-ch`: the header comment and the services of [`platform/24.openpanel/compose.yaml`](../../platform/24.openpanel/compose.yaml).
 - Deployer, the `openpanel` Postgres database and the probes: [`platform/24.openpanel/deploy.py`](../../platform/24.openpanel/deploy.py). Runtime secrets and their sources: [`platform/24.openpanel/env.manifest.json`](../../platform/24.openpanel/env.manifest.json).
 - Client ID of each App and environment, and the `OPENPANEL_*` variables of a deploy: `APP_OPENPANEL_CLIENTS` and `openpanel_env` in `common/observability/openpanel.py`.
-- Event API of an App, and the properties that each event gets: `track_event` (backend) and `openpanel_script_snippet` (browser, `op1.js`) in infra2-sdk `infra2_sdk.telemetry`. A Next.js App uses `@openpanel/nextjs`.
+- Event API of an App: `track_event` (backend) and `openpanel_script_snippet` (browser, `op1.js`) in infra2-sdk `infra2_sdk.telemetry`. A Next.js App uses `@openpanel/nextjs`.
 
 ## 3. 设计约束 (Dos & Don'ts)
 
@@ -18,6 +18,7 @@
 - **禁止跳过 op-api 迁移或省略 /api 路径剥离**：前者导致空 schema，后者导致 `op-api` 找不到 `/api/*` 路由返回 404。
 - Do not send OpenPanel events from a periodic health probe of an App or of Canary Todo. The probe `openpanel-roundtrip` is the one continuous write-and-query check of OpenPanel (SOP-004).
 - The frontend sends page views and user actions. The backend sends the business facts of the server. Do not send one action from both.
+- Each event carries `service`. The SDK does not add it: give it in each call (a property of `track_event`, the `service` argument of `openpanel_script_snippet`).
 
 ## 4. 标准操作程序 (Playbooks)
 

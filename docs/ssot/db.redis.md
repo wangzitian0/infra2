@@ -15,4 +15,4 @@
 
 ### SOP-001: 手工重启 Redis
 
-A sync that redeploys Redis restarts the dependents of Redis (`Deployer.restart_dependents` in `common/deploy/deployer.py`). The dependents of each environment come from `common.core.registry.restart_after_containers`. A manual Redis restart (`docker restart`, Dokploy UI) does not restart them. After a manual restart, restart each dependent container too.
+A sync that redeploys Redis restarts the dependents of Redis (`Deployer.restart_dependents` in `common/deploy/deployer.py`). The dependents of each environment come from `common.core.registry.restart_after_containers`. A manual Redis restart (`docker restart`, Dokploy UI) does not restart them. The restart that the secret supply makes (`Deployer.apply_secret_supply`) does not restart them either; the sync restarts them only when it also deploys Redis. After a manual restart, or after a supply restart in a sync that reports `config unchanged, skipping deploy`, restart each dependent container too.
