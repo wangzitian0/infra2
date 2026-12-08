@@ -3179,8 +3179,9 @@ def deployed_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]
     checkout can differ from the lines that run. Raise when ``after`` has no slot manifest.
     With no ``after`` (a local run), read the checkout.
 
-    A process reads a release one time: ``run_operation`` reads it before the deploy, so a
-    read after the deploy gives the same lines and does not fail.
+    A process reads a release one time. ``run_operation`` reads it before the first deploy
+    unit of each run that applies a deploy, so a read after the deploy gives the same lines
+    and does not fail.
     """
     if not after:
         return canary_lines(repo_root)
@@ -3396,9 +3397,13 @@ def _service_hash_skip_allowed(
         if not before_tags or not after_tag or before_tags.get(app_key) != after_tag:
             return False
     elif service == CANARY_SLOT_SERVICE:
-        if _canary_lines_at_ref(train.before, repo_root) != _canary_lines_at_ref(
-            after, repo_root
-        ):
+        try:
+            if _canary_lines_at_ref(train.before, repo_root) != _canary_lines_at_ref(
+                after, repo_root
+            ):
+                return False
+        except (OSError, subprocess.SubprocessError):
+            # A failed git read is not proof that the lines are the same.
             return False
     return True
 
@@ -3695,16 +3700,16 @@ def run_operation(
                     )
                 )
             # Before any deploy unit: the Canary lines of the release are readable. The
-            # hooks, canary_verify and public_ingress read them after the deploy; a failed
-            # read there would leave a deploy with no operation record (#2239).
-            if CANARY_SLOT_SERVICE in applied_services(train.applied):
-                with timed_check(checks, "canary_lines"):
-                    try:
-                        deployed_canary_lines(args.after, repo_root)
-                    except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                        raise SystemExit(
-                            f"::error::cannot read the Canary lines of {args.after}: {exc}"
-                        ) from exc
+            # hooks, canary_verify and public_ingress (which runs after each deploy) read
+            # them after the deploy; a failed read there would leave a deploy with no
+            # operation record (#2239).
+            with timed_check(checks, "canary_lines"):
+                try:
+                    deployed_canary_lines(args.after, repo_root)
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    raise SystemExit(
+                        f"::error::cannot read the Canary lines of {args.after}: {exc}"
+                    ) from exc
         except BaseException:
             op_pre_payload = _alert_payload(
                 args, "operation", promote_prod=promote_prod, failed_checks=checks

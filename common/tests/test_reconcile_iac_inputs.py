@@ -19,6 +19,7 @@ import yaml
 
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy.canary_lines import canary_lines
+from common.deploy.canary_pin import CANARY_SLOTS_REL
 from common.deploy import promotion_guard as guard
 from common.tests.test_canary_lines import two_line_repo
 from common.deploy.app_contract import HOOK_SLOTS
@@ -83,13 +84,15 @@ _REAL_DEPLOYED_CANARY_LINES = reconcile.deployed_canary_lines
 @pytest.fixture(autouse=True)
 def deployed_line_reads(monkeypatch) -> list[tuple[str, Path]]:
     """Offline tests deploy release tags that hold no slot manifest. They read the Canary
-    lines of the checkout, and each read records the release that the run asked for.
+    lines of the checkout, and each read records the release that the run asked for. A test
+    repository with no slot manifest reads the lines of this checkout.
     test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release tests the real reader."""
     reads: list[tuple[str, Path]] = []
 
     def _lines(after: str, repo_root: Path):
         reads.append((after, Path(repo_root)))
-        return canary_lines(repo_root)
+        has_manifest = (Path(repo_root) / CANARY_SLOTS_REL).is_file()
+        return canary_lines(repo_root if has_manifest else ROOT)
 
     monkeypatch.setattr(reconcile, "deployed_canary_lines", _lines)
     return reads
@@ -294,6 +297,39 @@ def test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_
     # Only the primary line has the SSO alias host.
     reconcile.check_public_ingress("staging", repo, after="v1.0.0")
     assert probed == ["todo-staging.zitian.party"]
+
+
+def test_a_process_reads_the_canary_lines_of_a_release_one_time(
+    tmp_path, monkeypatch
+) -> None:
+    """`run_operation` reads the lines before the deploy: a later read cannot fail (#2239).
+
+    ### Mutation evidence
+    - A reader with no cache raises on the second read and fails this test.
+    """
+    lines = canary_lines(ROOT)
+    reads: list[str] = []
+    failing = [True]
+
+    def _read(_root, *, ref=""):
+        reads.append(ref)
+        if failing[0]:
+            raise ValueError(f"cannot read {ref}")
+        return lines
+
+    monkeypatch.setattr(reconcile, "canary_lines", _read)
+    reconcile._release_canary_lines.cache_clear()
+    try:
+        # A failed read is not kept: the next read asks git again.
+        with pytest.raises(ValueError, match="cannot read v9.9.9"):
+            _REAL_DEPLOYED_CANARY_LINES("v9.9.9", tmp_path)
+        failing[0] = False
+        assert _REAL_DEPLOYED_CANARY_LINES("v9.9.9", tmp_path) == lines
+        failing[0] = True
+        assert _REAL_DEPLOYED_CANARY_LINES("v9.9.9", tmp_path) == lines
+        assert reads == ["v9.9.9", "v9.9.9"]
+    finally:
+        reconcile._release_canary_lines.cache_clear()
 
 
 def test_manifest_change_reconciles_all_iac_pinned_services() -> None:

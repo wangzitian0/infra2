@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import urllib.error
 import urllib.parse
 import zipfile
@@ -29,9 +30,18 @@ TAG_COMMIT = "c" * 40
 
 
 def _drive_staging_reconcile(
-    monkeypatch, tmp_path, *, returncode=0, expect_rc=None
+    monkeypatch,
+    tmp_path,
+    *,
+    returncode=0,
+    expect_rc=None,
+    changed_file="platform/12.alerting/compose.yaml",
+    deployed: list[str] | None = None,
 ) -> Path:
-    """Run `main` for a staging soak of v3.1.23 with fake deploys and one fake hook."""
+    """Run `main` for a staging soak of v3.1.23 with fake deploys and one fake hook.
+
+    ``deployed`` gets the service of each deploy command that ran.
+    """
     records = tmp_path / "records"
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
@@ -41,10 +51,11 @@ def _drive_staging_reconcile(
     monkeypatch.setenv("GITHUB_RUN_ID", "777")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        reconcile,
-        "run_deploy_commands",
-        lambda cmds, **_k: [
+
+    def _deploy(cmds, **_k):
+        if deployed is not None:
+            deployed.extend(c.service for c in cmds)
+        return [
             {
                 "service": c.service,
                 "type": c.deploy_type,
@@ -55,8 +66,9 @@ def _drive_staging_reconcile(
                 "seconds": 12.5,
             }
             for c in cmds
-        ],
-    )
+        ]
+
+    monkeypatch.setattr(reconcile, "run_deploy_commands", _deploy)
     monkeypatch.setattr(
         reconcile,
         "run_post_deploy_app_hooks",
@@ -86,7 +98,7 @@ def _drive_staging_reconcile(
             "--env",
             "staging",
             "--changed-file",
-            "platform/12.alerting/compose.yaml",
+            changed_file,
         ]
     )
     assert rc == (expect_rc if expect_rc is not None else (1 if returncode else 0))
@@ -942,18 +954,35 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
     ]
 
 
+@pytest.mark.parametrize(
+    "changed_file",
+    [
+        "platform/12.alerting/compose.yaml",
+        # No Canary deploy: `public_ingress` still reads the lines after this deploy.
+        "finance_report/finance_report/01.postgres/compose.yaml",
+    ],
+)
 def test_an_unreadable_slot_manifest_stops_the_operation_before_the_deploy(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, changed_file
 ) -> None:
-    """A release with no slot manifest fails `canary_lines` and deploys nothing (#2239)."""
+    """A release with no slot manifest fails `canary_lines` and deploys nothing (#2239).
+
+    ### Mutation evidence
+    - A `canary_lines` check that runs only when `platform/todo` deploys fails the second case.
+    - A deploy command before the checks fails `deployed == []`.
+    """
 
     def _no_manifest(after: str, _root: Path):
         raise ValueError(f"cannot read {after}:platform/30.todo/slots.yaml")
 
     monkeypatch.setattr(reconcile, "deployed_canary_lines", _no_manifest)
     records = tmp_path / "records"
+    deployed: list[str] = []
     with pytest.raises(SystemExit, match="cannot read the Canary lines of v3.1.23"):
-        _drive_staging_reconcile(monkeypatch, tmp_path)
+        _drive_staging_reconcile(
+            monkeypatch, tmp_path, changed_file=changed_file, deployed=deployed
+        )
+    assert deployed == []
     operation = StageRecord.from_dict(
         json.loads(
             (
@@ -2021,6 +2050,20 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
     # 3. Empty or whitespace GITHUB_REPOSITORY falls back cleanly to wangzitian0/infra2
     monkeypatch.setenv("GITHUB_REPOSITORY", "   ")
     assert reconcile.default_github_repository() == "wangzitian0/infra2"
+
+    # 4. A failed git read of the Canary lines is not proof of equal lines -> fail closed
+    def _git_timeout(*_a, **_k):
+        raise subprocess.TimeoutExpired("git", 30)
+
+    monkeypatch.setattr(reconcile, "_canary_lines_at_ref", lambda *_a, **_k: ())
+    skipped = {"outcomes": {"platform/todo": "skipped"}, "train": train}
+    assert reconcile._service_hash_skip_allowed(
+        "platform/todo", after="v9.9.2", repo_root=ROOT, **skipped
+    )
+    monkeypatch.setattr(reconcile, "_canary_lines_at_ref", _git_timeout)
+    assert not reconcile._service_hash_skip_allowed(
+        "platform/todo", after="v9.9.2", repo_root=ROOT, **skipped
+    )
 
 
 def test_staging_post_runs_gate_when_app_pin_advanced_even_if_operation_reported_skip(

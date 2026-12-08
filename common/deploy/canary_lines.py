@@ -5,10 +5,12 @@
 read it (``platform.canary_todo`` §1A, slice 4). Today each line is one slot of
 ``platform/todo`` (``platform/30.todo/slots.yaml``).
 
-Proof rule: an App may pin SDK ``X.Y.Z`` when the newest Staging record that decides Canary
-line ``X.Y`` has each check of that line green and a green ``staging_gate`` of a release
-``>= X.Y.Z``. A red check decides; an all-green record with no ``staging_gate`` does not. The rule reads the present state: no time
-window, and a red check of one line does not touch the proof of another line.
+Proof rule (``sdk_pin_verdicts``): the Staging records of Canary line ``X.Y`` are read newest
+first. A record with each check of the line green and a ``staging_gate`` at version ``P``
+proves each pin ``<= P``. A red check at version ``V`` refuses each pin ``>= V`` and cancels
+each older proof of a version ``>= V``. An all-green record with no ``staging_gate`` decides
+nothing. The rule has no time window, and a red check of one line does not touch the proof of
+another line.
 """
 
 from __future__ import annotations
@@ -190,10 +192,9 @@ def _line_decision(
 ) -> tuple[bool, str, str] | None:
     """``(ok, reason, version)`` when this record decides pins of ``line``, else ``None``.
 
-    A red check decides each pin that is not older than its version (refuse); ``version``
-    is the oldest red version. All green with a ``staging_gate`` decides each pin (pass);
-    ``version`` is the proved version. All green with no ``staging_gate`` (an ``operation``
-    record) does not decide.
+    A red check gives ``ok`` false; ``version`` is the oldest red version. Each check green
+    with a ``staging_gate`` gives ``ok`` true; ``version`` is the proved version. Each check
+    green with no ``staging_gate`` (an ``operation`` record) does not decide.
     """
     red = sorted(
         ((check, ver) for check, ver, ok in checks if not ok),
@@ -222,14 +223,22 @@ def sdk_pin_verdicts(
     """``version -> (ok, reason)`` for each pinned SDK version (the proof rule).
 
     A version needs a supported Canary line (``lines``). ``records`` are Staging records,
-    newest first; they are read once and only until each wanted version is decided. A red
-    check of a newer patch does not decide an older pin: the proof of the older patch stays,
-    so a red Canary release does not stop the Apps that pin an older patch (#2239).
+    newest first; they are read once and only until each wanted version is decided.
+
+    - A red check at version ``V`` refuses each pin ``>= V``. It also cancels each older
+      proof of a version ``>= V``: the red record is newer than that proof.
+    - A proof of version ``P`` that is not cancelled passes each pin ``<= P`` and refuses
+      each pin ``> P``.
+
+    Thus a red Canary release does not stop an App that pins an older patch with a proof of
+    its own (#2239), and no pin passes on a proof that a newer record made red.
     """
     supported = {item.line for item in lines}
     wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
     open_pins = {v for v, line in wanted.items() if line in supported}
     verdicts: dict[str, tuple[bool, str]] = {}
+    #: line -> (the oldest red version of the records read, the reason of that record).
+    cancelled: dict[str, tuple[str, str]] = {}
     for record in records if open_pins else ():
         subject = str(record.get("subject") or "?")
         for line, checks in record_line_checks(record).items():
@@ -238,19 +247,27 @@ def sdk_pin_verdicts(
             if not decision:
                 continue
             ok, reason, version = decision
-            for pin in pins:
-                if ok:
+            if not ok:
+                decided = [p for p in pins if version_key(p) >= version_key(version)]
+                verdicts.update(dict.fromkeys(decided, (False, reason)))
+                if line not in cancelled or version_key(version) < version_key(
+                    cancelled[line][0]
+                ):
+                    cancelled[line] = (version, reason)
+            elif line in cancelled and version_key(version) >= version_key(
+                cancelled[line][0]
+            ):
+                # A newer red check cancelled this proof: an older record decides.
+                continue
+            else:
+                decided = pins
+                for pin in pins:
                     verdicts[pin] = (
                         (False, f"{reason}, older than {pin}")
                         if version_key(version) < version_key(pin)
                         else (True, reason)
                     )
-                elif version_key(pin) >= version_key(version):
-                    verdicts[pin] = (False, reason)
-                else:
-                    # A red check of a newer patch: an older record decides this pin.
-                    continue
-                open_pins.discard(pin)
+            open_pins.difference_update(decided)
         if not open_pins:
             break
     for version, line in wanted.items():
@@ -258,6 +275,12 @@ def sdk_pin_verdicts(
             verdicts[version] = (
                 False,
                 f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",
+            )
+        elif version in open_pins and line in cancelled:
+            red_version, reason = cancelled[line]
+            verdicts[version] = (
+                False,
+                f"{reason}, and no older record proves a version older than {red_version}",
             )
         elif version in open_pins:
             verdicts[version] = (
