@@ -54,7 +54,7 @@ platform compose 中的镜像禁止浮动 tag。至少钉具体版本，推荐�
 The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.py`. Review checks the other floating tags.
 
 ### Rule 7: Pre-deploy schema gate
-- current: infra2 runs the schema gate before it replaces a container (`common.deploy.schema_gate`, which runs `python -m infra2_sdk.storage check-schema` in the image to deploy). Its exit codes and blocking cases are in that module.
+- current: infra2 runs the schema gate before it replaces a container (`common.deploy.schema_gate`). It runs the SDK command `check-schema` in the image to deploy; its docstring names the module of each SDK line. Its exit codes and blocking cases are in that module. The rollback classes `A` and `C` are in infra2-sdk `src/infra2_sdk/_schema_gate.py`.
 - target: the App runs its own schema check as an App task (Standing decisions D1, Workspace tier).
 
 ### Rule 8: 写入非幂等禁止盲目重试与幂等键铁律 (Safe Retries & Idempotency)
@@ -76,8 +76,13 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 
 单台 VPS 上 prod / staging / preview / playground 共存。**每个容器必须声明资源限额**。CI 不在本机（GitHub runner），不参与本机配额。
 
-- 控制/平台面（Dokploy、Vault、SigNoz、Authentik、S3、Prefect）一份 + 逻辑租户；数据/工作负载面（app 容器 + 其逻辑库/bucket）per-(env×app) 隔离。staging 跑最低资源 tier。
-- The `cpu_shares` value of each tier: `common/deploy/routing.py`. Guard for memory limits: `tools/lint_compose_resource_limits.py`.
+### 5.1 隔离原则
+
+- 控制/平台面（Dokploy、Vault、SigNoz、Authentik、S3、Prefect）一份 + 逻辑租户；数据/工作负载面（app 容器 + 其逻辑库/bucket）per-(env×app) 隔离。
+
+### 5.2 资源 tier
+
+- staging 跑最低资源 tier。The `cpu_shares` value of each tier: `common/deploy/routing.py`. Guard for memory limits: `tools/lint_compose_resource_limits.py`.
 - **天花板必须设在观测峰值之上**——限到峰值以下会触发 OOM 重启循环,比不限更糟。
 - **prod ≤ 50% 是封顶**,配 `mem_reservation` 保底;overcommit 允许,只要 reservation 之和 ≤ 整机。其余 tier 不设 reservation。
 - 新增服务的 compose **必须**带 `mem_limit` + `cpu_shares`;禁止无限额服务上 prod。

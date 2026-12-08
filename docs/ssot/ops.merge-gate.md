@@ -32,7 +32,8 @@ Parser: `VERIFICATION_HEADING` in `common/gate/evaluator.py`.
 
 - `tools/pr_merge_gate.self_governing_files()` computes the review set. `common/gate/evaluator.py` decides the outcome.
 - A review-set file clears when the production lock holds (`lock_state=verified`) and the current head has an independent verification comment or a recorded automated review.
-- current: the gate also clears `AGENTS.md` and this file with a quoted owner instruction in the PR body (`RULE_TEXT_FILES` in `common/gate/types.py`); target: rule text needs no owner quote (Workspace tier, "Rule text").
+- A rule-text file (`RULE_TEXT_FILES` in `common/gate/types.py`: `AGENTS.md` and this file) does not clear with an automated review. It clears with an independent verification comment on the current head when the lock holds.
+- current: the gate also clears a rule-text file with a quoted owner instruction in the PR body; target: rule text needs no owner quote (Workspace tier, "Rule text").
 - A change to `ci-gate-inventory.yaml` clears when the direction proof shows that it is tighter (`common/gate/self_governance.py`).
 - A mechanical rebase that keeps `HEAD^{tree}` keeps the approval when the PR body cites `approved: <sha>`.
 - `python -m tools.pr_merge_gate --replay M --json` shows the direction of a gate edit (`stricter`, `looser`, `equal` or `mixed`). The independent review quotes it.

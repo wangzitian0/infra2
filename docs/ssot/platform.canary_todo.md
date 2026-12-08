@@ -7,7 +7,7 @@
 
 | Fact | Upstream |
 |---|---|
-| Slots, and the SDK version and image digest of each slot | `platform/30.todo/slots.yaml` (reader and writer: `common/deploy/canary_pin.py`); live state: `python -m tools.harness status --fetch --online` |
+| Slots, and the SDK version and image digest of each slot | `platform/30.todo/slots.yaml` (reader and writer: `common/deploy/canary_pin.py`); live state of each slot: `python -m tools.canary_verify --env <env> --all-slots` (`--help`) |
 | App code, checks and status document | infra2-sdk `canary/todo/` (`app.py`, `README.md`) |
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
 | Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `platform/30.todo/deploy.py` (`TodoDeployer`) |

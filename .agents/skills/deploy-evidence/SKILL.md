@@ -19,7 +19,8 @@ Confirm release tag triggered staging reconcile and passed soak:
 ```bash
 # Verify reconcile run for tag
 gh run list --workflow reconcile-iac-inputs.yml --branch vX.Y.Z --limit 1
-# The soak passes when the staging post record of the tag is green (common/deploy/promotion_guard.py)
+# Check soak status and health: at least 10 min with no crash loop.
+# The promotion also needs the green staging post record of the tag (require_upstream_post, common/deploy/promotion_guard.py).
 ```
 
 ### Phase 2: Prod Gatekeeper Checkpoint

@@ -93,6 +93,12 @@ This domain is the one public surface of the collector. It has no bearer token. 
 - Round-trip probes: `common/observability/observability_roundtrip_probe.py`. The canary log takes its resource from `common.observability.observability_roundtrip_probe._canary_resource`.
 - Failure lanes and the never-green escalation: `common/observability/infra_probe_runner.py`.
 
+### 4.6 告警/仪表盘 config-as-code(#373 / #1389)
+
+- Rule and dashboard files: the lists of §1. Each rule file holds the threshold, window, severity and no-data decision of each of its rules.
+- Constraints of a rule: the loader `common/observability_dashboards.py` and `common/tests/test_observability_dashboards.py` refuse a rule that SigNoz accepts but never fires. Their docstrings give the reasons. The Staging copy of a rule: `common/alerting/standard_rules.py` (`STAGING_NAME_SUFFIX`).
+- Steps: SOP-004 / SOP-004B / SOP-004C (§7).
+
 ## 5. 告警覆盖目录 (Alert Coverage Catalog)
 
 The catalog has three upstreams. Read them. Do not copy their rows here.
@@ -127,16 +133,19 @@ Steps: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) 
 <a id="sop-003"></a>
 
 ### SOP-003: 接入飞书 App Bot 通道
-Steps and keys: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) (Deployment, Secrets).
+1. In the Feishu open platform, enable the bot of the app, publish the `im:message` permission, and get the `chat_id` of the target chat. No tool does these steps.
+2. Steps and keys: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) (Deployment, Secrets).
 
 <a id="sop-004b"></a>
 
 ### SOP-004 / SOP-004B / SOP-004C: 应用 OTEL 错误告警 + 全栈告警目录 config-as-code(#373 / #1106 / #1389)
-1. Change a rule file or a dashboard file of §1. The loader (`common/observability_dashboards.py`) and `common/tests/test_observability_dashboards.py` reject shapes that SigNoz accepts but never fires. Their docstrings give the reasons. Channel routing: `common/alerting/signoz.py`.
-2. Read the payload offline: `uv run python -m invoke fr-observability.shared.print-alerts`.
-3. Apply in production with the owner present (Root section `Production reservation`). When a catalog file changes, the production promotion (`reconcile-iac-inputs.yml`, `promote_prod=true`) runs `fr-observability.shared.apply-alerts` and `fr-observability.shared.apply-dashboard`. The manual path is `.github/workflows/apply-observability.yml`: run `mode=canary` (`tools/signoz_alert_rule_probe.py`), then `mode=apply`.
-4. Check: run `fr-observability.shared.verify-alert-routing`, `fr-observability.shared.verify-dashboard` and `fr-observability.shared.test-alert-channel`. Each must exit 0. Then find the test card in Feishu.
-5. Remove a rule that left the catalog with `mode=prune-alerts`. Remove duplicate dashboards with `fr-observability.shared.apply-dashboard --delete-duplicates`. Both are production changes.
+1. Change a rule file or a dashboard file of §1 (constraints: §4.6). Channel routing: `common/alerting/signoz.py`.
+2. The threshold, window, severity and no-data decision of a rule are in its rule file, for example `finance_report/finance_report/observability/alert_rules.json`.
+3. Read the payload offline: `uv run python -m invoke fr-observability.shared.print-alerts`.
+4. Before an apply, run `.github/workflows/apply-observability.yml` with `mode=canary` (`tools/signoz_alert_rule_probe.py`). It is a `production` environment run, so the owner approves it. It sends one disabled rule and deletes it again. Cleanup contract (#1435): the docstring of `common/signoz_alert_rule_probe.py`.
+5. Apply in production with the owner present (Root section `Production reservation`). Apply a rule only after the App emits each metric name that the rule reads. When a catalog file changes, the production promotion (`reconcile-iac-inputs.yml`, `promote_prod=true`) runs `fr-observability.shared.apply-alerts` and `fr-observability.shared.apply-dashboard`. The manual path is `mode=apply` of the same workflow, after the canary of step 4.
+6. Check: run `fr-observability.shared.verify-alert-routing`, `fr-observability.shared.verify-dashboard` and `fr-observability.shared.test-alert-channel`. Each must exit 0. Then find the test card in Feishu.
+7. Remove a rule that left the catalog with `mode=prune-alerts`. Remove duplicate dashboards with `fr-observability.shared.apply-dashboard --delete-duplicates`. Both are production changes.
 
 Task behavior: `common.observability.apply_tasks.make_observability_tasks`.
 
