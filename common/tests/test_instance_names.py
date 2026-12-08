@@ -293,9 +293,7 @@ def live_mismatches() -> list[str]:
                 for component, service in compose["services"].items()
                 if "container_name" in service
             }
-            vault_agent_template = compiled["services"][VAULT_SIDECAR][
-                "container_name"
-            ]
+            vault_agent_template = compiled["services"][VAULT_SIDECAR]["container_name"]
             is_store = owner_name in row.stores
             if (app, owner_name) not in secret_pairs:
                 out.append(

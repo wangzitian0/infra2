@@ -18,6 +18,7 @@ from common.observability.watchdog_audit import LAYER_OF_OWNER, _load_inventory
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SIGNALS_FILE = REPO_ROOT / "docs" / "ssot" / "watchdog-signals.yaml"
 
+
 def _default_service_health_target() -> str:
     from common.deploy.instance_names import app_row, instance_names
 

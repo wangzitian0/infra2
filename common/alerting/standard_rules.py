@@ -61,9 +61,7 @@ _APP_ALERT_NAMES: dict[str, str] = {
 
 def _pascal_token(raw: str) -> str:
     return "".join(
-        part[:1].upper() + part[1:]
-        for part in raw.replace("-", "_").split("_")
-        if part
+        part[:1].upper() + part[1:] for part in raw.replace("-", "_").split("_") if part
     )
 
 
