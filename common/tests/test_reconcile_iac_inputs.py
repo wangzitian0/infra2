@@ -6792,6 +6792,11 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
     )
     monkeypatch.setattr(reconcile, "check_public_ingress", lambda *_a, **_k: "ok")
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        reconcile,
+        "record_production_marker",
+        lambda ref, *_a, **_k: f"deployed/prod-{ref}",
+    )
 
     cmd = reconcile.DeployCommand(
         service="finance_report/app", deploy_type="staging", argv=["true"]
@@ -6809,7 +6814,9 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
         dry_run=False,
         units=["app:finance_report/app"],
     )
-    args = argparse.Namespace(after="v3.1.23", domain="zitian.party", dry_run=False)
+    args = argparse.Namespace(
+        after="v3.1.23", domain="zitian.party", dry_run=False, output_json=""
+    )
 
     monkeypatch.setattr(
         reconcile,
@@ -6915,7 +6922,9 @@ def test_staging_canary_hash_skip_keeps_gates_and_propagates_skip_sha(
         dry_run=False,
         units=["infra:platform/todo"],
     )
-    args = argparse.Namespace(after="v3.1.23", domain="zitian.party", dry_run=False)
+    args = argparse.Namespace(
+        after="v3.1.23", domain="zitian.party", dry_run=False, output_json=""
+    )
 
     monkeypatch.setattr(
         reconcile,
