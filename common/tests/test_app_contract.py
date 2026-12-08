@@ -871,3 +871,93 @@ def test_an_app_hook_runs_in_its_own_venv_with_the_locked_sdk(tmp_path: Path) ->
     )
     assert [argv[:2] for argv, _env in calls] == [["sh", "-lc"], ["python", "-m"]]
     assert "VIRTUAL_ENV" not in calls[0][1]
+
+
+def test_hook_venv_inherits_parent_runner_venv_via_pth(tmp_path: Path) -> None:
+    """scheduled-app-audit: .hook-venv sees parent runner .venv packages via _runner_venv.pth
+    even though uv venv --system-site-packages only exposes sys.base_prefix."""
+    import shutil
+    import subprocess
+    import sys
+    import sysconfig
+
+    from common.deploy import stage_hooks
+
+    if not shutil.which("uv"):
+        pytest.skip("uv binary required")
+
+    parent_venv = tmp_path / "runner-venv"
+    subprocess.run(
+        ["uv", "venv", "--quiet", "--python", sys.executable, str(parent_venv)],
+        check=True,
+    )
+    parent_py = parent_venv / "bin" / "python"
+    parent_site = Path(
+        subprocess.check_output(
+            [
+                str(parent_py),
+                "-c",
+                "import sysconfig; print(sysconfig.get_path('purelib'))",
+            ],
+            text=True,
+        ).strip()
+    )
+    (parent_site / "parent_only_pkg.py").write_text(
+        "VALUE = 'from-parent'\n", encoding="utf-8"
+    )
+    (parent_site / "shadow_pkg.py").write_text(
+        "VALUE = 'from-parent'\n", encoding="utf-8"
+    )
+
+    # Fake uv shim: delegates `uv venv` to real uv, short-circuits `uv pip install` cleanly offline.
+    bin_dir = tmp_path / "shim-bin"
+    bin_dir.mkdir()
+    real_uv = shutil.which("uv")
+    (bin_dir / "uv").write_text(
+        f'#!/bin/sh\nif [ "$1" = "pip" ] && [ "$2" = "install" ]; then\n'
+        f'  hook_py="$5"\n'
+        f'  hook_site="$("$hook_py" -c "import sysconfig; print(sysconfig.get_path(\'purelib\'))")" || exit 1\n'
+        f'  printf "VALUE = \'from-hook\'\\n" > "$hook_site/shadow_pkg.py"\n'
+        f"  exit 0\n"
+        f"fi\n"
+        f'exec "{real_uv}" "$@"\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "uv").chmod(0o755)
+    # Put parent_venv/bin after shim-bin so python3 -> parent_venv/bin/python3.
+    env_path = f"{bin_dir}:{parent_venv / 'bin'}:{os.environ['PATH']}"
+
+    work_dir = tmp_path / "hook-cwd"
+    work_dir.mkdir()
+    raw = {
+        "schema_version": 3,
+        "service": "truealpha/app",
+        "checks": [
+            {
+                "id": "staging_gate",
+                "argv": [
+                    "python3",
+                    "-c",
+                    "import parent_only_pkg, shadow_pkg; "
+                    "assert parent_only_pkg.VALUE == 'from-parent'; "
+                    "assert shadow_pkg.VALUE == 'from-hook'",
+                ],
+                "needs": ["code", "running_service"],
+                "writes": False,
+                "accepts_scale": False,
+                "timeout_seconds": 30,
+            }
+        ],
+    }
+    manifest = stage_hooks.parse_hooks_manifest(raw)
+    result = stage_hooks.run_cell(
+        manifest,
+        "staging_gate",
+        app_url="https://truealpha-staging.truealpha.club",
+        environment="staging",
+        cwd=work_dir,
+        ambient_env={"PATH": env_path, "HOME": str(tmp_path)},
+        sdk_requirement="infra2-sdk @ https://example.invalid/sdk-fixture.whl#sha256=00",
+    )
+    assert result.status == "pass", result.stderr_tail or result.summary
+    assert sysconfig.get_path("purelib")  # sanity: module imported cleanly

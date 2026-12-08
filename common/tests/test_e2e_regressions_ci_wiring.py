@@ -145,3 +145,11 @@ def test_manifest_e2e_proof_files_carry_a_smoke_marked_test() -> None:
             f"{rel} is cited as the ops.e2e Proof but has no @pytest.mark.smoke "
             f"test, so the {JOB} job (which runs `-m smoke`) never executes it"
         )
+
+
+def test_playwright_install_runs_unconditionally_in_e2e_smoke_job() -> None:
+    """#2142: never skip `playwright install --with-deps chromium` on browsers-hit."""
+    job = _job()
+    run_text = "\n".join(str(step.get("run") or "") for step in job.get("steps", []))
+    assert "playwright install --with-deps chromium" in run_text
+    assert "browsers-hit" not in run_text

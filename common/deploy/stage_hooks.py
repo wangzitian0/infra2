@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -726,7 +728,11 @@ def _execute_cell(
         # the App locks; the venv still sees the packages of the runner Python.
         venv = (cwd or Path()) / HOOK_VENV_DIR
         shutil.rmtree(venv, ignore_errors=True)
-        base_python = shutil.which("python3", path=clean_env.get("PATH")) or "python3"
+        base_python = (
+            shutil.which("python3", path=clean_env.get("PATH"))
+            or sys.executable
+            or "python3"
+        )
         steps.append(
             [
                 "uv",
@@ -738,12 +744,22 @@ def _execute_cell(
                 str(venv),
             ]
         )
+        pth_hook = (
+            f"base_py={shlex.quote(base_python)}; "
+            'parent_site=$("$base_py" -c "import sys, sysconfig; '
+            "print(sysconfig.get_path('purelib') if sys.prefix != sys.base_prefix else '')\" "
+            "2>/dev/null || true); "
+            'if [ -n "$parent_site" ]; then '
+            '"$1" -c "import pathlib, sys, sysconfig; '
+            "pathlib.Path(sysconfig.get_path('purelib')).joinpath('_runner_venv.pth')"
+            '.write_text(sys.argv[1] + chr(10), encoding=\'utf-8\')" "$parent_site"; fi'
+        )
         steps.append(
             [
                 "sh",
                 "-c",
-                'for i in 1 2 3; do uv pip install --quiet --python "$1" "$0" && exit 0; '
-                '[ "$i" = 3 ] || sleep 3; done; exit 1',
+                'for i in 1 2 3; do uv pip install --quiet --python "$1" "$0" && break; '
+                f'[ "$i" = 3 ] && exit 1; sleep 3; done; {pth_hook}',
                 sdk_requirement,
                 str(venv / "bin" / "python"),
             ]

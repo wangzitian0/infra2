@@ -1190,12 +1190,7 @@ jobs:
         uses: ./.github/actions/app-caches
 
       - name: Install Playwright chromium
-        run: |
-          if [[ "${{ steps.caches.outputs.browsers-hit }}" == "true" ]]; then
-            playwright install-deps chromium
-          else
-            playwright install --with-deps chromium
-          fi
+        run: playwright install --with-deps chromium
 
       - name: Run e2e_regressions smoke suite against production
         env:

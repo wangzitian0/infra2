@@ -40,8 +40,14 @@ _LEGACY_CORS_ORIGINS = [
     "https://report-staging.zitian.party",
     "https://report-branch-main.zitian.party",
     "https://report-pr-*.zitian.party",
-    "https://truealpha-staging.zitian.party",
-    "https://truealpha.zitian.party",
+    "https://truealpha-staging.truealpha.club",
+    "https://truealpha.club",
+    "https://todo-v4-15-staging.zitian.party",
+    "https://todo-staging.zitian.party",
+    "https://todo-v4-15.zitian.party",
+    "https://todo.zitian.party",
+    "https://todo-v4-14-staging.zitian.party",
+    "https://todo-v4-14.zitian.party",
     "http://localhost:3000",
 ]
 

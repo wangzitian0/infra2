@@ -53,7 +53,7 @@ CANARY_HOSTS = {
     "S3_ENDPOINT": "http://platform-s3${ENV_SUFFIX}:9000",
     "SIGNOZ_OTEL_COLLECTOR": "http://platform-signoz-otel-collector:13133",
     "OPENPANEL_HEALTH_URL": "http://platform-openpanel-api:3000/healthcheck",
-    "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}",
+    "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.zitian.party/api}",
     "AUTHENTIK_ENDPOINT": "http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/",
 }
 
@@ -466,11 +466,11 @@ def test_openpanel_capability_honors_injected_urls_over_internal_domain() -> Non
     env = yaml.safe_load(compile_stack(source))["services"]["app"]["environment"]
     assert (
         env["OPENPANEL_API_URL"]
-        == "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}"
+        == "${OPENPANEL_API_URL:-https://openpanel.zitian.party/api}"
     )
     assert (
         env["OPENPANEL_SCRIPT_URL"]
-        == "${OPENPANEL_SCRIPT_URL:-https://openpanel.${INTERNAL_DOMAIN}/op1.js}"
+        == "${OPENPANEL_SCRIPT_URL:-https://openpanel.zitian.party/op1.js}"
     )
 
 

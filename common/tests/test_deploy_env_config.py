@@ -211,7 +211,11 @@ def test_truealpha_app_url_is_the_host_that_the_deployer_routes(environment):
 
 def test_cors_allowed_origins_includes_truealpha():
     origins = ec.cors_allowed_origins("zitian.party")
-    assert "https://truealpha.zitian.party" in origins
-    assert "https://truealpha-staging.zitian.party" in origins
+    assert "https://truealpha.club" in origins
+    assert "https://truealpha-staging.truealpha.club" in origins
+    assert "https://truealpha.zitian.party" not in origins
+    assert "https://truealpha-staging.zitian.party" not in origins
+    assert "https://todo-v4-15-staging.zitian.party" in origins
+    assert "https://todo-staging.zitian.party" in origins
     assert "https://report-canary-preview.zitian.party" not in origins
     assert "https://report-commit-*.zitian.party" not in origins
