@@ -578,6 +578,36 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
         )
 
 
+def test_require_upstream_post_checks_the_canary_of_the_release_that_production_serves(
+    repo, monkeypatch
+) -> None:
+    """`before` is the release that production serves until the deploy; a promotion probe
+    has no `before` and checks the candidate (#2239).
+
+    ### Mutation evidence
+    - `served_ref=after` fails this test.
+    """
+    seen: list[str] = []
+
+    def _stop(*, served_ref: str, **_k):
+        seen.append(served_ref)
+        raise SystemExit("::error::stop after the health check")
+
+    monkeypatch.setattr(guard, "check_prod_canary_health", _stop)
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
+    for before in ("v0.9.0", ""):
+        with pytest.raises(SystemExit, match="stop after the health check"):
+            guard.require_upstream_post(
+                TAG,
+                repo,
+                before=before,
+                required={"finance_report/app": "v0.2.61"},
+                releases=lambda *_a, **_k: [],
+                env=env,
+            )
+    assert seen == ["v0.9.0", TAG]
+
+
 def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlock(
     repo, monkeypatch
 ) -> None:

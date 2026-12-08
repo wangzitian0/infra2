@@ -41,7 +41,7 @@
 **Proof rule for an App SDK pin.** It replaces the 30-day history scan. An App may pin SDK `X.Y.Z` when both conditions are true:
 
 1. The Canary App `todo_vX_Y` serves a release `>= vX.Y.Z` on Staging.
-2. The newest Staging stage record of that Canary App has each gate green.
+2. The newest Staging stage record of that Canary App that decides the pin has each gate green (§1B gives the records that decide a pin).
 
 The rule reads the present state. A patch release of a line holds the fixes of the older patches of that line, so the newest patch proves the line. The Canary App does not wait for a proof: its own gates are the proof.
 
@@ -76,11 +76,11 @@ The rule reads the present state. A patch release of a line holds the fixes of t
 | Check name | `<service>:<hook>#<sdk version>` for `smoke`, `staging_gate`, `prod_gate`, `canary_verify` | `platform/todo:staging_gate#4.14.4` |
 | Probe signal | `todo-canary-status` for the primary slot, else `todo-<slot>-canary-status` | `todo-v4-14-canary-status` |
 
-**Train.** The train reads the lines of the release that it deploys (`deployed_canary_lines`), not the lines of its checkout: a production run checks out `main` and deploys an older tag. A train that deploys `platform/todo` runs the hooks of each line on the line host. Each hook row gets `CANARY_LINE_VERSION`, and `staging_gate` and `prod_gate` require `sdk_version` equal to it (`probe_health.py` reads it). `operation` runs `canary_verify` on each line, also after a red line; on Staging only the line of the SSO host makes the LLM call. `public_edge` probes each line host. `public_ingress` probes the SSO host. Each hook row and each Canary container gets `INFRA_SERVICE_ID` (`core.environments` §4.8.2).
+**Train.** The train reads the lines of the release that it deploys (`deployed_canary_lines`), not the lines of its checkout: a production run checks out `main` and deploys an older tag. `operation` reads them one time before the first deploy unit (check `canary_lines`), so a release with no slot manifest deploys nothing. A train that deploys `platform/todo` runs the hooks of each line on the line host. Each hook row gets `CANARY_LINE_VERSION`, and `staging_gate` and `prod_gate` require `sdk_version` equal to it (`probe_health.py` reads it). `operation` runs `canary_verify` on each line, also after a red line; on Staging only the line of the SSO host makes the LLM call. `public_edge` probes each line host. `public_ingress` probes the SSO host. Each hook row and each Canary container gets `INFRA_SERVICE_ID` (`core.environments` §4.8.2).
 
-**Proof rule of an App SDK pin `X.Y.Z`.** The Staging records of the release tags are read newest first, by artifact name: the `post` record, else the `operation` record. At most `MAX_PROOF_TAGS` (60) tags are read. The first record that decides line `X.Y` gives the verdict:
+**Proof rule of an App SDK pin `X.Y.Z`.** The Staging records of the release tags are read newest first, by artifact name: the `post` record, else the `operation` record. At most `MAX_PROOF_TAGS` (60) tags are read. The first record that decides the pin gives the verdict:
 
-1. A red check of the line decides: the pin is refused.
+1. A red check of the line at version `V` decides each pin `>= V`: the pin is refused. A pin older than `V` reads the next record, so a red Canary release does not stop an App that pins an older patch.
 2. All checks of the line green with a `staging_gate` decide: the pin passes when that `staging_gate` names a version `>= X.Y.Z`.
 3. All checks green with no `staging_gate` (an `operation` record, or a `hash_skip` of the Canary) do not decide: the scan reads the next tag.
 

@@ -237,6 +237,35 @@ def test_the_newest_deciding_record_of_each_line_decides_its_pins() -> None:
     assert records.read == 2  # both lines are decided at tag:v4
 
 
+def test_a_red_check_of_a_newer_patch_does_not_refuse_an_older_pin() -> None:
+    """A red Canary release must not stop the Apps that pin an older, proved patch."""
+    records = _Counted(
+        [
+            _record("tag:v7", {"platform/todo:staging_gate#4.15.6": False}),
+            _record("tag:v6", {"platform/todo:staging_gate#4.15.5": True}),
+            _record("tag:v5", {"platform/todo:staging_gate#4.15.6": True}),
+        ]
+    )
+    found = sdk_pin_verdicts(["4.15.7", "4.15.6", "4.15.5", "4.15.4"], records, LINES)
+    # The red record decides the pins that are not older than its version.
+    assert found["4.15.6"][0] is False and "tag:v7" in found["4.15.6"][1]
+    assert found["4.15.7"][0] is False and "tag:v7" in found["4.15.7"][1]
+    # An older pin reads the next record.
+    assert found["4.15.5"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v6")
+    assert found["4.15.4"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v6")
+    assert records.read == 2  # tag:v5 is not read: each pin is decided at tag:v6
+
+
+def test_a_red_check_of_the_pinned_patch_refuses_it_after_an_older_proof() -> None:
+    records = [
+        _record("tag:v3", {"platform/todo:canary_verify#4.15.5": False}),
+        _record("tag:v2", {"platform/todo:staging_gate#4.15.5": True}),
+    ]
+    found = sdk_pin_verdicts(["4.15.5", "4.15.4"], records, LINES)
+    assert found["4.15.5"][0] is False and "canary_verify#4.15.5" in found["4.15.5"][1]
+    assert found["4.15.4"] == (True, "Canary line 4.15 proved 4.15.5 in tag:v2")
+
+
 def test_a_pin_of_a_line_with_no_canary_is_refused_with_no_record_read() -> None:
     records = _Counted([_record("tag:v1", {"platform/todo:staging_gate#4.16.0": True})])
     found = sdk_pin_verdicts(["4.16.0"], records, LINES)

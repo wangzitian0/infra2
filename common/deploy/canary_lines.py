@@ -188,18 +188,24 @@ def record_line_checks(record: Mapping) -> dict[str, list[tuple[str, str, bool]]
 def _line_decision(
     line: str, checks: list[tuple[str, str, bool]], subject: str
 ) -> tuple[bool, str, str] | None:
-    """``(ok, reason, proved version)`` when this record decides ``line``, else ``None``.
+    """``(ok, reason, version)`` when this record decides pins of ``line``, else ``None``.
 
-    A red check decides (refuse). All green with a ``staging_gate`` decides (pass). All
-    green with no ``staging_gate`` (an ``operation`` record) does not decide.
+    A red check decides each pin that is not older than its version (refuse); ``version``
+    is the oldest red version. All green with a ``staging_gate`` decides each pin (pass);
+    ``version`` is the proved version. All green with no ``staging_gate`` (an ``operation``
+    record) does not decide.
     """
-    red = sorted(f"{check}#{ver}" for check, ver, ok in checks if not ok)
+    red = sorted(
+        ((check, ver) for check, ver, ok in checks if not ok),
+        key=lambda item: (version_key(item[1]), item[0]),
+    )
     if red:
+        names = ", ".join(sorted(f"{check}#{ver}" for check, ver in red))
         return (
             False,
             f"the newest Staging record of Canary line {line} ({subject}) has red "
-            f"checks {', '.join(red)}",
-            "",
+            f"checks {names}",
+            red[0][1],
         )
     gated = [ver for check, ver, _ in checks if check == "staging_gate"]
     if not gated:
@@ -216,40 +222,49 @@ def sdk_pin_verdicts(
     """``version -> (ok, reason)`` for each pinned SDK version (the proof rule).
 
     A version needs a supported Canary line (``lines``). ``records`` are Staging records,
-    newest first; they are read once and only until each wanted line is decided.
+    newest first; they are read once and only until each wanted version is decided. A red
+    check of a newer patch does not decide an older pin: the proof of the older patch stays,
+    so a red Canary release does not stop the Apps that pin an older patch (#2239).
     """
     supported = {item.line for item in lines}
     wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
-    open_lines = {line for line in wanted.values() if line in supported}
-    decided: dict[str, tuple[bool, str, str]] = {}
-    for record in records if open_lines else ():
+    open_pins = {v for v, line in wanted.items() if line in supported}
+    verdicts: dict[str, tuple[bool, str]] = {}
+    for record in records if open_pins else ():
         subject = str(record.get("subject") or "?")
         for line, checks in record_line_checks(record).items():
-            if line in open_lines and (
-                decision := _line_decision(line, checks, subject)
-            ):
-                decided[line] = decision
-                open_lines.discard(line)
-        if not open_lines:
+            pins = sorted(v for v in open_pins if wanted[v] == line)
+            decision = _line_decision(line, checks, subject) if pins else None
+            if not decision:
+                continue
+            ok, reason, version = decision
+            for pin in pins:
+                if ok:
+                    verdicts[pin] = (
+                        (False, f"{reason}, older than {pin}")
+                        if version_key(version) < version_key(pin)
+                        else (True, reason)
+                    )
+                elif version_key(pin) >= version_key(version):
+                    verdicts[pin] = (False, reason)
+                else:
+                    # A red check of a newer patch: an older record decides this pin.
+                    continue
+                open_pins.discard(pin)
+        if not open_pins:
             break
-    verdicts: dict[str, tuple[bool, str]] = {}
     for version, line in wanted.items():
         if line not in supported:
             verdicts[version] = (
                 False,
                 f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",
             )
-        elif line not in decided:
+        elif version in open_pins:
             verdicts[version] = (
                 False,
                 f"no Staging record holds a staging_gate of Canary line {line}",
             )
-        else:
-            ok, reason, proved = decided[line]
-            if ok and version_key(proved) < version_key(version):
-                ok, reason = False, f"{reason}, older than {version}"
-            verdicts[version] = (ok, reason)
-    return verdicts
+    return {version: verdicts[version] for version in wanted}
 
 
 def read_sdk_pin_verdicts(

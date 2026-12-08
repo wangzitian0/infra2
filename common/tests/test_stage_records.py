@@ -118,7 +118,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)
     lines = canary_lines()
     tail = len(lines) + 1
-    assert [(c.name, c.seconds) for c in loaded["operation"].checks][2:-tail] == [
+    assert [(c.name, c.seconds) for c in loaded["operation"].checks][3:-tail] == [
         ("staging:platform/alerting,platform/todo", 12.5),
         ("platform/alerting:smoke", 3.0),
         ("platform/todo:smoke", 3.0),
@@ -133,6 +133,8 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert loaded["operation"].checks[0].name == "hook_env"
     # the runner SDK check runs before the first deploy unit (#1822)
     assert loaded["operation"].checks[1].name == "runner_sdk"
+    # the Canary lines of the release are read before the first deploy unit (#2239)
+    assert loaded["operation"].checks[2].name == "canary_lines"
     assert [(c.name, c.seconds) for c in loaded["post"].checks] == [
         ("platform/alerting:staging_gate", 3.0),
         ("platform/todo:staging_gate", 3.0),
@@ -890,6 +892,78 @@ def _lines_of_the_checkout(monkeypatch) -> None:
     monkeypatch.setattr(
         reconcile, "deployed_canary_lines", lambda _after, root: canary_lines(root)
     )
+
+
+def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
+    monkeypatch, tmp_path
+) -> None:
+    """`pre`, the `canary_verify` checks and `public_ingress` ask for the lines of `--after`.
+
+    A production run checks out `main` and deploys an older tag (#2239).
+
+    ### Mutation evidence
+    - `check_public_edge` of `pre` with no `after=` fails this test.
+    - A `canary_verify` loop that reads the lines of the checkout fails this test.
+    """
+    lines = canary_lines()
+    assert len(lines) >= 2, "the checkout must hold two Canary lines for this test"
+    asked: list[str] = []
+    edge: list[str] = []
+    ingress: list[str] = []
+
+    def _release_lines(after: str, _root: Path):
+        asked.append(after)
+        return lines[:1]  # the release holds one line; the checkout holds more
+
+    monkeypatch.setattr(reconcile, "deployed_canary_lines", _release_lines)
+    monkeypatch.setattr(
+        reconcile,
+        "check_public_edge",
+        lambda _env, _root, *, after="": edge.append(after) or "edge",
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "check_public_ingress",
+        lambda _env, _root, *, after="": ingress.append(after) or "ingress",
+    )
+    records = _drive_staging_reconcile(monkeypatch, tmp_path)
+    operation = StageRecord.from_dict(
+        json.loads(
+            (
+                records / "stage-staging.release_validation-operation-tag-v3.1.23.json"
+            ).read_text()
+        )
+    )
+    assert edge == ["v3.1.23"]
+    assert ingress == ["v3.1.23"]
+    assert asked and set(asked) == {"v3.1.23"}
+    assert [c.name for c in operation.checks if "canary_verify" in c.name] == [
+        lines[0].check("canary_verify")
+    ]
+
+
+def test_an_unreadable_slot_manifest_stops_the_operation_before_the_deploy(
+    monkeypatch, tmp_path
+) -> None:
+    """A release with no slot manifest fails `canary_lines` and deploys nothing (#2239)."""
+
+    def _no_manifest(after: str, _root: Path):
+        raise ValueError(f"cannot read {after}:platform/30.todo/slots.yaml")
+
+    monkeypatch.setattr(reconcile, "deployed_canary_lines", _no_manifest)
+    records = tmp_path / "records"
+    with pytest.raises(SystemExit, match="cannot read the Canary lines of v3.1.23"):
+        _drive_staging_reconcile(monkeypatch, tmp_path)
+    operation = StageRecord.from_dict(
+        json.loads(
+            (
+                records / "stage-staging.release_validation-operation-tag-v3.1.23.json"
+            ).read_text()
+        )
+    )
+    assert [(c.name, c.ok) for c in operation.checks][-1] == ("canary_lines", False)
+    # No deploy command ran: the record holds no deploy check.
+    assert not any(c.name.startswith("staging:") for c in operation.checks)
 
 
 # -- the post record follows the production marker; a record never turns a deploy red ---------

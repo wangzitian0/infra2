@@ -3167,14 +3167,24 @@ def _canary_lines_at_ref(ref: str, repo_root: Path) -> tuple[CanaryLine, ...]:
         return ()
 
 
+@functools.lru_cache(maxsize=8)
+def _release_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]:
+    return canary_lines(repo_root, ref=after)
+
+
 def deployed_canary_lines(after: str, repo_root: Path) -> tuple[CanaryLine, ...]:
     """The Canary lines of the release ``after`` that this run deploys (#2239).
 
     A production run checks out ``main`` and deploys an older tag, so the lines of the
     checkout can differ from the lines that run. Raise when ``after`` has no slot manifest.
     With no ``after`` (a local run), read the checkout.
+
+    A process reads a release one time: ``run_operation`` reads it before the deploy, so a
+    read after the deploy gives the same lines and does not fail.
     """
-    return canary_lines(repo_root, ref=after) if after else canary_lines(repo_root)
+    if not after:
+        return canary_lines(repo_root)
+    return _release_canary_lines(after, Path(repo_root))
 
 
 def _manual_canary_line_env(
@@ -3684,6 +3694,17 @@ def run_operation(
                         seconds=round(time.monotonic() - sdk_began, 3),
                     )
                 )
+            # Before any deploy unit: the Canary lines of the release are readable. The
+            # hooks, canary_verify and public_ingress read them after the deploy; a failed
+            # read there would leave a deploy with no operation record (#2239).
+            if CANARY_SLOT_SERVICE in applied_services(train.applied):
+                with timed_check(checks, "canary_lines"):
+                    try:
+                        deployed_canary_lines(args.after, repo_root)
+                    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                        raise SystemExit(
+                            f"::error::cannot read the Canary lines of {args.after}: {exc}"
+                        ) from exc
         except BaseException:
             op_pre_payload = _alert_payload(
                 args, "operation", promote_prod=promote_prod, failed_checks=checks
