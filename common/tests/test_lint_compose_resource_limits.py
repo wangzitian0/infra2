@@ -185,3 +185,35 @@ def test_required_tag_and_empty_local_build_tag_are_allowed():
         "    image: ghcr.io/wangzitian0/truealpha-data-engine@${IMAGE_DIGEST:-${DATA_ENGINE_IMAGE_DIGEST:?IMAGE_DIGEST is required}}\n"
     )
     assert lint.find_default_tag_violations(good) == []
+
+
+def test_openpanel_capability_uses_infra_domain(monkeypatch):
+    """#2248: compose_rules openpanel capability resolves platform infra_domain() rather than ${INTERNAL_DOMAIN}."""
+    import yaml
+
+    from common.deploy.compose_rules import compile_compose
+
+    monkeypatch.setenv("INTERNAL_DOMAIN", "infra.example")
+    rendered = yaml.safe_load(
+        compile_compose(
+            {
+                "x-infra2": {},
+                "services": {
+                    "web": {
+                        "image": "ghcr.io/example/web:v1.0.0",
+                        "mem_limit": "256m",
+                        "x-capabilities": {"openpanel": {"script": True}},
+                    }
+                },
+            }
+        )
+    )
+    env = rendered["services"]["web"]["environment"]
+    assert (
+        env["OPENPANEL_API_URL"]
+        == "${OPENPANEL_API_URL:-https://openpanel.infra.example/api}"
+    )
+    assert (
+        env["OPENPANEL_SCRIPT_URL"]
+        == "${OPENPANEL_SCRIPT_URL:-https://openpanel.infra.example/op1.js}"
+    )

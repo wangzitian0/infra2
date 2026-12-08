@@ -498,13 +498,27 @@ def cors_allowed_origins(domain: str) -> list[str]:
     # Preview pr aliases — wildcard, since the value is per-deploy.
     for kind in _PREVIEW_CORS_WILDCARD_KINDS:
         origins.append(f"https://{preview_base}-{kind}-*.{domain}")
+    from common.deploy.canary_lines import canary_lines
+
     for row in load_app_rows():
         if f"{row.id}/app" == _BROWSER_TELEMETRY_APP:
             continue
-        for env_name in ("staging", "prod"):
-            origin = f"https://{row.label}{env_config(env_name).env_suffix}.{domain}"
+        for env_name in ("staging", "production"):
+            origin = (
+                f"https://{instance_names(row, env_name, platform_domain=domain).host}"
+            )
             if origin not in origins:
                 origins.append(origin)
+    for line in canary_lines():
+        for env_name in ("staging", "production"):
+            for host in (line.host(env_name), line.sso_host(env_name)):
+                if not host:
+                    continue
+                if domain != "zitian.party" and host.endswith(".zitian.party"):
+                    host = host.removesuffix(".zitian.party") + f".{domain}"
+                origin = f"https://{host}"
+                if origin not in origins:
+                    origins.append(origin)
     origins.append(_LOCAL_DEV_ORIGIN)
     return origins
 

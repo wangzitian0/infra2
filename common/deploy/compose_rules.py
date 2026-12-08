@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from common.core._sdk_wire import _yaml
+from common.core.environ import infra_domain
 from common.deploy.yaml_text import safe_load_text
 
 _SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgtb]?b?)\s*$", re.I)
@@ -448,15 +449,16 @@ def _capability_env(name: str, options: dict[str, Any], where: str) -> dict[str,
             }
         return env
     if name == "openpanel":
+        panel_domain = infra_domain()
         env = {
             "OPENPANEL_CLIENT_ID": "${OPENPANEL_CLIENT_ID:-}",
-            "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.${INTERNAL_DOMAIN}/api}",
+            "OPENPANEL_API_URL": f"${{OPENPANEL_API_URL:-https://openpanel.{panel_domain}/api}}",
             "OPENPANEL_ENVIRONMENT": "${OPENPANEL_ENVIRONMENT:-${ENV}}",
         }
         if _flag(options, "script", where):
             env = {
                 **env,
-                "OPENPANEL_SCRIPT_URL": "${OPENPANEL_SCRIPT_URL:-https://openpanel.${INTERNAL_DOMAIN}/op1.js}",
+                "OPENPANEL_SCRIPT_URL": f"${{OPENPANEL_SCRIPT_URL:-https://openpanel.{panel_domain}/op1.js}}",
             }
         return env
     if name == "otel":
