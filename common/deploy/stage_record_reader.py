@@ -49,12 +49,6 @@ from common.deploy.github_api import (
     is_transient,
     with_retry,
 )
-from common.deploy.stage_record import (
-    CI_ENV,
-    PROD_ENV,
-    SCHEDULED_AUDIT_ENV,
-    STAGING_ENV,
-)
 
 AGENT = "infra2-stage-records/1.0"
 PREFIX = "stage-"
@@ -68,18 +62,22 @@ EXIT_PASS, EXIT_REFUSED, EXIT_UNREADABLE = 0, 1, 4
 #: ``compare/main...<sha>`` says ``behind`` or ``identical`` when ``sha`` is on main.
 ON_MAIN = ("behind", "identical")
 _RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"
+# The stage ids in this module are keys of `stages` in the SDK `stages.yaml`. The writer
+# reads them from `infra2_sdk.delivery.CELL_POLICIES`. This module uses only the standard
+# library, so it keeps them as literals.
+_STAGING_ENV = "staging.release_validation"
 #: env -> (workflow path, events that may write its records)
 WRITERS: dict[str, tuple[str, frozenset[str]]] = {
-    STAGING_ENV: (
+    _STAGING_ENV: (
         _RECONCILE,
         frozenset({"push", "workflow_dispatch"}),
     ),
-    SCHEDULED_AUDIT_ENV: (
+    "staging.provider_regression": (
         ".github/workflows/ops-checks.yml",
         frozenset({"schedule", "workflow_dispatch"}),
     ),
-    PROD_ENV: (_RECONCILE, frozenset({"push", "workflow_dispatch"})),
-    CI_ENV: (
+    "prod.release_integrity": (_RECONCILE, frozenset({"push", "workflow_dispatch"})),
+    "github_ci.merge_authority": (
         ".github/workflows/infra-ci.yml",
         frozenset({"push"}),
     ),
@@ -356,7 +354,7 @@ def _canary_sdk_verdict(rec: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """Return ``(passed_sdks, revoked_sdks)`` for one qualifying stage record."""
     phase = rec.get("phase")
     if (
-        rec.get("env") != STAGING_ENV
+        rec.get("env") != _STAGING_ENV
         or phase not in ("post", "operation")
         or rec.get("event") not in ("tag", "push")
     ):
@@ -436,7 +434,7 @@ def verified_sdk_versions(
         resolved_repo,
         resolved_token,
         opener,
-        prefix=_env_prefix(STAGING_ENV),
+        prefix=_env_prefix(_STAGING_ENV),
         subject="",
         phase="",
         since=since,
