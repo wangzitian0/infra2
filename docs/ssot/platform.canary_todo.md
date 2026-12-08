@@ -11,7 +11,7 @@
 | App code, checks and status document | infra2-sdk `canary/todo/` (`app.py`, `README.md`) |
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
 | Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `platform/30.todo/deploy.py` (`TodoDeployer`) |
-| Containers, routes and capabilities | `platform/30.todo/compose.yaml`; preview: `platform/30.todo/preview.compose.yaml` |
+| Containers, routes and capabilities | `platform/30.todo/compose.yaml`; preview: `platform/30.todo/preview.compose.yaml` (it gets its `OPENPANEL_*` values from `common/deploy/steps/preview_slot.py`) |
 | Secret and environment contract | `platform/30.todo/env.manifest.json`, `platform/30.todo/vault-policy.hcl` |
 | Runtime verification hooks | `platform/30.todo/runtime-hooks.manifest.json` |
 | Reality check and promotion guard | `tools/canary_verify.py` (`--help`), `common/observability/canary_verify.py`, `common/deploy/promotion_guard.py` |
@@ -31,6 +31,7 @@ Proof rule for an App SDK pin: the Staging train accepts the pin only when the n
 - Checks, states (`pass`, `fail`, `unconfigured`) and HTTP answers of `GET /api/canary/status`: infra2-sdk `canary/todo/app.py` and `canary/todo/README.md`.
 - Probe, severity and signal of each slot: `TodoDeployer.probes` and `TodoDeployer.signals` (`platform/30.todo/deploy.py`).
 - Telemetry alert: `platform/30.todo/alert_rules.json`.
+- OpenPanel: the probe sends no OpenPanel event ([`platform.openpanel.md`](./platform.openpanel.md) §3). The `openpanel` check of `tools/canary_verify.py` checks the OpenPanel path of each slot ([`platform.openpanel.md`](./platform.openpanel.md) §5).
 
 ## 4. Credentials
 

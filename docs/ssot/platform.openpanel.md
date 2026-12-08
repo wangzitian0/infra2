@@ -8,6 +8,7 @@
 - Image contract, start order, `/api` routing and the reason for the dedicated ClickHouse `op-ch`: the header comment and the services of [`platform/24.openpanel/compose.yaml`](../../platform/24.openpanel/compose.yaml).
 - Deployer, the `openpanel` Postgres database and the probes: [`platform/24.openpanel/deploy.py`](../../platform/24.openpanel/deploy.py). Runtime secrets and their sources: [`platform/24.openpanel/env.manifest.json`](../../platform/24.openpanel/env.manifest.json).
 - Client ID of each App and environment, and the `OPENPANEL_*` variables of a deploy: `APP_OPENPANEL_CLIENTS` and `openpanel_env` in `common/observability/openpanel.py`.
+- Event API of an App, and the properties that each event gets: `track_event` (backend) and `openpanel_script_snippet` (browser, `op1.js`) in infra2-sdk `infra2_sdk.telemetry`. A Next.js App uses `@openpanel/nextjs`.
 
 ## 3. 设计约束 (Dos & Don'ts)
 
@@ -15,6 +16,8 @@
 - Do not connect OpenPanel to the shared `platform-clickhouse`. SigNoz owns it, and its ClickHouse version does not agree with the version that OpenPanel needs. Use the dedicated `op-ch`.
 - **禁止在 compose 中包含明文密码**：所有账号密码、API Token 必须流经 Vault 并在运行时渲染。
 - **禁止跳过 op-api 迁移或省略 /api 路径剥离**：前者导致空 schema，后者导致 `op-api` 找不到 `/api/*` 路由返回 404。
+- Do not send OpenPanel events from a periodic health probe of an App or of Canary Todo. The probe `openpanel-roundtrip` is the one continuous write-and-query check of OpenPanel (SOP-004).
+- The frontend sends page views and user actions. The backend sends the business facts of the server. Do not send one action from both.
 
 ## 4. 标准操作程序 (Playbooks)
 
@@ -30,3 +33,4 @@
 
 - `common/tests/test_openpanel_clickhouse_files.py`
 - The probes of `platform/24.openpanel/deploy.py`, and `DEPLOY_ENV=<env> invoke openpanel.shared.status`.
+- The `openpanel` check of `tools/canary_verify.py` (`_evaluate_openpanel_pillar` in `common/observability/canary_verify.py`): the OpenPanel script of the Canary page, and one Canary event in `op-ch` on Staging.

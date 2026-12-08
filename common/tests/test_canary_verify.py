@@ -68,7 +68,7 @@ def _no_network(request, monkeypatch):
 
     def served(*, environment="production", repo_root=None, runner=subprocess.run):
         own = repo_root is None or Path(repo_root).resolve() == this_repo
-        if environment == "production" and own:
+        if own:
             return "HEAD"
         return real_served(environment=environment, repo_root=repo_root, runner=runner)
 
@@ -2795,3 +2795,107 @@ def test_public_edge_passes_any_http_answer_and_fails_none(
         assert detail.startswith(
             "external: no HTTP answer from the edge of todo-staging"
         )
+
+
+def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
+    """Pillar 8 fails closed on missing setGlobalProperties/legacy init/0 events and skips 4.14."""
+    ts_tr = f"500\t{_relative_ts(60, now=FIXED_NOW)}"
+    ts_lg = f"100\t{_relative_ts(120, now=FIXED_NOW)}"
+    base = _canned_stdout(
+        traces=ts_tr,
+        logs=ts_lg,
+        environment="staging",
+        sdk="4.15.7",
+    )
+
+    good_op = (
+        "=== OPENPANEL ===\n"
+        '{"html_ok": true, "has_set_global": true, "has_op1": true, '
+        '"has_client_id": true, "has_legacy_init_global": false, '
+        '"todo_post_status": 201, "todo_delete_status": 200, "error": ""}\n'
+        "CH_EVENT_COUNT=1\n"
+    )
+    ok_report, cmds = _verify_with_canned_ssh(
+        "staging", base + good_op, expected_sdk="4.15.7"
+    )
+    assert ok_report.all_ok is True
+    assert ok_report.openpanel.ok is True
+    assert "canary_todo_created=1" in ok_report.openpanel.summary
+    assert "=== OPENPANEL ===" in cmds[0]
+
+    bad_legacy = (
+        "=== OPENPANEL ===\n"
+        '{"html_ok": true, "has_set_global": false, "has_op1": true, '
+        '"has_client_id": true, "has_legacy_init_global": true, '
+        '"todo_post_status": null, "todo_delete_status": null, "error": ""}\n'
+        "CH_EVENT_COUNT=0\n"
+    )
+    fail_legacy, _ = _verify_with_canned_ssh(
+        "staging", base + bad_legacy, expected_sdk="4.15.7"
+    )
+    assert fail_legacy.all_ok is False
+    assert fail_legacy.openpanel.ok is False
+    assert "openpanel" in fail_legacy.red_pillars()
+    assert "setGlobalProperties" in fail_legacy.openpanel.summary
+    assert "legacy globalProperties" in fail_legacy.openpanel.summary
+
+    bad_ch = (
+        "=== OPENPANEL ===\n"
+        '{"html_ok": true, "has_set_global": true, "has_op1": true, '
+        '"has_client_id": true, "has_legacy_init_global": false, '
+        '"todo_post_status": 201, "todo_delete_status": 200, "error": ""}\n'
+        "CH_EVENT_COUNT=0\n"
+    )
+    fail_ch, _ = _verify_with_canned_ssh(
+        "staging", base + bad_ch, expected_sdk="4.15.7"
+    )
+    assert fail_ch.all_ok is False
+    assert fail_ch.openpanel.ok is False
+    assert "0 canary_todo_created events" in fail_ch.openpanel.summary
+
+    legacy_base = _canned_stdout(
+        traces=ts_tr,
+        logs=ts_lg,
+        environment="staging",
+        sdk="4.14.4",
+    )
+    legacy_report, _ = _verify_with_canned_ssh(
+        "staging", legacy_base + bad_legacy, expected_sdk="4.14.4"
+    )
+    assert legacy_report.all_ok is True
+    assert legacy_report.openpanel.ok is True
+    assert "skipped for legacy SDK 4.14.4" in legacy_report.openpanel.summary
+
+
+def test_canary_verify_openpanel_pillar_production_read_only() -> None:
+    """Production verifies HTML + existing round-trip events without creating test todos."""
+    ts_tr = f"500\t{_relative_ts(60, now=FIXED_NOW)}"
+    ts_lg = f"100\t{_relative_ts(120, now=FIXED_NOW)}"
+    base = _canned_stdout(
+        traces=ts_tr,
+        logs=ts_lg,
+        environment="production",
+        sdk="4.15.7",
+    )
+    prod_ok_sec = (
+        "=== OPENPANEL ===\n"
+        '{"html_ok": true, "has_set_global": true, "has_op1": true, '
+        '"has_client_id": true, "has_legacy_init_global": false, '
+        '"todo_post_status": null, "todo_delete_status": null, "error": ""}\n'
+        "CH_ROUNDTRIP_COUNT=2\n"
+    )
+    prod_ok, cmds = _verify_with_canned_ssh(
+        "production", base + prod_ok_sec, expected_sdk="4.15.7"
+    )
+    assert prod_ok.all_ok is True
+    assert prod_ok.openpanel.ok is True
+    assert "roundtrip_events=2" in prod_ok.openpanel.summary
+    assert "infra_observability_roundtrip_canary" in cmds[0]
+
+    prod_fail_sec = prod_ok_sec.replace("CH_ROUNDTRIP_COUNT=2", "CH_ROUNDTRIP_COUNT=0")
+    prod_fail, _ = _verify_with_canned_ssh(
+        "production", base + prod_fail_sec, expected_sdk="4.15.7"
+    )
+    assert prod_fail.all_ok is False
+    assert prod_fail.openpanel.ok is False
+    assert "infra_observability_roundtrip_canary" in prod_fail.openpanel.summary
