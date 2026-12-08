@@ -27,6 +27,28 @@ def _compose(todo: str) -> str:
     return f"services:\n  todo:\n{todo}"
 
 
+def _write_two_slot_todo_dir(tmp_path: Path) -> Path:
+    """Create an isolated 2-slot platform/30.todo fixture for multi-slot sync/retire tests."""
+    import shutil
+
+    from common.deploy.canary_pin import load_canary_slots, sync_canary_pin_files
+
+    todo_dir = tmp_path / "platform/30.todo"
+    todo_dir.mkdir(parents=True)
+    for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml", "deploy.py"):
+        shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
+    slots_file = todo_dir / "slots.yaml"
+    slots_file.write_text(
+        slots_file.read_text(encoding="utf-8").replace(
+            "primary: false", "primary: true", 1
+        ),
+        encoding="utf-8",
+    )
+    sync_canary_pin_files(tmp_path, "4.15.0", "sha256:" + "e" * 64)
+    assert [s.slot for s in load_canary_slots(tmp_path)] == ["v4-14", "v4-15"]
+    return todo_dir
+
+
 def test_the_checkout_pins_one_published_canary_image() -> None:
     ref, version, digest = canary_image_from_compose_text(
         (REPO_ROOT / "platform/30.todo/compose.yaml").read_text(encoding="utf-8")
@@ -34,7 +56,10 @@ def test_the_checkout_pins_one_published_canary_image() -> None:
     assert ref == f"{CANARY_IMAGE_REPOSITORY}:v{version}@{digest}"
     assert re.fullmatch(r"\d+\.\d+\.\d+", version)
     assert in_app_sdk_range(version)
-    assert canary_lines()[0].version == version
+    platform_line = next(
+        line for line in canary_lines() if line.service == "platform/todo"
+    )
+    assert platform_line.version == version
 
 
 def test_the_preview_compose_runs_the_same_canary_image() -> None:
@@ -180,12 +205,12 @@ def test_canary_slots_and_retirement_guard() -> None:
     from common.deploy.canary_pin import can_retire_canary_slot, load_canary_slots
 
     slots = load_canary_slots(REPO_ROOT)
-    assert [s.slot for s in slots] == ["v4-14", "v4-15"]
+    assert [s.slot for s in slots] == ["v4-14"]
     # The SDK pin PR moves each version: the test checks that each slot names its line.
     assert [s.slot for s in slots] == [
         "v" + "-".join(s.version.split(".")[:2]) for s in slots
     ]
-    assert [s.primary for s in slots] == [False, True]
+    assert [s.primary for s in slots] == [False]
 
     pkg = "infra2" + "-sdk"
     whl_pkg = "infra2" + "_sdk"
@@ -229,17 +254,13 @@ def test_load_canary_slots_rejects_service_version_drift(tmp_path) -> None:
 
 
 def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
-    import shutil
     from common.deploy.canary_pin import (
         load_canary_slots,
         primary_canary_slot,
         sync_canary_pin_files,
     )
 
-    todo_dir = tmp_path / "platform/30.todo"
-    todo_dir.mkdir(parents=True)
-    for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml", "deploy.py"):
-        shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
+    todo_dir = _write_two_slot_todo_dir(tmp_path)
 
     patch_digest = "sha256:" + "b" * 64
     primary_version = primary_canary_slot(tmp_path).version
@@ -293,16 +314,12 @@ def test_sync_canary_pin_files_patch_and_minor_bump(tmp_path) -> None:
 def test_retire_canary_slot_removes_non_primary_slot_and_guards_primary(
     tmp_path,
 ) -> None:
-    import shutil
     from common.deploy.canary_pin import (
         load_canary_slots,
         retire_canary_slot,
     )
 
-    todo_dir = tmp_path / "platform/30.todo"
-    todo_dir.mkdir(parents=True)
-    for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml"):
-        shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
+    todo_dir = _write_two_slot_todo_dir(tmp_path)
 
     primary = next(s for s in load_canary_slots(tmp_path) if s.primary)
     secondary = next(s for s in load_canary_slots(tmp_path) if not s.primary)
@@ -329,16 +346,12 @@ def test_retire_canary_slot_removes_non_primary_slot_and_guards_primary(
 def test_retire_unused_canary_slots_only_removes_unreferenced_non_primary(
     tmp_path,
 ) -> None:
-    import shutil
     from common.deploy.canary_pin import (
         load_canary_slots,
         retire_unused_canary_slots,
     )
 
-    todo_dir = tmp_path / "platform/30.todo"
-    todo_dir.mkdir(parents=True)
-    for fname in ("slots.yaml", "compose.yaml", "preview.compose.yaml"):
-        shutil.copy2(REPO_ROOT / "platform/30.todo" / fname, todo_dir / fname)
+    _write_two_slot_todo_dir(tmp_path)
 
     pkg = "infra2" + "-sdk"
     in_use = retire_unused_canary_slots(
@@ -426,8 +439,7 @@ def test_probe_health_reads_the_pin_format_that_canary_pin_owns() -> None:
 
     slots = load_canary_slots(REPO_ROOT)
     assert set(probe.CANARY_PIN_RE.findall(real)) == {s.version for s in slots}
-    primary = next(s.version for s in slots if s.primary)
-    assert canary_image_from_compose_text(real)[1] == primary
+    assert canary_image_from_compose_text(real)[1] == slots[0].version
     for bad in (
         f"{CANARY_IMAGE_REPOSITORY}:v3.35.0",
         f"{CANARY_IMAGE_REPOSITORY}@{DIGEST}",

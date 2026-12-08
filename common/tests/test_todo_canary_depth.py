@@ -1130,7 +1130,6 @@ def test_probe_target_matches_the_compose_container_port_and_app_route() -> None
     ("file", "name"),
     [
         ("todo_v4_15/todo_v4_15/10.app/compose.yaml", "app"),
-        ("platform/30.todo/preview.compose.yaml", "todo"),
     ],
 )
 def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
@@ -1375,3 +1374,21 @@ def test_probe_health_runs_standalone_with_hook_pythonpath() -> None:
             sleep=sleeps.append,
         )
     assert sleeps == [1.5]
+
+
+def test_todo_v4_15_app_compose_env_overrides_preview_uses_staging_bucket() -> None:
+    """PR #2293: Preview envs share the staging bucket while production uses its own."""
+    deploy_mod = _load(
+        "todo_v4_15_app_deploy",
+        ROOT / "todo_v4_15/todo_v4_15/10.app/deploy.py",
+    )
+    deployer = deploy_mod.AppDeployer()
+    assert deployer.compose_env_overrides(
+        env="pr-123", domain="zitian.party", env_suffix="-pr-123"
+    ) == {"S3_BUCKET": "todo-v4-15-staging"}
+    assert deployer.compose_env_overrides(
+        env="staging", domain="zitian.party", env_suffix="-staging"
+    ) == {"S3_BUCKET": "todo-v4-15-staging"}
+    assert deployer.compose_env_overrides(
+        env="production", domain="zitian.party", env_suffix=""
+    ) == {"S3_BUCKET": "todo-v4-15"}

@@ -28,18 +28,29 @@ CANARY_PIN_RE = re.compile(
 
 
 _SLOT_VERSION_RE = re.compile(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)["\']?')
+_APP_CANARY_RELEASE_RE = re.compile(
+    r"todo_v\d+_\d+/app:\s*\n\s*release_tag:\s*[\"']?v(\d+\.\d+\.\d+)[\"']?"
+)
 
 
 def pinned_canary_sdks(ref: str, runner=subprocess.run) -> frozenset[str]:
-    """The SDK version of each Canary slot in ``slots.yaml`` at ``ref`` (#2239)."""
+    """The SDK version of each Canary slot/app in ``slots.yaml`` and ``repos.yaml`` at ``ref`` (#2239)."""
+    found: set[str] = set()
     slots = runner(
         ["git", "show", f"{ref}:platform/30.todo/slots.yaml"],
         capture_output=True,
         text=True,
     )
-    if slots.returncode != 0:
-        return frozenset()
-    return frozenset(_SLOT_VERSION_RE.findall(slots.stdout))
+    if slots.returncode == 0:
+        found.update(_SLOT_VERSION_RE.findall(slots.stdout))
+    repos = runner(
+        ["git", "show", f"{ref}:harness/repos.yaml"],
+        capture_output=True,
+        text=True,
+    )
+    if repos.returncode == 0:
+        found.update(_APP_CANARY_RELEASE_RE.findall(repos.stdout))
+    return frozenset(found)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

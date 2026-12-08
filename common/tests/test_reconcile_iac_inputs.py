@@ -6788,9 +6788,14 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
         reconcile.check_public_edge("prod")
     with pytest.raises(SystemExit, match="public ingress check failed"):
         reconcile.check_public_ingress("staging")
-    # The edge check probes the host of each line; the ingress check only an SSO host.
+    # The edge check probes the host of each active line; the ingress check only an SSO host.
+    prod_hosts = [
+        line.host("production")
+        for line in lines
+        if reconcile._canary_line_in_production(line)
+    ]
     sso = [h for line in lines if (h := line.sso_host("staging"))]
-    assert seen == [lines[0].host("production"), sso[0]]
+    assert seen == [prod_hosts[0], sso[0]]
     monkeypatch.setattr(cv, "probe_public_edge", lambda host, **_k: (True, host))
     monkeypatch.setattr(cv, "probe_public_ingress", lambda host, **_k: (True, host))
     assert reconcile.check_public_edge("staging") == "; ".join(
@@ -7145,3 +7150,39 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
     assert promotion_guard.required_staging_gates(plan_ns, repo_root=tmp_path) == {
         "todo_v4_15/app:staging_gate#9.8.7": "v9.8.7"
     }
+
+
+def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
+    monkeypatch,
+) -> None:
+    """PR #2293: not_yet_in_production Canary lines skip prod ingress, edge, and health."""
+    from common.deploy import promotion_guard
+    from common.observability import canary_verify
+
+    def _forbidden_ingress(*_a, **_k):
+        raise AssertionError("probe_public_ingress must not be called")
+
+    monkeypatch.setattr(canary_verify, "probe_public_ingress", _forbidden_ingress)
+    ingress_detail = reconcile.check_public_ingress("prod")
+    assert "skipped" in ingress_detail
+
+    edge_hosts: list[str] = []
+    monkeypatch.setattr(
+        canary_verify,
+        "probe_public_edge",
+        lambda host, **_k: edge_hosts.append(host) or (True, f"{host}: ok"),
+    )
+    edge_detail = reconcile.check_public_edge("prod")
+    assert "todo-v4-15.zitian.party" not in edge_hosts
+    assert "todo-v4-14.zitian.party" in edge_hosts
+    assert "todo-v4-14.zitian.party" in edge_detail
+
+    health_urls: list[str] = []
+    promotion_guard.check_prod_canary_health(
+        served_ref="",
+        http_get=lambda url, _timeout: (
+            health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
+        ),
+    )
+    assert "https://todo-v4-15.zitian.party/api/health" not in health_urls
+    assert "https://todo-v4-14.zitian.party/api/health" in health_urls

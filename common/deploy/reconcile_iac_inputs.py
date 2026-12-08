@@ -3261,6 +3261,8 @@ def check_public_edge(
     env_name = _env_name(target_env)
     details = []
     for line in deployed_canary_lines(after, repo_root):
+        if env_name == "production" and not _canary_line_in_production(line):
+            continue
         ok, detail = probe_public_edge(line.host(env_name))
         if not ok:
             raise SystemExit(f"::error::public edge check failed: {detail}")
@@ -3289,13 +3291,21 @@ def check_public_ingress(
 
     env_name = _env_name(target_env)
     details = []
+    all_lines = deployed_canary_lines(after, repo_root)
     hosts = [
         h
-        for line in deployed_canary_lines(after, repo_root)
+        for line in all_lines
         if not (env_name == "production" and not _canary_line_in_production(line))
         if (h := line.sso_host(env_name))
     ]
     if not hosts:
+        if env_name == "production" and any(
+            line.is_app_path
+            and not _canary_line_in_production(line)
+            and line.sso_host("production")
+            for line in all_lines
+        ):
+            return "public ingress skipped: SSO Canary not yet in production"
         raise SystemExit(
             "::error::public ingress check failed: no Canary line has an SSO host"
         )

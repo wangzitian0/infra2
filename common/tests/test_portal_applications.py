@@ -35,7 +35,7 @@ EXISTING_LINKS = {
     "Vault": "https://vault.zitian.party",
     "Authentik SSO": "https://sso{S}.zitian.party",
     "1Password Connect": "https://op.zitian.party/health",
-    "Canary Todo": "https://todo{S}.zitian.party",
+    "Canary Todo": "https://todo-v4-15{S}.zitian.party",
     "SigNoz": "https://signoz{S}.zitian.party",
     "SigNoz Dashboards": "https://signoz{S}.zitian.party/dashboard",
     "OpenPanel": "https://openpanel{S}.zitian.party",

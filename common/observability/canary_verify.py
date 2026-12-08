@@ -524,12 +524,32 @@ def _parse_canary_sdk_version_from_compose_text(
         return ""
 
 
-def _sdk_version_of_checkout(root: Path, slot: str | None = None) -> str:
+def _lines_for_environment(lines: tuple[Any, ...], environment: str) -> tuple[Any, ...]:
+    """Filter out ``not_yet_in_production`` Canary Apps when checking production."""
+    if environment != "production":
+        return lines
+    from common.core.registry import service_attrs
+
+    attrs = service_attrs()
+    return tuple(
+        item
+        for item in lines
+        if not (
+            getattr(item, "is_app_path", False)
+            and (meta := attrs.get(item.service)) is not None
+            and meta.not_yet_in_production
+        )
+    )
+
+
+def _sdk_version_of_checkout(
+    root: Path, slot: str | None = None, *, environment: str = "staging"
+) -> str:
     """The Canary SDK of a checkout: canary_lines() first, then compose image pin fallback."""
     from common.deploy.canary_lines import canary_lines
 
     try:
-        lines = canary_lines(root)
+        lines = _lines_for_environment(canary_lines(root), environment)
     except ValueError:
         lines = ()
     if lines:
@@ -548,14 +568,19 @@ def _sdk_version_of_checkout(root: Path, slot: str | None = None) -> str:
 
 
 def _sdk_version_at_ref(
-    root: Path, ref: str, runner, slot: str | None = None
+    root: Path,
+    ref: str,
+    runner,
+    slot: str | None = None,
+    *,
+    environment: str = "staging",
 ) -> tuple[bool, str]:
     """``(found, version)`` of the Canary SDK at ``ref``: canary_lines() or compose pin."""
     if runner is subprocess.run and _git_commit_exists(root, ref, runner):
         from common.deploy.canary_lines import canary_lines
 
         try:
-            lines = canary_lines(root, ref=ref)
+            lines = _lines_for_environment(canary_lines(root, ref=ref), environment)
         except ValueError:
             lines = ()
         if lines:
@@ -753,7 +778,7 @@ def _resolve_locked_sdk_version(
     # that production serves. An empty expected version fails the SDK check.
     if environment == "production":
         return ""
-    version_str = _sdk_version_of_checkout(root, slot=slot)
+    version_str = _sdk_version_of_checkout(root, slot=slot, environment=environment)
     if version_str:
         return version_str
     try:
@@ -1318,9 +1343,9 @@ def _slot_runtime_target(
         found_ref, _ = _slots_at_ref(root, release_ref)
         if not found_ref:
             raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
-        lines = canary_lines(root, ref=release_ref)
+        lines = _lines_for_environment(canary_lines(root, ref=release_ref), environment)
     else:
-        lines = canary_lines(root)
+        lines = _lines_for_environment(canary_lines(root), environment)
     return _format_line_runtime_target(_select_line(lines, slot), environment)
 
 
@@ -1346,7 +1371,7 @@ def verify_canary(
     if expected_sdk is None:
         if effective_ref is not None:
             found_sdk, ref_sdk = _sdk_version_at_ref(
-                root, effective_ref, subprocess.run, slot=slot
+                root, effective_ref, subprocess.run, slot=slot, environment=environment
             )
             if not found_sdk or not ref_sdk:
                 raise ValueError(
@@ -1810,9 +1835,11 @@ def main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                     return 1
-                lines = canary_lines(root, ref=effective_cli_ref)
+                lines = _lines_for_environment(
+                    canary_lines(root, ref=effective_cli_ref), args.env
+                )
             else:
-                lines = canary_lines(root)
+                lines = _lines_for_environment(canary_lines(root), args.env)
 
             default_line = _select_line(lines, None).instance
             for item in lines:

@@ -91,7 +91,7 @@ class AppDeployer(Deployer):
         cls, *, env: str, domain: str, env_suffix: str
     ) -> dict[str, str]:
         """Set environment-scoped S3 bucket for shared S3 isolation."""
-        bucket = "todo-v4-15" if env == "production" else f"todo-v4-15-{env}"
+        bucket = "todo-v4-15" if env in ("production", "prod") else "todo-v4-15-staging"
         return {"S3_BUCKET": bucket}
 
     @classmethod
@@ -127,6 +127,7 @@ def sso_setup(c):
     domain_suffix = "" if deploy_env == "production" else f"-{deploy_env}"
     app_name = f"Canary Todo v4.15{(' (' + domain_suffix.lstrip('-') + ')') if domain_suffix else ''}"
     app_slug = f"todo-v4-15{domain_suffix}"
+    # Authentik rejects underscores in URL hostnames; forward_single routes via Traefik labels.
     internal_host = names.container("app").replace("_", "-")
 
     header("Todo v4.15 SSO Setup", f"Registering {names.host} in Authentik")

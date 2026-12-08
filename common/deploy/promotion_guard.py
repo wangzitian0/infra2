@@ -106,6 +106,14 @@ def check_prod_canary_health(
         else canary_lines(repo_root, ref=served_ref)
     )
     for line in lines:
+        if line.is_app_path:
+            try:
+                from common.deploy.contract import service_spec
+
+                if service_spec(line.service).not_yet_in_production:
+                    continue
+            except (KeyError, ValueError):
+                pass
         _check_prod_canary_url(
             f"https://{line.host('production')}{APP_HEALTH_PATH}", http_get=http_get
         )
