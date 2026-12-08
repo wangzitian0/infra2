@@ -113,7 +113,7 @@ services:
     # Built and published by infra2-sdk release.yml from canary/todo at the same tag, so the
     # tag is the SDK version the Canary proves (infra2-sdk#247). common/deploy/canary_pin.py
     # is the one reader of this line.
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.6@sha256:52a5cb6f83e9e37d1b5a7494a7370a54263bc44fc186d7797bc62187e414339d
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.7@sha256:f819a959c014d66f1479ebb23936e4dd3c824ed8e1912e2c7e92d37c3c153f58
     container_name: platform-todo${ENV_SUFFIX}
     mem_limit: 256m
     cpu_shares: 512
@@ -132,6 +132,7 @@ services:
     environment:
       PORT: "8000"
       ENVIRONMENT: ${ENV}
+      INFRA_SERVICE_ID: platform/todo
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       DATABASE_URL: postgresql://todo_app:${TODO_POSTGRES_PASSWORD}@platform-postgres${ENV_SUFFIX}:5432/postgres
       REDIS_URL: redis://:${REDIS_PASSWORD:?required}@platform-redis${ENV_SUFFIX}:6379/0

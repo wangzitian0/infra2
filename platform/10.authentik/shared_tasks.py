@@ -717,3 +717,48 @@ def setup_admin_group(c):
         return False
     finally:
         client.close()
+
+
+@task
+@fail_closed
+def sync_staging_admin_password(c):
+    """Align Staging Authentik `akadmin` password with `/secrets/.env` `AUTHENTIK_BOOTSTRAP_PASSWORD`.
+
+    Strictly refuses non-staging environments (never modifies production).
+    """
+    import base64
+    from common.deploy.vps_ssh import ssh_cmd
+
+    e = get_env()
+    env_name = str(e.get("ENV", "")).strip().lower()
+    if env_name != "staging":
+        error(f"sync_staging_admin_password refuses non-staging ENV={env_name!r}")
+        return False
+
+    header("Aligning Staging Authentik akadmin password")
+    py = (
+        "import os\n"
+        "from authentik.core.models import User\n"
+        "pwd = os.environ.get('AUTHENTIK_BOOTSTRAP_PASSWORD', '')\n"
+        "if not pwd:\n"
+        "    raise RuntimeError('AUTHENTIK_BOOTSTRAP_PASSWORD is empty')\n"
+        "user = User.objects.get(username='akadmin')\n"
+        "user.set_password(pwd)\n"
+        "user.save(update_fields=['password'])\n"
+        "print('SYNC_OK')\n"
+    )
+    encoded = base64.b64encode(py.encode("utf-8")).decode("ascii")
+    remote = (
+        "docker exec platform-authentik-server-staging sh -c "
+        '"set -a; . /secrets/.env; set +a; '
+        f'python -m manage shell -c \\"import base64; exec(base64.b64decode(\'{encoded}\').decode())\\""'
+    )
+    host, user, key_path, port = _ssh_credentials()
+    rc, out, err = ssh_cmd(remote, host, user, key_path, port)
+    if rc != 0 or "SYNC_OK" not in out:
+        error(
+            f"Failed to align Staging akadmin password (rc={rc}): {(err or out)[-300:]}"
+        )
+        return False
+    success("Staging Authentik akadmin password aligned with Vault /secrets/.env")
+    return True
