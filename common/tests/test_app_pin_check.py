@@ -121,6 +121,7 @@ def test_a_checkout_with_no_release_tag_fails_and_is_not_skipped(
     out = capsys.readouterr().out
     assert "holds no infra2 release tag" in out
     assert "SKIPPED" not in out
+    assert app_pin_check.TRAIN_REFUSES not in out
 
 
 @pytest.mark.parametrize(

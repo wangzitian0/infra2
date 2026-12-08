@@ -5,8 +5,8 @@ not on the ``main`` of its App, or it locks an infra2-sdk version that the Canar
 in Staging. Both facts exist when a pull request moves the pin in ``harness/repos.yaml``. This
 check calls the same two functions at that time, so the refusal comes before the merge.
 
-Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, or the checkout
-holds no release tag (the step needs the tag history, #2276). Exit code 0 with
+Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, or a moved pin
+needs the proof scan and the checkout holds no release tag (#2276). Exit code 0 with
 ``SKIPPED``: a remote source is not readable; the ``pre`` phase stays the gate. Exit code 0 with
 ``ok``: each moved pin passes, or the pull request moves no pin.
 """
@@ -25,6 +25,8 @@ CANARY_FIRST = (
     "Move the Canary slot of platform/30.todo/slots.yaml to that infra2-sdk version, "
     "pass one Staging train, then move the App pin."
 )
+#: The start of a line for a pin that the ``pre`` phase of a Staging train refuses.
+TRAIN_REFUSES = "the Staging train refuses this pin"
 
 
 def moved_pins(root: Path, base: str) -> dict[str, str]:
@@ -50,7 +52,7 @@ def check_pins(
     on_main: Callable[..., None] | None = None,
     sdk_verified: Callable[..., object] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """``(refusals, unread)``: one line for each refused pin and for each unreadable source."""
+    """``(refusals, unread)``: one line for each cause of exit code 1 and for each unreadable source."""
     from common.deploy.canary_lines import NoReleaseTagError
     from common.deploy.preflight import assert_app_version_ref_on_main
     from common.deploy.reconcile_iac_inputs import (
@@ -66,16 +68,17 @@ def check_pins(
         try:
             on_main(tag, "staging", service=svc)
         except ValueError as exc:
-            refusals.append(f"{svc}@{tag}: {exc}")
+            refusals.append(f"{TRAIN_REFUSES}: {svc}@{tag}: {exc}")
         except Exception as exc:  # noqa: BLE001 - the compare API did not answer
             unread.append(f"{svc}@{tag}: {type(exc).__name__}: {exc}")
     try:
         sdk_verified(list(pins.items()), repo_root=root)
     except UnverifiedSdkError as exc:
-        refusals.append(f"{exc}. {CANARY_FIRST}")
+        refusals.append(f"{TRAIN_REFUSES}: {exc}. {CANARY_FIRST}")
     except NoReleaseTagError as exc:
-        # The cause is the checkout of this step, not a remote source: fail, do not skip.
-        refusals.append(f"infra2-sdk versions: {exc}")
+        # The cause is the checkout of this step, not a pin or a remote source: fail, do not
+        # skip, and do not say that the train refuses the pin.
+        refusals.append(f"this step cannot check the infra2-sdk versions: {exc}")
     except Exception as exc:  # noqa: BLE001 - a lock or the stage records are unread
         unread.append(f"infra2-sdk versions: {type(exc).__name__}: {exc}")
     return refusals, unread
@@ -95,7 +98,7 @@ def main(argv: list[str] | None = None, *, root: Path = REPO_ROOT) -> int:
         return 0
     refusals, unread = check_pins(pins, root=root)
     for line in refusals:
-        print(f"::error::app pin check: the Staging train refuses this pin: {line}")
+        print(f"::error::app pin check: {line}")
     for line in unread:
         print(f"::warning::app pin check: SKIPPED, a source is not readable: {line}")
     if refusals:
