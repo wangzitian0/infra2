@@ -5975,6 +5975,68 @@ def test_run_scheduled_app_audits_isolates_setup_failure_and_persists_hook_artif
     assert (persisted_svc_dir / "raw.xml").is_file()
 
 
+def test_main_run_scheduled_audit_persists_result_json_on_pass_and_partial_fail(
+    monkeypatch, tmp_path
+) -> None:
+    """main(--run-scheduled-audit --artifacts-dir) writes scheduled-audit-result.json on both pass and fail."""
+    outcomes = [
+        [
+            {"service": "finance_report/app", "status": "pass", "ok": True},
+            {"service": "truealpha/app", "status": "pass", "ok": True},
+        ],
+        [
+            {"service": "finance_report/app", "status": "fail", "ok": False},
+            {"service": "truealpha/app", "status": "pass", "ok": True},
+        ],
+    ]
+    monkeypatch.setattr(
+        reconcile,
+        "run_scheduled_app_audits",
+        lambda *_a, **_kw: outcomes.pop(0),
+    )
+    monkeypatch.setattr(
+        reconcile, "_emit_scheduled_audit_stage_record", lambda *_a, **_kw: None
+    )
+
+    pass_dir = tmp_path / "audit-pass"
+    rc_pass = main(
+        [
+            "--repo-root",
+            str(tmp_path),
+            "--run-scheduled-audit",
+            "--artifacts-dir",
+            str(pass_dir),
+        ]
+    )
+    assert rc_pass == 0
+    pass_payload = json.loads(
+        (pass_dir / "scheduled-audit-result.json").read_text(encoding="utf-8")
+    )
+    assert [r["status"] for r in pass_payload["scheduled_audit_results"]] == [
+        "pass",
+        "pass",
+    ]
+
+    fail_dir = tmp_path / "audit-fail"
+    rc_fail = main(
+        [
+            "--repo-root",
+            str(tmp_path),
+            "--run-scheduled-audit",
+            "--artifacts-dir",
+            str(fail_dir),
+        ]
+    )
+    assert rc_fail == 1
+    fail_payload = json.loads(
+        (fail_dir / "scheduled-audit-result.json").read_text(encoding="utf-8")
+    )
+    assert [r["status"] for r in fail_payload["scheduled_audit_results"]] == [
+        "fail",
+        "pass",
+    ]
+
+
 def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     monkeypatch, tmp_path
 ) -> None:
