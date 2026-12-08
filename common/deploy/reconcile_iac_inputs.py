@@ -3743,7 +3743,7 @@ def run_operation(
         else set()
     )
     active_op_services = all_op_applied - skipped_op_services
-    canary_deployed = (
+    canary_deployed = promote_prod or (
         CANARY_SLOT_SERVICE in all_op_applied
         and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
     )
@@ -4017,7 +4017,7 @@ def run_post(
     active_services = all_applied - set(skipped_services)
     op_record = _load_operation_stage_record(stage)
     op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
-    canary_deployed = (
+    canary_deployed = promote_prod or (
         CANARY_SLOT_SERVICE in all_applied
         and op_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
     )
