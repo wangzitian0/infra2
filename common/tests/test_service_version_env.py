@@ -90,7 +90,7 @@ def test_every_identity_service_sets_service_version(path: str) -> None:
     [
         ("platform/30.todo/compose.yaml", True),
         ("finance_report/finance_report/10.app/compose.yaml", False),
-        ("truealpha/truealpha/20.data_engine/compose.yaml", False),
+        ("truealpha/truealpha/20.data_engine/compose.yaml", True),
     ],
 )
 def test_the_manifest_decides_service_version(path: str, declares: bool) -> None:

@@ -572,7 +572,7 @@ _FINANCE_P95_ROUTE_EXCLUSION = (
 _TRUEALPHA_STABLE_PROBES = (
     "http.route",
     "!~",
-    "^(/health|/livez|/readyz|/api/v1/system/health)$",
+    "^(/health)$",
 )
 
 _TODO_STANDARD_PROBES = (

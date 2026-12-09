@@ -42,6 +42,7 @@ services:
     x-capabilities:
       s3: {}
       otel: {}
+      openpanel: {}
     command:
       - sh
       - -c
@@ -55,6 +56,8 @@ services:
     environment:
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       # Was defaulted by the hand-written secrets.ctmpl; the generated template renders
       # only human / runtime values, so the deployment states these here.
       ENVIRONMENT: ${ENV}
@@ -106,6 +109,10 @@ services:
     depends_on:
       llm:
         condition: service_healthy
+    x-capabilities:
+      openpanel:
+        script: true
+      browser_otel: {}
     # Zero-DB web frontend: calls llm over LLM_SERVICE_URL; requires no Vault secrets or direct Postgres access.
     command:
       - node
@@ -116,6 +123,8 @@ services:
       # web is never recreated on a same-tag promote deploy (GIT_COMMIT_SHA alone
       # doesn't change between two deploys of the same release).
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       # Was defaulted by the hand-written secrets.ctmpl; the generated template renders
       # only human / runtime values, so the deployment states these here.
       ENVIRONMENT: ${ENV}

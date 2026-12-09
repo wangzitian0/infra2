@@ -35,6 +35,8 @@ x-dagster-service: &dagster-service
     # Host-loopback MinIO (#602); was derived inside the hand-written secrets.ctmpl.
     S3_ENDPOINT: http://127.0.0.1:${TA_MINIO_S3_PORT}
     GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+    INFRA_SERVICE_ID: ${INFRA_SERVICE_ID:-}
+    SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
     MOOMOO_OPEND_HOST: 127.0.0.1
     MOOMOO_OPEND_PORT: "11111"
     # truealpha#854: moomoo as a governed origin (third price origin, second financial
