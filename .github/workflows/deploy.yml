@@ -74,6 +74,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # a check reads the artifact list for the record of its commit
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

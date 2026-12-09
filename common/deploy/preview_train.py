@@ -241,37 +241,42 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
         "--type",
         "preview",
     ]
-    code, out, seconds = _run(
-        [*deploy, "--version-ref", sha, "--timeout", "540"], DEPLOY_SECONDS
-    )
-    image = str((_last_json(out).get("detail") or {}).get("image_ref") or sha[:7])
-    checks = [
-        CheckVerdict(
-            "deploy",
-            code == 0,
-            f"image {image}" if code == 0 else out[-300:],
-            seconds=seconds,
+    checks: list[CheckVerdict] = []
+    try:
+        code, out, seconds = _run(
+            [*deploy, "--version-ref", sha, "--timeout", "540"], DEPLOY_SECONDS
         )
-    ]
-    if code == 0:
-        try:
+        image = str((_last_json(out).get("detail") or {}).get("image_ref") or sha[:7])
+        detail = f"image {image}" if code == 0 else out[-300:]
+        checks.append(CheckVerdict("deploy", code == 0, detail, seconds=seconds))
+        if code == 0:
             code, detail, seconds = _gate(service, sha, image, domain)
-        except (OSError, ValueError, KeyError) as exc:
-            code, detail, seconds = 1, f"{type(exc).__name__}: {exc}", 0.0
-        checks.append(CheckVerdict("preview_gate", code == 0, detail, seconds=seconds))
-    teardown, _, _ = _run([*deploy, "--version-ref", sha, "--down"], TEARDOWN_SECONDS)
-    env = os.environ
-    write_stage_record(
-        env=CELL_POLICIES["preview.post"].stage_id,
-        phase="post",
-        subject=f"sha:{sha}",
-        ref=env.get("GITHUB_REF", "refs/heads/main"),
-        event="dispatch",
-        run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}",
-        started_at=started,
-        checks=checks,
-        units=(f"app:{service.split('/', 1)[0]}@{sha}", sdk_unit()),
-    )
+            checks.append(
+                CheckVerdict("preview_gate", code == 0, detail, seconds=seconds)
+            )
+    except Exception as exc:  # noqa: BLE001 - any error is a failed check of this commit
+        name = "preview_gate" if checks else "deploy"
+        checks.append(CheckVerdict(name, False, f"{type(exc).__name__}: {exc}"))
+    finally:
+        # A record without a passing preview_gate never passes: a deploy that failed, or a
+        # run that stopped, still names the gate as not run.
+        if not any(c.name == "preview_gate" for c in checks):
+            checks.append(CheckVerdict("preview_gate", False, "not run"))
+        teardown, _, _ = _run(
+            [*deploy, "--version-ref", sha, "--down"], TEARDOWN_SECONDS
+        )
+        env = os.environ
+        write_stage_record(
+            env=CELL_POLICIES["preview.post"].stage_id,
+            phase="post",
+            subject=f"sha:{sha}",
+            ref=env.get("GITHUB_REF", "refs/heads/main"),
+            event="dispatch",
+            run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}",
+            started_at=started,
+            checks=checks,
+            units=(f"app:{service.split('/', 1)[0]}@{sha}", sdk_unit()),
+        )
     for verdict in checks:
         print(f"{'PASS' if verdict.ok else 'FAIL'} {verdict.name}: {verdict.detail}")
     if teardown != 0:

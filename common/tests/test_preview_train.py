@@ -91,7 +91,10 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
         assert [c["name"] for c in record["checks"]] == ["deploy", "preview_gate"]
     else:
         assert code == 1 and not gate_calls
-        assert [(c["name"], c["ok"]) for c in record["checks"]] == [("deploy", False)]
+        assert [(c["name"], c["ok"]) for c in record["checks"]] == [
+            ("deploy", False),
+            ("preview_gate", False),
+        ]
 
 
 def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
