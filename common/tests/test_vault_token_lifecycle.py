@@ -252,12 +252,13 @@ def test_configure_dokploy_approle_returns_false_when_service_absent(
 class _FirstAppDeploy:
     """A Dokploy that has the App project and no compose of the App in production."""
 
-    def __init__(self, projects) -> None:
+    def __init__(self, projects, existing=None) -> None:
         self.projects = projects
+        self.existing = existing
         self.calls: list[tuple] = []
 
     def find_compose_by_name(self, *_a, **_k):
-        return None
+        return self.existing
 
     def list_projects(self):
         return self.projects
@@ -333,6 +334,51 @@ def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
         },
         False,
     )
+
+
+def test_configure_dokploy_approle_does_not_deploy_a_compose_with_no_source(
+    monkeypatch,
+) -> None:
+    """A second run before the first deploy of the App finds the compose of the first run.
+    Dokploy has nothing to start: the task stores the credentials and deploys nothing."""
+    tasks, _exit_cls = _load_vault_tasks(monkeypatch)
+    client = _FirstAppDeploy(
+        [{"name": "todo_v4_15", "environments": []}],
+        existing={"composeId": "c-first", "sourceType": "raw", "composeFile": ""},
+    )
+    _install_fake_dokploy(monkeypatch, client)
+    monkeypatch.setattr(
+        "common.core.environ.get_env",
+        lambda: {"ENV": "production", "INTERNAL_DOMAIN": "zitian.party"},
+    )
+
+    ok = tasks._configure_dokploy_approle(
+        FakeContext(), "app", "role-1", "secret-2", "todo_v4_15"
+    )
+
+    assert ok is True
+    assert [call[0] for call in client.calls] == ["update_compose_env"]
+    assert client.calls[0][1] == "c-first"
+
+
+def test_configure_dokploy_approle_makes_no_compose_for_a_service_that_is_not_an_app(
+    monkeypatch,
+) -> None:
+    """Only the service ``app`` of a row of the App table gets a compose from this task."""
+    tasks, _exit_cls = _load_vault_tasks(monkeypatch)
+    client = _FirstAppDeploy([{"name": "platform", "environments": []}])
+    _install_fake_dokploy(monkeypatch, client)
+    monkeypatch.setattr(
+        "common.core.environ.get_env",
+        lambda: {"ENV": "production", "INTERNAL_DOMAIN": "zitian.party"},
+    )
+
+    ok = tasks._configure_dokploy_approle(
+        FakeContext(), "ghost", "role-1", "secret-1", "platform"
+    )
+
+    assert ok is False
+    assert client.calls == []
 
 
 class FakeApproleVault:

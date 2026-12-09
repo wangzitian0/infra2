@@ -581,25 +581,34 @@ def _redeploy_with_vault_creds(
     Backs ``_configure_dokploy_approle`` (VAULT_ROLE_ID/VAULT_SECRET_ID).
 
     An App service with no compose in this environment gets one (``_create_app_compose``).
-    The deploy of an App reads its compose by name and stops without the credentials in
-    it, and no other code makes that compose. The new compose has no source, so this
-    function does not deploy it (``False``); the first release-train deploy does.
+    The release-train deploy of an App reads its compose by name and stops without the
+    credentials in it; it does not make the compose. A compose with no source is not
+    deployed (``False``): Dokploy has nothing to start. The first release-train deploy
+    of the App sets the source and starts it.
     """
     client, env_name = _dokploy_client()
     compose = client.find_compose_by_name(service, project, env_name=env_name)
+    created = False
     if not compose:
         compose = _create_app_compose(client, service, project, env_name)
         if not compose:
             return None
-        client.update_compose_env(
-            compose["composeId"], env_vars=env_vars, replace=False
-        )
-        return compose, False
+        created = True
     compose_id = compose["composeId"]
     client.update_compose_env(compose_id, env_vars=env_vars, replace=False)
+    if created or _has_no_source(compose):
+        return compose, False
     info("   Triggering redeploy and waiting for runtime deployment record...")
     _deploy_compose_with_record_check(client, compose_id)
     return compose, True
+
+
+def _has_no_source(compose: dict[str, Any]) -> bool:
+    """True for a raw compose with no compose file: Dokploy has nothing to start."""
+    return (
+        compose.get("sourceType") == "raw"
+        and not str(compose.get("composeFile") or "").strip()
+    )
 
 
 def _create_app_compose(
@@ -841,7 +850,7 @@ def _configure_dokploy_approle(
             success("   Auto-configured in Dokploy and runtime redeploy recorded")
         else:
             success(
-                "   New compose holds the credentials; the first deploy of the App starts it"
+                "   Compose with no source holds the credentials; the first deploy of the App starts it"
             )
         return True
     except Exception as exc:  # noqa: BLE001 - report and let caller mark failure.
