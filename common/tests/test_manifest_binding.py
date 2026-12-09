@@ -24,6 +24,7 @@ from common.deploy.app_contract import (
     verify_app_manifests,
 )
 from common.security.backends import render_agent_policy, render_agent_template
+from common.security.default_bindings import effective_binding, minimal_binding
 from common.security.manifest_model import (
     APPLICATION_KEYS,
     BINDING_KEYS,
@@ -104,11 +105,17 @@ def test_the_two_key_sets_are_the_16_fields_of_an_entry() -> None:
 
 @pytest.mark.parametrize("service", PROJECTED, ids=lambda s: s.id)
 def test_the_committed_binding_is_the_projection_of_the_copy(service) -> None:
-    manifest = EnvironmentManifest.from_dict(_copy(service))
+    raw_copy = _copy(service)
+    manifest = EnvironmentManifest.from_dict(raw_copy)
+    full_binding = binding_of(manifest)
+    expected_minimal = minimal_binding(service.id, full_binding, manifest=raw_copy)
     committed = (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8")
-    assert committed == render_binding(binding_of(manifest))
-    assert load_binding(committed, label=service.id) == binding_of(manifest)
-    assert binding_of(manifest), f"{service.id} binds no variable"
+    assert committed == render_binding(expected_minimal)
+    loaded = load_binding(committed, label=service.id)
+    assert loaded == expected_minimal
+    merged = effective_binding(service.id, loaded, manifest=raw_copy)
+    assert all(merged[k] == v for k, v in full_binding.items())
+    assert full_binding, f"{service.id} binds no variable"
 
 
 @pytest.mark.parametrize("service", PROJECTED, ids=lambda s: s.id)
@@ -117,11 +124,16 @@ def test_version_3_with_the_binding_gives_the_same_model_and_vault_files(
 ) -> None:
     copy = _copy(service)
     from_version_2 = parse_env_manifest_dict(copy)
-    binding = load_binding(
-        (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8"),
-        label=service.id,
+    v3_raw = _version_3(copy)
+    binding = effective_binding(
+        service.id,
+        load_binding(
+            (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8"),
+            label=service.id,
+        ),
+        manifest=v3_raw,
     )
-    from_version_3 = parse_env_manifest_dict(_version_3(copy), binding=binding)
+    from_version_3 = parse_env_manifest_dict(v3_raw, binding=binding)
 
     assert from_version_3 == from_version_2
     assert from_version_3.to_dict() == from_version_2.to_dict()
@@ -664,3 +676,25 @@ def test_the_release_check_reads_the_compose_contract_through_the_binding() -> N
             manifest_fetcher=_release_fetcher(version=3),
             contract_reader=broken,
         )
+
+
+def test_convention_defaults_shrink_todo_binding_to_custom_and_overrides() -> None:
+    """#2306: standard shared_env and shared stores derive by convention, keeping only custom keys."""
+    todo = next(s for s in PROJECTED if s.id == "todo_v4_15/app")
+    raw_copy = _copy(todo)
+    manifest = EnvironmentManifest.from_dict(raw_copy)
+    minimal = minimal_binding(todo.id, binding_of(manifest), manifest=raw_copy)
+    assert "LLM_API_KEY" in minimal
+    for standard_key in (
+        "DATABASE_URL",
+        "REDIS_URL",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
+        "INFRA_SERVICE_ID",
+    ):
+        assert standard_key not in minimal
+    v3_copy = _version_3(raw_copy)
+    joined = bind_application_manifest(
+        v3_copy, effective_binding(todo.id, minimal, manifest=v3_copy)
+    )
+    assert joined == manifest

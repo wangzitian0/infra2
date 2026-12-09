@@ -44,6 +44,7 @@ from common.deploy.stage_hooks import (
 )
 from infra2_sdk.delivery import RuntimeHooksManifest
 from common.deploy.git_refs import next_patch_tag
+from common.security.default_bindings import effective_binding
 from common.security.manifest_merge import merge_manifests
 from common.security.manifest_model import (
     BINDING_FILE_NAME,
@@ -392,7 +393,18 @@ def render_release_template(
         raise ValueError(f"no release manifests provided for {service_id}")
 
     parsed_releases = [
-        (label, parse_manifest(body, label=label, binding=binding))
+        (
+            label,
+            parse_manifest(
+                body,
+                label=label,
+                binding=(
+                    effective_binding(service_id, binding, manifest=body)
+                    if binding is not None and is_application_manifest(body)
+                    else binding
+                ),
+            ),
+        )
         for label, body in release_bodies
     ]
     # merge_manifests raises when two release manifests render one variable differently.
@@ -643,7 +655,7 @@ def verify_app_manifests(
             bindings[service_id] = load_binding(
                 read(iac_ref, path), label=f"{path} at infra2 {iac_ref}"
             )
-        return bindings[service_id]
+        return effective_binding(service_id, bindings[service_id], manifest=body)
 
     for service_id, upstream in upstreams:
         url = f"https://raw.githubusercontent.com/{repo_slug}/{sha}/{upstream}"

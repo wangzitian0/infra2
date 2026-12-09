@@ -65,7 +65,7 @@ services:
       port: 8000
       routes:
         - name: todo-v4-15-public
-          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && Path(`/api/health`)
+          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && (Path(`/health`) || Path(`/api/health`))
           tls: true
           priority: 100
         - name: todo-v4-15-app

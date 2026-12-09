@@ -31,6 +31,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from common.security.default_bindings import effective_binding, minimal_binding
 from common.security.manifest_merge import merge_manifests
 from common.security.manifest_model import (
     BINDING_FILE_NAME,
@@ -131,7 +132,11 @@ def project(
                     f"{rel} is missing: {label} is contract version 3 and needs "
                     "the binding of the stack"
                 )
-            binding = load_binding((root / rel).read_text(encoding="utf-8"), label=rel)
+            binding = effective_binding(
+                service.id,
+                load_binding((root / rel).read_text(encoding="utf-8"), label=rel),
+                manifest=body,
+            )
         parsed.append(
             (label, parse_manifest(body, label=label, strict=True, binding=binding))
         )
@@ -164,7 +169,16 @@ def check(
         manifest = project(service, tag, fetcher=fetcher, root=root)
         pairs = (
             (_copy_path(service), render(manifest)),
-            (binding_path(service), render_binding(binding_of(manifest))),
+            (
+                binding_path(service),
+                render_binding(
+                    minimal_binding(
+                        service.id,
+                        binding_of(manifest),
+                        manifest=manifest.to_dict(),
+                    )
+                ),
+            ),
         )
         for rel, expected in pairs:
             target = root / rel
@@ -207,7 +221,16 @@ def write_copies(
         manifest = project(service, ref, fetcher=fetcher, root=root)
         outputs = (
             (rel, render(manifest)),
-            (binding_path(service), render_binding(binding_of(manifest))),
+            (
+                binding_path(service),
+                render_binding(
+                    minimal_binding(
+                        service.id,
+                        binding_of(manifest),
+                        manifest=manifest.to_dict(),
+                    )
+                ),
+            ),
         )
         for out_rel, text in outputs:
             target = root / out_rel

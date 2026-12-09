@@ -1,11 +1,11 @@
-"""Tests ensuring onboarding SOP commands and parameters conform to infra2_sdk contracts."""
+"""Tests ensuring onboarding SOP commands and parameters conform to infra2_sdk and infra2 CLI contracts."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-
-from common.core.scaffold import main
+import re
+import subprocess
+import sys
 
 
 def _get_sop_text() -> str:
@@ -19,37 +19,34 @@ def _get_sop_text() -> str:
     return sop_path.read_text(encoding="utf-8")
 
 
-def test_onboarding_sop_scaffold_command_flags_are_valid() -> None:
-    """Extract scaffold command flags from Step 1 and verify they parse cleanly."""
+def test_onboarding_sop_starter_commands_and_clis_exist() -> None:
+    """Verify Starter SOP commands match real CLI entrypoints in infra2-sdk and infra2."""
     text = _get_sop_text()
 
-    # Extract the scaffold command block
-    match = re.search(
-        r"```bash\s*\n\s*uv run python -m common\.core\.scaffold\s+(.*?)\n\s*```",
+    doctor_match = re.search(
+        r"```bash\s*\n\s*python -m infra2_sdk\.delivery\s+(.*?)\n\s*```",
         text,
         re.DOTALL,
     )
-    assert match is not None, (
-        "Could not locate scaffold command block in 07.new-service-sop.md"
+    assert doctor_match is not None, (
+        "Could not locate infra2_sdk.delivery doctor block in 07.new-service-sop.md"
     )
+    proc = subprocess.run(
+        [sys.executable, "-m", "infra2_sdk.delivery", "doctor", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
-    raw_command = match.group(1)
-    # Tokenize arguments, replacing line-continuation backslashes
-    tokens = [t.strip() for t in raw_command.replace("\\\n", " ").split() if t.strip()]
+    for required_cmd in (
+        "uv run python -m tools.app_manifest_sync --write",
+        "uv run python -m tools.app_manifest_verify",
+        "uv run python -m tools.compose_compile validate",
+    ):
+        assert required_cmd in text, required_cmd
 
-    # Replace placeholders with valid dummy values for argument parsing
-    cleaned_tokens: list[str] = []
-    for token in tokens:
-        if token.startswith("<") and token.endswith(">"):
-            cleaned_tokens.append("test-service")
-        else:
-            cleaned_tokens.append(token)
-
-    # Execute main() with scaffold_service mocked to avoid writing files to disk
-    from unittest.mock import patch
-
-    with patch("common.core.scaffold.scaffold_service") as mock_scaffold:
-        mock_scaffold.return_value = []
-        ret = main(cleaned_tokens)
-        assert ret == 0, f"scaffold CLI returned non-zero code {ret}"
-        mock_scaffold.assert_called_once()
+    root = Path(__file__).resolve().parents[2]
+    assert (root / "tools" / "app_manifest_sync.py").is_file()
+    assert (root / "tools" / "app_manifest_verify.py").is_file()
+    assert (root / "tools" / "compose_compile.py").is_file()

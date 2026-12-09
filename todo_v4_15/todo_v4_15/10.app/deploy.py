@@ -34,6 +34,7 @@ class AppDeployer(Deployer):
     service_port = 8000
     service_name = "app"
     telemetry_service_name = "todo-v4-15-app"
+    health_path = "/health"
 
     probes = (
         ProbeFacet(

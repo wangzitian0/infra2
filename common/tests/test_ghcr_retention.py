@@ -379,3 +379,36 @@ def test_a_delete_retry_waits_longer_each_time() -> None:
     )
     ghcr.delete("p", 7)
     assert naps == [10, 20]
+
+
+def test_package_repos_derive_from_apps_yaml_and_include_companions(
+    tmp_path: pytest.TempPathFactory,
+) -> None:
+    """#2306: PACKAGE_REPOS keeps current App packages and derives new non-release Apps."""
+    assert r.PACKAGE_REPOS == {
+        "truealpha-app-web": "truealpha",
+        "truealpha-data-engine": "truealpha",
+        "truealpha-llm-service": "truealpha",
+        "finance_report-backend": "finance_report",
+        "finance_report-frontend": "finance_report",
+    }
+    apps_file = tmp_path / "apps.yaml"
+    apps_file.write_text(
+        "schema_version: 1\n"
+        "apps:\n"
+        "  - id: alpha_app\n"
+        "    repository: alpha-app\n"
+        "    path: .\n"
+        "    stores: {postgres: shared}\n"
+        "    images: [alpha_app-backend]\n"
+        "    companions: [worker]\n"
+        "    task_prefix: aa-\n",
+        encoding="utf-8",
+    )
+    derived = r._build_package_repos(
+        apps_file, app_sources={"alpha_app/app": "wangzitian0/alpha_app"}
+    )
+    assert derived == {
+        "alpha_app-backend": "alpha_app",
+        "alpha-app-worker": "alpha_app",
+    }

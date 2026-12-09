@@ -121,6 +121,8 @@ class ServiceMeta:
     storage: tuple[StorageFacet, ...] = ()
     # Upstream release manifest paths in the App repository (#1504)
     upstream_manifests: tuple[str, ...] = ()
+    # Public health route path (#2306); defaults to common.core.constants.APP_HEALTH_PATH.
+    health_path: str | None = None
 
     def exempted(self, check_id: str) -> bool:
         """True if this service explicitly opted out of facet ``check_id``."""
@@ -207,6 +209,7 @@ def _cached_meta_from_deploy_file(
         restart_after=_facet_seq(tree, "restart_after", RestartAfterFacet, where),
         storage=_facet_seq(tree, "storage", StorageFacet, where),
         upstream_manifests=_class_tuple_str_attr(tree, "upstream_manifests"),
+        health_path=_class_attr(tree, "health_path"),
     )
 
 

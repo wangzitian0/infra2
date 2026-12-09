@@ -303,14 +303,22 @@ def _app_preview_configs() -> dict[str, PreviewServiceConfig]:
     ``<id>/<id>/10.app/compose.yaml`` with mode ``preview`` (#522).
     """
     configs: dict[str, PreviewServiceConfig] = {}
+    from common.core.registry import service_attrs
+
+    attrs = service_attrs()
     for row in load_app_rows():
         key = f"{row.id}/app"
+        meta = attrs.get(key)
+        health_path = (
+            meta.health_path if meta is not None else None
+        ) or APP_HEALTH_PATH
         config = PreviewServiceConfig(
             project=row.id,
             slug_prefix=row.preview_slug,
             compose_path=f"{row.stack_directory('app')}/compose.yaml",
             db_name=row.id,
             base_subdomain=row.label,
+            readiness_probes=(PreviewReadinessProbe(health_path),),
         )
         if key in _PREVIEW_READINESS_PROBES:
             config = replace(config, readiness_probes=_PREVIEW_READINESS_PROBES[key])
