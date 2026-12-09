@@ -172,6 +172,27 @@ jobs:
           [[ "$INPUT_DRY_RUN" == "true" ]] || pin_args+=(--create-pr)
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${pin_args[@]}"
 
+      # Standing decisions D3: the tool cuts a Staging release tag only at a D3 trigger (#2188).
+      # The checkout pushes with the release bot token: a tag pushed with github.token starts no train.
+      - name: Cut the Staging release tag at a D3 trigger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN_SET: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN != '' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          tag_args=()
+          if [[ "$INPUT_DRY_RUN" != "true" ]]; then
+            [[ "$BOT_TOKEN_SET" == "true" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to push a release tag"; exit 1; }
+            tag_args+=(--push)
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          python tools/release_tag.py "${tag_args[@]}" -m "Staging train at a D3 trigger" || rc=$?
+          # 3 is wait or hold: no tag is due now.
+          [[ "$rc" -eq 0 || "$rc" -eq 3 ]]
+
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
     name: operation (deploy, smoke, marker)

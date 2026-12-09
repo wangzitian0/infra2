@@ -1,4 +1,4 @@
-"""The release tag tool (#1644 Q3): at most one release tag per ``MIN_INTERVAL``, cut on ``origin/main``."""
+"""The release tag tool (#1644 Q3, #2188): a tag on ``origin/main`` at a D3 Staging trigger, at most one per ``MIN_INTERVAL``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 from common.deploy import release_tag
-from common.deploy.release_tag import Tag
+from common.deploy.release_tag import Tag, Waiting
 
 MAIN = "a" * 40
 OLD = "b" * 40
@@ -18,6 +18,7 @@ MADE = datetime(2026, 11, 27, 8, 13, 13, tzinfo=timezone.utc)
 NOW = datetime(2026, 11, 27, 8, 17, tzinfo=timezone.utc)
 LATER = datetime(2026, 11, 27, 8, 43, 13, tzinfo=timezone.utc)
 COMMITTED = datetime(2026, 11, 27, 7, 50, tzinfo=timezone.utc)
+DUE = Waiting(4, COMMITTED, "infra2 4")
 
 
 def _made(name: str) -> datetime:
@@ -27,21 +28,70 @@ def _made(name: str) -> datetime:
 
 def test_a_tag_waits_30_minutes_after_the_newest_tag() -> None:
     """Release v3.2.60 was made 4 minutes after v3.2.59 and got the verdict of that train."""
-    decision = release_tag.decide(MAIN, TAGS, _made, NOW)
+
+    def unread(_name: str) -> Waiting:
+        raise AssertionError("the pull requests are read only after MIN_INTERVAL")
+
+    decision = release_tag.decide(MAIN, TAGS, _made, NOW, unread)
     assert decision == release_tag.Decision(
         "wait",
         "v3.2.59 was made at 2026-11-27T08:13Z; the next tag is free at 2026-11-27T08:43Z",
     )
-    assert release_tag.decide(MAIN, TAGS, _made, LATER) == release_tag.Decision(
-        "cut", "origin/main is ahead of v3.2.59", tag="v3.2.60", sha=MAIN
+    cut = release_tag.decide(MAIN, TAGS, _made, LATER, lambda _name: DUE)
+    assert (cut.action, cut.tag, cut.sha) == ("cut", "v3.2.60", MAIN)
+
+
+@pytest.mark.parametrize(
+    ("prs", "oldest", "action"),
+    [
+        (3, datetime(2026, 11, 27, 5, 0, tzinfo=timezone.utc), "hold"),  # 3.7 h
+        (4, datetime(2026, 11, 27, 8, 0, tzinfo=timezone.utc), "cut"),
+        (1, datetime(2026, 11, 27, 4, 43, tzinfo=timezone.utc), "cut"),  # 4.0 h
+    ],
+)
+def test_a_tag_is_cut_only_at_a_d3_staging_trigger(prs, oldest, action) -> None:
+    """Tags v3.2.124 and v3.2.125 each carried one infra2 commit and one App pull request."""
+    batch = Waiting(prs, oldest, f"infra2 {prs}")
+    decision = release_tag.decide(MAIN, TAGS, _made, LATER, lambda _name: batch)
+    assert decision.action == action
+    assert decision.reason.startswith(
+        f"{prs} merged PRs wait after v3.2.59 (trigger 4), the oldest"
     )
 
 
+def test_the_waiting_prs_add_the_app_commits_of_each_changed_pin(tmp_path) -> None:
+    """An App pin that moves adds the App commits between its two release tags."""
+    pins = {
+        "BASE": "  - id: truealpha\n    role: external-application\n    release_tag: v0.3.48\n",
+        MAIN: "  - id: truealpha\n    role: external-application\n    release_tag: v0.3.50\n",
+    }
+    calls: list[list[str]] = []
+
+    def runner(argv, **_kwargs):
+        calls.append(argv)
+        out = ""
+        if argv[:2] == ["gh", "api"] and "{owner}/{repo}" in argv[2]:
+            out = '[2, ["2026-11-27T07:50:00Z", "2026-11-27T08:30:00Z"]]'
+        elif argv[:2] == ["gh", "api"]:
+            out = '[3, ["2026-11-26T01:00:00Z"]]'
+        elif argv[1] == "show":
+            out = "repositories:\n" + pins[argv[2].split(":")[0]]
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    batch = release_tag.waiting_prs("BASE", MAIN, tmp_path, runner)
+    assert batch == Waiting(5, COMMITTED, "infra2 2, truealpha/app v0.3.48..v0.3.50 3")
+    assert [
+        "gh",
+        "api",
+        "repos/wangzitian0/truealpha/compare/v0.3.48...v0.3.50",
+    ] == calls[-1][:3]
+
+
 def test_no_tag_and_no_time_read_when_the_newest_tag_is_the_head_of_main() -> None:
-    def unread(_name: str) -> datetime:
+    def unread(_name: str):
         raise AssertionError("the tag time is not needed")
 
-    decision = release_tag.decide(OLD, TAGS, unread, NOW)
+    decision = release_tag.decide(OLD, TAGS, unread, NOW, unread)
     assert decision == release_tag.Decision(
         "none", "v3.2.59 is the head of origin/main"
     )
@@ -95,7 +145,9 @@ class _Git:
 
 
 def _main(git: _Git, tmp_path, *argv: str, now: datetime = LATER) -> int:
-    return release_tag.main(list(argv), root=tmp_path, runner=git, now=lambda: now)
+    return release_tag.main(
+        list(argv), root=tmp_path, runner=git, now=lambda: now, waiting=lambda *_: DUE
+    )
 
 
 def test_the_tool_reads_origin_with_git_and_the_time_of_the_tag_object(
@@ -144,9 +196,9 @@ def test_push_tags_the_commit_of_origin_main(tmp_path, capsys) -> None:
     assert "release tag: pushed v3.2.60 at aaaaaaaa" in capsys.readouterr().out
 
 
-def test_wait_exits_1_and_pushes_nothing(tmp_path, capsys) -> None:
+def test_wait_exits_3_and_pushes_nothing(tmp_path, capsys) -> None:
     git = _Git()
-    assert _main(git, tmp_path, "--push", now=NOW) == 1
+    assert _main(git, tmp_path, "--push", now=NOW) == 3
     assert git.commands == []
     assert "release tag: wait: v3.2.59 was made at" in capsys.readouterr().out
 

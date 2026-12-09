@@ -22,10 +22,10 @@ uv run python -m tools.harness status --fetch --online
 
 ## 2. Staging train
 
-- Cadence: Standing decisions D3 (Workspace tier). Cut a tag only when a D3 Staging trigger holds, never only because your own PR merged. Until a scheduled job cuts the tags, the session that finds the trigger met runs `uv run python tools/release_tag.py --push -m "<message>"`.
-- The tool tags the head of `origin/main`. It prints `wait` while the newest release tag is younger than `MIN_INTERVAL` in `common/deploy/release_tag.py`.
+- Cadence: Standing decisions D3 (Workspace tier). The `sync-inputs` job of `reconcile-iac-inputs.yml` runs `tools/release_tag.py --push` on its schedule. A session may run `uv run python tools/release_tag.py --push -m "<message>"`.
+- The tool tags the head of `origin/main` only at a D3 Staging trigger. It prints `wait` while the newest release tag is younger than `MIN_INTERVAL`, and `hold` while no D3 Staging trigger holds (`decide` in `common/deploy/release_tag.py`).
 - Push a tag by hand only for a hotfix of a production outage (`docs/ssot/ops.pipeline.md` section 7).
-- On `wait`, do other work and run the tool again. The pull requests that merge in that time ride the next tag.
+- On `wait` or `hold`, do other work. The pull requests that merge in that time ride the next tag.
 - A dispatch with `after=vX.Y.Z` only replays the same tag.
 - After a red train, read its log before the next tag. Name each cause with its evidence (Standing decisions D2), and fix each one in the same tag.
 - Verify Staging logs, `output_invariants`, alert and report completeness, and VPS resource health.
