@@ -932,16 +932,18 @@ def execute_app_hook_slot(
 
 
 def app_hook_sdk_requirement(service: str, cwd: Path | None) -> str:
-    """The SDK requirement that an App locks in its checkout, for its own hook venv (#2194).
+    """Return the SDK requirement for an App hook venv (#2194).
 
-    An App gate must run on the SDK that the App runs, not on infra2's. A service with no
-    App lock, a Canary App running on its own SDK checkout, or a checkout without the lock file,
-    gets "" and the shared runner Python.
+    Each App hook must run on its own SDK rather than infra2's runner Python.
+    Canary Apps install `infra2-sdk` from their own checkout when present,
+    while normal Apps resolve the requirement from their lock file.
     """
     try:
         from common.deploy.instance_names import app_row
 
         if app_row(service).release_line is not None:
+            if cwd is not None and (Path(cwd) / "pyproject.toml").is_file():
+                return f"infra2-sdk @ {Path(cwd).resolve().as_uri()}"
             return ""
     except (FileNotFoundError, KeyError, ValueError):
         pass
