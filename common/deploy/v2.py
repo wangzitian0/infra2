@@ -3,7 +3,7 @@
 
 ``deploy_v2(...)`` is the single entrypoint for the deploy_v2 coordinate
 ``(service, type, version_ref, iac_ref)``. ``type`` is the discriminant: it interprets
-``version_ref`` (PR# / sha / tag / branch -> a resolved sha + the image_ref to pull),
+``version_ref`` (main / sha / tag -> a resolved sha + the image_ref to pull),
 fails closed on a form it does not accept, derives the env + sub_domain, and declares its
 gates. It builds + validates the :class:`~common.deploy.contract.DeployTarget` (so no
 illegal target reaches a backend), enforces the gates + data-lane red lines, then routes
@@ -50,7 +50,6 @@ from common.deploy.contract import (
     deploy_type_spec,
     make_deploy_target,
     make_target,
-    normalize_pr_number,
     resolve_deploy_type_for_ref,
     service_spec,
     validate_deploy_target,
@@ -81,7 +80,6 @@ from common.deploy.git_refs import (
     ResolvedRef,
     classify_ref,
     resolve_image_ref,
-    resolve_pr,
     resolve_to_sha,
     short_sha,
 )
@@ -166,17 +164,12 @@ def _resolve_for_type(spec, version_ref, *, repo: str):
     The ``type`` decides how ``version_ref`` is read (a discriminated union), and the
     matrix (``accepted_forms``) fails closed on a form the type does not take:
 
-    - ``preview/pr``      — ``version_ref`` IS a PR ref (``pr-<N>`` or 1-6 digit int ->
-                            ``resolve_pr`` -> PR-head image); its slot is that number.
     - ``preview/branch``  — App main: its tip (default) or a commit that main contains;
                             slot ``branch-main``. ``assert_app_version_ref_on_main`` checks
                             the commit.
     - ``staging`` / ``prod`` — ``version_ref`` is a release tag ``vX.Y.Z``: validate its form
                             against the type, then ``resolve_image_ref``.
     """
-    if spec.alias_kind == "pr":
-        pr_num = normalize_pr_number(version_ref)
-        return resolve_pr(pr_num, repo=repo), pr_num
     # `branch` defaults to the main tip; the other ref types require an explicit version_ref.
     ref = (
         _default_main(version_ref)
@@ -273,11 +266,7 @@ def _deploy_platform_preview(
             f"a platform Preview of {service!r} deploys its iac_ref; version_ref takes "
             f"main, not the commit {version_ref!r}"
         )
-    alias_value = (
-        _default_main(version_ref)
-        if spec.alias_kind == "branch"
-        else normalize_pr_number(version_ref)
-    )
+    alias_value = _default_main(version_ref)
     iac_sha = resolve_to_sha(iac_ref, repo=_INFRA2_REPO)
     target = make_target(
         spec.key,
@@ -1225,13 +1214,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--type",
         required=True,
         dest="deploy_type",
-        help="deploy type: staging | prod | preview (also accepts preview/branch, preview/pr)",
+        help="deploy type: staging | prod | preview (also accepts preview/branch)",
     )
     parser.add_argument(
         "--version-ref",
         default="",
-        help="version surface: main or a 40-hex commit on App main (preview), pr-<N> or "
-        "1-6 digit PR# (preview), or release "
+        help="version surface: main or a 40-hex commit on App main (preview), or release "
         "tag vX.Y.Z (staging / prod; defaults to harness/repos.yaml for apps or latest infra2 "
         "release tag for platform services)",
     )
@@ -1346,10 +1334,7 @@ def _handle_teardown(args: argparse.Namespace) -> int:
             f"--down only tears down preview/* aliases; type {args.deploy_type!r} "
             f"-> env {spec.env!r} has no ephemeral alias to remove"
         )
-    if spec.alias_kind == "branch":
-        alias_value = "main"  # main and each main commit share the slot branch-main
-    else:
-        alias_value = str(normalize_pr_number(args.version_ref))
+    alias_value = "main"  # main and each main commit share the slot branch-main
     domain = _validate_domain(
         domain_for_service(args.service) or args.domain or infra_domain()
     )

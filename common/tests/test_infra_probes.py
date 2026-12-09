@@ -2227,7 +2227,7 @@ def test_only_a_recognised_non_production_runner_reports(monkeypatch, tmp_path) 
 
     for pages in ("prod", "PRODUCTION "):
         assert delivery_of_first_page(pages) is None, pages
-    for reports in ("staging", "STG", "pr-5"):
+    for reports in ("staging", "STG", "branch-main"):
         assert delivery_of_first_page(reports) == "report", reports
 
 

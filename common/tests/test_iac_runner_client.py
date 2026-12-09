@@ -884,7 +884,7 @@ def test_resolve_iac_runner_url_routes_staging_vs_prod(monkeypatch):
 
     assert resolve_iac_runner_url("staging") == "https://iac-staging.example"
     assert resolve_iac_runner_url("preview") == "https://iac-staging.example"
-    assert resolve_iac_runner_url("preview/pr") == "https://iac-staging.example"
+    assert resolve_iac_runner_url("preview/branch") == "https://iac-staging.example"
     assert resolve_iac_runner_url("prod") == "https://iac.example"
     assert resolve_iac_runner_url("production") == "https://iac.example"
     assert (

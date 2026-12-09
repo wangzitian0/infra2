@@ -47,7 +47,7 @@ OWNER_DIRS = {
 }
 FIXED = ("staging", "production")
 ENVS = (*FIXED, "preview")
-ALIAS = "pr-7"
+ALIAS = "branch-main"
 WATCHDOG_SIGNALS = REPO_ROOT / "docs" / "ssot" / "watchdog-signals.yaml"
 
 
@@ -578,7 +578,7 @@ def test_a_row_with_wrong_inputs_is_refused(tmp_path, text: str, message: str) -
     ],
 )
 def test_a_store_name_has_no_preview_form(row: AppRow, name: str) -> None:
-    names = instance_names(row, "preview", "pr-7", platform_domain="example.test")
+    names = instance_names(row, "preview", ALIAS, platform_domain="example.test")
     with pytest.raises(ValueError, match="no preview form"):
         value = getattr(names, name)
         if callable(value):
@@ -598,11 +598,10 @@ def test_a_reserved_component_has_no_container(component: str) -> None:
     ("env", "alias"),
     [
         ("preview", None),
-        ("staging", "pr-7"),
-        ("preview", "pr7"),
-        ("preview", "pr-abc"),
-        ("preview", "pr-pr-7"),
-        ("preview", "pr-07"),
+        ("staging", "branch-main"),
+        ("preview", "pr-7"),  # retired alias kind (#2321)
+        ("preview", "branchmain"),
+        ("preview", "branch-"),
         ("preview", "branch-Main"),
         ("dev", None),
     ],

@@ -158,7 +158,7 @@ def test_prod_only_watchers_idle_only_on_a_recognised_non_production_env() -> No
         assert DeployQueueGuard({"ENV": env}).enabled is True, env
     assert BreakdownWatch({}).enabled is True
     assert DeployQueueGuard({}).enabled is True
-    for env in ("staging", "stg", "pr-5"):
+    for env in ("staging", "stg", "branch-main"):
         assert BreakdownWatch({"ENV": env}).enabled is False, env
         assert DeployQueueGuard({"ENV": env}).enabled is False, env
 

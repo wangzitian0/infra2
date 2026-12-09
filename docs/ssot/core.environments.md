@@ -26,7 +26,7 @@
 |------|----------------|------|
 | 服务坐标 | `infra.service.id` / `service.namespace` / `service.name` | `finance_report/app` / `finance-report` / `finance-report-backend` |
 | 运行组件 | `infra.component` | `backend` / `worker` / `vault-agent` |
-| 环境别名 | `deployment.environment.name` | `production` / `staging` / `pr-123` / `branch-main` |
+| 环境别名 | `deployment.environment.name` | `production` / `staging` / `branch-main` |
 | 应用版本 | `service.version` | immutable image tag 或 commit SHA |
 | IaC 版本 | `infra.iac.ref` | exact 40-character infra2 commit SHA |
 | 契约所有权 | `infra.identity.schema=v1`, `infra.managed_by=infra2` | 固定值 |
@@ -42,7 +42,7 @@ The table is the contract of `GIT_COMMIT_SHA`. `common/tests/test_identity_contr
 | Class | Services | Compose value | Value in the container | Issued by | Reader |
 |---|---|---|---|---|---|
 | `platform` | `platform/alerting`, `platform/todo` | `${INFRA_IAC_REF:-unknown}` | The full 40-hex infra2 SHA of the deploy. It is `unknown` when the deploy issues no ref. | `common/deploy/sync_pipeline.py`, `common/core/service_identity.py` | The Canary Todo page (infra2-sdk, canary/todo/app.py) shows the first 7 characters. `platform/30.todo/probe_health.py` compares its `git_sha` with the deployed commit in the staging gate. `platform/alerting` has no reader. |
-| `app` | `finance_report/app`, `todo_v4_15/app`, `truealpha/app`, `truealpha/data_engine` | `${GIT_COMMIT_SHA:-unknown}` | The image tag. It is a release tag such as `v0.1.74`, or a 7-hex short SHA for a preview from a commit, branch or pull request. | `common/deploy/steps/app_rollout.py`, `common/deploy/steps/preview_slot.py` | The `git_sha` and `version` fields of the app health payload. The `finance_report/app` preview readiness probe compares them with the image tag (`common/deploy/steps/preview_slot.py`, `common/deploy/env_config.py`). |
+| `app` | `finance_report/app`, `todo_v4_15/app`, `truealpha/app`, `truealpha/data_engine` | `${GIT_COMMIT_SHA:-unknown}` | The image tag. It is a release tag such as `v0.1.74`, or a 7-hex short SHA for a Preview of App `main` or of a commit on App `main`. | `common/deploy/steps/app_rollout.py`, `common/deploy/steps/preview_slot.py` | The `git_sha` and `version` fields of the app health payload. The `finance_report/app` preview readiness probe compares them with the image tag (`common/deploy/steps/preview_slot.py`, `common/deploy/env_config.py`). |
 
 Senders without an SDK make the same resource with `ServiceIdentity.otel_resource_attributes()`: `common/observability/observability_roundtrip_probe.py` and `common/observability/delivery_board.py`.
 
@@ -50,6 +50,7 @@ Senders without an SDK make the same resource with `ServiceIdentity.otel_resourc
 ### 4.6 部署目标与触发 (Deploy targets & triggers)
 
 - Triggers: [`ops.pipeline.md`](./ops.pipeline.md) and the skill `release-train`.
+- Preview versions: App `main` or one commit on App `main`, both in the slot `branch-main` (`DEPLOY_TYPES` in `common/deploy/contract.py`).
 - Preview aliases (`<kind>-<value>`): `common/deploy/env_config.py` (`preview_alias`).
 - Preview stack, its database and its teardown: `common/deploy/steps/preview_slot.py`.
 

@@ -17,7 +17,6 @@ from common.deploy.contract import (
     deploy_type_spec,
     make_deploy_target,
     make_target,
-    normalize_pr_number,
     resolve_deploy_type_for_ref,
     service_spec,
     sub_domain_for,
@@ -53,10 +52,6 @@ def test_sub_domain_for_reuses_env_config_and_preview_alias():
     assert sub_domain_for(REPORT, "prod") == "report"
     assert sub_domain_for(REPORT, "staging") == "report-staging"
     assert (
-        sub_domain_for(REPORT, "preview", alias_kind="pr", alias_value=5)
-        == "report-pr-5"
-    )
-    assert (
         sub_domain_for(REPORT, "preview", alias_kind="branch", alias_value="main")
         == "report-branch-main"
     )
@@ -65,24 +60,35 @@ def test_sub_domain_for_reuses_env_config_and_preview_alias():
 # --- preview multi-instance addressing ------------------------------------
 
 
-@pytest.mark.parametrize(
-    "kind,value,expected",
-    [
-        ("branch", "main", "report-branch-main"),
-        ("pr", 123, "report-pr-123"),
-    ],
-)
-def test_preview_slots(kind, value, expected):
-    t = _target("finance_report/app", "preview", alias_kind=kind, alias_value=value)
-    assert t.env == "preview" and t.sub_domain == expected
-
-
-def test_preview_main_and_pr_are_distinct_slots():
-    a = _target(
+def test_preview_slots():
+    t = _target(
         "finance_report/app", "preview", alias_kind="branch", alias_value="main"
     )
-    b = _target("finance_report/app", "preview", alias_kind="pr", alias_value=123)
-    assert a.sub_domain != b.sub_domain
+    assert t.env == "preview" and t.sub_domain == "report-branch-main"
+
+
+@pytest.mark.parametrize(
+    "sub_domain",
+    [
+        "report-pr-5",  # retired alias kind (#2321)
+        "report-main",
+        "report-branch-",
+        "report-branch_main",
+        "report-branch-Main",
+    ],
+)
+def test_a_preview_sub_domain_must_be_a_branch_slot(sub_domain):
+    validate_deploy_target(
+        DeployTarget(
+            "finance_report/app", "preview", "report-branch-main", SHA_A, SHA_B
+        ),
+        REPORT,
+    )
+    with pytest.raises(ValueError, match="not a valid preview slot"):
+        validate_deploy_target(
+            DeployTarget("finance_report/app", "preview", sub_domain, SHA_A, SHA_B),
+            REPORT,
+        )
 
 
 def test_preview_requires_alias():
@@ -91,8 +97,10 @@ def test_preview_requires_alias():
 
 
 def test_preview_rejects_bad_alias_value():
-    with pytest.raises(ValueError):
-        _target("finance_report/app", "preview", alias_kind="pr", alias_value=0)
+    with pytest.raises(ValueError, match="needs a branch name"):
+        _target("finance_report/app", "preview", alias_kind="branch", alias_value="a b")
+    with pytest.raises(ValueError, match="unknown preview kind"):
+        _target("finance_report/app", "preview", alias_kind="pr", alias_value=5)
     with pytest.raises(ValueError, match="unknown preview kind"):
         _target(
             "finance_report/app", "preview", alias_kind="commit", alias_value="1ab32d5"
@@ -161,7 +169,9 @@ def test_no_preview_instance_error_not_masked_by_missing_alias():
         sub_domain_for(SIGNOZ, "preview")  # alias_kind omitted on purpose
     with pytest.raises(ValueError, match="is prod-only"):
         validate_deploy_target(
-            DeployTarget("platform/signoz", "preview", "signoz-pr-1", SHA_A, SHA_B),
+            DeployTarget(
+                "platform/signoz", "preview", "signoz-branch-main", SHA_A, SHA_B
+            ),
             SIGNOZ,
         )
 
@@ -205,28 +215,16 @@ def test_type_first_derives_env_and_sub_domain():
     assert (p.env, p.sub_domain) == ("prod", "report")
 
 
-@pytest.mark.parametrize(
-    "deploy_type,alias_value,expected",
-    [
-        ("preview/branch", "main", "report-branch-main"),
-        ("preview/pr", 7, "report-pr-7"),
-        (
-            "preview/pr",
-            999,
-            "report-pr-999",
-        ),  # PR 999 is a standard PR
-    ],
-)
-def test_type_first_preview_aliases(deploy_type, alias_value, expected):
+def test_type_first_preview_aliases():
     t = make_target(
-        deploy_type,
+        "preview/branch",
         service="finance_report/app",
         version=SHA_A,
         iac_ref=SHA_B,
-        alias_value=alias_value,
+        alias_value="main",
     )
     assert t.env == "preview"
-    assert t.sub_domain == expected
+    assert t.sub_domain == "report-branch-main"
 
 
 @pytest.mark.parametrize("retired_type", ["preview/commit", "preview/tag", "canary"])
@@ -236,10 +234,10 @@ def test_retired_preview_deploy_types_are_rejected(retired_type):
 
 
 def test_validate_iac_ref_form_rejects_sha_for_preview():
-    validate_iac_ref_form("preview/pr", "branch")
+    validate_iac_ref_form("preview/branch", "branch")
     validate_iac_ref_form("preview/branch", "tag")
     with pytest.raises(ValueError, match="Dokploy cannot clone a bare sha"):
-        validate_iac_ref_form("preview/pr", "sha")
+        validate_iac_ref_form("preview/branch", "sha")
 
 
 def test_default_version_ref_reads_repos_yaml(tmp_path):
@@ -351,15 +349,26 @@ def test_preview_capability_is_the_config_registry():
         preview_service_config("platform/redis")
 
 
-def test_normalize_pr_number_and_preview_type_resolution():
-    assert normalize_pr_number("pr-42") == 42
-    assert normalize_pr_number(42) == 42
+def test_preview_type_resolution():
     assert resolve_deploy_type_for_ref("preview", "main").key == "preview/branch"
-    assert resolve_deploy_type_for_ref("preview", "pr-42").key == "preview/pr"
-    assert resolve_deploy_type_for_ref("preview", "42").key == "preview/pr"
+    assert resolve_deploy_type_for_ref("preview", SHA_A).key == "preview/branch"
     assert resolve_deploy_type_for_ref("staging", "v1.2.3").key == "staging"
     with pytest.raises(ValueError, match="does not accept a 'tag' version_ref"):
         resolve_deploy_type_for_ref("preview", "v1.2.3")
+    # The pull-request forms are not deploy refs.
+    for retired in ("pr-42", "42"):
+        with pytest.raises(ValueError, match="unrecognized deploy ref"):
+            resolve_deploy_type_for_ref("preview", retired)
+
+
+@pytest.mark.parametrize("deploy_type", ["preview", "preview/branch"])
+def test_every_preview_type_checks_its_version_ref(deploy_type):
+    for ref in (None, "", "main", SHA_A):
+        assert resolve_deploy_type_for_ref(deploy_type, ref).key == "preview/branch"
+    with pytest.raises(ValueError, match="unrecognized deploy ref"):
+        resolve_deploy_type_for_ref(deploy_type, "typo-branch")
+    with pytest.raises(ValueError, match="does not accept a 'tag' version_ref"):
+        resolve_deploy_type_for_ref(deploy_type, "v1.2.3")
 
 
 def test_service_spec_artifact_source_and_companion_inheritance():

@@ -48,11 +48,11 @@ class NoVaultDokploy(FakeDokploy):
         raise AssertionError("a platform Preview must not read any compose env")
 
 
-def _render(slot: int) -> tuple[NoVaultDokploy, dict[str, str]]:
+def _render() -> tuple[NoVaultDokploy, dict[str, str]]:
     client = NoVaultDokploy(existing=None)
     pl.execute_preview_up(
-        "pr",
-        slot,
+        "branch",
+        "main",
         code="main",
         options=PreviewOptions(service=SERVICE),
         deps=PreviewDeps(
@@ -72,14 +72,14 @@ def _compose_text() -> str:
 
 
 def test_todo_preview_render_holds_no_vault_path_no_approle_no_production_host():
-    client, env_vars = _render(5)
+    client, env_vars = _render()
     config = preview_service_config(SERVICE)
 
     # The env the slot receives: the throwaway names, and no Vault or AppRole key.
     assert set(config.throwaway_secrets) <= set(env_vars)
     assert not [k for k in env_vars if re.search(r"VAULT|ROLE_ID|SECRET_ID", k)]
     assert "VAULT_SECRETS_TEMPLATE" not in env_vars
-    assert env_vars["ENV_SUFFIX"] == "-pr-5"
+    assert env_vars["ENV_SUFFIX"] == "-branch-main"
 
     # The compose file: no vault-agent, no Vault path, no AppRole.
     parsed = yaml.safe_load(_compose_text())  # comments are dropped by the parser
@@ -93,13 +93,13 @@ def test_todo_preview_render_holds_no_vault_path_no_approle_no_production_host()
     todo_env = services["todo"]["environment"]
     for key in ("DATABASE_URL", "REDIS_URL", "S3_ENDPOINT"):
         assert "${ENV_SUFFIX}" in todo_env[key], (key, todo_env[key])
-    assert client.created and client.created[0]["name"].endswith("-pr-5")
+    assert client.created and client.created[0]["name"].endswith("-branch-main")
 
 
 def test_two_renders_give_different_throwaway_values():
     config = preview_service_config(SERVICE)
-    _, first = _render(5)
-    _, second = _render(6)
+    _, first = _render()
+    _, second = _render()
     for name in config.throwaway_secrets:
         assert first[name] != second[name], name
         assert len(first[name]) >= 32 and re.fullmatch(r"[A-Za-z0-9_-]+", first[name])
@@ -118,8 +118,8 @@ def test_app_preview_still_reads_the_source_env_creds():
     assert preview_service_config("finance_report/app").throwaway_secrets == ()
     client = FakeDokploy(existing=None)
     pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(
             client=client,
@@ -152,7 +152,7 @@ def test_teardown_always_reads_the_inventory_twice_even_when_the_compose_is_gone
     assert "wait" not in inspect.signature(pl.execute_preview_down).parameters
     client = _Inventory([[]], existing=None)
     result = pl.execute_preview_down(
-        "pr", 5, domain="zitian.party", client=client, service=SERVICE
+        "branch", "main", domain="zitian.party", client=client, service=SERVICE
     )
     assert client.deleted == []
     assert client.reads == 2
@@ -160,11 +160,11 @@ def test_teardown_always_reads_the_inventory_twice_even_when_the_compose_is_gone
 
 
 def test_teardown_reports_survivors_of_the_slot():
-    survivor = [{"name": "/platform-redis-pr-5"}]
+    survivor = [{"name": "/platform-redis-branch-main"}]
     client = _Inventory([survivor], existing={"composeId": "cmp-1"})
     result = pl.execute_preview_down(
-        "pr",
-        5,
+        "branch",
+        "main",
         domain="zitian.party",
         client=client,
         service=SERVICE,

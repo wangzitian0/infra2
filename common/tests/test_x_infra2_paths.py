@@ -116,8 +116,8 @@ def _preview_up(monkeypatch, service: str, client, compose_path: str | None = No
         )
         monkeypatch.setattr(pl, "preview_service_config", lambda s: config)
     return pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         options=pl.PreviewSlotOptions(service=service, wait=False),
         deps=pl.PreviewSlotDeps(
@@ -141,8 +141,8 @@ def test_preview_uploads_an_x_infra2_slot_compiled_in_preview_mode_as_raw(
     assert "db" not in yaml.safe_load(deploy)["services"]
     assert client.created == [
         {
-            "name": "platform-todo-preview-pr-5",
-            "app_name": "platform-todo-preview-pr-5",
+            "name": "platform-todo-preview-branch-main",
+            "app_name": "platform-todo-preview-branch-main",
             "source_type": "raw",
         }
     ]

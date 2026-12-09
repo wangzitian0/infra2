@@ -32,7 +32,6 @@ FOREIGN_HOST = "foreign.example.com"
 # The test clears all of them, so a value on the developer machine cannot change the result.
 CLEARED_ENV = (
     "DEPLOY_ENV",
-    "PR_NUMBER",
     "INTERNAL_DOMAIN",
     "BASE_DOMAIN",
     "E2E_ALLOW_CUSTOM_DOMAIN",
@@ -63,11 +62,10 @@ CLEARED_ENV = (
     "PG_DB",
 )
 
-# (DEPLOY_ENV, PR_NUMBER, host suffix of the environment)
+# (DEPLOY_ENV, host suffix of the environment)
 ENVIRONMENTS = [
-    pytest.param("production", None, "", id="production"),
-    pytest.param("staging", None, "-staging", id="staging"),
-    pytest.param("pr-test", "47", "-pr-47", id="pr-test"),
+    pytest.param("production", "", id="production"),
+    pytest.param("staging", "-staging", id="staging"),
 ]
 
 # URL name -> SERVICE_SUBDOMAINS key that the default URL must use.
@@ -86,15 +84,13 @@ VALIDATED_URLS = {
 def load_test_config(monkeypatch):
     """Return a loader that executes the real conftest and returns its TestConfig."""
 
-    def _load(deploy_env, pr_number=None, **env):
+    def _load(deploy_env, **env):
         for name in CLEARED_ENV:
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("DEPLOY_ENV", deploy_env)
         monkeypatch.setenv("INTERNAL_DOMAIN", DOMAIN)
         # BASE_DOMAIN set: the conftest then skips its 1Password fallback.
         monkeypatch.setenv("BASE_DOMAIN", DOMAIN)
-        if pr_number:
-            monkeypatch.setenv("PR_NUMBER", pr_number)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
 
@@ -120,11 +116,9 @@ def load_test_config(monkeypatch):
     return _load
 
 
-@pytest.mark.parametrize(("deploy_env", "pr_number", "suffix"), ENVIRONMENTS)
-def test_default_config_passes_its_own_host_check(
-    load_test_config, deploy_env, pr_number, suffix
-):
-    config = load_test_config(deploy_env, pr_number)
+@pytest.mark.parametrize(("deploy_env", "suffix"), ENVIRONMENTS)
+def test_default_config_passes_its_own_host_check(load_test_config, deploy_env, suffix):
+    config = load_test_config(deploy_env)
 
     assert config.validate() is None
     # The default URLs use the current subdomain keys, not the legacy keys.

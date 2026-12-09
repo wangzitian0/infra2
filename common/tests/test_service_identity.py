@@ -92,7 +92,6 @@ def test_canonical_stateful_deployment_environments():
     assert normalize_env_name("stg") == "staging"
     assert normalize_env_name("staging") == "staging"
     assert normalize_env_name("preview") == "preview"
-    assert normalize_env_name("pr-123") == "pr_123"
     assert normalize_env_name("preview-web") == "preview_web"
     assert normalize_env_name("canary") == "canary_preview"
     assert normalize_env_name("canary-preview") == "canary_preview"

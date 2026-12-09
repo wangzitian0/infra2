@@ -62,7 +62,7 @@ services:
       # shared collector: no ${ENV_SUFFIX}, reachable only on dokploy-network. Identity is
       # issued by the deployment (common.service_identity, every deploy path), never defaulted
       # here: the service refuses to start when export is on without it, and the issued
-      # value is what separates production / staging / pr-<N> in SigNoz. llm is the only
+      # value is what separates production / staging / branch-main in SigNoz. llm is the only
       # service that gets these -- web is Node with no OTel SDK, and one compose-level
       # OTEL_SERVICE_NAME cannot name two services (finance_report's backend-only precedent).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://platform-signoz-otel-collector:4318

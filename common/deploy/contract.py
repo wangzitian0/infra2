@@ -24,8 +24,8 @@ Why ``service`` and ``iac_ref`` are independent axes (necessary & sufficient): t
 comes from the app repo (``code_version``) while the compose/env wiring comes from infra2
 (``iac_ref``) — two refs that drift independently; and infra2 is multi-service, so what to
 deploy is its own dimension. ``sub_domain`` is the stack-instance label: pinned by ``env``
-for staging/prod, free (the preview alias) for preview — this is what lets the coexisting
-``report-branch-main`` / ``report-pr-N`` previews be addressed by name.
+for staging/prod, free (the preview alias) for preview — this is what lets the
+``report-branch-main`` preview be addressed by name.
 
 SSOT: docs/ssot/core.environments.md §4.7.
 """
@@ -61,10 +61,6 @@ from common.deploy.instance_names import (
 )
 
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")  # a resolved, image-addressable commit sha
-# The PR form of a version_ref (#1781). infra2_sdk.refs.classify_ref classifies all forms.
-# PR refs: either explicit `pr-<N>` or 1-6 digit integer (strictly < 7 chars so it
-# never collides with 7-40 hex commit SHAs).
-_PR_REF_RE = re.compile(r"\A(?:pr-([1-9]\d*)|([1-9]\d{0,5}))\Z")
 ArtifactSource = Literal["infra2", "app"]
 
 
@@ -292,7 +288,7 @@ def sub_domain_for(
     """The canonical ``sub_domain`` label for a target.
 
     staging/prod are pinned by ``env`` (``base`` + the env suffix); preview takes the
-    alias (``branch-<name>`` / ``pr-<N>``).
+    alias (``branch-<name>``).
     """
     cfg = env_config(env)
     if cfg.dynamic:  # preview
@@ -302,7 +298,7 @@ def sub_domain_for(
         if spec.prod_only:
             raise ValueError(f"{spec.key} has no preview instances (prod_only)")
         if alias_kind is None:
-            raise ValueError("preview requires an alias_kind (branch | pr)")
+            raise ValueError("preview requires an alias_kind (branch)")
         return (
             f"{spec.base_subdomain}{preview_alias(alias_kind, alias_value).env_suffix}"
         )
@@ -340,8 +336,8 @@ def make_deploy_target(
 ) -> DeployTarget:
     """Build and validate a :class:`DeployTarget`, deriving the canonical sub_domain.
 
-    For preview, pass ``alias_kind`` (``branch`` | ``pr`` | ``commit`` | ``tag``) and
-    ``alias_value``. Fails closed on any contract violation.
+    For preview, pass ``alias_kind`` (``branch``) and ``alias_value``. Fails closed on
+    any contract violation.
     """
     spec = service_spec(service)
     sub_domain = sub_domain_for(
@@ -392,8 +388,7 @@ def validate_deploy_target(target: DeployTarget, spec: ServiceSpec) -> None:
         if not _is_valid_preview_sub_domain(spec, target.sub_domain):
             raise ValueError(
                 f"sub_domain {target.sub_domain!r} is not a valid preview slot for "
-                f"{spec.base_subdomain!r} (expected {spec.base_subdomain}-branch-<name> / "
-                f"-pr-<N>)"
+                f"{spec.base_subdomain!r} (expected {spec.base_subdomain}-branch-<name>)"
             )
         for env_name in ("staging", "prod"):
             if target.sub_domain == _pinned_sub_domain(spec, env_name):
@@ -416,15 +411,14 @@ def _pinned_sub_domain(spec: ServiceSpec, env: str) -> str:
 
 
 def _is_valid_preview_sub_domain(spec: ServiceSpec, sub_domain: str) -> bool:
-    # a preview slot is uniformly <kind>-<value>:
-    #   -branch-<name> / -pr-<N> (dots/slashes -> dashes).
+    # a preview slot is uniformly <kind>-<value>: -branch-<name> (dots/slashes -> dashes).
     prefix = f"{spec.base_subdomain}-"
     if not sub_domain.startswith(prefix):
         return False
     slot = sub_domain[len(prefix) :]
     if "_" in slot or slot != slot.lower():
         return False
-    if not slot.startswith(("branch-", "pr-")):
+    if not slot.startswith("branch-"):
         return False
     return is_preview_alias(slot)
 
@@ -439,7 +433,7 @@ def _is_valid_preview_sub_domain(spec: ServiceSpec, sub_domain: str) -> bool:
 #
 # Three framework guardrails (not business-specific — kept stable):
 #   1. type selects a STRATEGY/config, not a flat enum with embedded values. Per-instance
-#      data (a PR number) rides as `alias_value`, so the type set stays small.
+#      data (a branch name) rides as `alias_value`, so the type set stays small.
 #   2. one common core + per-type config: resolve type -> spec ONCE, then shared code runs
 #      (no scattered `switch(type)`).
 #   3. fail-closed by construction: an unknown type is rejected; each type's spec declares
@@ -457,16 +451,14 @@ class DeployTypeSpec:
     ``accepted_forms`` is the type's slice of the (type × version_ref-form) matrix: the
     version_ref *forms* this type will accept, so a wrong combination (``prod`` + ``main``)
     fails closed instead of silently pulling a code image onto prod. Forms are the
-    ``infra2_sdk.refs.classify_ref`` outputs (``branch`` / ``sha`` / ``tag``) plus
-    ``pr`` (a PR number, resolved via ``resolve_pr``). Fixed envs (``staging`` / ``prod``)
-    accept ``tag`` only — they deploy immutable release images, never a moving code ref.
+    ``common.deploy.git_refs.classify_ref`` outputs (``branch`` / ``sha`` / ``tag``).
+    Fixed envs (``staging`` / ``prod``) accept ``tag`` only — they deploy immutable
+    release images, never a moving code ref.
     """
 
-    key: str  # the type token, e.g. "prod" | "preview/pr"
+    key: str  # the type token, e.g. "prod" | "preview/branch"
     env: str  # underlying env regime (data-lane / secrets / lifecycle) — derived, not input
-    alias_kind: str | None = (
-        None  # preview alias kind (branch|pr|commit|tag); None = fixed env
-    )
+    alias_kind: str | None = None  # preview alias kind (branch); None = fixed env
     accepted_forms: tuple[
         str, ...
     ] = ()  # version_ref forms this type accepts (matrix row)
@@ -477,7 +469,7 @@ class DeployTypeSpec:
     # bool here would be a second, drift-prone copy of a policy the env already owns.
 
 
-# The form vocabulary (infra2_sdk.refs.classify_ref outputs + the PR-number form).
+# The form vocabulary (common.deploy.git_refs.classify_ref outputs).
 _CODE_FORMS = (
     "branch",
     "sha",
@@ -492,9 +484,9 @@ _ALL_REF_FORMS = _CODE_FORMS + _RELEASE_FORMS
 #   staging        — RELEASE tag only; staging mirrors prod (promote-not-rebuild), so a
 #                    code ref (branch/sha) fails closed just like prod.
 #   prod           — RELEASE tag only (vX.Y.Z); a code ref fails closed.
+#   preview        — the same forms as preview/branch; it resolves to preview/branch.
 #   preview/branch — App main: its tip (`main`, the default) or one commit that main
 #                    contains (a 40-hex sha) -> report-branch-main.
-#   preview/pr     — a PR number (resolve_pr -> the PR head image) -> report-pr-<N>.
 # Every preview slot is uniformly <kind>-<value>; `branch` (not a bare `main`) is what makes
 # that uniform — so downstream slot parsing/generation never special-cases the main tip.
 DEPLOY_TYPES: dict[str, DeployTypeSpec] = {
@@ -504,46 +496,32 @@ DEPLOY_TYPES: dict[str, DeployTypeSpec] = {
         "preview",
         env="preview",
         alias_kind=None,
-        accepted_forms=("branch", "sha", "pr"),
+        accepted_forms=_CODE_FORMS,
     ),
     "preview/branch": DeployTypeSpec(
         "preview/branch",
         env="preview",
         alias_kind="branch",
-        accepted_forms=("branch", "sha"),
-    ),
-    "preview/pr": DeployTypeSpec(
-        "preview/pr", env="preview", alias_kind="pr", accepted_forms=("pr",)
+        accepted_forms=_CODE_FORMS,
     ),
 }
 
 _HARNESS_REPOS_REL_PATH = "harness/repos.yaml"
 
 
-def normalize_pr_number(ref: str | int) -> int:
-    """Parse ``pr-<N>`` or a positive 1-6 digit PR integer into ``int``."""
-    cleaned = str(ref).strip() if ref is not None else ""
-    match = _PR_REF_RE.fullmatch(cleaned)
-    if match is None:
-        raise ValueError(
-            f"PR number must be 'pr-<N>' or a 1-6 digit positive integer, got {ref!r}"
-        )
-    return int(match.group(1) or match.group(2))
-
-
 def resolve_deploy_type_for_ref(
     deploy_type: str, version_ref: str | int | None = None
 ) -> DeployTypeSpec:
-    """Resolve ``deploy_type`` (collapsing ``preview`` + ``version_ref`` to branch/pr)."""
+    """Resolve ``deploy_type``. For a Preview type, also check the form of ``version_ref``.
+
+    An empty ``version_ref`` of a Preview type is ``main``. A form that the type does not
+    accept raises ValueError. ``preview`` resolves to ``preview/branch``.
+    """
     spec = deploy_type_spec(deploy_type)
-    if spec.key != "preview":
+    if spec.env != "preview":
         return spec
     cleaned = str(version_ref).strip() if version_ref is not None else ""
-    candidate = cleaned or "main"
-    form = classify_ref(candidate)
-    validate_ref_form("preview", form)
-    if form == "pr":
-        return DEPLOY_TYPES["preview/pr"]
+    validate_ref_form(spec.key, classify_ref(cleaned or "main"))
     return DEPLOY_TYPES["preview/branch"]
 
 
@@ -622,7 +600,7 @@ def validate_ref_form(deploy_type: str, form: str) -> None:
 
     This is the (type × form) matrix made enforceable: ``prod`` + a ``branch``/``sha`` ref
     raises here rather than letting a code image reach prod. ``form`` is a
-    ``classify_ref`` output or ``pr``.
+    ``classify_ref`` output.
     """
     spec = deploy_type_spec(deploy_type)
     if form not in spec.accepted_forms:
@@ -681,15 +659,14 @@ def make_target(
 
     ``version`` is the RESOLVED 40-hex commit identity (forwarded to ``code_version``,
     which ``validate_deploy_target`` enforces). The polymorphic ``version_ref`` surface
-    (PR# / sha / tag / branch) and its per-type form gating live one layer up in
-    ``deploy_v2`` (``resolve_image_ref`` / ``resolve_pr`` + ``validate_ref_form``); by the
-    time a target is built the ref is already a sha and the image_ref is decided.
+    (main / sha / tag) and its per-type form gating live one layer up in ``deploy_v2``
+    (``resolve_image_ref`` + ``validate_ref_form``); by the time a target is built the
+    ref is already a sha and the image_ref is decided.
 
-    ``alias_value`` is meaningful for every preview type (``preview/branch`` carries the
-    branch name, ``preview/pr`` the number, ``preview/commit`` the sha, ``preview/tag`` the
-    tag, ``canary`` its reserved slot). Only the fixed envs (``staging`` / ``prod``,
-    ``alias_kind=None``) reject it, so the discriminated-union surface stays fail-closed
-    rather than silently ignoring a caller mistake.
+    ``alias_value`` is meaningful for ``preview/branch``: it carries the branch name
+    ``main``. A type with ``alias_kind=None`` (``staging``, ``prod`` and the unresolved
+    ``preview``) rejects it, so the discriminated-union surface stays fail-closed rather
+    than silently ignoring a caller mistake.
     """
     spec = deploy_type_spec(deploy_type)
     if alias_value is not None and spec.alias_kind is None:

@@ -14,7 +14,6 @@ from common.core.http_transport import HttpResponse, HttpTransport, urllib_trans
 
 _SHA_RE = re.compile(r"\A[0-9a-fA-F]{7,40}\Z")
 _TAG_RE = re.compile(r"\Av\d+\.\d+\.\d+\Z")
-_PR_RE = re.compile(r"\A(?:pr-[1-9]\d*|[1-9]\d{0,5})\Z")
 _LS_REMOTE_TIMEOUT_SECONDS = 30
 _SHORT_SHA_LENGTH = 7
 _FULL_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
@@ -59,10 +58,10 @@ class ReleaseError(RuntimeError):
 
 
 def classify_ref(ref: str | int) -> str:
-    """Classify a deploy ref into one of four disjoint forms.
+    """Classify a deploy ref into one of three disjoint forms.
 
-    ``branch`` is ``main``; ``tag`` is ``vX.Y.Z``; ``pr`` is ``pr-<N>`` or a positive integer
-    of 1-6 digits; ``sha`` is 7-40 hex characters. Anything else raises ``ValueError``.
+    ``branch`` is ``main``; ``tag`` is ``vX.Y.Z``; ``sha`` is 7-40 hex characters.
+    Anything else raises ``ValueError``.
     """
     c = str(ref).strip() if ref is not None else ""
     if not c:
@@ -71,13 +70,11 @@ def classify_ref(ref: str | int) -> str:
         return "tag"
     if c == "main":
         return "branch"
-    if _PR_RE.fullmatch(c):
-        return "pr"
     if _SHA_RE.match(c):
         return "sha"
     raise ValueError(
-        f"unrecognized deploy ref {ref!r}: expected 'main', 'vX.Y.Z', 'pr-<N>', "
-        "a 1-6 digit PR number, or a 7-40 hex commit sha"
+        f"unrecognized deploy ref {ref!r}: expected 'main', 'vX.Y.Z', "
+        "or a 7-40 hex commit sha"
     )
 
 
@@ -114,24 +111,9 @@ def resolve_image_ref(
     return ResolvedRef(sha, sha[:_SHORT_SHA_LENGTH], form)
 
 
-def resolve_pr(
-    pr_number: int | str, *, repo: str, runner: _CommandRunner = subprocess.run
-) -> ResolvedRef:
-    num = str(pr_number).strip()
-    if not (num.isdigit() and int(num) > 0):
-        raise ValueError(f"PR number must be a positive integer, got {pr_number!r}")
-    rref = f"refs/pull/{num}/head"
-    for sha, name in _ls_remote_rows(repo, rref, runner=runner):
-        if name == rref:
-            return ResolvedRef(sha, sha[:_SHORT_SHA_LENGTH], "pr")
-    raise ValueError(f"PR #{num} head not found in {_redact_repo(repo)}")
-
-
 def _remote_ref_for(form: str, cleaned: str) -> str:
     if form == "branch":
         return "refs/heads/main"
-    if form == "pr":
-        return f"refs/pull/{cleaned.removeprefix('pr-')}/head"
     return f"refs/tags/{cleaned}"
 
 
@@ -333,7 +315,6 @@ __all__ = [
     "next_patch_tag",
     "resolve_image_digest",
     "resolve_image_ref",
-    "resolve_pr",
     "resolve_to_sha",
     "short_sha",
 ]

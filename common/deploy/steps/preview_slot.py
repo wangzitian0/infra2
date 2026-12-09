@@ -38,7 +38,7 @@ from common.deploy.routing import PreviewStackCoordinates, derive_preview_coordi
 from common.deploy.steps.app_rollout import wait_for_rollout
 from common.observability.openpanel import openpanel_env
 
-PreviewType = Literal["branch", "pr"]
+PreviewType = Literal["branch"]
 
 _SOURCE_APP_COMPOSE = "app"
 _VAULT_CRED_KEYS = ("VAULT_ADDR", "VAULT_ROLE_ID", "VAULT_SECRET_ID")

@@ -94,7 +94,7 @@ The train moves production forward only: `assert_production_marker_advances` (`c
 Lifecycle, leak classes and modes: `common/deploy/preview_leak_check.py`. Slot deploy and teardown: `common/deploy/steps/preview_slot.py` and `--down` in `python -m tools.deploy_v2 --help`. Detection: job `preview-leak-check` of `ops-checks.yml`. On the alert `🚨 Dokploy preview LEAK detected`:
 
 1. Open the run of the alert. The step `Detect leaked previews` lists each leaked compose name and its reason.
-2. Confirm each leak: its PR is closed, its remote branch is deleted, or its alias has no valid prefix. Do not delete the preview of an open PR or of a live branch.
+2. Confirm each leak: its remote branch is deleted, its `branch-main` stack is older than its run window, or its alias has no valid prefix (for example a retired `pr-<N>` alias). Do not delete the preview of a live branch while it runs.
 3. Find why the teardown did not run, and fix that cause first.
 4. On a machine with Dokploy access, run `python -m tools.preview_leak_check --remediate`. Only this command deletes. The scheduled job never deletes.
 

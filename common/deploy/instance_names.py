@@ -42,7 +42,7 @@ _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
 _RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 _TASK_PREFIX = re.compile(r"[a-z][a-z0-9-]*-\Z")
 # The canonical aliases of common.deploy.env_config.preview_alias().
-_ALIAS = re.compile(r"(pr-[1-9][0-9]*|branch-[a-z0-9_-]+)\Z")
+_ALIAS = re.compile(r"branch-[a-z0-9_-]+\Z")
 _RESERVED_IDS = ("platform", "bootstrap")
 _RESERVED_COMPANIONS = frozenset({"app", "postgres", "redis", "preview"})
 _RESERVED_COMPONENTS = frozenset({"postgres", "redis", "preview-db"})
@@ -464,7 +464,7 @@ def instance_names(
     if (env == "preview") != (alias is not None):
         raise ValueError("an alias is required on preview and refused elsewhere")
     if alias is not None and not _ALIAS.match(alias):
-        raise ValueError(f"alias {alias!r} is not pr-<N> or branch-<name>")
+        raise ValueError(f"alias {alias!r} is not branch-<name>")
     if platform_domain is None:
         from common.core.environ import infra_domain
 

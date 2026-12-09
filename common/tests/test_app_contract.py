@@ -467,7 +467,7 @@ def test_preflight_runs_at_the_marker_not_at_main(tmp_path: Path) -> None:
 
 def test_preflight_at_main_reads_the_checkout(tmp_path: Path) -> None:
     root = _infra2_checkout(tmp_path, [(_manifest(DATABASE), ("v1.0.0",))])
-    preview = {"deploy_type": "preview/pr", "version_ref": "42"}
+    preview = {"deploy_type": "preview/branch", "version_ref": "main"}
     iac_ref, _ = _preflight(root, _manifest(DATABASE), **preview)
     assert iac_ref == "main"
     with pytest.raises(ValueError, match="ENABLE_REALTIME_QUOTES"):
@@ -479,7 +479,11 @@ def test_a_rollback_is_checked_and_a_removal_is_not(tmp_path: Path) -> None:
     unmet = _manifest(DATABASE, DECISION_FLAG)
     with pytest.raises(ValueError, match="ENABLE_REALTIME_QUOTES"):
         _preflight(root, unmet, operation="rollback")
-    removal = {"operation": "remove", "deploy_type": "preview/pr", "version_ref": "42"}
+    removal = {
+        "operation": "remove",
+        "deploy_type": "preview/branch",
+        "version_ref": "main",
+    }
     iac_ref, rendered = _preflight(root, b"never fetched", **removal)
     assert iac_ref == "main"
     assert rendered == {}

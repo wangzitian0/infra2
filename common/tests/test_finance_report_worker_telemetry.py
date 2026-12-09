@@ -190,7 +190,7 @@ def _preview_env() -> dict[str, str]:
     from common.deploy.steps.preview_slot import build_preview_env_vars
 
     return build_preview_env_vars(
-        preview_alias("pr", 5),
+        preview_alias("branch", "main"),
         service="finance_report/app",
         sha=FULL_SHA,
         domain="zitian.party",
