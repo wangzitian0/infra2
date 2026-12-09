@@ -706,10 +706,10 @@ jobs:
         run: pip install "ruff==0.15.22"  # pinned: 0.16 added rules that fail the estate repo-wide (2026-07-27); bump deliberately with the fixes
 
       - name: Run ruff check
-        run: ruff check common/ bootstrap/ platform/ finance_report/ truealpha/ tools/
+        run: ruff check common/ bootstrap/ platform/ finance_report/ truealpha/ todo_v4_15/ tools/
 
       - name: Run ruff format check
-        run: ruff format --check common/ bootstrap/ platform/ finance_report/ truealpha/ tools/
+        run: ruff format --check common/ bootstrap/ platform/ finance_report/ truealpha/ todo_v4_15/ tools/
 
       - name: Run anti-tautology test linter
         run: |

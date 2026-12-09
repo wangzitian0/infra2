@@ -423,7 +423,8 @@ def _vault_token_targets(root_dir: str) -> list[VaultTokenTarget]:
 
     from common.deploy.instance_names import app_layers
 
-    apps = app_layers(Path(root_dir))
+    apps_yaml = Path(root_dir) / "harness" / "apps.yaml"
+    apps = app_layers(Path(root_dir)) if apps_yaml.is_file() else {}
     candidate_layers = [
         ("bootstrap", os.path.join(root_dir, "bootstrap"), "bootstrap"),
         ("platform", os.path.join(root_dir, "platform"), "platform"),

@@ -526,7 +526,7 @@ def _parse_canary_sdk_version_from_compose_text(
 
 def _lines_for_environment(lines: tuple[Any, ...], environment: str) -> tuple[Any, ...]:
     """Filter out ``not_yet_in_production`` Canary Apps when checking production."""
-    if environment != "production":
+    if environment not in ("prod", "production"):
         return lines
     from common.core.registry import service_attrs
 
@@ -771,7 +771,9 @@ def _resolve_locked_sdk_version(
         environment=environment, repo_root=root, runner=runner
     )
     if ref:
-        found, version_str = _sdk_version_at_ref(root, ref, runner, slot=slot)
+        found, version_str = _sdk_version_at_ref(
+            root, ref, runner, slot=slot, environment=environment
+        )
         if found and version_str:
             return version_str
     # Production never falls back to the checkout: its pin can be newer than the release

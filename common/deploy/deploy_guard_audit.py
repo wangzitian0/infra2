@@ -65,6 +65,7 @@ _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
     # files per root and 0 local Dockerfile/template bind-mount inputs.
     "finance_report": (3, 0),
     "truealpha": (3, 0),
+    "todo_v4_15": (1, 0),
     "bootstrap": (4, 12),
 }
 

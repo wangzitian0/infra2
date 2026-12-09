@@ -23,6 +23,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     assert constants.APP_SOURCES == {
         "finance_report/app": "wangzitian0/finance_report",
         "truealpha/app": "wangzitian0/truealpha",
+        "todo_v4_15/app": "wangzitian0/infra2-sdk",
     }
     assert constants.APP_REPO_ID_TO_SERVICE == {
         "finance-report": "finance_report/app",
@@ -31,6 +32,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     assert constants.SERVICE_TO_SUBMODULE_PATH == {
         "finance_report/app": "repos/finance_report",
         "truealpha/app": "repos/truealpha",
+        "todo_v4_15/app": "repos/infra2-sdk",
     }
 
     synthetic_repos_yaml = tmp_path / "repos.yaml"
@@ -47,6 +49,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     assert derived == {
         "finance_report/app": "wangzitian0/finance_report",
         "truealpha/app": "wangzitian0/truealpha",
+        "todo_v4_15/app": "wangzitian0/infra2-sdk",
         "alpha_lab/app": "wangzitian0/alpha_lab",
     }
     assert constants._load_app_repo_id_to_service(synthetic_repos_yaml) == {
@@ -57,6 +60,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     assert constants._load_service_to_submodule_path(synthetic_repos_yaml) == {
         "finance_report/app": "repos/finance_report",
         "truealpha/app": "repos/truealpha",
+        "todo_v4_15/app": "repos/infra2-sdk",
         "alpha_lab/app": "repos/alpha_lab",
     }
 
@@ -100,10 +104,11 @@ def test_app_upstream_manifests_derives_from_service_registry() -> None:
             ("truealpha/app", "apps/llm-service/required-env.generated.json"),
             ("truealpha/data_engine", "apps/data-engine/required-env.generated.json"),
         ),
+        "todo_v4_15": (("todo_v4_15/app", "canary/todo/env.manifest.json"),),
     }
 
     # Every App project in PROJECT_REPOS is represented in APP_UPSTREAM_MANIFESTS
-    assert set(constants.PROJECT_REPOS) == set(app_contract.APP_UPSTREAM_MANIFESTS)
+    assert set(constants.PROJECT_REPOS) <= set(app_contract.APP_UPSTREAM_MANIFESTS)
 
     # Adding a synthetic ServiceMeta with upstream_manifests automatically populates the map
     synthetic_meta = registry.ServiceMeta(

@@ -7186,3 +7186,8 @@ def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
     )
     assert "https://todo-v4-15.zitian.party/api/health" not in health_urls
     assert "https://todo-v4-14.zitian.party/api/health" in health_urls
+    assert reconcile.hook_prover("platform/redis", target_env="prod") == "platform/todo"
+    assert (
+        reconcile.hook_prover("platform/redis", target_env="staging")
+        == "todo_v4_15/app"
+    )

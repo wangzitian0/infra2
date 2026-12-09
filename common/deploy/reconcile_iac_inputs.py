@@ -1407,17 +1407,23 @@ def applied_services(applied: Sequence[DeployCommand]) -> set[str]:
     }
 
 
-def hook_prover(service: str) -> str:
+def hook_prover(service: str, *, target_env: str = "staging") -> str:
     """The service whose ``smoke`` hook runs after a deploy of a service with no hooks.
 
-    The App of a companion, else the newest Canary: its health is green only when its writes
-    to Postgres, Redis and S3 pass. It does not test the deployed service itself (#2181).
+    The App of a companion, else the newest in-env Canary: its health is green only when its
+    writes to Postgres, Redis and S3 pass. It does not test the deployed service itself (#2181).
     """
     app = f"{service.split('/', 1)[0]}/app"
     if app in APP_SOURCES:
         return app
+    env_name = _env_name(target_env)
     try:
-        return canary_lines()[0].service
+        lines = [
+            line
+            for line in canary_lines()
+            if not (env_name == "production" and not _canary_line_in_production(line))
+        ]
+        return lines[0].service if lines else CANARY_SLOT_SERVICE
     except ValueError:
         return CANARY_SLOT_SERVICE
 
@@ -3906,8 +3912,17 @@ def run_operation(
         )
         hooks_failed = not ingress_ok
         # As a hook result, the alert names it, and a green run clears its page key.
+        ingress_env = "production" if promote_prod else "staging"
         try:
-            ingress_service = deployed_canary_lines(args.after, repo_root)[0].service
+            active_lines = [
+                line
+                for line in deployed_canary_lines(args.after, repo_root)
+                if not (promote_prod and not _canary_line_in_production(line))
+            ]
+            sso_lines = [
+                line for line in active_lines if line.sso_host(ingress_env)
+            ] or active_lines
+            ingress_service = sso_lines[0].service if sso_lines else CANARY_SLOT_SERVICE
         except ValueError:
             ingress_service = CANARY_SLOT_SERVICE
         (green_results if ingress_ok else hook_results).append(
@@ -4117,7 +4132,9 @@ def run_post(
             hook_results = run_hooks(slot=post_slots, services=active_services)
         hooked = {str(item["service"]) for item in hook_results}
         unhooked = active_services - hooked
-        provers = {hook_prover(service) for service in unhooked} - hooked
+        provers = {
+            hook_prover(service, target_env=target_env) for service in unhooked
+        } - hooked
         if provers:
             smoke = stage_hook_plan(target_env).operation_slot
             reason = f"no {smoke} hook"
