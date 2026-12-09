@@ -26,7 +26,8 @@ services:
       database_url: postgresql
       redis_url: true
     x-capabilities:
-      s3: {}
+      s3:
+        public: true
       otel:
         service_name: todo-v4-15-app
       openpanel:

@@ -265,6 +265,7 @@ _EXPECTED_RULES = {
     "PlatformAlertingErrorLogs": ("threshold_rule", "error", 5, "4", "15m0s", ""),
     "PlatformTodoErrorLogs": ("threshold_rule", "error", 10, "4", "15m0s", ""),
     "TodoV415AppErrorLogs": ("threshold_rule", "error", 10, "4", "15m0s", ""),
+    "TodoV415AppTelemetryAbsent": ("promql_rule", "error", 0.0, "1", "5m0s", ""),
     "CanaryTodoTelemetryAbsent": ("promql_rule", "error", 0.0, "1", "5m0s", ""),
 }
 # Every rule has a staging twin named `<rule>Staging` (#1649).
@@ -509,6 +510,7 @@ def test_promql_selectors_reach_series_the_app_exports() -> None:
                     ["finance-report-backend"],
                     ["truealpha-app"],
                     ["platform-todo"],
+                    ["todo-v4-15-app"],
                 ], (
                     alert_name,
                     services,
@@ -716,6 +718,12 @@ def test_http_rules_read_only_the_stable_http_metric() -> None:
             "db.pool.size",
         ),
         ("TrueAlphaAppTelemetryAbsent", "truealpha-app", "15m", "process.uptime"),
+        (
+            "TodoV415AppTelemetryAbsent",
+            "todo-v4-15-app",
+            "10m",
+            "canary.probe.outcomes",
+        ),
         ("CanaryTodoTelemetryAbsent", "platform-todo", "10m", "canary.probe.outcomes"),
     ],
 )
@@ -734,6 +742,7 @@ def test_backend_telemetry_absence_is_expressed_in_promql(
     assert set(absent) == {
         "FinanceReportBackendTelemetryAbsent",
         "TrueAlphaAppTelemetryAbsent",
+        "TodoV415AppTelemetryAbsent",
         "CanaryTodoTelemetryAbsent",
     }
     promql = absent[rule]
@@ -905,6 +914,7 @@ SERVICE_METRICS = {
     "platform-todo": _TODO_METRICS,
     "platform-todo-v4-14": _TODO_METRICS,
     "platform-todo-v4-15": _TODO_METRICS,
+    "todo-v4-15-app": _TODO_METRICS,
 }
 KNOWN_SERVICES = SERVICE_METRICS.keys() | _FINANCE_REPORT_SERVICES
 
@@ -975,7 +985,7 @@ def test_dashboard_files_list_every_dashboard_json_and_titles_differ() -> None:
     and two files with one title would overwrite each other."""
     on_disk = {
         found
-        for layer in ("finance_report", "truealpha", "platform")
+        for layer in ("finance_report", "truealpha", "todo_v4_15", "platform")
         for found in (ROOT / layer).rglob("dashboard.json")
     }
     assert on_disk == set(DASHBOARD_FILES)
@@ -3285,6 +3295,7 @@ def test_apply_observability_workflow_watches_every_alert_rules_file() -> None:
     expected_patterns = [
         "finance_report/finance_report/observability/*",
         "truealpha/truealpha/observability/*",
+        "todo_v4_15/todo_v4_15/observability/*",
         "platform/12.alerting/dashboard.json",
         "platform/30.todo/alert_rules.json",
         "platform/30.todo/dashboard.json",

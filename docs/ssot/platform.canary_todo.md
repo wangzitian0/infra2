@@ -7,15 +7,16 @@
 
 | Fact | Upstream |
 |---|---|
-| Slots, and the SDK version and image digest of each slot | `platform/30.todo/slots.yaml` (reader and writer: `common/deploy/canary_pin.py`); live state of each slot: `python -m tools.canary_verify --env <env> --all-slots` (`--help`) |
+| Canary App row (`todo_v4_15`, line `v4.15`), pin, and compose | `harness/apps.yaml`, `harness/repos.yaml`, `todo_v4_15/todo_v4_15/10.app/` (`deploy.py`, `compose.yaml`, `env.manifest.json`, `env.binding.json`) |
+| Legacy slot `v4-14` (`platform/todo`) and pins | `platform/30.todo/slots.yaml` (reader and writer: `common/deploy/canary_pin.py`); live state of each slot: `python -m tools.canary_verify --env <env> --all-slots` (`--help`) |
 | App code, checks and status document | infra2-sdk `canary/todo/` (`app.py`, `README.md`) |
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
-| Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `platform/30.todo/deploy.py` (`TodoDeployer`) |
-| Containers, routes and capabilities | `platform/30.todo/compose.yaml`; preview: `platform/30.todo/preview.compose.yaml` (it gets its `OPENPANEL_*` values from `common/deploy/steps/preview_slot.py`) |
-| Secret and environment contract | `platform/30.todo/env.manifest.json`, `platform/30.todo/vault-policy.hcl` |
-| Runtime verification hooks | `platform/30.todo/runtime-hooks.manifest.json` |
+| Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `todo_v4_15/todo_v4_15/10.app/deploy.py` (`AppDeployer`); legacy `v4-14`: `platform/30.todo/deploy.py` (`TodoDeployer`) |
+| Containers, routes and capabilities | `todo_v4_15/todo_v4_15/10.app/compose.yaml` (`x-capabilities` incl. `s3: {public: true}`); legacy `v4-14`: `platform/30.todo/compose.yaml` |
+| Pre-deploy schema gate | `common/deploy/schema_gate.py` (`todo_v4_15/app` reads `canary_schema:METADATA` and `alembic.ini`) |
+| Runtime verification hooks | infra2-sdk `canary/todo/runtime-hooks.manifest.json` (`app_hooks_manifest_path` in `common/deploy/app_contract.py`); legacy `v4-14`: `platform/30.todo/runtime-hooks.manifest.json` |
 | Reality check and promotion guard | `tools/canary_verify.py` (`--help`), `common/observability/canary_verify.py`, `common/deploy/promotion_guard.py` |
-| Alert and dashboard | `platform/30.todo/alert_rules.json`, `platform/30.todo/dashboard.json` |
+| Alert and dashboard | `todo_v4_15/todo_v4_15/observability/alert_rules.json`, `todo_v4_15/todo_v4_15/observability/dashboard.json`; legacy `v4-14`: `platform/30.todo/alert_rules.json`, `platform/30.todo/dashboard.json` |
 | Tests | `common/tests/test_todo_service.py`, `common/tests/test_todo_canary_depth.py`, `common/tests/test_canary_verify.py`, `common/tests/test_canary_lines.py` |
 
 Division of work: current: infra2 keeps the deploy declaration, the hooks and environment manifests and the image pin of the Canary by hand in `platform/30.todo/`; target: the Canary publishes its facts in its SDK manifest, and infra2 reads them and writes none by hand (Standing decisions D1, Workspace tier).

@@ -174,6 +174,7 @@ def build_preview_env_vars(
     )
     if not config.throwaway_secrets:
         env_vars["S3_ENDPOINT"] = f"http://platform-s3-{config.secret_env}:9000"
+        env_vars["S3_PUBLIC_ENDPOINT"] = f"https://s3-{config.secret_env}.{domain}"
         if service == "finance_report/app":
             env_vars.update(
                 deployer_cls.compose_env_overrides(
@@ -182,12 +183,7 @@ def build_preview_env_vars(
                     env_suffix=coords.env_domain_suffix,
                 )
             )
-            env_vars.update(
-                {
-                    "S3_PUBLIC_ENDPOINT": f"https://s3-{config.secret_env}.{domain}",
-                    "PREFECT_API_URL": "",
-                }
-            )
+            env_vars["PREFECT_API_URL"] = ""
     vault_template = os.environ.get("VAULT_SECRETS_TEMPLATE", "")
     if vault_template and not config.throwaway_secrets:
         env_vars["VAULT_SECRETS_TEMPLATE"] = vault_template
