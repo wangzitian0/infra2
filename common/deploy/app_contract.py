@@ -53,6 +53,7 @@ from common.security.manifest_model import (
     is_application_manifest,
     load_binding,
 )
+from common.security.approle import render_policy_hcl
 from common.security.backends import render_agent_policy, render_agent_template
 
 from common.security.secrets_render import escape_composed_url_secrets
@@ -464,7 +465,12 @@ def render_release_template(
         if committed_policy is not None
         else (root / policy_file).read_text(encoding="utf-8")
     )
-    granted = policy_paths(raw_policy)
+    effective_policy = (
+        render_policy_hcl(raw_policy, service.source_env)
+        if service.source_env
+        else raw_policy
+    )
+    granted = policy_paths(effective_policy)
     if not granted:
         raise ValueError(f"{policy_file} is not a valid Vault policy")
     required = policy_paths(policy)
