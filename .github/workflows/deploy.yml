@@ -76,7 +76,9 @@ jobs:
       id-token: write
       # a check reads the artifact list for the record of its commit
       actions: read
-    runs-on: ubuntu-latest
+    # The image of the train jobs: an App hook installs Playwright browsers, and Playwright
+    # has no build for ubuntu 26.04 (run 48274364985).
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       # deploy_v2's on-main guard asks GitHub's compare API; without a token the call is

@@ -1368,8 +1368,15 @@ def _handle_teardown(args: argparse.Namespace) -> int:
         )
         parsed = _runner_sync_detail(final)
         runner_status = str((final or {}).get("status", "")).lower()
-        cleared = runner_status == "completed" and bool(
-            parsed.get("containers_cleared", False)
+        # The public status reply carries no task stdout, so `parsed` is often empty. A down
+        # task succeeds only when the containers of the slot are gone: the SyncPipeline CLI
+        # exits 1 otherwise (`common/deploy/sync_pipeline.py`, run 48274364985).
+        results = ((final or {}).get("result") or {}).get("results") or []
+        cleared = (
+            runner_status == "completed"
+            and bool(results)
+            and all(isinstance(r, dict) and r.get("success") is True for r in results)
+            and parsed.get("containers_cleared", True) is not False
         )
         print(
             json.dumps(

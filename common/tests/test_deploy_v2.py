@@ -1368,6 +1368,33 @@ def test_cli_down_via_iac_runner_fails_closed_when_runner_fails_or_empty(
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
 
 
+@pytest.mark.parametrize("task_success, rc", [(True, 0), (False, 1)])
+def test_cli_down_via_iac_runner_reads_the_task_result_of_the_public_reply(
+    monkeypatch, capsys, task_success, rc
+):
+    """The public status reply has no task stdout (run 48274364985)."""
+    monkeypatch.setenv("IAC_WEBHOOK_SECRET", "test-secret")
+    monkeypatch.setattr(
+        dv2, "resolve_iac_runner_url", lambda env: "https://runner.zp.io"
+    )
+    monkeypatch.setattr(dv2, "resolve_to_sha", lambda ref, repo=None: "a" * 40)
+    reply = {
+        "status": "completed",
+        "result": {
+            "results": [
+                {"service": "truealpha/app", "success": task_success, "verdict": []}
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        dv2, "_trigger_and_poll", lambda *a, **kw: ({"status": "started"}, reply)
+    )
+
+    argv = ["--type", "preview", "--version-ref", "main", "--domain", "zp.io"]
+    assert dv2.main([*argv, "--down"]) == rc
+    assert json.loads(capsys.readouterr().out)["containers_cleared"] is task_success
+
+
 def test_run_sync_spec_fixed_summarizes_real_app_rollout_plan(monkeypatch):
     from common.deploy.steps.app_rollout import AppRolloutPlan
     import common.deploy.sync_pipeline as sp
