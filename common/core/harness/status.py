@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import subprocess
 import urllib.request
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from common.core._sdk_wire import sdk_version_from_lock_text
 from common.core.constants import (
     PROD_PROMPT_AGE_HOURS,
     PROD_PROMPT_PRS,
@@ -93,6 +96,17 @@ class RepositoryStatus:
 
 
 @dataclass(frozen=True)
+class AppReleaseStatus:
+    service: str
+    parent_repo: str
+    release_tag: str
+    served: dict[str, str | None] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class WorkspaceStatus:
     repositories: tuple[RepositoryStatus, ...]
     observed_at: str | None = None  # UTC time of the `--online` reads
@@ -100,6 +114,7 @@ class WorkspaceStatus:
     prod_queue: ProductionQueue | None = None
     sdk_locks: dict[str, str] | None = None
     iac_runner: dict[str, str] | None = None
+    app_releases: tuple[AppReleaseStatus, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -124,6 +139,11 @@ class WorkspaceStatus:
             ),
             **({"sdk_locks": self.sdk_locks} if self.sdk_locks is not None else {}),
             **({"iac_runner": self.iac_runner} if self.iac_runner is not None else {}),
+            **(
+                {"app_releases": [item.to_dict() for item in self.app_releases]}
+                if self.app_releases
+                else {}
+            ),
             "repositories": [item.to_dict() for item in self.repositories],
         }
 
@@ -597,33 +617,187 @@ def _compute_train_gate(
 
 
 _ROOT_LOCK_NAME = "uv.lock"
+_LOCK_GIT_TIMEOUT_SECONDS = 15
+_GITHUB_SLUG_RE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$")
+
+
+def _normalize_sdk_version(ver: str) -> str:
+    cleaned = ver.strip()
+    if not cleaned:
+        return ""
+    return f"v{cleaned}" if cleaned[0].isdigit() else cleaned
+
+
+def _repo_slug_from_source(source: Any) -> str:
+    raw = str(source or "").strip()
+    match = _GITHUB_SLUG_RE.search(raw)
+    return match.group(1) if match else ""
+
+
+def _valid_release_tag(candidate: Any) -> str:
+    text = str(candidate or "").strip()
+    return text if RELEASE_TAG_RE.fullmatch(text) else ""
+
+
+def _read_locked_sdk_at_tag(
+    root: Path,
+    checkout: Path,
+    rel_path: str,
+    tag: str,
+    *,
+    source: Any = "",
+    runner: Runner = subprocess.run,
+) -> str | None:
+    """Read `infra2-sdk` version from `<tag>:<rel_path>` via local git show, then GitHub API."""
+    if (checkout / ".git").exists():
+        try:
+            shown = runner(
+                ["git", "-C", str(checkout), "show", f"{tag}:{rel_path}"],
+                capture_output=True,
+                text=True,
+                timeout=_LOCK_GIT_TIMEOUT_SECONDS,
+            )
+            if shown.returncode == 0 and shown.stdout.strip():
+                return sdk_version_from_lock_text(
+                    shown.stdout, label=f"{checkout.name}@{tag}:{rel_path}"
+                )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+
+    slug = _repo_slug_from_source(source)
+    if slug:
+        endpoint = f"repos/{slug}/contents/{rel_path}?ref={tag}"
+        try:
+            fetched = runner(
+                [
+                    "gh",
+                    "api",
+                    endpoint,
+                    "-H",
+                    "Accept: application/vnd.github.raw",
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=_LOCK_GIT_TIMEOUT_SECONDS,
+            )
+            if fetched.returncode == 0 and fetched.stdout.strip():
+                return sdk_version_from_lock_text(
+                    fetched.stdout, label=f"{slug}@{tag}:{rel_path}"
+                )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    return None
+
+
+def _collect_app_releases(
+    manifest: Mapping[str, Any],
+) -> list[tuple[str, str, dict[str, Any]]]:
+    collected: list[tuple[str, str, dict[str, Any]]] = []
+    for entry in manifest.get("repositories") or ():
+        if not isinstance(entry, Mapping):
+            continue
+        parent_id = str(entry.get("id") or "")
+        app_releases = entry.get("app_releases")
+        if not isinstance(app_releases, Mapping):
+            continue
+        for service, cfg in app_releases.items():
+            if isinstance(cfg, Mapping):
+                collected.append((parent_id, str(service), dict(cfg)))
+    return collected
 
 
 def _read_sdk_locks(
     root: Path,
     reader: Callable[[Path], str] | None,
+    *,
+    manifest: Mapping[str, Any] | None = None,
+    items: Sequence[RepositoryStatus] = (),
+    app_releases: Sequence[AppReleaseStatus] = (),
+    runner: Runner = subprocess.run,
 ) -> dict[str, str] | None:
     if reader is None:
         return None
     repos_yaml = root / "harness" / "repos.yaml"
-    targets: dict[str, Path] = {"infra2": root / _ROOT_LOCK_NAME}
-    submodules = _load_service_to_submodule_path(repos_yaml)
-    for service, rel_path in load_app_sdk_locks(repos_yaml).items():
-        sub_path = submodules.get(service)
-        if sub_path:
-            targets[service] = root / sub_path / rel_path
     locks: dict[str, str] = {}
-    for label, lock_path in targets.items():
-        if not lock_path.is_file():
-            continue
+    root_lock = root / _ROOT_LOCK_NAME
+    if root_lock.is_file():
         try:
-            ver = reader(lock_path).strip()
+            ver = _normalize_sdk_version(reader(root_lock))
         except Exception:  # noqa: BLE001 - report malformed lock cleanly without crashing status
             ver = "unknown"
         if ver:
-            locks[label] = (
-                f"v{ver}" if ver[0].isdigit() and not ver.startswith("v") else ver
+            locks["infra2"] = ver
+
+    yaml_by_path: dict[str, dict[str, Any]] = {}
+    if repos_yaml.is_file():
+        try:
+            loaded = load_manifest(repos_yaml)
+            for raw in loaded.get("repositories") or ():
+                if isinstance(raw, dict) and raw.get("path"):
+                    yaml_by_path[str(raw["path"])] = raw
+        except Exception:  # noqa: BLE001 - manifest errors handled elsewhere
+            pass
+    manifest_by_path: dict[str, Mapping[str, Any]] = {
+        str(entry["path"]): entry
+        for entry in ((manifest or {}).get("repositories") or ())
+        if isinstance(entry, Mapping) and entry.get("path")
+    }
+    item_by_path: dict[str, RepositoryStatus] = {item.path: item for item in items}
+
+    submodules = _load_service_to_submodule_path(repos_yaml)
+    for service, rel_path in load_app_sdk_locks(repos_yaml).items():
+        sub_path = submodules.get(service)
+        if not sub_path:
+            continue
+        item = item_by_path.get(sub_path)
+        served = (item.served or {}) if item else {}
+        manifest_entry = manifest_by_path.get(sub_path) or {}
+        yaml_entry = yaml_by_path.get(sub_path) or {}
+        target_tag = (
+            _valid_release_tag(served.get("staging"))
+            or _valid_release_tag(served.get("production"))
+            or _valid_release_tag(item.contract_lock if item else None)
+            or _valid_release_tag(manifest_entry.get("release_tag"))
+            or _valid_release_tag(yaml_entry.get("release_tag"))
+        )
+        source = manifest_entry.get("source") or yaml_entry.get("source") or ""
+        checkout = root / sub_path
+        resolved: str | None = None
+        if target_tag:
+            resolved = _read_locked_sdk_at_tag(
+                root,
+                checkout,
+                rel_path,
+                target_tag,
+                source=source,
+                runner=runner,
             )
+        if resolved is None:
+            lock_path = checkout / rel_path
+            if not lock_path.is_file():
+                continue
+            try:
+                resolved = reader(lock_path).strip()
+            except Exception:  # noqa: BLE001 - report malformed lock cleanly without crashing status
+                resolved = "unknown"
+        ver = _normalize_sdk_version(resolved)
+        if ver:
+            locks[service] = ver
+
+    for app_rel in app_releases:
+        if app_rel.parent_repo != "infra2-sdk":
+            continue
+        served = app_rel.served or {}
+        tag = (
+            _valid_release_tag(served.get("staging"))
+            or _valid_release_tag(served.get("production"))
+            or app_rel.release_tag
+        )
+        ver = _normalize_sdk_version(str(tag or ""))
+        if ver:
+            locks[app_rel.service] = ver
+
     return locks or None
 
 
@@ -663,9 +837,16 @@ def observe_online(
     (falling back to local git tags when origin is unavailable).
     """
     entries = {entry["id"]: entry for entry in manifest["repositories"]}
+    app_specs = _collect_app_releases(manifest)
     urls: list[str] = []
     for item in status.repositories:
         health = entries[item.repository_id].get("health")
+        if isinstance(health, dict):
+            for environment in HEALTH_ENVIRONMENTS:
+                if environment in health and health[environment] not in urls:
+                    urls.append(health[environment])
+    for _, _, app_cfg in app_specs:
+        health = app_cfg.get("health")
         if isinstance(health, dict):
             for environment in HEALTH_ENVIRONMENTS:
                 if environment in health and health[environment] not in urls:
@@ -684,6 +865,15 @@ def observe_online(
         served = _served(entry, root, fetcher, marker_status, precomputed)
         lock = _contract_lock(root, item.path, entry)
         items.append(replace(item, served=served, contract_lock=lock))
+    app_release_items = tuple(
+        AppReleaseStatus(
+            service=service,
+            parent_repo=parent_id,
+            release_tag=str(app_cfg.get("release_tag") or ""),
+            served=_served(app_cfg, root, fetcher, marker_status, precomputed),
+        )
+        for parent_id, service, app_cfg in app_specs
+    )
     observed_dt = now().astimezone(timezone.utc)
     observed_at = observed_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     train_gate = _compute_train_gate(
@@ -694,7 +884,14 @@ def observe_online(
         verified_tags_reader=verified_tags_reader,
     )
     prod_queue = queue_reader(root) if queue_reader is not None else None
-    sdk_locks = _read_sdk_locks(root, sdk_lock_reader)
+    sdk_locks = _read_sdk_locks(
+        root,
+        sdk_lock_reader,
+        manifest=manifest,
+        items=items,
+        app_releases=app_release_items,
+        runner=runner,
+    )
     iac_runner = _probe_iac_runner(iac_runner_health_url, fetcher)
     return WorkspaceStatus(
         tuple(items),
@@ -703,6 +900,7 @@ def observe_online(
         prod_queue=prod_queue,
         sdk_locks=sdk_locks,
         iac_runner=iac_runner,
+        app_releases=app_release_items,
     )
 
 
@@ -720,6 +918,19 @@ def render_online_table(status: WorkspaceStatus) -> list[str]:
                 (item.parent_pin or "-")[:8],
                 (item.checkout_head or "-")[:8],
                 item.contract_lock or "-",
+                served.get("staging") or "-",
+                served.get("production") or "-",
+            )
+        )
+        notes.append(f"({served['note']})" if served.get("note") else "")
+    for app_rel in status.app_releases:
+        served = app_rel.served or {}
+        rows.append(
+            (
+                app_rel.service,
+                "-",
+                "-",
+                app_rel.release_tag or "-",
                 served.get("staging") or "-",
                 served.get("production") or "-",
             )
@@ -760,6 +971,7 @@ def render_online_table(status: WorkspaceStatus) -> list[str]:
 
 
 __all__ = [
+    "AppReleaseStatus",
     "RepositoryStatus",
     "Runner",
     "WorkspaceStatus",

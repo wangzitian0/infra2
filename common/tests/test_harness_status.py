@@ -1063,3 +1063,124 @@ def test_online_status_reports_sdk_locks_and_iac_runner(tmp_path: Path) -> None:
     )
     assert down.iac_runner == {"status": "unreachable", "note": "URLError"}
     assert "iac_runner: status=unreachable  (URLError)" in render_online_table(down)
+    assert "app_releases" not in down.to_dict()
+
+
+def _fake_lock_toml(version: str) -> str:
+    return f'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "{version}"\n'
+
+
+def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
+    tmp_path: Path,
+) -> None:
+    """#2310: sdk_locks read deployed/pinned tags (git show -> gh api), never stale disk files,
+    and nested `app_releases` (`todo_v4_15/app`) are probed and rendered."""
+    (tmp_path / "uv.lock").write_text("# root", encoding="utf-8")
+    # Submodule `truealpha` has `.git` AND a stale local uv.lock (v4.14.2) that MUST be ignored.
+    (tmp_path / "repos" / "truealpha" / ".git").mkdir(parents=True)
+    (tmp_path / "repos" / "truealpha" / "uv.lock").write_text(
+        _fake_lock_toml("4.14.2"), encoding="utf-8"
+    )
+    # `finance_report` has NO `.git` (uninitialized worktree/CI) -> must fall back to gh api.
+    _write_lock(
+        tmp_path,
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    path: repos/finance_report\n"
+        "    role: external-application\n"
+        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    release_tag: v0.3.25\n"
+        "    sdk_lock: apps/backend/uv.lock\n"
+        "  - id: truealpha\n"
+        "    path: repos/truealpha\n"
+        "    role: external-application\n"
+        "    source: https://github.com/wangzitian0/truealpha\n"
+        "    release_tag: v0.3.51\n"
+        "    sdk_lock: uv.lock\n",
+    )
+
+    manifest = _manifest()
+    manifest["repositories"][1]["app_releases"] = {
+        "todo_v4_15/app": {
+            "release_tag": "v4.15.9",
+            "health": {
+                "staging": _url("todo-v4-15", "staging"),
+                "production": _url("todo-v4-15", "production"),
+            },
+        }
+    }
+    manifest["repositories"][2]["release_tag"] = "v0.3.25"
+    manifest["repositories"][2]["source"] = (
+        "https://github.com/wangzitian0/finance_report"
+    )
+    manifest["repositories"][3]["release_tag"] = "v0.3.51"
+    manifest["repositories"][3]["source"] = "https://github.com/wangzitian0/truealpha"
+
+    bodies = {
+        **BODIES,
+        _url("finance-report", "staging"): {"version": "v0.3.25"},
+        _url("truealpha", "staging"): {"version": "v0.3.51"},
+        _url("todo-v4-15", "staging"): {"version": "v4.15.9"},
+        _url("todo-v4-15", "production"): TimeoutError("not onboarded"),
+    }
+
+    calls: list[list[str]] = []
+
+    def runner(argv, **_kwargs):
+        calls.append(list(argv))
+        if argv[:2] == ["git", "-C"] and argv[3:5] == ["show", "v0.3.51:uv.lock"]:
+            return SimpleNamespace(
+                returncode=0, stdout=_fake_lock_toml("4.15.5"), stderr=""
+            )
+        if argv[:2] == ["gh", "api"] and (
+            argv[2]
+            == "repos/wangzitian0/finance_report/contents/apps/backend/uv.lock?ref=v0.3.25"
+        ):
+            return SimpleNamespace(
+                returncode=0, stdout=_fake_lock_toml("4.15.8"), stderr=""
+            )
+        return SimpleNamespace(returncode=1, stdout="", stderr="unused")
+
+    observed = observe_online(
+        _status(),
+        tmp_path,
+        manifest,
+        fetcher=FakeFetcher(bodies),
+        marker_status=_markers(BEHIND),
+        now=lambda: datetime.fromisoformat("2026-10-15T13:41:53+08:00"),
+        runner=runner,
+        sdk_lock_reader=lambda p: "4.15.5" if p == tmp_path / "uv.lock" else "4.14.2",
+    )
+
+    assert observed.sdk_locks == {
+        "infra2": "v4.15.5",
+        "finance_report/app": "v4.15.8",
+        "truealpha/app": "v4.15.5",
+        "todo_v4_15/app": "v4.15.9",
+    }
+    assert len(observed.app_releases) == 1
+    rel = observed.app_releases[0]
+    assert rel.service == "todo_v4_15/app"
+    assert rel.parent_repo == "infra2-sdk"
+    assert rel.release_tag == "v4.15.9"
+    assert rel.served == {
+        "staging": "v4.15.9",
+        "production": "unreachable",
+        "note": "production: TimeoutError",
+    }
+    assert any("show" in c and "v0.3.51:uv.lock" in c for c in calls)
+    assert any(
+        "repos/wangzitian0/finance_report/contents/apps/backend/uv.lock?ref=v0.3.25"
+        in c
+        for c in calls
+    )
+    rendered = render_online_table(observed)
+    assert any(
+        line.startswith("todo_v4_15/app") and "v4.15.9" in line for line in rendered
+    )
+    assert (
+        "sdk_locks: infra2=v4.15.5  finance_report/app=v4.15.8  "
+        "truealpha/app=v4.15.5  todo_v4_15/app=v4.15.9"
+    ) in rendered
+    payload = observed.to_dict()
+    assert payload["app_releases"][0]["service"] == "todo_v4_15/app"
