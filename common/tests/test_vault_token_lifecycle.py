@@ -249,6 +249,92 @@ def test_configure_dokploy_approle_returns_false_when_service_absent(
     assert ok is False
 
 
+class _FirstAppDeploy:
+    """A Dokploy that has the App project and no compose of the App in production."""
+
+    def __init__(self, projects) -> None:
+        self.projects = projects
+        self.calls: list[tuple] = []
+
+    def find_compose_by_name(self, *_a, **_k):
+        return None
+
+    def list_projects(self):
+        return self.projects
+
+    def create_project(self, name, description=""):
+        self.calls.append(("create_project", name))
+        self.projects.append({"name": name, "environments": []})
+        return {"name": name}
+
+    def ensure_environment(self, project_name, env_name, description=""):
+        self.calls.append(("ensure_environment", project_name, env_name))
+        return {"environmentId": f"env-{env_name}"}, True
+
+    def create_compose(self, environment_id, name, **kwargs):
+        self.calls.append(("create_compose", environment_id, name, kwargs))
+        return {"composeId": "c-new"}
+
+    def update_compose_env(self, compose_id, env_vars=None, replace=False):
+        self.calls.append(("update_compose_env", compose_id, env_vars, replace))
+
+    def deploy_compose(self, *_a, **_k):
+        raise AssertionError("a compose with no source must not be deployed")
+
+    def get_compose_deployments(self, *_a, **_k):
+        raise AssertionError("a compose with no source must not be deployed")
+
+
+@pytest.mark.parametrize(
+    ("env", "projects", "expected_app_name", "makes_project"),
+    [
+        (
+            "production",
+            [{"name": "todo_v4_15", "environments": []}],
+            "todo_v4_15-app",
+            False,
+        ),
+        ("staging", [], "todo_v4_15-app-staging", True),
+    ],
+)
+def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
+    monkeypatch, env, projects, expected_app_name, makes_project
+) -> None:
+    """The first deploy of an App in an environment reads its compose by name and needs the
+    credentials in it (#2239). The task makes that compose, stores them, and deploys nothing."""
+    tasks, _exit_cls = _load_vault_tasks(monkeypatch)
+    client = _FirstAppDeploy(projects)
+    _install_fake_dokploy(monkeypatch, client)
+    monkeypatch.setattr(
+        "common.core.environ.get_env",
+        lambda: {"ENV": env, "INTERNAL_DOMAIN": "zitian.party"},
+    )
+
+    ok = tasks._configure_dokploy_approle(
+        FakeContext(), "app", "role-1", "secret-1", "todo_v4_15"
+    )
+
+    assert ok is True
+    assert (("create_project", "todo_v4_15") in client.calls) is makes_project
+    assert ("ensure_environment", "todo_v4_15", env) in client.calls
+    assert (
+        "create_compose",
+        f"env-{env}",
+        "app",
+        {"app_name": expected_app_name, "source_type": "raw"},
+    ) in client.calls
+    assert client.calls[-1] == (
+        "update_compose_env",
+        "c-new",
+        {
+            "VAULT_ROLE_ID": "role-1",
+            "VAULT_SECRET_ID": "secret-1",
+            "VAULT_ADDR": "http://vault:8200",
+        },
+        False,
+    )
+
+
 class FakeApproleVault:
     """A `c` for setup_approle. It records each Vault step in a shared event list."""
 

@@ -39,4 +39,5 @@ The first provision and each re-provision use the same task. Other docs link her
     1. Make sure that no deploy or preview run is in progress. Such a run can write the earlier secret id back.
     2. Export `VAULT_ROOT_TOKEN`: read the `Root Token` field of the 1Password item `bootstrap/vault/Root Token` (vault `Infra2`), as in [ops.recovery.md](./ops.recovery.md#sop-003-紧急访问-break-glass) SOP-003 step 1. Do not use the `op://` reference that the task prints when the variable is not set: it names the item by its title, and a title with `/` must be given by its item ID.
     3. Run `DEPLOY_ENV=<env> invoke vault.setup-approle --project=<project> --service=<service>`. Options: `invoke --help vault.setup-approle`.
+       For the service `app` of an App row that has no compose in `<env>`, the task makes the compose, stores the credentials and deploys nothing. The next release-train deploy of the App starts it.
     4. Verify: `invoke vault-audit.self-refresh --env=<env> --service=<project>/<service>`.
