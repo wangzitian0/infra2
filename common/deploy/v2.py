@@ -1352,7 +1352,7 @@ def _handle_teardown(args: argparse.Namespace) -> int:
             "domain": domain,
         }
         started = time.monotonic()
-        _response, final = _trigger_and_poll(
+        response, final = _trigger_and_poll(
             env="preview",
             ref=iac_sha,
             services=[args.service],
@@ -1372,8 +1372,13 @@ def _handle_teardown(args: argparse.Namespace) -> int:
         # task succeeds only when the containers of the slot are gone: the SyncPipeline CLI
         # exits 1 otherwise (`common/deploy/sync_pipeline.py`, run 48274364985).
         results = ((final or {}).get("result") or {}).get("results") or []
+        # The runner serves a remembered success for 10 minutes instead of running the
+        # same request again (`_reusable_result` in `bootstrap/06.iac_runner/webhook_server.py`).
+        # A down key holds no App commit, so a cached down tore nothing down now.
+        cached = bool((response or {}).get("cached"))
         cleared = (
-            runner_status == "completed"
+            not cached
+            and runner_status == "completed"
             and bool(results)
             and all(isinstance(r, dict) and r.get("success") is True for r in results)
             and parsed.get("containers_cleared", True) is not False
@@ -1386,6 +1391,7 @@ def _handle_teardown(args: argparse.Namespace) -> int:
                     "compose_id": parsed.get("compose_id"),
                     "url": parsed.get("url"),
                     "containers_cleared": cleared,
+                    "cached": cached,
                 }
             )
         )
