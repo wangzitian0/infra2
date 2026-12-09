@@ -1350,6 +1350,7 @@ class Deployer:
         from common.deploy.in_service import (
             DOCKER_PS_FORMAT,
             expected_running_services,
+            format_health_log_tail,
             in_service_verdict,
             parse_docker_ps,
         )
@@ -1368,11 +1369,35 @@ class Deployer:
             result = cls._read_on_host(
                 stack, listing, "list", "docker ps", deadline=deadline
             )
-            verdict = in_service_verdict(expected, parse_docker_ps(result.stdout))
+            observed = parse_docker_ps(result.stdout)
+            verdict = in_service_verdict(expected, observed)
             if verdict.ok:
                 success(f"{cls.service}: in service — {verdict.message}")
                 return None
             if not verdict.settling or time.monotonic() >= deadline:
+                details: list[str] = []
+                for name in expected:
+                    found = observed.get(name)
+                    if found and found.health in ("unhealthy", "health: starting"):
+                        inspect_cmd = (
+                            "cid=$(docker ps -aq "
+                            f"--filter label=com.docker.compose.project={shlex.quote(stack.project)} "
+                            f"--filter label=com.docker.compose.service={shlex.quote(name)} | head -n 1); "
+                            '[ -n "$cid" ] && docker inspect --format \'{{json .State.Health}}\' "$cid"'
+                        )
+                        try:
+                            inspected = stack.run(inspect_cmd)
+                        except (OSError, RuntimeError):
+                            continue
+                        tail = (
+                            format_health_log_tail(inspected.stdout)
+                            if inspected.ok
+                            else ""
+                        )
+                        if tail:
+                            details.append(f"{name} health log: {tail}")
+                if details:
+                    return f"{verdict.message}; {'; '.join(details)}"
                 return verdict.message
             time.sleep(cls.IN_SERVICE_INTERVAL_SECONDS)
 

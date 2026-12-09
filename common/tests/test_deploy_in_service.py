@@ -260,12 +260,16 @@ def test_verify_in_service_reports_the_created_frontend(deployer):
                     ("vault-agent", "running", "Up 3 minutes (healthy)"),
                 ),
             ),
+            _Run(
+                True,
+                '{"Status":"unhealthy","Log":[{"ExitCode":1,"Output":"curl: (7) Failed to connect\\n"}]}',
+            ),
         ]
     )
     message = deployer.verify_in_service(c, "cid")
-    assert (
-        message
-        == "backend is unhealthy (Up 3 minutes (unhealthy)); frontend is created (Created)"
+    assert message == (
+        "backend is unhealthy (Up 3 minutes (unhealthy)); frontend is created (Created); "
+        "backend health log: exit=1, output=curl: (7) Failed to connect"
     )
 
 
@@ -280,9 +284,24 @@ def test_verify_in_service_gives_up_on_a_health_check_that_never_finishes(
         ("vault-agent", "running", "Up 1 second (healthy)"),
     )
     c = _Context(
-        [_Run(True, "a" * 40 + "\n"), _Run(True, starting), _Run(True, starting)]
+        [
+            _Run(True, "a" * 40 + "\n"),
+            _Run(True, starting),
+            _Run(True, starting),
+            _Run(True, ""),
+        ]
     )
     assert deployer.verify_in_service(c, "cid") == "health still starting for backend"
+
+
+def test_format_health_log_tail_extracts_last_check_and_tolerates_bad_json():
+    from common.deploy.in_service import format_health_log_tail
+
+    assert format_health_log_tail("") == ""
+    assert format_health_log_tail("null") == ""
+    assert format_health_log_tail("not-json") == ""
+    raw = '{"Log":[{"ExitCode":1,"Output":"first"},{"ExitCode":2,"Output":"line1\\n  line2"}]}'
+    assert format_health_log_tail(raw) == "exit=2, output=line1 line2"
 
 
 def test_verify_in_service_is_skipped_without_a_host(deployer, monkeypatch):

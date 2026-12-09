@@ -50,6 +50,7 @@ from common.core.constants import (
     STAGING_TAG_PRS,
     parse_repos_yaml_release_tags,
 )
+from common.core.harness.prod_queue import has_active_production_operation
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
 
 MIN_INTERVAL = timedelta(minutes=30)
@@ -286,11 +287,25 @@ def main(
     runner: Runner = subprocess.run,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     waiting: Callable[[str, str], Waiting] | None = None,
+    prod_active: Callable[[], tuple[list[int], str]] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--push", action="store_true", help="create and push the tag")
     parser.add_argument("-m", "--message", default="", help="the tag message")
     args = parser.parse_args(argv)
+    check_prod = prod_active or (
+        (lambda: has_active_production_operation(root, runner=runner))
+        if runner is subprocess.run
+        else (lambda: ([], ""))
+    )
+    active_ids, prod_err = check_prod()
+    if prod_err:
+        print(f"release tag: unreadable: prod check failed: {prod_err}")
+        return EXIT_UNREADABLE
+    if active_ids:
+        joined = ", ".join(str(run_id) for run_id in active_ids)
+        print(f"release tag: hold: production operation in progress (run {joined})")
+        return EXIT_WAIT
     moment = now()
     try:
         main_sha, tags = remote_refs(root, runner)

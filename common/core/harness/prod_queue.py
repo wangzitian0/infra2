@@ -104,6 +104,40 @@ def read_production_queue(
     return ProductionQueue(runs=tuple(ordered))
 
 
+def has_active_production_operation(
+    root: Path, *, runner: Runner = subprocess.run
+) -> tuple[list[int], str]:
+    """Return active production run IDs executing `operation` (not merely waiting on approval)."""
+    observed = datetime.now(timezone.utc)
+    try:
+        running = _read_status(root, "in_progress", runner, observed)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return [], f"{type(exc).__name__}: {exc}"
+    active_ids: list[int] = []
+    for run in running:
+        endpoint = (
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run.run_id}/jobs?per_page=30"
+        )
+        completed = runner(
+            ["gh", "api", endpoint], cwd=root, capture_output=True, text=True
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
+            return [], f"gh api jobs failed for {run.run_id}: {detail}"
+        try:
+            jobs = json.loads(completed.stdout).get("jobs") or ()
+        except (ValueError, TypeError, AttributeError) as exc:
+            return [], f"{type(exc).__name__}: {exc}"
+        if any(
+            str(job.get("name") or "").startswith("operation")
+            and job.get("status") == "in_progress"
+            for job in jobs
+            if isinstance(job, dict)
+        ):
+            active_ids.append(run.run_id)
+    return active_ids, ""
+
+
 def read_staging_verified_tags(
     root: Path, *, runner: Runner = subprocess.run
 ) -> tuple[str, ...] | None:
@@ -176,6 +210,7 @@ __all__ = [
     "STAGING_TAG_TITLE",
     "ProductionQueue",
     "ProductionRun",
+    "has_active_production_operation",
     "preflight",
     "read_production_queue",
     "read_staging_verified_tags",

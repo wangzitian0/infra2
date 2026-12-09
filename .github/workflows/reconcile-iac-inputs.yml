@@ -142,6 +142,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
       pull-requests: write
     steps:
       - name: Checkout
@@ -203,6 +204,10 @@ jobs:
     # A production promotion waits for the owner. A tag push reconciles staging only (#1125).
     # This is the only job with an environment: one production promotion needs one approval.
     environment: ${{ inputs.promote_prod && 'production' || 'staging' }}
+    # Serialize Staging and Production deploys on the shared 8-CPU VPS host (#2305).
+    concurrency:
+      group: vps-host-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:

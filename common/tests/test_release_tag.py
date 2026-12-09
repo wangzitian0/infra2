@@ -256,3 +256,33 @@ def test_an_unreadable_source_exits_4_and_pushes_nothing(
     assert _main(git, tmp_path, "--push") == 4
     assert git.commands == []
     assert f"release tag: unreadable: git {source} failed" in capsys.readouterr().out
+
+
+def test_active_production_operation_holds_tag_cut_with_exit_3(
+    tmp_path, capsys
+) -> None:
+    git = _Git()
+    rc = release_tag.main(
+        ["--push"],
+        root=tmp_path,
+        runner=git,
+        now=lambda: LATER,
+        waiting=lambda *_: DUE,
+        prod_active=lambda: ([48245340181], ""),
+    )
+    assert rc == 3
+    assert git.commands == []
+    assert (
+        "production operation in progress (run 48245340181)" in capsys.readouterr().out
+    )
+
+    err_rc = release_tag.main(
+        ["--push"],
+        root=tmp_path,
+        runner=git,
+        now=lambda: LATER,
+        waiting=lambda *_: DUE,
+        prod_active=lambda: ([], "gh api failed"),
+    )
+    assert err_rc == 4
+    assert "prod check failed" in capsys.readouterr().out

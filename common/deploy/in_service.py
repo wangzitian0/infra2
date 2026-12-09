@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from common.deploy.yaml_text import safe_load_text
 
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -178,3 +179,32 @@ def observe_containers(
                 service, str(found.get("state") or ""), str(found.get("status") or "")
             )
     return observed
+
+
+def format_health_log_tail(inspect_json: str, *, max_chars: int = 400) -> str:
+    """Format the last `.State.Health` check entry from `docker inspect` JSON."""
+    text = (inspect_json or "").strip()
+    if not text or text == "null":
+        return ""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    logs = payload.get("Log")
+    if not isinstance(logs, list) or not logs:
+        return ""
+    last = logs[-1]
+    if not isinstance(last, dict):
+        return ""
+    exit_code = last.get("ExitCode")
+    output = " ".join(str(last.get("Output") or "").split())
+    if len(output) > max_chars:
+        output = output[: max_chars - 3] + "..."
+    parts: list[str] = []
+    if exit_code is not None:
+        parts.append(f"exit={exit_code}")
+    if output:
+        parts.append(f"output={output}")
+    return ", ".join(parts)

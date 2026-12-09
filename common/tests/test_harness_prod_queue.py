@@ -5,6 +5,7 @@ import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -151,6 +152,43 @@ def test_run_name_contract_matches_workflow_file() -> None:
     prod = PROD_TITLE.search(render(True, "v9.9.9"))
     assert prod is not None and prod.group("tag") == "v9.9.9"
     assert PROD_TITLE.search(render(False, "v9.9.9")) is None
+
+    assert workflow["jobs"]["operation"]["concurrency"] == {
+        "group": "vps-host-deploy",
+        "cancel-in-progress": False,
+    }
+    assert workflow["jobs"]["sync-inputs"]["permissions"]["actions"] == "read"
+
+
+def test_has_active_production_operation_detects_in_progress_operation(
+    tmp_path: Path,
+) -> None:
+    from common.core.harness.prod_queue import has_active_production_operation
+
+    def fake_runner(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            body = json.dumps(
+                {"workflow_runs": [WAITING | {"id": 999, "status": "in_progress"}]}
+            )
+            return SimpleNamespace(returncode=0, stdout=body, stderr="")
+        if "runs/999/jobs" in url:
+            body = json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "operation (deploy, smoke, marker)",
+                            "status": "in_progress",
+                        }
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=body, stderr="")
+        raise AssertionError(f"unexpected call: {argv}")
+
+    ids, err = has_active_production_operation(tmp_path, runner=fake_runner)
+    assert ids == [999]
+    assert err == ""
 
 
 def test_online_table_includes_queue_lines_when_reader_is_passed(
