@@ -171,7 +171,9 @@ def test_run_name_contract_matches_workflow_file() -> None:
     sync = workflow["jobs"]["sync-inputs"]
     assert sync["permissions"]["actions"] == "read"
     tag_step = next(
-        s for s in sync["steps"] if s.get("name") == "Cut the Staging release tag at a D3 trigger"
+        s
+        for s in sync["steps"]
+        if s.get("name") == "Cut the Staging release tag at a D3 trigger"
     )
     assert "--skip-if-prod-active" in tag_step["run"]
 
@@ -261,8 +263,14 @@ def test_find_active_train_operations_handles_waiting_staging_steps_and_errors(
                     "name": "operation (deploy, smoke, marker)",
                     "status": "in_progress",
                     "steps": [
-                        {"name": prod_queue.PEER_WAIT_STEP_NAME, "status": "in_progress"},
-                        {"name": prod_queue.OPERATION_PHASE_STEP_NAME, "status": "queued"},
+                        {
+                            "name": prod_queue.PEER_WAIT_STEP_NAME,
+                            "status": "in_progress",
+                        },
+                        {
+                            "name": prod_queue.OPERATION_PHASE_STEP_NAME,
+                            "status": "queued",
+                        },
                     ],
                 }
             ],
@@ -272,7 +280,10 @@ def test_find_active_train_operations_handles_waiting_staging_steps_and_errors(
                     "status": "in_progress",
                     "steps": [
                         {"name": prod_queue.PEER_WAIT_STEP_NAME, "status": "completed"},
-                        {"name": prod_queue.OPERATION_PHASE_STEP_NAME, "status": "in_progress"},
+                        {
+                            "name": prod_queue.OPERATION_PHASE_STEP_NAME,
+                            "status": "in_progress",
+                        },
                     ],
                 }
             ],
@@ -293,7 +304,9 @@ def test_find_active_train_operations_handles_waiting_staging_steps_and_errors(
         if "runs?status=in_progress" in url:
             return SimpleNamespace(
                 returncode=0,
-                stdout=json.dumps({"workflow_runs": [WAITING | {"id": 500, "status": "in_progress"}]}),
+                stdout=json.dumps(
+                    {"workflow_runs": [WAITING | {"id": 500, "status": "in_progress"}]}
+                ),
                 stderr="",
             )
         raise subprocess.TimeoutExpired(argv, 30)
@@ -372,6 +385,7 @@ def test_wait_for_peer_train_operation_waits_clears_and_times_out(
             ),
             stderr="",
         )
+
     rc_timeout = prod_queue.wait_for_peer_train_operation(
         tmp_path,
         current_env="staging",
@@ -388,7 +402,9 @@ def test_wait_for_peer_train_operation_waits_clears_and_times_out(
     rc_err = prod_queue.wait_for_peer_train_operation(
         tmp_path,
         current_env="production",
-        runner=lambda argv, **_k: SimpleNamespace(returncode=1, stdout="", stderr="api down"),
+        runner=lambda argv, **_k: SimpleNamespace(
+            returncode=1, stdout="", stderr="api down"
+        ),
     )
     assert rc_err == prod_queue.EXIT_UNREADABLE
     assert "UNREADABLE" in capsys.readouterr().out

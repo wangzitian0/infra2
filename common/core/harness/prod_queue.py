@@ -209,7 +209,9 @@ def find_active_train_operations(
                 timeout=API_TIMEOUT_SECONDS,
             )
             if completed.returncode != 0:
-                detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
+                detail = (
+                    completed.stderr or ""
+                ).strip() or f"exit {completed.returncode}"
                 return [], f"gh api jobs failed for {run.run_id}: {detail}"
             jobs = json.loads(completed.stdout).get("jobs") or ()
         except (
@@ -265,7 +267,9 @@ def wait_for_peer_train_operation(
         remaining = deadline - monotonic()
         if remaining <= 0:
             joined = ", ".join(str(run_id) for run_id in active_ids)
-            print(f"peer-wait: TIMED OUT waiting for {peer_env} operation run(s): {joined}")
+            print(
+                f"peer-wait: TIMED OUT waiting for {peer_env} operation run(s): {joined}"
+            )
             return EXIT_OCCUPIED
         joined = ", ".join(str(run_id) for run_id in active_ids)
         print(f"peer-wait: waiting for {peer_env} operation run(s): {joined}")
@@ -363,8 +367,12 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help="current train job environment",
     )
-    parser.add_argument("--run-id", type=int, default=None, help="current GitHub run ID")
-    parser.add_argument("--timeout", type=int, default=1800, help="wait timeout in seconds")
+    parser.add_argument(
+        "--run-id", type=int, default=None, help="current GitHub run ID"
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=1800, help="wait timeout in seconds"
+    )
     parser.add_argument(
         "--poll-seconds", type=int, default=15, help="poll interval in seconds"
     )
