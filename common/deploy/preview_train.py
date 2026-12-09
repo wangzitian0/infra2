@@ -12,12 +12,12 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 ``preview.runtime`` ``post`` with the subject ``sha:<commit>``: the checks ``deploy`` and
 ``preview_gate``. A failed teardown fails the run, not the record.
 
-The record is the one fact of a checked commit. Owner, 2026-12-09: "preview 应该是串行的，
-如果没有执行的就拉新的 main commit，有执行的就等着". So ``plan`` takes the newest main
-commit of each App when that commit has no record. The commits between the newest checked
+The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
+tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
 commit and the tip ride the check of the tip. Of the Apps, it takes the App that waits
 longest: since its oldest commit after its newest checked commit. It skips a commit while its
-App CI runs, because its image can be missing. Each check uploads a start marker first. A
+App CI runs, because its image can be missing. Each check uploads a start marker before its
+checkout. A
 commit with a marker younger than ``STARTED_HOLD`` and no record is running, or its run ended
 with no record; ``plan`` skips it, so a failing run starts again at most once each hold.
 ``check`` stops before the deploy when the commit has a record: a second dispatch of a commit
