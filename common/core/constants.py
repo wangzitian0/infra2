@@ -94,7 +94,7 @@ def _parse_repos_yaml_stdlib(raw_text: str) -> dict[str, object]:
             current_repo_key = ""
             continue
         if section == "repositories":
-            if stripped.startswith("- "):
+            if indent == 2 and stripped.startswith("- "):
                 current_item = {}
                 repositories.append(current_item)
                 in_app_releases = False

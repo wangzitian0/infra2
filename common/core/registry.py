@@ -413,8 +413,14 @@ def service_id_for_component(component: str, *, signal: str = "") -> str:
     if len(candidates) == 1:
         return candidates[0]
 
-    signal_prefix = signal.strip().lower().split("-", 1)[0]
-    scoped = [item for item in candidates if item.split("/", 1)[0] == signal_prefix]
+    signal_normalized = signal.strip().lower().replace("_", "-")
+    signal_prefix = signal_normalized.split("-", 1)[0]
+    scoped = [
+        item
+        for item in candidates
+        if signal_normalized.startswith(f"{item.split('/', 1)[0].replace('_', '-')}-")
+        or item.split("/", 1)[0] == signal_prefix
+    ]
     if len(scoped) == 1:
         return scoped[0]
     raise ValueError(

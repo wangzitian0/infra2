@@ -553,7 +553,7 @@ def sync_canary_pin_files(repo_root: Path, version: str, digest: str) -> list[st
             ),
             encoding="utf-8",
         )
-        if existing.primary and preview_path.is_file():
+        if (existing.primary or len(slots) == 1) and preview_path.is_file():
             preview_path.write_text(
                 rewrite_canary_pin(
                     preview_path.read_text(encoding="utf-8"), version, digest

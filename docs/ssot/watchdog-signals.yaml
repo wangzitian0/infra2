@@ -124,7 +124,7 @@ failure_classes:
 conditions:
   canary-todo:
     signals:
-      - production.todo-canary-status # in-band probe runner, every 60 s
+      - production.todo-v4-14-canary-status # in-band probe runner, every 60 s
 
   iac-runner-health:
     signals:
@@ -438,6 +438,20 @@ signals:
     environment: staging
     component: app
     signal: truealpha-api-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: warning
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
+  - signal_id: staging.todo-v4-15-api.public-route
+    environment: staging
+    component: app
+    signal: todo-v4-15-api-public-route
     primary_owner: self
     layer: vps
     failure_class: service-health

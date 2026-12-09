@@ -1642,12 +1642,6 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
                 "staging",
                 "v3.1.23",
             ),
-            (
-                "staging_gate",
-                "https://todo-v4-15-staging.zitian.party",
-                "staging",
-                "v3.1.23",
-            ),
         ]
     )
     app_hooks = [
@@ -1655,10 +1649,10 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
         for h in out["hook_results"]
         if h.get("slot") not in {"public_ingress", "canary_verify"}
     ]
-    assert len(app_hooks) == 6
+    assert len(app_hooks) == 5
     assert [
         h["status"] for h in out["hook_results"] if h.get("slot") == "canary_verify"
-    ] == ["pass", "pass"]
+    ] == ["pass"]
     # Each deploy adds the result check on the public path (#2194).
     assert [
         h["status"] for h in out["hook_results"] if h.get("slot") == "public_ingress"
@@ -2521,7 +2515,12 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
         "    release_tag: v0.2.50\n"
         "  - id: truealpha\n"
         "    role: external-application\n"
-        "    release_tag: v0.2.83\n",
+        "    release_tag: v0.2.83\n"
+        "  - id: infra2-sdk\n"
+        "    role: cross-repository-contract\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.8\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -2571,16 +2570,24 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
     assert rc == 1
     out = json.loads(capsys.readouterr().out)
     results = out["scheduled_audit_results"]
-    assert len(results) == 2
+    assert len(results) == 3
     assert results[0]["service"] == "finance_report/app"
     assert results[0]["ok"] is False
-    assert results[1]["service"] == "truealpha/app"
+    assert results[1]["service"] == "todo_v4_15/app"
     assert results[1]["ok"] is True
+    assert results[2]["service"] == "truealpha/app"
+    assert results[2]["ok"] is True
     assert seen_calls == [
         (
             "scheduled_audit",
             "https://report-staging.zitian.party",
             "v0.2.50",
+            "ta@example.test",
+        ),
+        (
+            "scheduled_audit",
+            "https://todo-v4-15-staging.zitian.party",
+            "v4.15.8",
             "ta@example.test",
         ),
         (
@@ -2766,8 +2773,8 @@ def test_local_service_hook_manifests_discovery_and_execution(
         target_env="staging",
         slot="smoke,staging_gate",
     )
-    # The Canary runs its hooks once for each SDK line, on the host of the line (#2239).
-    lines = canary_lines(ROOT)
+    # The local service runs its hooks once for each remaining slot in slots.yaml (#2239).
+    lines = [line for line in canary_lines(ROOT) if line.service == "platform/todo"]
     assert [(r["slot"], r["line"]) for r in post_results] == [
         (slot, line.version) for line in lines for slot in ("smoke", "staging_gate")
     ]
@@ -2916,6 +2923,8 @@ def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
             "staging_gate",
             "--hook-service",
             "platform/todo",
+            "--target-url",
+            "https://todo-v4-14-staging.zitian.party",
             "--domain",
             "zitian.party",
             "--version-ref",
@@ -2923,17 +2932,18 @@ def test_main_run_hook_slot_resolves_local_service_manifest_and_url(
         ]
     )
     assert rc == 0
-    # The alias host serves the primary line; the gate gets its version (#2239).
-    primary = next(line for line in canary_lines(ROOT) if line.sso_host("staging"))
+    legacy_line = next(
+        line for line in canary_lines(ROOT) if line.service == "platform/todo"
+    )
     assert captured == [
         (
             "platform/todo",
             "staging_gate",
-            "https://todo-staging.zitian.party",
+            "https://todo-v4-14-staging.zitian.party",
             "staging",
             "v3.1.35",
             ROOT / "platform/30.todo",
-            primary.version,
+            legacy_line.version,
         )
     ]
     assert deployed_line_reads == [("v3.1.35", ROOT)]
@@ -3719,7 +3729,7 @@ def test_run_post_deploy_app_hooks_records_failed_entry_on_missing_required_hook
         target_env="staging",
         slot="staging_gate",
     )
-    lines = canary_lines(ROOT)
+    lines = [line for line in canary_lines(ROOT) if line.service == "platform/todo"]
     assert [r["line"] for r in post_results] == [line.version for line in lines]
     for result in post_results:
         assert result["service"] == "platform/todo"
@@ -4357,7 +4367,12 @@ def _record_hook_checkouts(monkeypatch, tmp_path) -> list[tuple[str, str]]:
         "    release_tag: v0.2.50\n"
         "  - id: truealpha\n"
         "    role: external-application\n"
-        "    release_tag: v0.2.83\n",
+        "    release_tag: v0.2.83\n"
+        "  - id: infra2-sdk\n"
+        "    role: cross-repository-contract\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.8\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -4399,7 +4414,11 @@ def test_scheduled_audit_asks_for_the_release_tag_of_each_app(
     """The call site of #1567: the scheduled audit passes the pinned release of each App."""
     seen = _record_hook_checkouts(monkeypatch, tmp_path)
     reconcile.run_scheduled_app_audits(tmp_path, runner=subprocess.run)
-    assert dict(seen) == {"finance_report/app": "v0.2.50", "truealpha/app": "v0.2.83"}
+    assert dict(seen) == {
+        "finance_report/app": "v0.2.50",
+        "todo_v4_15/app": "v4.15.8",
+        "truealpha/app": "v0.2.83",
+    }
 
 
 def test_post_deploy_smoke_asks_for_no_release_tag(monkeypatch, tmp_path) -> None:
@@ -5282,20 +5301,26 @@ def _hooks_by_slot(order: list[str], *, fail: str = ""):
     """A stand-in for the hook runner: one call is logged as ``hooks:<csv>`` and gives one
     result per slot, in order, up to the first slot named ``fail`` (as the real runner)."""
 
-    def run(plan, applied, *, slot, **_kw):
+    def run(plan, applied, *, slot, services=None, **_kw):
         order.append(f"hooks:{slot}")
+        targets = (
+            sorted(services)
+            if services is not None
+            else sorted({line.service for line in canary_lines()})
+        )
         results = []
         for one in slot.split(","):
-            results.append(
-                {
-                    "service": "platform/todo",
-                    "slot": one,
-                    "status": "fail" if one == fail else "pass",
-                    "summary": "boom" if one == fail else "ok",
-                    "version_ref": "v3.1.23",
-                    "duration_seconds": 1.0,
-                }
-            )
+            for svc in targets:
+                results.append(
+                    {
+                        "service": svc,
+                        "slot": one,
+                        "status": "fail" if one == fail else "pass",
+                        "summary": "boom" if one == fail else "ok",
+                        "version_ref": "v3.1.23",
+                        "duration_seconds": 1.0,
+                    }
+                )
             if one == fail:
                 break
         return results
@@ -5475,15 +5500,16 @@ def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
     )
     assert calls == [
         ("staging_gate", None),
-        ("smoke", ["finance_report/app", "platform/todo"]),
-        ("staging_gate", ["platform/todo"]),
+        ("smoke", ["finance_report/app", "todo_v4_15/app"]),
+        ("staging_gate", ["platform/todo", "todo_v4_15/app"]),
     ]
     assert outcome.ok is True
     assert [(check["name"], check["ok"]) for check in record["checks"]] == [
         ("truealpha/app:staging_gate", True),
         ("finance_report/app:smoke", True),
-        ("platform/todo:smoke", True),
+        ("todo_v4_15/app:smoke", True),
         ("platform/todo:staging_gate", True),
+        ("todo_v4_15/app:staging_gate", True),
     ]
     assert "infra:platform/redis" in record["uncovered"]
 
@@ -5500,7 +5526,7 @@ def test_post_phase_is_red_when_no_prover_passes(
         if slot == "staging_gate":
             return [
                 {"service": name, "slot": slot, "status": "pass", "summary": "ok"}
-                for name in services
+                for name in sorted(services)
             ]
         if prover_result == "none":
             return []
@@ -5514,14 +5540,15 @@ def test_post_phase_is_red_when_no_prover_passes(
     outcome, record = _run_post(monkeypatch, tmp_path, "platform/redis", hooks)
     text = {
         "fail": "redis red",
-        "none": "platform/todo gave no smoke result: no smoke hook",
+        "none": "todo_v4_15/app gave no smoke result: no smoke hook",
         "error": "gave no smoke result: RuntimeError: manifest fetch failed",
     }[prover_result]
     assert outcome.ok is False
     # The same name in each case: a later green `smoke` of the prover clears the page.
     assert [(check["name"], check["ok"]) for check in record["checks"]] == [
-        ("platform/todo:smoke", False),
+        ("todo_v4_15/app:smoke", False),
         ("platform/todo:staging_gate", True),
+        ("todo_v4_15/app:staging_gate", True),
     ]
     assert record["uncovered"] == ["infra:platform/redis"]
     alert = reconcile.failure_alert_text(
@@ -6167,9 +6194,11 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_fail == 1
     assert marker_calls == []
-    # Each Canary line gets its own gate, also after a red line (#2239).
-    n_lines = len(canary_lines())
-    assert seen == [production] * n_lines
+    # Each in-production Canary line gets its own gate, also after a red line (#2239).
+    n_prod_lines = sum(
+        1 for line in canary_lines() if reconcile._canary_line_in_production(line)
+    )
+    assert seen == [production] * n_prod_lines
 
     # 2. Failing canary_verify in staging fails operation and exits 1.
     seen.clear()
@@ -6224,7 +6253,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_ok == 0
     assert marker_calls == ["v3.2.11"]
-    assert seen == [production] * n_lines
+    assert seen == [production] * n_prod_lines
 
     # 4. Batched platform commands ("platform/alerting,platform/todo") still trigger canary_verify.
     fail_mode[0] = True
@@ -6246,7 +6275,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_batch_fail == 1
     assert marker_calls == []
-    assert seen == [production] * n_lines
+    assert seen == [production] * n_prod_lines
 
 
 def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
@@ -6358,9 +6387,11 @@ def test_canary_gate_result_clears_its_page_key_in_production(
     assert "app-hook:platform/todo:canary_verify:production" in green
     record = next((tmp_path / "records").glob("*operation*.json"))
     names = [check["name"] for check in json.loads(record.read_text())["checks"]]
-    # One canary_verify check of each Canary line (#2239).
+    # One canary_verify check of each in-production Canary line (#2239).
     assert [n for n in names if "canary_verify" in n] == [
-        line.check("canary_verify") for line in canary_lines()
+        line.check("canary_verify")
+        for line in canary_lines()
+        if reconcile._canary_line_in_production(line)
     ]
 
 
@@ -6459,7 +6490,7 @@ def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(
     assert "platform/todo" in plan.selected
     assert plan.canary_version_ref == "v3.2.14"
     assert required_staging_gates(plan, repo) == {
-        line.check("staging_gate"): "v3.2.14" for line in canary_lines()
+        line.check("staging_gate"): "v3.2.14" for line in canary_lines(repo)
     }
 
 
@@ -6757,9 +6788,14 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
         reconcile.check_public_edge("prod")
     with pytest.raises(SystemExit, match="public ingress check failed"):
         reconcile.check_public_ingress("staging")
-    # The edge check probes the host of each line; the ingress check only an SSO host.
+    # The edge check probes the host of each active line; the ingress check only an SSO host.
+    prod_hosts = [
+        line.host("production")
+        for line in lines
+        if reconcile._canary_line_in_production(line)
+    ]
     sso = [h for line in lines if (h := line.sso_host("staging"))]
-    assert seen == [lines[0].host("production"), sso[0]]
+    assert seen == [prod_hosts[0], sso[0]]
     monkeypatch.setattr(cv, "probe_public_edge", lambda host, **_k: (True, host))
     monkeypatch.setattr(cv, "probe_public_ingress", lambda host, **_k: (True, host))
     assert reconcile.check_public_edge("staging") == "; ".join(
@@ -6866,7 +6902,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
     assert hook_calls == [
         ("smoke", None, False),
         ("staging_gate", None, False),
-        ("staging_gate", ("platform/todo",), False),
+        ("staging_gate", ("platform/todo", "todo_v4_15/app"), False),
     ]
 
     # Production without platform/todo must not invoke run_canary_reality_gate.
@@ -6977,6 +7013,7 @@ def test_staging_canary_hash_skip_keeps_gates_and_propagates_skip_sha(
     assert hook_calls == [
         ("smoke", None, False),
         ("staging_gate", None, False),
+        ("staging_gate", ("todo_v4_15/app",), False),
     ]
 
 
@@ -7006,7 +7043,10 @@ def test_post_deploy_app_hooks_injects_skip_git_sha_env_when_canary_not_deployed
         runner=fake_runner,
         canary_deployed=False,
     )
-    assert len(results) == len(canary_lines())
+    slot_lines = [
+        line for line in canary_lines() if line.service == reconcile.CANARY_SLOT_SERVICE
+    ]
+    assert len(results) == len(slot_lines)
     assert captured_envs
     assert all(env.get("CANARY_SKIP_GIT_SHA_CHECK") == "1" for env in captured_envs)
 
@@ -7110,3 +7150,44 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
     assert promotion_guard.required_staging_gates(plan_ns, repo_root=tmp_path) == {
         "todo_v4_15/app:staging_gate#9.8.7": "v9.8.7"
     }
+
+
+def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
+    monkeypatch,
+) -> None:
+    """PR #2293: not_yet_in_production Canary lines skip prod ingress, edge, and health."""
+    from common.deploy import promotion_guard
+    from common.observability import canary_verify
+
+    def _forbidden_ingress(*_a, **_k):
+        raise AssertionError("probe_public_ingress must not be called")
+
+    monkeypatch.setattr(canary_verify, "probe_public_ingress", _forbidden_ingress)
+    ingress_detail = reconcile.check_public_ingress("prod")
+    assert "skipped" in ingress_detail
+
+    edge_hosts: list[str] = []
+    monkeypatch.setattr(
+        canary_verify,
+        "probe_public_edge",
+        lambda host, **_k: edge_hosts.append(host) or (True, f"{host}: ok"),
+    )
+    edge_detail = reconcile.check_public_edge("prod")
+    assert "todo-v4-15.zitian.party" not in edge_hosts
+    assert "todo-v4-14.zitian.party" in edge_hosts
+    assert "todo-v4-14.zitian.party" in edge_detail
+
+    health_urls: list[str] = []
+    promotion_guard.check_prod_canary_health(
+        served_ref="",
+        http_get=lambda url, _timeout: (
+            health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
+        ),
+    )
+    assert "https://todo-v4-15.zitian.party/api/health" not in health_urls
+    assert "https://todo-v4-14.zitian.party/api/health" in health_urls
+    assert reconcile.hook_prover("platform/redis", target_env="prod") == "platform/todo"
+    assert (
+        reconcile.hook_prover("platform/redis", target_env="staging")
+        == "todo_v4_15/app"
+    )

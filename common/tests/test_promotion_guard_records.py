@@ -650,7 +650,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
         TAG,
         repo,
         before="",
-        required={canary_lines()[0].check("staging_gate"): TAG},
+        required={canary_lines(repo)[0].check("staging_gate"): TAG},
         releases=lambda *_a, **_k: [],
         env=env,
     )

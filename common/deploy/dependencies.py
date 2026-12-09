@@ -38,8 +38,16 @@ CANONICAL_SERVICE_ROOTS: tuple[str, ...] = (
     "platform",
     "finance_report",
     "truealpha",
+    "todo_v4_15",
     "bootstrap",
 )
+
+
+def _app_roots() -> tuple[str, ...]:
+    from common.deploy.instance_names import app_layers
+
+    roots = tuple(sorted(app_layers(_ROOT)))
+    return roots or ("finance_report", "truealpha", "todo_v4_15")
 
 
 def service_key_from_path(file_path: str) -> str | None:
@@ -47,10 +55,8 @@ def service_key_from_path(file_path: str) -> str | None:
 
     Mirrors the layout used by the iac-runner SERVICE_TASK_MAP / ALL_SERVICES:
     platform/<NN>.<svc>/...        -> platform/<svc>
-    finance_report/finance_report/<NN>.<svc>/... -> finance_report/<svc>
-    finance_report/finance_report/preview/...    -> finance_report/preview
-    truealpha/truealpha/<NN>.<svc>/... -> truealpha/<svc>
-    truealpha/truealpha/preview/...    -> truealpha/preview
+    <app>/<app>/<NN>.<svc>/...     -> <app>/<svc>
+    <app>/<app>/preview/...        -> <app>/preview
     bootstrap/<NN>.<svc>/...       -> bootstrap/<svc-with-dashes>
     bootstrap/templates/...        -> bootstrap/templates
     Anything else (common/, tools/, docs/, repo root) -> None (no own-dir owner).
@@ -58,12 +64,11 @@ def service_key_from_path(file_path: str) -> str | None:
     parts = file_path.split("/")
     if parts[0] == "platform" and len(parts) >= 2 and "." in parts[1]:
         return f"platform/{parts[1].split('.', 1)[1]}"
-    if parts[0] == "finance_report" and len(parts) >= 3:
+    if parts[0] in _app_roots() and len(parts) >= 3:
         if "." in parts[2]:
-            return f"finance_report/{parts[2].split('.', 1)[1]}"
-    if parts[0] == "truealpha" and len(parts) >= 3:
-        if "." in parts[2]:
-            return f"truealpha/{parts[2].split('.', 1)[1]}"
+            return f"{parts[0]}/{parts[2].split('.', 1)[1]}"
+        if parts[2] == "preview":
+            return f"{parts[0]}/preview"
     if parts[0] == "bootstrap" and len(parts) >= 2:
         if "." in parts[1]:
             return f"bootstrap/{parts[1].split('.', 1)[1].replace('_', '-')}"

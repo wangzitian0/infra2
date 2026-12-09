@@ -126,7 +126,7 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     # /preview and /postgres auto-left this set when prod went live 2026-07-19;
     # /data_engine graduated 2026-07-27 — the set is empty today, and the next
     # staging-scoped service must re-populate it HERE, in the same PR).
-    assert excluded == set()
+    assert excluded == {"todo_v4_15/app", "todo_v4_15/preview"}
     assert "finance_report/app" in captured["ids"]  # real prod services untouched
     assert "truealpha/app" in captured["ids"]  # in prod since 2026-07-19 -> now swept
     assert (

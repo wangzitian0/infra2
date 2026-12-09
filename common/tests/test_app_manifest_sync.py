@@ -82,6 +82,7 @@ def test_projected_services_are_the_three_app_stacks() -> None:
         "finance_report/app",
         "truealpha/app",
         "truealpha/data_engine",
+        "todo_v4_15/app",
     ]
 
 

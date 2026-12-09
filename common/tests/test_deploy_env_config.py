@@ -102,6 +102,13 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
             compose_name="app",
             dokploy_env_name="production",
         ),
+        ec.ComposeTarget(
+            service="todo_v4_15/app",
+            env="staging",
+            project_name="todo_v4_15",
+            compose_name="app",
+            dokploy_env_name="staging",
+        ),
     )
 
 
@@ -216,6 +223,7 @@ def test_cors_allowed_origins_includes_truealpha():
     assert "https://truealpha.zitian.party" not in origins
     assert "https://truealpha-staging.zitian.party" not in origins
     assert "https://todo-v4-15-staging.zitian.party" in origins
-    assert "https://todo-staging.zitian.party" in origins
+    assert "https://todo-v4-14-staging.zitian.party" in origins
+    assert "https://todo-staging.zitian.party" not in origins
     assert "https://report-canary-preview.zitian.party" not in origins
     assert "https://report-commit-*.zitian.party" not in origins

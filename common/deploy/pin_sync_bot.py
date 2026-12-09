@@ -375,9 +375,13 @@ def sync_app_releases(
     del domain
     pinned_tags = load_app_release_tags(repo_root, runner=runner)
     reverted_tags = _reverted_app_tags(repo_root, pinned_tags, runner=runner)
-    target_services = (
-        [str(s) for s in services if str(s)] if services else sorted(APP_SOURCES.keys())
-    )
+    if services:
+        target_services = [str(s) for s in services if str(s)]
+    else:
+        known = sorted(APP_SOURCES.keys())
+        target_services = (
+            [s for s in known if s in pinned_tags] if pinned_tags else known
+        )
     entries: dict[str, dict[str, object]] = {}
     updates: dict[str, str] = {}
     target_shas: dict[str, str] = {}

@@ -45,15 +45,15 @@ def test_version_key_and_line_of_accept_only_x_y_z() -> None:
 def test_canary_lines_reads_each_slot_of_the_checkout_newest_line_first() -> None:
     slots = load_canary_slots(REPO_ROOT)
     lines = canary_lines(REPO_ROOT)
-    assert len(lines) == len(slots) >= 1
+    assert len(lines) >= len(slots) >= 1
     assert [line.version for line in lines] == sorted(
-        (slot.version for slot in slots), key=version_key, reverse=True
+        (line.version for line in lines), key=version_key, reverse=True
     )
     assert len({line.line for line in lines}) == len(lines)
     for line in lines:
         assert line.line == line_of(line.version)
         assert (
-            line.check("staging_gate") == f"platform/todo:staging_gate#{line.version}"
+            line.check("staging_gate") == f"{line.service}:staging_gate#{line.version}"
         )
 
 

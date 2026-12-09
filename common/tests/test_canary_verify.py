@@ -414,8 +414,11 @@ def test_remote_queries_filter_on_environment_and_window(environment: str) -> No
 
     assert predicate in traces_sql
     assert predicate in logs_sql
-    assert "'platform-todo-v4-15'" in traces_sql
-    assert "'platform-todo-v4-15'" in logs_sql
+    expected_service = (
+        "todo-v4-15-app" if environment == "staging" else "platform-todo-v4-14"
+    )
+    assert f"'{expected_service}'" in traces_sql
+    assert f"'{expected_service}'" in logs_sql
     assert "INTERVAL 3600 SECOND" in traces_sql
     assert "INTERVAL 3600 SECOND" in logs_sql
     assert traces_sql.startswith("SELECT count(), ")
@@ -428,8 +431,8 @@ def test_remote_queries_differ_only_in_environment_value() -> None:
         traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
         logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
     )
-    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout)
-    _r2, production_cmds = _verify_with_canned_ssh("production", stdout)
+    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout, slot="v4-14")
+    _r2, production_cmds = _verify_with_canned_ssh("production", stdout, slot="v4-14")
 
     for marker, next_marker in (("TRACES", "LOGS"), ("LOGS", "LEDGER")):
         staging_sql = _remote_query(staging_cmds[0], marker, next_marker)
@@ -1531,7 +1534,7 @@ def test_fast_gate_default_omits_llm_queries_and_deep_enables_them() -> None:
 
 def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> None:
     """#2181: the recorded check gets one finding for each red pillar of each slot."""
-    from common.deploy import canary_pin, deploy_guard_audit
+    from common.deploy import deploy_guard_audit
 
     ok = PillarResult(ok=True, summary="ok")
 
@@ -1549,8 +1552,11 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
         "common.observability.canary_verify.verify_canary",
         lambda *_a, **_k: reports.pop(0),
     )
+    from common.deploy.canary_lines import line_for_slot
+
     monkeypatch.setattr(
-        canary_pin, "load_canary_slots", lambda *_a: _synthetic_two_slots()
+        "common.deploy.canary_lines.canary_lines",
+        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
     )
     path = tmp_path / "findings.json"
     monkeypatch.setenv(deploy_guard_audit.FINDINGS_ENV, str(path))
@@ -1693,9 +1699,11 @@ def _synthetic_two_slots():
 
 
 def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
+    from common.deploy.canary_lines import line_for_slot
+
     monkeypatch.setattr(
-        "common.deploy.canary_pin.load_canary_slots",
-        lambda root=None: _synthetic_two_slots(),
+        "common.deploy.canary_lines.canary_lines",
+        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
     )
     fresh = _relative_ts(30, now=FIXED_NOW)
     stdout = _canned_stdout(
@@ -1736,9 +1744,11 @@ def test_restart_grace_seconds_covers_start_period_and_probe_interval() -> None:
 
 
 def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None:
+    from common.deploy.canary_lines import line_for_slot
+
     monkeypatch.setattr(
-        "common.deploy.canary_pin.load_canary_slots",
-        lambda root=None: _synthetic_two_slots(),
+        "common.deploy.canary_lines.canary_lines",
+        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
     )
     pass_report = CanaryRealityReport(
         environment="staging",
@@ -2469,14 +2479,16 @@ def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
     monkeypatch,
 ) -> None:
     """#2280: --all-slots cannot share one --expected-sdk and passes expected_sdk=None per slot."""
-    from common.deploy import canary_pin
 
     with pytest.raises(SystemExit) as excinfo:
         main(["--env", "staging", "--all-slots", "--expected-sdk", "4.15.8"])
     assert excinfo.value.code != 0
 
+    from common.deploy.canary_lines import line_for_slot
+
     monkeypatch.setattr(
-        canary_pin, "load_canary_slots", lambda root=None: _synthetic_two_slots()
+        "common.deploy.canary_lines.canary_lines",
+        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
     )
     pass_report = CanaryRealityReport(
         environment="staging",
@@ -2494,3 +2506,26 @@ def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
         None,
         None,
     ]
+
+
+def test_resolve_locked_sdk_version_production_skips_unreleased_app_line(
+    monkeypatch,
+) -> None:
+    """PR #2293: _resolve_locked_sdk_version forwards environment='production' so
+    _sdk_version_at_ref skips not_yet_in_production Canary Apps."""
+    from common.observability import canary_verify
+
+    seen: list[str] = []
+
+    def _fake_at_ref(root, ref, runner, slot=None, *, environment="staging"):
+        seen.append(environment)
+        return (True, "4.14.4" if environment == "production" else "4.15.9")
+
+    monkeypatch.setattr(
+        canary_verify, "_resolve_served_release_ref", lambda **_k: "v3.2.125"
+    )
+    monkeypatch.setattr(canary_verify, "_sdk_version_at_ref", _fake_at_ref)
+    assert (
+        canary_verify._resolve_locked_sdk_version(environment="production") == "4.14.4"
+    )
+    assert seen == ["production"]

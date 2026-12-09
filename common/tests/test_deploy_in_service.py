@@ -1463,20 +1463,33 @@ def test_the_raw_skip_path_no_longer_returns_a_silent_none(deployer, monkeypatch
 
 
 def test_the_real_todo_containers_set_configuration_sha256() -> None:
-    """The binding needs a container that sets it: in the compiled todo compose, the
-    todo app and its vault-agent sidecar both do."""
+    """The binding needs a container that sets it: in the compiled compose stacks, both
+    the todo containers and their vault-agent sidecars do."""
     import yaml
 
-    todo = deployer_module.load_deployer_class("platform/todo")
     from common.deploy.compose_compile import load_stack
 
-    services = yaml.safe_load(load_stack(todo.compose_path).compiled)["services"]
-    carriers = {
+    todo = deployer_module.load_deployer_class("platform/todo")
+    platform_services = yaml.safe_load(load_stack(todo.compose_path).compiled)[
+        "services"
+    ]
+    platform_carriers = {
         name
-        for name, spec in services.items()
+        for name, spec in platform_services.items()
         if "CONFIGURATION_SHA256" in (spec.get("environment") or {})
     }
-    assert carriers == {"todo-v4-14", "todo-v4-15", "vault-agent"}
+    assert platform_carriers == {"todo-v4-14", "vault-agent"}
+
+    app_todo = deployer_module.load_deployer_class("todo_v4_15/app")
+    app_services = yaml.safe_load(load_stack(app_todo.compose_path).compiled)[
+        "services"
+    ]
+    app_carriers = {
+        name
+        for name, spec in app_services.items()
+        if "CONFIGURATION_SHA256" in (spec.get("environment") or {})
+    }
+    assert app_carriers == {"app", "vault-agent"}
 
 
 # --- #1899 review: a one-off ssh failure is "not settled yet", not a verdict -------

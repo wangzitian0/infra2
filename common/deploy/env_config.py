@@ -179,11 +179,21 @@ def app_compose_target(service: str, env: str) -> ComposeTarget:
 
 def app_compose_targets() -> tuple[ComposeTarget, ...]:
     """The compose of each App service in staging and in prod, in the order of the table."""
-    return tuple(
-        app_compose_target(f"{row.id}/app", env)
-        for row in load_app_rows()
-        for env in ("staging", "prod")
-    )
+    from common.core.registry import service_attrs
+
+    attrs = service_attrs()
+    targets: list[ComposeTarget] = []
+    for row in load_app_rows():
+        service = f"{row.id}/app"
+        meta = attrs.get(service)
+        envs = (
+            ("staging",)
+            if (meta and meta.not_yet_in_production)
+            else ("staging", "prod")
+        )
+        for env in envs:
+            targets.append(app_compose_target(service, env))
+    return tuple(targets)
 
 
 # ---------------------------------------------------------------------------

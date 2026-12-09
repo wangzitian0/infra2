@@ -71,7 +71,11 @@ def render_internal_signal_entries(attrs=None) -> list[dict[str, Any]]:
             environments = (
                 ("production",)
                 if probe.kind == "resource"
-                else ("production", "staging")
+                else (
+                    ("staging",)
+                    if meta.not_yet_in_production
+                    else ("production", "staging")
+                )
             )
             for environment in environments:
                 signal_id = f"{environment}.{probe.name}"

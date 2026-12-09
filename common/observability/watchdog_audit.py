@@ -81,6 +81,8 @@ def audit() -> list[str]:
     errors.extend(_condition_errors(inventory, signals))
 
     internal_specs = _compose_probe_specs()
+    prod_internal_specs = _compose_probe_specs(env="production")
+    staging_internal_specs = _compose_probe_specs(env="staging")
     worker_targets, worker_heartbeats, worker_identities = _worker_keys()
     github_signals = _github_signal_names()
 
@@ -89,6 +91,10 @@ def audit() -> list[str]:
     expected_github = _signals_by_owner(signals, "github")
     expected_excluded = _signals_by_owner(signals, "excluded")
 
+    specs_by_env = {
+        "production": prod_internal_specs,
+        "staging": staging_internal_specs,
+    }
     errors.extend(
         _missing(
             "internal probe spec",
@@ -96,7 +102,7 @@ def audit() -> list[str]:
             {
                 (signal["environment"], name)
                 for signal in expected_internal
-                for name in internal_specs
+                for name in specs_by_env.get(signal["environment"], internal_specs)
                 if name == signal["signal"]
             },
         )
@@ -105,11 +111,11 @@ def audit() -> list[str]:
         (signal["environment"], signal["signal"]) for signal in expected_internal
     }
     configured_internal_keys = {
-        (environment, name)
-        for name in internal_specs
-        for environment in (
-            ("production",) if name.startswith("host-") else ("production", "staging")
-        )
+        ("production", name) for name in prod_internal_specs
+    } | {
+        ("staging", name)
+        for name in staging_internal_specs
+        if not name.startswith("host-")
     }
     for key in sorted(configured_internal_keys - expected_internal_keys):
         errors.append(f"configured internal probe lacks inventory entry: {key}")
@@ -579,7 +585,7 @@ def _load_inventory() -> dict[str, Any]:
     return inventory
 
 
-def _compose_probe_specs() -> dict[str, str]:
+def _compose_probe_specs(*, env: str | None = None) -> dict[str, str]:
     """Probe name -> service_id of the internal probe set.
 
     #541 cutover: the specs are no longer a compose.yaml literal — they are
@@ -588,7 +594,7 @@ def _compose_probe_specs() -> dict[str, str]:
     from common.observability.probe_specs import render_probe_spec_text
 
     specs: dict[str, str] = {}
-    for line in render_probe_spec_text().splitlines():
+    for line in render_probe_spec_text(env=env).splitlines():
         if not line.strip() or line.strip().startswith("#"):
             continue
         fields = [field.strip() for field in line.split("|")]

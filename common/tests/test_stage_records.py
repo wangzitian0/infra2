@@ -72,7 +72,7 @@ def _drive_staging_reconcile(
     monkeypatch.setattr(
         reconcile,
         "run_post_deploy_app_hooks",
-        lambda *_a, slot, **_k: [
+        lambda *_a, services=None, slot, **_k: [
             {
                 "service": svc,
                 "slot": slot,
@@ -81,7 +81,11 @@ def _drive_staging_reconcile(
                 "version_ref": "v3.1.23",
                 "duration_seconds": 3.0,
             }
-            for svc in ("platform/alerting", "platform/todo")
+            for svc in (
+                sorted(services)
+                if services is not None
+                else ("platform/alerting", "platform/todo", "todo_v4_15/app")
+            )
         ],
     )
     monkeypatch.setattr(
@@ -134,6 +138,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
         ("staging:platform/alerting,platform/todo", 12.5),
         ("platform/alerting:smoke", 3.0),
         ("platform/todo:smoke", 3.0),
+        ("todo_v4_15/app:smoke", 3.0),
     ]
     # Each Canary line gets its own canary_verify check (#2239).
     verify = loaded["operation"].checks[-tail:-1]
@@ -150,6 +155,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [(c.name, c.seconds) for c in loaded["post"].checks] == [
         ("platform/alerting:staging_gate", 3.0),
         ("platform/todo:staging_gate", 3.0),
+        ("todo_v4_15/app:staging_gate", 3.0),
     ]
     # the gate hook records the version it checked: the production guard reads it back (#1563)
     assert loaded["post"].checks[0].detail == "[v3.1.23] ok"
@@ -1991,8 +1997,8 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     hook_calls.clear()
     assert reconcile.main(["--phase", "post", *common_argv]) == 0
 
-    # finance_report/app was hash-skipped in post, while platform/todo still ran staging_gate (#2265).
-    assert hook_calls == [(["platform/todo"], "staging_gate", False)]
+    # finance_report/app was hash-skipped in post, while both Canary lines still ran staging_gate (#2265/#2239).
+    assert hook_calls == [(["platform/todo", "todo_v4_15/app"], "staging_gate", False)]
 
     op_rec = StageRecord.from_dict(
         json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
@@ -2011,6 +2017,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         == "[v0.3.25] unchanged config/image hash; deploy and gate skipped"
     )
     assert by_name["platform/todo:staging_gate"].ok is True
+    assert by_name["todo_v4_15/app:staging_gate"].ok is True
     assert post_rec.uncovered == ()
 
 

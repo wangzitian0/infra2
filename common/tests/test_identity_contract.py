@@ -48,7 +48,12 @@ ENV_KEY = "GIT_COMMIT_SHA"
 
 #: The service class that the contract assigns to each registry layer. A new layer raises
 #: `KeyError`: the author must decide its class and update the contract table.
-CLASS_OF_LAYER = {"platform": "platform", "finance_report": "app", "truealpha": "app"}
+CLASS_OF_LAYER = {
+    "platform": "platform",
+    "finance_report": "app",
+    "truealpha": "app",
+    "todo_v4_15": "app",
+}
 
 SHA40 = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
 SHORT_SHA = SHA40[:7]
@@ -210,6 +215,7 @@ def test_guard_covers_both_classes_and_all_four_services() -> None:
         "platform/alerting",
         "platform/todo",
         "finance_report/app",
+        "todo_v4_15/app",
         "truealpha/app",
         "truealpha/data_engine",
     }
@@ -234,8 +240,8 @@ def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> 
         ("platform/todo", "todo-v4-14", "${GIT_COMMIT_SHA:-unknown}"),
         ("platform/todo", "todo-v4-14", "${INFRA_IAC_REF}"),
         ("platform/todo", "todo-v4-14", SHA40),
-        ("platform/todo", "todo-v4-15", "unknown"),
-        ("platform/todo", "todo-v4-15", None),
+        ("todo_v4_15/app", "app", "unknown"),
+        ("todo_v4_15/app", "app", None),
         ("platform/alerting", "feishu-alert-bridge", "unknown"),
         ("platform/alerting", "feishu-alert-bridge", None),
         ("finance_report/app", "backend", "unknown"),
@@ -266,7 +272,6 @@ def test_guard_rejects_a_platform_compose_that_drops_the_key_everywhere() -> Non
     assert violations_of(meta, services) == [
         f"no compose service sets {ENV_KEY}",
         f"todo-v4-14 does not set {ENV_KEY}",
-        f"todo-v4-15 does not set {ENV_KEY}",
     ]
 
 
@@ -609,10 +614,10 @@ def test_the_container_values_exist_for_both_classes() -> None:
     assert {(service_id, name) for service_id, name, _ in PLATFORM_VALUES} == {
         ("platform/alerting", "feishu-alert-bridge"),
         ("platform/todo", "todo-v4-14"),
-        ("platform/todo", "todo-v4-15"),
     }
     assert {service_id for service_id, _, _ in APP_VALUES} == {
         "finance_report/app",
+        "todo_v4_15/app",
         "truealpha/app",
         "truealpha/data_engine",
     }
