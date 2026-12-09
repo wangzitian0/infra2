@@ -115,6 +115,17 @@ def list_token_accessors(c: Any, venv: dict[str, str]) -> list[str] | None:
     return None
 
 
+def _last_error_line(
+    stderr: str | None, stdout: str | None = None, *, limit: int = 200
+) -> str:
+    """Return the last non-empty output line (stderr first, else stdout), capped at `limit`."""
+    for raw in (stderr, stdout):
+        lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:limit]
+    return "no error output"
+
+
 def revoke_earlier_role_tokens(
     c: Any,
     venv: dict[str, str],
@@ -142,8 +153,11 @@ def revoke_earlier_role_tokens(
         if not lookup.ok:
             if "invalid accessor" in (lookup.stderr or "").lower():
                 continue
+            detail = _last_error_line(lookup.stderr, getattr(lookup, "stdout", None))
             if on_error:
-                on_error(f"   {role}: failed to inspect token accessor {accessor}")
+                on_error(
+                    f"   {role}: failed to inspect token accessor {accessor}: {detail}"
+                )
             ok = False
             continue
         try:
