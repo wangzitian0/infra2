@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import sys
 import time
+from typing import Any
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -41,7 +43,10 @@ SIGNOZ_PROBE_SERVICE_ID = "platform/signoz"
 # `service.version` when the deploy issued no release ref (local run).
 UNKNOWN_VERSION = "unknown"
 SIGNOZ_LOG_MESSAGE = "infra-signoz-roundtrip-canary"
+SIGNOZ_SPAN_NAME = "infra.signoz.roundtrip.canary"
+SIGNOZ_METRIC_NAME = "infra_signoz_roundtrip_canary"
 OPENPANEL_EVENT_NAME = "infra_observability_roundtrip_canary"
+AUTHENTIK_SSO_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 
 
 # Exit status of a round-trip that could not run because its OWN configuration is
@@ -61,42 +66,49 @@ class ProbeResult:
     nonce: str
     count: int
     mode: str = "sent"
+    details: dict[str, int] | None = None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("backend", choices=("signoz", "openpanel"))
+    parser.add_argument(
+        "backend", choices=("signoz", "openpanel", "authentik", "prefect")
+    )
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--nonce", default="")
+    parser.add_argument("--url", default="")
+    parser.add_argument("--probe-host", default="")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
     _load_env_file(Path(os.getenv("ALERTING_ENV_FILE") or DEFAULT_ALERTING_ENV_FILE))
+    stateful = args.backend in {"signoz", "openpanel"}
     state_path = Path(os.getenv("OBS_ROUNDTRIP_STATE_FILE", DEFAULT_STATE_FILE))
-    interval_seconds = int(
-        os.getenv("OBS_ROUNDTRIP_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS))
-    )
-    force = args.force
     now = time.time()
-    state = _load_state(state_path)
+    state = _load_state(state_path) if stateful else {}
 
-    if not force and not _due(state, args.backend, now, interval_seconds):
-        result = {
-            "status": "roundtrip-ok",
-            "backend": args.backend,
-            "mode": "suppressed",
-            "last_success_at": state.get(args.backend, {}).get("last_success_at"),
-        }
-        _print_result(result, as_json=args.json)
-        return 0
+    if stateful:
+        interval_seconds = int(
+            os.getenv("OBS_ROUNDTRIP_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS))
+        )
+        if not args.force and not _due(state, args.backend, now, interval_seconds):
+            result = {
+                "status": "roundtrip-ok",
+                "backend": args.backend,
+                "mode": "suppressed",
+                "last_success_at": state.get(args.backend, {}).get("last_success_at"),
+            }
+            _print_result(result, as_json=args.json)
+            return 0
 
     nonce = args.nonce.strip() or uuid.uuid4().hex
     try:
-        result = (
-            run_signoz_roundtrip(nonce)
-            if args.backend == "signoz"
-            else run_openpanel_roundtrip(nonce)
-        )
+        result = _run_backend_probe(args, nonce)
     except ProbeConfigError as exc:
         print(
             f"roundtrip-misconfigured backend={args.backend} error={exc}",
@@ -107,33 +119,60 @@ def main() -> int:
         print(f"roundtrip-failed backend={args.backend} error={exc}", file=sys.stderr)
         return 1
 
-    state[args.backend] = {"last_success_at": now, "last_nonce": nonce}
-    _save_state(state_path, state)
-    _print_result(
-        {
-            "status": "roundtrip-ok",
-            "backend": result.backend,
-            "mode": result.mode,
-            "nonce": result.nonce,
-            "count": result.count,
-        },
-        as_json=args.json,
-    )
+    if stateful:
+        state[args.backend] = {"last_success_at": now, "last_nonce": nonce}
+        _save_state(state_path, state)
+    payload: dict[str, Any] = {
+        "status": "roundtrip-ok",
+        "backend": result.backend,
+        "mode": result.mode,
+        "nonce": result.nonce,
+        "count": result.count,
+    }
+    if result.details is not None:
+        payload["details"] = result.details
+    _print_result(payload, as_json=args.json)
     return 0
 
 
+def _run_backend_probe(args: argparse.Namespace, nonce: str) -> ProbeResult:
+    if args.backend == "signoz":
+        return run_signoz_roundtrip(nonce)
+    if args.backend == "openpanel":
+        return run_openpanel_roundtrip(nonce)
+    if args.backend == "authentik":
+        return run_authentik_binding_probe(args.url, probe_host=args.probe_host)
+    return run_prefect_work_pools_probe(args.url)
+
+
+def _derive_otlp_signal_url(logs_url: str, suffix: str) -> str:
+    stripped = logs_url.rstrip("/")
+    if stripped.endswith("/v1/logs"):
+        return f"{stripped[: -len('/v1/logs')]}{suffix}"
+    return f"{stripped}{suffix}"
+
+
 def run_signoz_roundtrip(nonce: str) -> ProbeResult:
-    collector_url = os.getenv(
+    logs_url = os.getenv(
         "SIGNOZ_OTLP_LOGS_URL",
         "http://platform-signoz-otel-collector:4318/v1/logs",
+    )
+    traces_url = os.getenv("SIGNOZ_OTLP_TRACES_URL") or _derive_otlp_signal_url(
+        logs_url, "/v1/traces"
+    )
+    metrics_url = os.getenv("SIGNOZ_OTLP_METRICS_URL") or _derive_otlp_signal_url(
+        logs_url, "/v1/metrics"
     )
     clickhouse_url = os.getenv(
         "SIGNOZ_CLICKHOUSE_URL",
         "http://platform-clickhouse:8123",
     )
     deploy_env = _deploy_env()
-    _post_json(collector_url, _signoz_log_payload(nonce, deploy_env))
-    query = (
+    _post_json(logs_url, _signoz_log_payload(nonce, deploy_env), timeout=5.0)
+    _post_json(traces_url, _signoz_trace_payload(nonce, deploy_env), timeout=5.0)
+    _post_json(metrics_url, _signoz_metric_payload(nonce, deploy_env), timeout=5.0)
+
+    log_query = (
         "SELECT count() FROM signoz_logs.distributed_logs_v2 "
         f"WHERE resources_string['service.name'] = {_ch_string(SIGNOZ_SERVICE_NAME)} "
         f"AND body LIKE {_ch_string('%' + nonce + '%')} "
@@ -144,8 +183,115 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
         # Convert the bound to nanoseconds so both sides are UInt64.
         "AND timestamp >= toUnixTimestamp64Nano(now64(3) - INTERVAL 10 MINUTE)"
     )
-    count = _wait_for_count(clickhouse_url, query)
-    return ProbeResult(backend="signoz", nonce=nonce, count=count)
+    trace_query = (
+        "SELECT count() FROM signoz_traces.distributed_signoz_index_v3 "
+        f"WHERE resources_string['service.name'] = {_ch_string(SIGNOZ_SERVICE_NAME)} "
+        f"AND attributes_string['infra_nonce'] = {_ch_string(nonce)} "
+        "AND timestamp >= now() - INTERVAL 10 MINUTE"
+    )
+    # distributed_time_series_v4.unix_milli floors timestamps to the 1-hour bucket.
+    metric_query = (
+        "SELECT count() FROM signoz_metrics.distributed_time_series_v4 "
+        f"WHERE metric_name = {_ch_string(SIGNOZ_METRIC_NAME)} "
+        f"AND resource_attrs['service.name'] = {_ch_string(SIGNOZ_SERVICE_NAME)} "
+        f"AND attrs['infra_nonce'] = {_ch_string(nonce)} "
+        "AND unix_milli >= toUnixTimestamp64Milli(now64(3) - INTERVAL 2 HOUR)"
+    )
+    counts = _wait_for_counts(
+        clickhouse_url,
+        (("logs", log_query), ("traces", trace_query), ("metrics", metric_query)),
+    )
+    return ProbeResult(
+        backend="signoz",
+        nonce=nonce,
+        count=min(counts.values()),
+        details=counts,
+    )
+
+
+def _default_authentik_probe_host(deploy_env: str) -> str:
+    if deploy_env == "production":
+        from common.core.environ import infra_domain
+
+        # todo_v4_15 has not_yet_in_production = True; update once promoted (#2239).
+        return f"todo.{infra_domain()}"
+    from common.deploy.instance_names import app_row, instance_names
+
+    return instance_names(app_row("todo_v4_15"), deploy_env).host
+
+
+def run_authentik_binding_probe(
+    base_url: str = "", *, probe_host: str = ""
+) -> ProbeResult:
+    root = _normalize_url(
+        (
+            base_url
+            or os.getenv("AUTHENTIK_PROBE_URL")
+            or "http://platform-authentik-server:9000"
+        ).rstrip("/")
+    )
+    host = probe_host.strip() or os.getenv("AUTHENTIK_PROBE_HOST", "").strip()
+    if not host:
+        host = _default_authentik_probe_host(_deploy_env())
+
+    ready_status, _, _ = _http_get_no_redirect(f"{root}/-/health/ready/", timeout=4.0)
+    if ready_status != 200:
+        raise RuntimeError(f"authentik readiness failed: HTTP {ready_status}")
+
+    ping_status, _, _ = _http_get_no_redirect(
+        f"{root}/outpost.goauthentik.io/ping", timeout=4.0
+    )
+    if ping_status not in {200, 204}:
+        raise RuntimeError(
+            f"authentik embedded outpost ping failed: HTTP {ping_status}"
+        )
+
+    auth_status, headers, _ = _http_get_no_redirect(
+        f"{root}/outpost.goauthentik.io/auth/traefik",
+        headers={
+            "X-Forwarded-Host": host,
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Uri": "/api/todos/summary",
+        },
+        timeout=4.0,
+    )
+    location = {k.lower(): v for k, v in headers.items()}.get("location", "")
+    if auth_status not in AUTHENTIK_SSO_REDIRECT_CODES or not (
+        "/application/o/authorize" in location
+        or "/outpost.goauthentik.io/start" in location
+    ):
+        raise RuntimeError(
+            f"authentik proxy binding check failed for host={host}: "
+            f"HTTP {auth_status} location={location!r}"
+        )
+    return ProbeResult(backend="authentik", nonce=host, count=1, mode="verified")
+
+
+def run_prefect_work_pools_probe(base_url: str = "") -> ProbeResult:
+    root = _normalize_url(
+        (
+            base_url
+            or os.getenv("PREFECT_PROBE_URL")
+            or "http://platform-prefect-server:4200"
+        ).rstrip("/")
+    )
+    pools = _post_json(f"{root}/api/work_pools/filter", {}, timeout=5.0)
+    if (
+        not isinstance(pools, list)
+        or not pools
+        or not all(
+            isinstance(pool, dict)
+            and isinstance(pool.get("name"), str)
+            and pool["name"]
+            for pool in pools
+        )
+    ):
+        raise RuntimeError(
+            f"prefect work_pools/filter returned invalid pools: {pools!r}"
+        )
+    return ProbeResult(
+        backend="prefect", nonce="work_pools", count=len(pools), mode="verified"
+    )
 
 
 def run_openpanel_roundtrip(nonce: str) -> ProbeResult:
@@ -223,6 +369,13 @@ def _canary_resource(nonce: str, deploy_env: str) -> dict:
     return {"attributes": attributes}
 
 
+def _signal_attrs(nonce: str) -> list[dict]:
+    return [
+        _string_attr("infra_nonce", nonce),
+        _string_attr("probe", "signoz-roundtrip"),
+    ]
+
+
 def _signoz_log_payload(nonce: str, deploy_env: str) -> dict:
     now_nanos = int(time.time() * 1_000_000_000)
     body = f"{SIGNOZ_LOG_MESSAGE} nonce={nonce}"
@@ -239,10 +392,66 @@ def _signoz_log_payload(nonce: str, deploy_env: str) -> dict:
                                 "severityNumber": 9,
                                 "severityText": "INFO",
                                 "body": {"stringValue": body},
-                                "attributes": [
-                                    _string_attr("infra_nonce", nonce),
-                                    _string_attr("probe", "signoz-roundtrip"),
-                                ],
+                                "attributes": _signal_attrs(nonce),
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def _signoz_trace_payload(nonce: str, deploy_env: str) -> dict:
+    now_nanos = int(time.time() * 1_000_000_000)
+    return {
+        "resourceSpans": [
+            {
+                "resource": _canary_resource(nonce, deploy_env),
+                "scopeSpans": [
+                    {
+                        "scope": {"name": "infra2.observability_roundtrip_probe"},
+                        "spans": [
+                            {
+                                "traceId": uuid.uuid4().hex,
+                                "spanId": uuid.uuid4().hex[:16],
+                                "name": SIGNOZ_SPAN_NAME,
+                                "kind": 1,
+                                "startTimeUnixNano": str(now_nanos),
+                                "endTimeUnixNano": str(now_nanos + 1_000_000),
+                                "attributes": _signal_attrs(nonce),
+                                "status": {"code": 1},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def _signoz_metric_payload(nonce: str, deploy_env: str) -> dict:
+    now_nanos = int(time.time() * 1_000_000_000)
+    return {
+        "resourceMetrics": [
+            {
+                "resource": _canary_resource(nonce, deploy_env),
+                "scopeMetrics": [
+                    {
+                        "scope": {"name": "infra2.observability_roundtrip_probe"},
+                        "metrics": [
+                            {
+                                "name": SIGNOZ_METRIC_NAME,
+                                "unit": "1",
+                                "gauge": {
+                                    "dataPoints": [
+                                        {
+                                            "attributes": _signal_attrs(nonce),
+                                            "timeUnixNano": str(now_nanos),
+                                            "asInt": "1",
+                                        }
+                                    ]
+                                },
                             }
                         ],
                     }
@@ -266,21 +475,34 @@ def _openpanel_client_id(deploy_env: str) -> str:
     return client_id
 
 
-def _wait_for_count(clickhouse_url: str, query: str) -> int:
+def _wait_for_counts(
+    clickhouse_url: str, named_queries: tuple[tuple[str, str], ...]
+) -> dict[str, int]:
+    """Wait concurrently within one deadline across one or more ClickHouse queries."""
     deadline = time.monotonic() + float(
         os.getenv("OBS_ROUNDTRIP_QUERY_WAIT_SECONDS", str(DEFAULT_QUERY_WAIT_SECONDS))
     )
     poll_seconds = float(DEFAULT_QUERY_POLL_SECONDS)
-    last_count = 0
+    counts = {name: 0 for name, _ in named_queries}
     while True:
-        last_count = _clickhouse_count(clickhouse_url, query)
-        if last_count > 0:
-            return last_count
+        pending: list[str] = []
+        for name, query in named_queries:
+            if counts[name] <= 0:
+                counts[name] = _clickhouse_count(clickhouse_url, query)
+                if counts[name] <= 0:
+                    pending.append(name)
+        if not pending:
+            return counts
         if time.monotonic() >= deadline:
             raise RuntimeError(
-                f"round-trip nonce not observed; last_count={last_count}"
+                f"round-trip nonce not observed for {', '.join(pending)}; counts={counts}"
             )
-        time.sleep(max(0.1, poll_seconds))
+        remaining = max(0.0, deadline - time.monotonic())
+        time.sleep(max(0.1, min(poll_seconds, remaining)))
+
+
+def _wait_for_count(clickhouse_url: str, query: str) -> int:
+    return _wait_for_counts(clickhouse_url, (("signal", query),))["signal"]
 
 
 def _clickhouse_count(base_url: str, query: str) -> int:
@@ -297,8 +519,12 @@ def _clickhouse_count(base_url: str, query: str) -> int:
 
 
 def _post_json(
-    url: str, payload: dict, *, headers: dict[str, str] | None = None
-) -> dict:
+    url: str,
+    payload: dict,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
+) -> Any:
     body = json.dumps(payload).encode("utf-8")
     request_headers = {"Content-Type": "application/json", **(headers or {})}
     request = urllib.request.Request(
@@ -309,7 +535,7 @@ def _post_json(
     )
     with urllib.request.urlopen(  # noqa: S310 - internal Docker-network probe URL.
         request,
-        timeout=10.0,
+        timeout=timeout,
     ) as response:
         response_body = response.read().decode("utf-8", errors="replace")
     if not response_body:
@@ -318,6 +544,33 @@ def _post_json(
         return json.loads(response_body)
     except json.JSONDecodeError:
         return {"raw": response_body}
+
+
+def _http_get_no_redirect(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
+) -> tuple[int, dict[str, str], str]:
+    opener = urllib.request.build_opener(_NoRedirect())
+    request = urllib.request.Request(
+        _normalize_url(url),
+        headers=headers or {},
+        method="GET",
+    )
+    try:
+        with opener.open(request, timeout=timeout) as response:  # noqa: S310
+            return (
+                int(response.status),
+                dict(response.headers.items()),
+                response.read().decode("utf-8", errors="replace"),
+            )
+    except urllib.error.HTTPError as err:
+        return (
+            int(err.code),
+            dict(err.headers.items()) if err.headers else {},
+            err.read().decode("utf-8", errors="replace") if err.fp else "",
+        )
 
 
 def _normalize_url(base_url: str) -> str:

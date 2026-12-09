@@ -38,11 +38,11 @@ def test_signoz_roundtrip_posts_otlp_log_and_queries_nonce(monkeypatch) -> None:
         lambda url, payload, **_kwargs: posted.append({"url": url, "payload": payload}),
     )
 
-    def fake_wait(url, query):
+    def fake_count(url, query):
         queries.append({"url": url, "query": query})
         return 1
 
-    monkeypatch.setattr(probe, "_wait_for_count", fake_wait)
+    monkeypatch.setattr(probe, "_clickhouse_count", fake_count)
 
     result = probe.run_signoz_roundtrip("nonce-1")
 
@@ -78,6 +78,20 @@ def test_signoz_roundtrip_posts_otlp_log_and_queries_nonce(monkeypatch) -> None:
         in queries[0]["query"]
     )
     assert "AND timestamp >= now64(3)" not in queries[0]["query"]
+    assert posted[1]["url"] == "http://collector/v1/traces"
+    span = posted[1]["payload"]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    assert span["name"] == probe.SIGNOZ_SPAN_NAME
+    assert {"key": "infra_nonce", "value": {"stringValue": "nonce-1"}} in span[
+        "attributes"
+    ]
+    assert posted[2]["url"] == "http://collector/v1/metrics"
+    metric = posted[2]["payload"]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]
+    assert metric["name"] == probe.SIGNOZ_METRIC_NAME
+    assert "signoz_traces.distributed_signoz_index_v3" in queries[1]["query"]
+    assert "attributes_string['infra_nonce'] = 'nonce-1'" in queries[1]["query"]
+    assert "signoz_metrics.distributed_time_series_v4" in queries[2]["query"]
+    assert "INTERVAL 2 HOUR" in queries[2]["query"]
+    assert result.details == {"logs": 1, "traces": 1, "metrics": 1}
 
 
 def test_openpanel_roundtrip_tracks_event_and_queries_nonce(monkeypatch) -> None:
@@ -290,7 +304,7 @@ def _signoz_resource(monkeypatch, *, env: str = "staging", iac_ref: str | None =
     monkeypatch.setattr(
         probe, "_post_json", lambda _url, payload, **_kw: posted.append(payload)
     )
-    monkeypatch.setattr(probe, "_wait_for_count", lambda *_args: 1)
+    monkeypatch.setattr(probe, "_clickhouse_count", lambda *_args: 1)
 
     probe.run_signoz_roundtrip("nonce-1")
 
@@ -391,3 +405,134 @@ def test_deploy_issued_release_ref_reaches_the_canary_log(monkeypatch) -> None:
     resource = _signoz_resource(monkeypatch, iac_ref=runner_env["INFRA_IAC_REF"])
     assert resource["service.version"] == SHA40
     assert resource["infra.iac.ref"] == SHA40
+
+
+def test_authentik_binding_probe_verifies_ready_ping_and_forward_auth(
+    monkeypatch,
+) -> None:
+    calls: list[tuple[str, dict[str, str] | None]] = []
+
+    def fake_get(url: str, *, headers: dict[str, str] | None = None, **_kwargs):
+        calls.append((url, headers))
+        if url.endswith("/-/health/ready/"):
+            return 200, {}, "ok"
+        if url.endswith("/outpost.goauthentik.io/ping"):
+            return 204, {}, ""
+        return (
+            302,
+            {
+                "Location": "https://sso-staging.zitian.party/application/o/authorize/?client_id=abc"
+            },
+            "",
+        )
+
+    monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "staging")
+    monkeypatch.setattr(probe, "_http_get_no_redirect", fake_get)
+
+    result = probe.run_authentik_binding_probe("http://authentik:9000")
+
+    assert result.backend == "authentik"
+    assert result.nonce == "todo-v4-15-staging.zitian.party"
+    assert result.mode == "verified"
+    assert calls[2][1]["X-Forwarded-Host"] == "todo-v4-15-staging.zitian.party"
+
+    monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "production")
+    prod_result = probe.run_authentik_binding_probe("http://authentik:9000")
+    assert prod_result.nonce == "todo.zitian.party"
+    assert calls[5][1]["X-Forwarded-Host"] == "todo.zitian.party"
+
+    monkeypatch.setattr(
+        probe,
+        "_http_get_no_redirect",
+        lambda url, **_k: (
+            (200, {}, "ok")
+            if url.endswith("/-/health/ready/")
+            else ((204, {}, "") if url.endswith("/ping") else (404, {}, "not found"))
+        ),
+    )
+    with pytest.raises(RuntimeError, match="binding check failed"):
+        probe.run_authentik_binding_probe(
+            "http://authentik:9000", probe_host="missing.zitian.party"
+        )
+
+
+def test_prefect_work_pools_probe_verifies_non_empty_list(monkeypatch) -> None:
+    monkeypatch.setattr(
+        probe,
+        "_post_json",
+        lambda url, payload, **_kw: [{"id": "wp-1", "name": "default"}],
+    )
+
+    result = probe.run_prefect_work_pools_probe("http://prefect:4200")
+
+    assert result.backend == "prefect"
+    assert result.count == 1
+    assert result.mode == "verified"
+
+    monkeypatch.setattr(probe, "_post_json", lambda *_a, **_kw: [])
+    with pytest.raises(RuntimeError, match="invalid pools"):
+        probe.run_prefect_work_pools_probe("http://prefect:4200")
+
+
+def test_main_runs_stateless_authentik_and_prefect_cli_probes(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    state_file = tmp_path / "state.json"
+    monkeypatch.setenv("OBS_ROUNDTRIP_STATE_FILE", str(state_file))
+    monkeypatch.setenv("ALERTING_ENV_FILE", str(tmp_path / "absent.env"))
+    monkeypatch.setattr(
+        probe,
+        "_http_get_no_redirect",
+        lambda url, **_k: (
+            (200, {}, "ok")
+            if url.endswith("/-/health/ready/")
+            else (
+                (204, {}, "")
+                if url.endswith("/ping")
+                else (
+                    302,
+                    {"Location": "https://sso.zitian.party/application/o/authorize/"},
+                    "",
+                )
+            )
+        ),
+    )
+    for _ in range(2):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "observability_roundtrip_probe.py",
+                "authentik",
+                "--url",
+                "http://authentik:9000",
+                "--probe-host",
+                "todo.zitian.party",
+                "--json",
+            ],
+        )
+        assert probe.main() == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "roundtrip-ok"
+        assert payload["mode"] == "verified"
+        assert payload["nonce"] == "todo.zitian.party"
+
+    monkeypatch.setattr(
+        probe, "_post_json", lambda *_a, **_kw: [{"id": "1", "name": "default"}]
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "observability_roundtrip_probe.py",
+            "prefect",
+            "--url",
+            "http://prefect:4200",
+            "--json",
+        ],
+    )
+    assert probe.main() == 0
+    prefect_payload = json.loads(capsys.readouterr().out)
+    assert prefect_payload["status"] == "roundtrip-ok"
+    assert prefect_payload["count"] == 1
+    assert not state_file.exists()
