@@ -1,29 +1,39 @@
-"""Cut the next infra2 release tag on ``origin/main``, at most one tag per ``MIN_INTERVAL`` (#1644 Q3).
+"""Cut the next infra2 release tag on ``origin/main`` at a D3 Staging trigger (#2188, #1644 Q3).
 
 A release tag starts the Staging train. On 2026-11-27 the repository got 23 release tags in
 9.5 hours, one tag after each fix. Tag v3.2.60 was made 4 minutes after v3.2.59, waited
 behind it, and was refused for the red Canary check of v3.2.59. This tool cuts no tag:
 
 * when the newest release tag is the head of ``origin/main``;
-* within ``MIN_INTERVAL`` after the newest release tag was made.
+* within ``MIN_INTERVAL`` after the newest release tag was made;
+* while no Staging trigger of Standing decisions D3 (Workspace tier) holds (``hold``).
+
+The D3 Staging trigger: ``STAGING_TAG_PRS`` merged pull requests wait after the newest release
+tag, or the oldest of them waited ``STAGING_TAG_AGE_HOURS`` (``common/core/constants.py``). The
+pull requests that wait are the commits of this repository after the newest tag (a squash
+merge is one commit), plus the commits of each App repository between the two App release tags that
+those commits pin in ``harness/repos.yaml``. The age is the time since the oldest commit of
+this repository reached ``origin/main``: an App pull request waits for this train only from
+the merge of its pin.
 
 The longest tag train of that day took 26 minutes (v3.2.62). A train that takes more than
 ``MIN_INTERVAL`` makes the next tag wait behind it in the concurrency group of the train
 workflow. The pull requests that merge within ``MIN_INTERVAL`` ride one tag.
 
-The tool reads git only. It lists no workflow run: a run listing is eventually consistent,
+The tool reads git and the compare API of GitHub. It lists no workflow run: a run listing is eventually consistent,
 and the code of the release train must not decide from it (#970, #1646,
 ``test_guard_lists_no_runs``). It does not see a dispatch replay; the concurrency group of
 the train workflow puts a tag behind that run.
 
 Without ``--push`` the tool prints the decision and changes nothing. Exit code 0: ``cut`` or
-``none``. Exit code 1: ``wait``. Exit code 4: a source is not readable, or the tag or the
+``none``. Exit code 3: ``wait`` or ``hold``. Exit code 4: a source is not readable, or the tag or the
 push failed.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import signal
 import subprocess
 import sys
@@ -32,21 +42,29 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from common.core.constants import REPO_ROOT
+from common.core.constants import (
+    APP_SOURCES,
+    HARNESS_REPOS_YAML,
+    REPO_ROOT,
+    STAGING_TAG_AGE_HOURS,
+    STAGING_TAG_PRS,
+    parse_repos_yaml_release_tags,
+)
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
 
 MIN_INTERVAL = timedelta(minutes=30)
 #: A tagger time later than the local clock by more than this is a wrong clock.
 CLOCK_SKEW = timedelta(minutes=5)
 ORIGIN = "origin"
-EXIT_OK, EXIT_WAIT, EXIT_UNREADABLE = 0, 1, 4
+#: ``wait`` and ``hold`` exit 3: an uncaught exception exits 1, and it must not read as "no tag due".
+EXIT_OK, EXIT_WAIT, EXIT_UNREADABLE = 0, 3, 4
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
 @dataclass(frozen=True)
 class Decision:
-    """``action`` is ``cut``, ``wait`` or ``none``; ``tag`` and ``sha`` are set for ``cut``."""
+    """``action`` is ``cut``, ``wait``, ``hold`` or ``none``; ``tag`` and ``sha`` are set for ``cut``."""
 
     action: str
     reason: str
@@ -60,6 +78,15 @@ class Tag:
 
     obj: str
     commit: str
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """The merged pull requests that ride the next tag, and when the oldest reached ``main``."""
+
+    prs: int
+    oldest: datetime | None
+    detail: str
 
 
 def _utc(moment: datetime) -> str:
@@ -81,11 +108,13 @@ def decide(
     tags: Mapping[str, Tag],
     made_at: Callable[[str], datetime],
     now: datetime,
+    waiting: Callable[[str], Waiting],
 ) -> Decision:
     """The decision from the head of ``origin/main`` and the release tags of ``origin``.
 
-    ``made_at`` gives the time when a tag was made. It is called for the newest tag, and
-    only when ``origin/main`` is ahead of it.
+    ``made_at`` gives the time when a tag was made, and ``waiting`` gives the pull requests
+    after a tag. Each is called for the newest tag, and only when ``origin/main`` is ahead of
+    it; ``waiting`` only after ``MIN_INTERVAL``.
     """
     if not main_sha or not tags:
         raise ValueError("origin has no main branch or no release tag")
@@ -99,10 +128,18 @@ def decide(
             "wait",
             f"{newest} was made at {_utc(made)}; the next tag is free at {_utc(free)}",
         )
+    batch = waiting(newest)
+    hours = (now - batch.oldest).total_seconds() / 3600 if batch.oldest else 0.0
+    counts = (
+        f"{batch.prs} merged PRs wait after {newest} (trigger {STAGING_TAG_PRS}), "
+        f"the oldest {hours:.1f} h (trigger {STAGING_TAG_AGE_HOURS:g} h): {batch.detail}"
+    )
+    if batch.prs < STAGING_TAG_PRS and hours < STAGING_TAG_AGE_HOURS:
+        return Decision("hold", counts)
     major, minor, patch = version_key(newest)
     return Decision(
         "cut",
-        f"origin/main is ahead of {newest}",
+        counts,
         tag=f"v{major}.{minor}.{patch + 1}",
         sha=main_sha,
     )
@@ -123,6 +160,65 @@ def remote_refs(
         if RELEASE_TAG_RE.fullmatch(name := ref.removeprefix("refs/tags/"))
     }
     return refs.get("refs/heads/main", ""), tags
+
+
+def _compare(
+    runner: Runner, root: Path, repo: str, base: str, head: str
+) -> tuple[int, list[datetime]]:
+    """``(commits, committer times)`` of ``base...head`` in the GitHub repository ``repo``."""
+    done = runner(
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/compare/{base}...{head}",
+            "--jq",
+            "[.total_commits, [.commits[].commit.committer.date]]",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"gh api compare {repo} {base[:12]}...{head[:12]} failed: "
+            f"{(done.stderr or '').strip()}"
+        )
+    total, dates = json.loads(done.stdout)
+    return int(total), [datetime.fromisoformat(date) for date in dates]
+
+
+def _app_pins(runner: Runner, root: Path, rev: str) -> dict[str, str]:
+    """``{App service: release tag}`` of ``harness/repos.yaml`` at ``rev``.
+
+    ``RuntimeError`` when git cannot read the file: an empty answer would drop the App pull
+    requests from the count and hold the tag in silence.
+    """
+    import yaml
+
+    from common.deploy.yaml_text import safe_load_text
+
+    path = HARNESS_REPOS_YAML.relative_to(REPO_ROOT).as_posix()
+    text = _git(runner, root, "show", f"{rev}:{path}")
+    data = safe_load_text(yaml, text)
+    return parse_repos_yaml_release_tags(data if isinstance(data, Mapping) else None)
+
+
+def waiting_prs(
+    base: str, main_sha: str, root: Path, runner: Runner = subprocess.run
+) -> Waiting:
+    """The merged pull requests of the train in ``base..main_sha`` (module docstring)."""
+    prs, times = _compare(runner, root, "{owner}/{repo}", base, main_sha)
+    _git(runner, root, "fetch", "--quiet", "--no-tags", ORIGIN, main_sha)
+    pinned = _app_pins(runner, root, base)
+    parts = [f"infra2 {prs}"]
+    for service, tag in sorted(_app_pins(runner, root, main_sha).items()):
+        old = pinned.get(service)
+        if old and old != tag and service in APP_SOURCES:
+            count, _ = _compare(runner, root, APP_SOURCES[service], old, tag)
+            prs += count
+            parts.append(f"{service} {old}..{tag} {count}")
+    return Waiting(prs, min(times, default=None), ", ".join(parts))
 
 
 def _header_time(text: str, key: str) -> datetime | None:
@@ -189,6 +285,7 @@ def main(
     root: Path = REPO_ROOT,
     runner: Runner = subprocess.run,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    waiting: Callable[[str, str], Waiting] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--push", action="store_true", help="create and push the tag")
@@ -197,11 +294,13 @@ def main(
     moment = now()
     try:
         main_sha, tags = remote_refs(root, runner)
+        read = waiting or (lambda base, head: waiting_prs(base, head, root, runner))
         decision = decide(
             main_sha,
             tags,
             lambda name: tag_time(name, tags[name], root, runner, moment),
             moment,
+            lambda name: read(tags[name].commit, main_sha),
         )
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print(f"release tag: unreadable: {exc}")
@@ -218,7 +317,7 @@ def main(
     done = "pushed" if decision.action == "cut" and args.push else decision.action
     target = f" {decision.tag} at {decision.sha[:8]}" if decision.tag else ""
     print(f"release tag: {done}{target}: {decision.reason}")
-    return EXIT_WAIT if decision.action == "wait" else EXIT_OK
+    return EXIT_WAIT if decision.action in ("wait", "hold") else EXIT_OK
 
 
 if __name__ == "__main__":

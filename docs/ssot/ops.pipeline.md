@@ -42,7 +42,7 @@
 ## 3. 发布机制 (Release model) — infra2 是独立产物
 
 - A release tag `vX.Y.Z` is a Staging candidate. The newest `production/<tag>` marker names the release that production must run (`common/deploy/release_markers.py`). The `operation` job writes the marker after the deploy, `smoke` and `prod_gate` pass. `main` ahead of the newest release tag is unreleased work, not drift.
-- Cadence: Standing decisions D3 (Workspace tier). current: a session cuts each tag with `tools/release_tag.py` (the next patch tag on `origin/main`), and the tool waits `MIN_INTERVAL` (`common/deploy/release_tag.py`) after the newest tag. `deploy.yml` deploys a Preview only on a `workflow_dispatch`; no workflow deploys one for each PR. target: a scheduled job cuts the tags, and Previews follow Standing decisions D3. `prod_gatekeeper` of `python -m tools.harness status` checks the D3 production triggers in `_compute_train_gate` (`common/core/harness/status.py`).
+- Cadence: Standing decisions D3 (Workspace tier). The `sync-inputs` job of `reconcile-iac-inputs.yml` runs `tools/release_tag.py --push` on its schedule; the tool cuts the next patch tag on `origin/main` only at a D3 Staging trigger (`decide` in `common/deploy/release_tag.py`). current: `deploy.yml` deploys a Preview only on a `workflow_dispatch`; no workflow deploys one for each PR. target: Previews follow Standing decisions D3. `prod_gatekeeper` of `python -m tools.harness status` checks the D3 production triggers in `_compute_train_gate` (`common/core/harness/status.py`).
 - When a PR is done: Standing decisions D4 (Workspace tier); the current merge state is in [ops.merge-gate.md](./ops.merge-gate.md). Who approves a production change: Root section `Production reservation` (Standing decisions D5).
 - Unit retry in a train run: `run_deploy_commands` and `UNIT_RETRY_BACKOFF_SECONDS` in `common/deploy/reconcile_iac_inputs.py`. Retry classes: `common.deploy.transient_failure.classify_failure`.
 
@@ -74,7 +74,7 @@ git checkout <production tag> && git checkout -b hotfix/<name>
 git commit -am "fix: <cause>"
 gh pr create --base main --fill   # fast review, then merge to main
 uv run python tools/release_tag.py --push -m "hotfix: <cause>"   # prints the new tag
-# On `wait` (MIN_INTERVAL in common/deploy/release_tag.py) while production is down, push the tag by hand:
+# On `wait` or `hold` (`decide` in common/deploy/release_tag.py) while production is down, push the tag by hand:
 # git fetch origin main && git tag -a vX.Y.Z -m "hotfix: <cause>" FETCH_HEAD && git push origin vX.Y.Z
 # After Staging passes, promote the tag with the skill deploy-evidence.
 ```

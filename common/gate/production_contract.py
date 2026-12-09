@@ -58,7 +58,7 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
     (
         "reconcile-iac-inputs.yml",
         "sync-inputs",
-    ): "scheduled and manual PR sync for App release tags and SDK pins (#1877)",
+    ): "scheduled and manual PR sync for App release tags and SDK pins (#1877), and the Staging release tag at a D3 trigger (#2188)",
     (
         "reconcile-iac-inputs.yml",
         "post",

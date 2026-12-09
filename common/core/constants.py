@@ -41,6 +41,12 @@ PROD_PROMPT_PRS = 16
 PROD_PROMPT_AGE_HOURS = 48.0
 PROD_PROMPT_VERIFIED_TAGS = 4
 
+# The Staging release tag, Standing decisions D3 (Workspace tier). `tools/release_tag.py` cuts it
+# when this many merged PRs wait after the newest release tag, or when the oldest of them waits
+# this long.
+STAGING_TAG_PRS = 4
+STAGING_TAG_AGE_HOURS = 4.0
+
 # GitHub Repository Configuration
 GITHUB_OWNER = "wangzitian0"
 GITHUB_REPO = "infra2"
