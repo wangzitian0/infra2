@@ -672,6 +672,49 @@ def test_render_release_template_renders_canonical_release_field() -> None:
     assert "AI_API_KEY=" not in post_tpl
 
 
+def test_render_release_template_preview_substitutes_env_placeholder_in_committed_policy() -> (
+    None
+):
+    """Preview checks a {{env}}-templated vault-policy.hcl against source_env ('staging')."""
+    manifest_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/env.manifest.json"
+    policy_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/vault-policy.hcl"
+    binding_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/env.binding.json"
+    manifest_body = manifest_path.read_text(encoding="utf-8")
+    committed_policy = policy_path.read_text(encoding="utf-8")
+    binding = json.loads(binding_path.read_text(encoding="utf-8")).get("fields")
+
+    tpl, rendered_policy = app_contract.render_release_template(
+        "todo_v4_15/app",
+        [("todo-release", manifest_body)],
+        stack_manifest_body=manifest_body,
+        committed_policy=committed_policy,
+        preview=True,
+        binding=binding,
+    )
+    assert '"secret/data/todo_v4_15/%s/app" "staging"' in tpl
+    assert 'path "secret/data/todo_v4_15/staging/app"' in rendered_policy
+
+    raw = json.loads(manifest_body)
+    raw["fields"].append(
+        {
+            "field": "extra_s3_root",
+            "env": "EXTRA_S3_ROOT",
+            "source": "runtime",
+            "sensitive": True,
+            "provided_by": "platform/s3:root_password",
+        }
+    )
+    with pytest.raises(ValueError, match="not granted by"):
+        app_contract.render_release_template(
+            "todo_v4_15/app",
+            [("todo-ungranted", json.dumps(raw))],
+            stack_manifest_body=manifest_body,
+            committed_policy=committed_policy,
+            preview=True,
+            binding=binding,
+        )
+
+
 def test_parse_manifest_rejects_retired_mirror_to_1password_and_registry_owns_mirror_keys() -> (
     None
 ):
