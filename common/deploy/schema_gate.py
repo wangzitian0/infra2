@@ -47,6 +47,7 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from common.deploy.in_service import container_names
@@ -462,6 +463,94 @@ def _read_database_url(
     )
 
 
+def _sidecar_absent(
+    host: str, vault_agent_container: str, *, runner, timeout: float
+) -> bool:
+    """True when the Docker daemon of ``host`` answers that the sidecar does not exist.
+
+    Each answer has its own evidence: the name on stdout for a container that exists,
+    the daemon's "No such container" for one that does not. Any other answer raises.
+    """
+    command = (
+        "docker container inspect --format '{{.Name}}' "
+        f"{shlex.quote(vault_agent_container)}"
+    )
+    try:
+        result = runner(
+            [*_ssh_args(host), command], text=True, capture_output=True, timeout=timeout
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise SchemaGateError(
+            f"pre-deploy schema gate: the lookup of {vault_agent_container} "
+            f"did not finish ({type(exc).__name__})"
+        ) from None
+    if (
+        result.returncode == 0
+        and (result.stdout or "").strip() == f"/{vault_agent_container}"
+    ):
+        return False
+    if result.returncode == 1 and (result.stderr or "").strip().endswith(
+        f"No such container: {vault_agent_container}"
+    ):
+        return True
+    raise SchemaGateError(
+        f"pre-deploy schema gate: the lookup of {vault_agent_container} gave no "
+        f"answer (ssh/docker exit {result.returncode})"
+    )
+
+
+def database_url_from_store(service: str, environment: str, *, env_suffix: str) -> str:
+    """Compose ``DATABASE_URL`` of ``service`` from its manifest and its secret store.
+
+    The vault-agent sidecar renders this field from the same manifest and the same
+    store. A first deploy has no sidecar to read. Each failure raises
+    :class:`SchemaGateError`, and no message holds a store value.
+    """
+    from common.deploy.deployer import load_deployer_class
+    from common.security import registry as secrets_registry
+
+    prefix = f"pre-deploy schema gate: {service} has no sidecar, and"
+    project, _, name = service.partition("/")
+    registered = secrets_registry.lookup(project, name)
+    deployer_cls = load_deployer_class(service)
+    if registered is None or deployer_cls is None:
+        raise SchemaGateError(f"{prefix} no secret manifest names the service")
+    field = next(
+        (
+            item
+            for item in secrets_registry.merged_manifest(registered).fields
+            if item.env == "DATABASE_URL"
+        ),
+        None,
+    )
+    if field is None or not field.composed_keys or field.provided_by:
+        raise SchemaGateError(
+            f"{prefix} its manifest does not compose DATABASE_URL from its own store"
+        )
+    if set(field.composed_env) - {"ENV_SUFFIX"}:
+        raise SchemaGateError(
+            f"{prefix} its DATABASE_URL needs an environment name that the gate "
+            "does not know"
+        )
+    try:
+        backend = deployer_cls.secrets_backend(env=environment)
+        values = {key: backend.get(key) or "" for key in field.composed_keys}
+    except Exception as exc:  # noqa: BLE001 - a store that gives no value stops the deploy
+        # The text of the error can hold what the store answered: name its type only.
+        raise SchemaGateError(
+            f"{prefix} the gate cannot read its secret store ({type(exc).__name__})"
+        ) from None
+    missing = sorted(key for key, value in values.items() if not value)
+    if missing:
+        raise SchemaGateError(
+            f"{prefix} its secret store holds no {', '.join(missing)}"
+        )
+    url = field.composed_from.replace("{env:ENV_SUFFIX}", env_suffix)
+    for key, value in values.items():
+        url = url.replace(f"{{{key}}}", value)
+    return url
+
+
 _DB_PASSWORD_RE = re.compile(r"://([^:@\s]+):([^@\s]+)@")
 _ROLLBACK_CLASS_RE = re.compile(r"^(?:\[[^\]]+\]\s+)?ROLLBACK_CLASS:\s*(\S+)")
 
@@ -522,8 +611,13 @@ def run_schema_gate(
     host: str | None = None,
     runner=subprocess.run,
     timeout: float = 300,
+    store_url: Callable[[], str] | None = None,
 ) -> str:
     """Fail-closed pre-deploy schema gate; returns the ``ROLLBACK_CLASS`` on a pass.
+
+    The database URL comes from the vault-agent sidecar of the service. A first deploy
+    has no sidecar: when the host answers that the container does not exist,
+    ``store_url`` gives the URL, and the same check runs.
 
     Raises :class:`SchemaGateError` on ANY other outcome. Its ``verdict`` tells a
     discrepancy (exit 1, ``BLOCKED``) from a check that compared nothing (exit 3,
@@ -540,9 +634,20 @@ def run_schema_gate(
         )
     resolved_host = host or _ssh_host()
     vault_agent = _vault_agent_container(service, compose_path, env_suffix)
-    database_url = _read_database_url(
-        resolved_host, vault_agent, runner=runner, timeout=timeout
-    )
+    try:
+        database_url = _read_database_url(
+            resolved_host, vault_agent, runner=runner, timeout=timeout
+        )
+    except SchemaGateError:
+        if store_url is None or not _sidecar_absent(
+            resolved_host, vault_agent, runner=runner, timeout=timeout
+        ):
+            raise
+        print(
+            f"[schema gate] {service}: {vault_agent} does not exist (first deploy); "
+            "the database URL comes from the secret store"
+        )
+        database_url = store_url()
     result = _run_remote_check(
         resolved_host,
         image=f"{spec.image_repository}:{image_ref}",

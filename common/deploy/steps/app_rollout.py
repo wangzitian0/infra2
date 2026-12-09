@@ -478,8 +478,13 @@ def evaluate_schema_gate(
     image_tag: str,
     *,
     force_promote: bool = False,
+    environment: str | None = None,
 ) -> str | None:
-    """Run pre-deploy schema gate when applicable to ``service``."""
+    """Run pre-deploy schema gate when applicable to ``service``.
+
+    ``environment`` names the secret store that gives the database URL for a first
+    deploy. Without it, a service with no sidecar stops at the gate.
+    """
     if not schema_gate.gate_applies(service):
         return None
     meta = _registry.service_attrs().get(service)
@@ -493,6 +498,15 @@ def evaluate_schema_gate(
             compose_path=meta.compose_path,
             env_suffix=cfg.env_suffix,
             image_ref=image_tag,
+            store_url=(
+                (
+                    lambda: schema_gate.database_url_from_store(
+                        service, environment, env_suffix=cfg.env_suffix
+                    )
+                )
+                if environment
+                else None
+            ),
         )
     except schema_gate.SchemaGateError as exc:
         if not force_promote:
@@ -805,7 +819,11 @@ def execute_fixed_rollout(
 
     image_tag = opt.image_ref or sha[:7]
     rollback_class = evaluate_schema_gate(
-        opt.service, cfg, image_tag, force_promote=opt.force_promote
+        opt.service,
+        cfg,
+        image_tag,
+        force_promote=opt.force_promote,
+        environment=deploy_environment,
     )
 
     source_fields = rollout_source_fields(

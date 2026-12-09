@@ -1119,6 +1119,32 @@ def test_deploy_skips_schema_gate_for_an_unregistered_service(monkeypatch):
     assert client.deployed  # yet the deploy proceeded normally to completion
 
 
+def test_deploy_gives_the_schema_gate_the_secret_store_of_its_environment(monkeypatch):
+    """A first deploy has no sidecar: the gate gets the store that holds the same URL."""
+    seen, stores = {}, []
+    monkeypatch.setattr(
+        dp.schema_gate,
+        "run_schema_gate",
+        lambda _service, **kwargs: seen.update(kwargs) or "A",
+    )
+    monkeypatch.setattr(
+        dp.schema_gate,
+        "database_url_from_store",
+        lambda service, environment, *, env_suffix: (
+            stores.append((service, environment, env_suffix)) or "url"
+        ),
+    )
+    dp.execute_fixed_rollout(
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(iac_ref="b" * 40),
+        deps=PromoteDeps(client=FakeDokploy(), domain="zitian.party"),
+    )
+    assert stores == []
+    assert seen["store_url"]() == "url"
+    assert stores == [("finance_report/app", "staging", "-staging")]
+
+
 def test_deploy_carries_the_gates_rollback_class_into_the_returned_plan(monkeypatch):
     """run_schema_gate's return value (the ROLLBACK_CLASS, Infra-022 T3.2) must reach
     the caller through DeployPlan -- not be computed and dropped on the floor."""
