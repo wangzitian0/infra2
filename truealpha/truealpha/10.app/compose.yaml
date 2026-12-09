@@ -122,6 +122,8 @@ services:
       # The app-web origin resolver reads it (truealpha v0.2.132); no fixed host.
       LLM_SERVICE_URL: http://truealpha-llm${ENV_SUFFIX}:8000
       NODE_ENV: production
+      # Kept for stack-level 10.app/env.manifest.json injected contract parity; only llm uses S3.
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}
       HOSTNAME: 0.0.0.0
       PORT: "3000"
     healthcheck:
