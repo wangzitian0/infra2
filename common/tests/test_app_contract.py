@@ -1032,6 +1032,13 @@ def test_canary_app_hook_context_manifest_path_and_sdk_requirement(
         harness / "apps.yaml",
     )
     assert app_contract.app_hook_sdk_requirement("todo_v4_15/app", tmp_path) == ""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "infra2-sdk"\n', encoding="utf-8"
+    )
+    assert (
+        app_contract.app_hook_sdk_requirement("todo_v4_15/app", tmp_path)
+        == f"infra2-sdk @ {tmp_path.resolve().as_uri()}"
+    )
 
     manifest = app_contract.parse_hooks_manifest(
         {
