@@ -149,6 +149,7 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
         "finance_report/finance_report/observability/dashboard.json",
         "truealpha/truealpha/observability/dashboard.json",
         "todo_v4_15/todo_v4_15/observability/dashboard.json",
+        "platform/12.alerting/observability/dashboard.json",
         "platform/12.alerting/dashboard.json",
         "platform/30.todo/dashboard.json",
     )

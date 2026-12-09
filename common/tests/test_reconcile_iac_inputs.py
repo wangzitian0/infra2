@@ -163,6 +163,11 @@ def test_companion_service_promoted_once_after_app_and_excluded_from_platform_ba
         staging_cmds[1].argv[staging_cmds[1].argv.index("--version-ref") + 1]
         == "v0.2.77"
     )
+    assert "--verify-ingestion" in staging_cmds[1].argv
+    assert "--verify-ingestion" not in staging_cmds[0].argv
+    assert "--verify-ingestion" not in staging_cmds[2].argv
+    prod_cmds = [c for c in commands if c.deploy_type == "prod"]
+    assert all("--verify-ingestion" not in c.argv for c in prod_cmds)
     assert (
         staging_cmds[2].argv[staging_cmds[2].argv.index("--version-ref") + 1]
         == "v0.2.77"
