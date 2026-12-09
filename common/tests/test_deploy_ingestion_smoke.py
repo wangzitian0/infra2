@@ -117,3 +117,40 @@ def test_logs_query_uses_nanosecond_bound_and_resource_filters() -> None:
     assert "resources_string['service.name'] = 'finance-report-backend'" in q
     assert "resources_string['deployment.environment.name'] = 'staging'" in q
     assert "resources_string['service.version'] = 'v0.1.20'" in q
+
+
+def test_resolve_trace_seed_url_targets_app_backend_openapi() -> None:
+    from common.deploy.steps.app_rollout import _resolve_trace_seed_url
+
+    assert (
+        _resolve_trace_seed_url("truealpha/app", "-staging")
+        == "http://truealpha-llm-staging:8000/openapi.json"
+    )
+    assert (
+        _resolve_trace_seed_url("finance_report/app", "-staging")
+        == "http://finance_report-backend-staging:8000/openapi.json"
+    )
+    assert (
+        _resolve_trace_seed_url("todo_v4_15/app", "-staging")
+        == "http://todo_v4_15-app-staging:8000/openapi.json"
+    )
+    assert _resolve_trace_seed_url("missing/service", "-staging") is None
+
+
+def test_rewrite_otel_service_version_restores_previous_version() -> None:
+    from common.deploy.steps.app_rollout import _rewrite_otel_service_version
+
+    raw = (
+        "deployment.environment=staging,"
+        "service.version=v0.3.52,"
+        "service.namespace=truealpha"
+    )
+    assert _rewrite_otel_service_version(raw, "v0.3.51") == (
+        "deployment.environment=staging,"
+        "service.version=v0.3.51,"
+        "service.namespace=truealpha"
+    )
+    assert (
+        _rewrite_otel_service_version("deployment.environment=staging", "v0.3.51")
+        == "deployment.environment=staging,service.version=v0.3.51"
+    )
