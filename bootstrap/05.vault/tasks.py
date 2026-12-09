@@ -619,6 +619,7 @@ def _create_app_compose(
     Returns ``None`` for a service that is not the service ``app`` of a row of the App
     table: the ``sync`` task of each other service makes its own compose.
     """
+    from common.deploy.dokploy_adapter import raw_source_fields
     from common.deploy.env_config import app_compose_target
 
     try:
@@ -639,6 +640,8 @@ def _create_app_compose(
         app_name=f"{project}-{service}{suffix}",
         source_type="raw",
     )
+    # Dokploy stores its default source type at the create, not ``raw``.
+    client.update_compose(compose["composeId"], **raw_source_fields(""))
     info(
         f"   Created compose {project}/{target.dokploy_env_name}/{service} (no deploy)"
     )

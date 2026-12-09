@@ -122,6 +122,8 @@ class FakeDokployTokenDeploy(FakeDokployDeployments):
         return {
             "composeId": self.compose_id,
             "env": "VAULT_APP_TOKEN=hvs.old-token\nENV=production\n",
+            "sourceType": "raw",
+            "composeFile": "services: {}\n",
         }
 
     def update_compose_env(
@@ -276,6 +278,9 @@ class _FirstAppDeploy:
         self.calls.append(("create_compose", environment_id, name, kwargs))
         return {"composeId": "c-new"}
 
+    def update_compose(self, compose_id, **fields):
+        self.calls.append(("update_compose", compose_id, fields))
+
     def update_compose_env(self, compose_id, env_vars=None, replace=False):
         self.calls.append(("update_compose_env", compose_id, env_vars, replace))
 
@@ -324,6 +329,18 @@ def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
         "app",
         {"app_name": expected_app_name, "source_type": "raw"},
     ) in client.calls
+    # Dokploy stores its default source type at the create (read in production on
+    # 2026-12-09: ``github``), so the task sets the raw source with no file.
+    assert client.calls[-2] == (
+        "update_compose",
+        "c-new",
+        {
+            "compose_file": "",
+            "source_type": "raw",
+            "autoDeploy": False,
+            "composePath": "./docker-compose.yml",
+        },
+    )
     assert client.calls[-1] == (
         "update_compose_env",
         "c-new",

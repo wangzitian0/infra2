@@ -218,8 +218,9 @@ class DokployClient:
             payload["env"] = env
 
         # NOTE: Dokploy's compose.create reliably persists only name / environmentId /
-        # composeType / sourceType / appName, and it assigns its own appName (name + a
-        # random suffix). It does NOT reliably persist the github source binding
+        # composeType / appName, and it adds a random suffix to appName. It stores its
+        # default sourceType (``github``) whatever the payload holds (read in production,
+        # 2026-12-09). It does NOT reliably persist the github source binding
         # (githubId / owner / repository / branch / composePath) NOR the env blob, even
         # when passed here. Callers that need a github source and/or env MUST re-assert
         # them with follow-up update_compose() / update_compose_env() (see
