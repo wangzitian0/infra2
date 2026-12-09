@@ -427,6 +427,47 @@ def _vault_agent_container(service: str, compose_path: str, env_suffix: str) -> 
     return name
 
 
+def instance_absent(
+    service: str,
+    *,
+    compose_path: str,
+    env_suffix: str,
+    host: str | None = None,
+    runner=subprocess.run,
+    timeout: float = 60,
+) -> bool:
+    """True when the host holds no vault-agent sidecar of ``service`` in this environment.
+
+    The gate reads the database URL from that sidecar, so a service with no sidecar has
+    no instance that the gate can read. A host that gives no answer raises
+    :class:`SchemaGateError`: no answer is not "absent".
+    """
+    resolved_host = host or _ssh_host()
+    name = _vault_agent_container(service, compose_path, env_suffix)
+    command = (
+        f"docker ps -a --filter {shlex.quote(f'name=^/{name}$')} "
+        "--format '{{.Names}}'"
+    )
+    try:
+        result = runner(
+            [*_ssh_args(resolved_host), command],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise SchemaGateError(
+            f"pre-deploy schema gate: the container list of {service} "
+            f"did not finish ({type(exc).__name__})"
+        ) from None
+    if result.returncode != 0:
+        raise SchemaGateError(
+            f"pre-deploy schema gate: could not list the containers of {service} "
+            f"(ssh/docker exit {result.returncode})"
+        )
+    return name not in (result.stdout or "").split()
+
+
 def _read_database_url(
     host: str, vault_agent_container: str, *, runner, timeout: float
 ) -> str:

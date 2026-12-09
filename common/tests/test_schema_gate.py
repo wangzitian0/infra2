@@ -185,6 +185,43 @@ def test_read_database_url_raises_when_key_is_absent():
         sg._read_database_url("1.2.3.4", "vault-agent-x", runner=runner, timeout=5)
 
 
+# --- instance_absent: the host fact of a first deploy ----------------------------------
+
+
+def _absent_kwargs(**overrides):
+    kwargs = dict(
+        service="finance_report/app",
+        compose_path="finance_report/finance_report/10.app/compose.yaml",
+        env_suffix="-staging",
+        host="1.2.3.4",
+        timeout=5,
+    )
+    kwargs.update(overrides)
+    return kwargs
+
+
+def test_instance_absent_is_true_when_the_host_lists_no_sidecar():
+    runner = FakeRunner([_ok(stdout="")])
+    assert sg.instance_absent(**_absent_kwargs(runner=runner)) is True
+    remote = runner.calls[0]["args"][-1]
+    assert remote == (
+        "docker ps -a --filter 'name=^/finance_report-app-vault-agent-staging$' "
+        "--format '{{.Names}}'"
+    )
+
+
+def test_instance_absent_is_false_when_the_host_lists_the_sidecar():
+    runner = FakeRunner([_ok(stdout="finance_report-app-vault-agent-staging\n")])
+    assert sg.instance_absent(**_absent_kwargs(runner=runner)) is False
+
+
+def test_instance_absent_raises_when_the_host_gives_no_answer():
+    runner = FakeRunner([_fail(255, stderr="ssh: connect refused")])
+    with pytest.raises(sg.SchemaGateError) as exc_info:
+        sg.instance_absent(**_absent_kwargs(runner=runner))
+    assert exc_info.value.args[0].endswith("(ssh/docker exit 255)")
+
+
 # --- run_schema_gate: the fail-closed decision ----------------------------------------
 
 
