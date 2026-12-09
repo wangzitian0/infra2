@@ -30,8 +30,8 @@ Canary of each SDK line (service key, hosts, check names) and proof rule for an 
 ## 2. What Each Check Proves
 
 - Checks, states (`pass`, `fail`, `unconfigured`) and HTTP answers of `GET /api/canary/status`: infra2-sdk `canary/todo/app.py` and `canary/todo/README.md`.
-- Probe, severity and signal of each slot: `TodoDeployer.probes` and `TodoDeployer.signals` (`platform/30.todo/deploy.py`).
-- Telemetry alert: `platform/30.todo/alert_rules.json`.
+- Probe, severity and signal of each slot: `AppDeployer.probes` and `AppDeployer.signals` (`todo_v4_15/todo_v4_15/10.app/deploy.py`), and `TodoDeployer` (`platform/30.todo/deploy.py`).
+- Telemetry alert: `todo_v4_15/todo_v4_15/observability/alert_rules.json` and `platform/30.todo/alert_rules.json`.
 - OpenPanel: the probe sends no OpenPanel event ([`platform.openpanel.md`](./platform.openpanel.md) §3). The `openpanel` check of `tools/canary_verify.py` checks the OpenPanel path of each slot ([`platform.openpanel.md`](./platform.openpanel.md) §5).
 
 ## 4. Credentials
@@ -43,7 +43,7 @@ One-time steps for each environment, staging first:
 
 ## 5. Telemetry
 
-Service name and resource attributes of each slot: `TodoDeployer` (`platform/30.todo/deploy.py`) and `x-capabilities.otel` in `platform/30.todo/compose.yaml`. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release in each slot.
+Service name and resource attributes of each slot: `AppDeployer` (`todo_v4_15/todo_v4_15/10.app/deploy.py`) with `x-capabilities.otel` in `todo_v4_15/todo_v4_15/10.app/compose.yaml`, and legacy `TodoDeployer` (`platform/30.todo/deploy.py`) in `platform/30.todo/compose.yaml`. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release in each slot.
 
 ## 6. Constraints
 
