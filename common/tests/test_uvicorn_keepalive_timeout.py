@@ -11,8 +11,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 MIN_KEEPALIVE_SECONDS = 95
 
+# finance_report delegates backend startup to /app/scripts/entrypoint.sh inside its
+# image (#1823), which sets timeout_keep_alive=120 via infra2_sdk.service.serve / uvicorn.
 UVICORN_COMPOSE_TARGETS = (
-    ("finance_report/finance_report/10.app/compose.yaml", "backend"),
     ("truealpha/truealpha/10.app/compose.yaml", "llm"),
     ("bootstrap/06.iac_runner/compose.yaml", "iac-runner"),
 )
