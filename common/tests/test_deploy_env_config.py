@@ -220,6 +220,8 @@ def test_cors_allowed_origins_includes_truealpha():
     origins = ec.cors_allowed_origins("zitian.party")
     assert "https://truealpha.club" in origins
     assert "https://truealpha-staging.truealpha.club" in origins
+    assert "https://truealpha-branch-main.truealpha.club" in origins
+    assert "https://truealpha-pr-*.truealpha.club" in origins
     assert "https://truealpha.zitian.party" not in origins
     assert "https://truealpha-staging.zitian.party" not in origins
     assert "https://todo-v4-15-staging.zitian.party" in origins

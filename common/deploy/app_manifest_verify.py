@@ -26,14 +26,21 @@ from common.core.constants import REPO_ROOT
 from common.core.fetch_app_manifests import http_get
 from common.deploy.app_contract import verify_app_manifests
 from common.deploy.app_manifest_sync import app_service_for
+from common.deploy.instance_names import load_app_rows
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX
 
-#: The App stacks that the deploy verifies. ``data_engine`` shares the ``truealpha/app`` release.
-VERIFIED_SERVICES: tuple[str, ...] = (
-    "finance_report/app",
-    "truealpha/app",
-    "truealpha/data_engine",
-)
+
+def _verified_services(root: Path = REPO_ROOT) -> tuple[str, ...]:
+    """Derive verified App stacks from ``harness/apps.yaml``."""
+    return tuple(
+        f"{row.id}/{service}"
+        for row in load_app_rows(root / "harness" / "apps.yaml")
+        for service in row.services
+    )
+
+
+#: The App stacks that the deploy verifies, derived from ``harness/apps.yaml``.
+VERIFIED_SERVICES: tuple[str, ...] = _verified_services()
 #: ``prod`` and ``staging`` render a fixed stack; ``production`` renders as a preview stack.
 VERIFIED_DEPLOY_TYPES: tuple[str, ...] = ("staging", "prod")
 

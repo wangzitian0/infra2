@@ -685,6 +685,24 @@ def summarize_stale_issues(issues: list[Mapping[str, Any]]) -> list[dict[str, An
     ]
 
 
+def _estate_app_health_specs() -> tuple[tuple[str, str, str], ...]:
+    """Derive production App health specs from ``harness/apps.yaml`` and registry metadata."""
+    from common.core.registry import service_attrs
+    from common.deploy.instance_names import load_app_rows
+
+    metas = service_attrs()
+    specs: list[tuple[str, str, str]] = []
+    for row in load_app_rows():
+        if row.release_line:
+            continue
+        service_id = f"{row.id}/app"
+        meta = metas.get(service_id)
+        if meta is not None and meta.not_yet_in_production:
+            continue
+        specs.append((row.id, service_id, row.label))
+    return tuple(specs)
+
+
 def fetch_estate_app_health(
     internal_domain: str = DEFAULT_INTERNAL_DOMAIN,
     *,
@@ -693,10 +711,7 @@ def fetch_estate_app_health(
 ) -> list[dict[str, Any]]:
     """Probe Production vs. Staging /api/health endpoints via canonical SDK routing."""
     active_opener = opener or urlopen
-    specs = (
-        ("finance_report", "finance_report/app", "report"),
-        ("truealpha", "truealpha/app", "truealpha"),
-    )
+    specs = _estate_app_health_specs()
     results: list[dict[str, Any]] = []
     for app_id, service_id, slug in specs:
         custom_domain = domain_for_service(service_id)

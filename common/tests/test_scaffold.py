@@ -80,6 +80,20 @@ def test_scaffold_deploy_py_ast_facet_compliance(tmp_path: Path):
     assert "secrets" in attributes, (
         "Literal 'secrets' assignment missing in ClassDef.body"
     )
+    assert "public_routes" in attributes, (
+        "Literal 'public_routes' assignment missing in ClassDef.body"
+    )
+    assert "public_route" not in attributes
+
+    # Confirm healthcheck tolerates 503 and entrypoint fails fast on migration errors
+    compose_text = (out_dir / "compose.yaml").read_text(encoding="utf-8")
+    assert "curl -f " not in compose_text
+    assert (
+        "curl -s -o /dev/null --max-time 5 http://localhost:9000/health" in compose_text
+    )
+    entrypoint_text = (out_dir / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "alembic upgrade head\n" in entrypoint_text
+    assert "|| echo" not in entrypoint_text
 
     # Confirm probes is a literal tuple of ProbeFacet calls
     probes_val = attributes["probes"]
@@ -279,24 +293,29 @@ def test_scaffold_requirements_txt_includes_extras(tmp_path: Path):
     out_pg = tmp_path / "pg_reqs"
     scaffold_service("pg-reqs", out_pg, db="postgres")
     reqs_pg = (out_pg / "requirements.txt").read_text(encoding="utf-8")
-    assert f"infra2-sdk[fastapi,telemetry,postgres]>={release}\n" in reqs_pg
+    expected_wheel = (
+        f"https://github.com/wangzitian0/infra2-sdk/releases/download/"
+        f"v{release}/infra2_sdk-{release}-py3-none-any.whl"
+    )
+    assert f"infra2-sdk[fastapi,telemetry,postgres] @ {expected_wheel}\n" in reqs_pg
     # The SDK extra owns the FastAPI version bound: a second line would drift from it.
     assert not [line for line in reqs_pg.splitlines() if line.startswith("fastapi")]
 
     out_none = tmp_path / "none_reqs"
     scaffold_service("none-reqs", out_none, db="none")
     reqs_none = (out_none / "requirements.txt").read_text(encoding="utf-8")
-    assert f"infra2-sdk[fastapi,telemetry]>={release}\n" in reqs_none
+    assert f"infra2-sdk[fastapi,telemetry] @ {expected_wheel}\n" in reqs_none
 
 
 def test_scaffold_requirement_follows_the_sdk_version(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(infra2_sdk, "__version__", "9.8.7")
 
+    wheel = "https://github.com/wangzitian0/infra2-sdk/releases/download/v9.8.7/infra2_sdk-9.8.7-py3-none-any.whl"
     assert (
-        "infra2-sdk[fastapi,telemetry,postgres]>=9.8.7\n"
+        f"infra2-sdk[fastapi,telemetry,postgres] @ {wheel}\n"
         in _generate_requirements_txt(db="postgres")
     )
-    assert "infra2-sdk[fastapi,telemetry]>=9.8.7\n" in _generate_requirements_txt(
+    assert f"infra2-sdk[fastapi,telemetry] @ {wheel}\n" in _generate_requirements_txt(
         db="none"
     )
 
@@ -317,8 +336,9 @@ def test_scaffold_requirement_keeps_only_the_release_part(
 ):
     monkeypatch.setattr(infra2_sdk, "__version__", sdk_version)
 
+    wheel = f"https://github.com/wangzitian0/infra2-sdk/releases/download/v{bound}/infra2_sdk-{bound}-py3-none-any.whl"
     assert _generate_requirements_txt(db="none").endswith(
-        f"infra2-sdk[fastapi,telemetry]>={bound}\n"
+        f"infra2-sdk[fastapi,telemetry] @ {wheel}\n"
     )
 
 
@@ -640,5 +660,8 @@ def test_scaffold_deploy_py_declares_compose_path_and_public_route() -> None:
         if isinstance(target, ast.Name)
     }
     assert ast.literal_eval(assigned["compose_path"]) == "apps/web_app/compose.yaml"
-    assert isinstance(assigned["public_route"], ast.Call)
-    assert assigned["public_route"].func.id == "PublicRouteFacet"
+    assert isinstance(assigned["public_routes"], ast.Tuple)
+    assert len(assigned["public_routes"].elts) == 1
+    route_call = assigned["public_routes"].elts[0]
+    assert isinstance(route_call, ast.Call)
+    assert route_call.func.id == "PublicRouteFacet"

@@ -19,7 +19,11 @@ from common.deploy import app_manifest_verify as verify
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, service_stack_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
-TAGS = {"finance_report/app": "v0.2.95", "truealpha/app": "v0.2.139"}
+TAGS = {
+    "finance_report/app": "v0.2.95",
+    "truealpha/app": "v0.2.139",
+    "todo_v4_15/app": "v4.15.9",
+}
 SETS = {"pinned": TAGS, "production": TAGS}
 
 
@@ -89,10 +93,16 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
 
     sets = {
         "pinned": TAGS,
-        "production": {"finance_report/app": "v0.2.80", "truealpha/app": "v0.2.120"},
+        "production": {
+            "finance_report/app": "v0.2.80",
+            "truealpha/app": "v0.2.120",
+            "todo_v4_15/app": "v4.15.8",
+        },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []
-    assert {"v0.2.95", "v0.2.139", "v0.2.80", "v0.2.120"} <= set(seen)
+    assert {"v0.2.95", "v0.2.139", "v4.15.9", "v0.2.80", "v0.2.120", "v4.15.8"} <= set(
+        seen
+    )
 
 
 def test_a_missing_tag_and_an_empty_render_are_problems() -> None:
@@ -174,15 +184,20 @@ def test_a_system_exit_of_the_fetch_is_a_problem_not_a_crash() -> None:
         raise SystemExit("fetching failed: HTTP Error 503")
 
     problems = verify.verify_all({"pinned": TAGS}, root=ROOT, fetcher=dead)
-    assert len(problems) == 6 and all("503" in p for p in problems)
+    expected = len(verify.VERIFIED_SERVICES) * len(verify.VERIFIED_DEPLOY_TYPES)
+    assert len(problems) == expected and all("503" in p for p in problems)
 
 
-def test_the_check_covers_exactly_the_three_stacks_and_two_deploy_types() -> None:
-    assert verify.VERIFIED_SERVICES == (
-        "finance_report/app",
-        "truealpha/app",
-        "truealpha/data_engine",
+def test_the_check_derives_services_from_apps_yaml_and_covers_both_deploy_types() -> (
+    None
+):
+    from common.deploy.instance_names import load_app_rows
+
+    expected = tuple(
+        f"{row.id}/{service}" for row in load_app_rows() for service in row.services
     )
+    assert verify.VERIFIED_SERVICES == expected
+    assert "todo_v4_15/app" in verify.VERIFIED_SERVICES
     assert verify.VERIFIED_DEPLOY_TYPES == ("staging", "prod")
 
 

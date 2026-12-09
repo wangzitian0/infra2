@@ -24,8 +24,11 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Sequence
 
+import yaml
+
 from common.core.constants import REPO_ROOT
-from common.deploy.compose_compile import ComposeSourceError, load_stack
+from common.deploy.compose_compile import ComposeSourceError, has_x_infra2, load_stack
+from common.deploy.yaml_text import safe_load_text
 
 COMPOSE_CMD: tuple[str, ...] = ("docker", "compose")
 
@@ -60,11 +63,33 @@ CI_COMPOSE_ENV: dict[str, str] = {
 }
 
 
+def has_preview_overlay(compose_text: str) -> bool:
+    """Return True when an ``x-infra2`` compose file declares a preview overlay."""
+    if not has_x_infra2(compose_text):
+        return False
+    try:
+        doc = safe_load_text(yaml, compose_text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(doc, dict):
+        return False
+    x_infra2 = doc.get("x-infra2")
+    if isinstance(x_infra2, dict) and "preview" in x_infra2:
+        return True
+    services = doc.get("services")
+    if isinstance(services, dict):
+        return any(
+            isinstance(spec, dict) and "x-preview" in spec for spec in services.values()
+        )
+    return False
+
+
 def config_command(
     compose_path: str | Path,
     work_dir: Path,
     *,
     compose_cmd: Sequence[str] = COMPOSE_CMD,
+    mode: str = "deploy",
 ) -> list[str]:
     """The ``docker compose config`` command that validates one stack compose file.
 
@@ -73,7 +98,7 @@ def config_command(
     ``x-infra2`` file does not compile.
     """
     path = Path(compose_path)
-    stack = load_stack(path)
+    stack = load_stack(path, mode=mode)
     if not stack.x_infra2:
         return [*compose_cmd, "-f", str(compose_path), "config"]
     disk = path if path.is_absolute() else REPO_ROOT / path
@@ -81,10 +106,18 @@ def config_command(
         rel = disk.resolve().relative_to(REPO_ROOT.resolve())
     except ValueError:
         rel = Path(disk.parent.name) / disk.name
-    target = work_dir / rel
+    target = work_dir / rel if mode == "deploy" else work_dir / mode / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(stack.compiled, encoding="utf-8")
     return [*compose_cmd, "-f", str(target), "config"]
+
+
+def _compose_has_preview_overlay(compose_path: str | Path) -> bool:
+    path = Path(compose_path)
+    disk = path if path.is_absolute() else REPO_ROOT / path
+    if not disk.is_file():
+        return False
+    return has_preview_overlay(disk.read_text(encoding="utf-8"))
 
 
 def validate(
@@ -97,22 +130,41 @@ def validate(
 
     The environment is the process environment with ``CI_COMPOSE_ENV`` on top. Each
     file prints one ``Validating:`` line; ``docker compose`` stdout is discarded.
+    ``x-infra2`` files with a preview overlay are validated in both ``deploy`` and
+    ``preview`` modes.
     """
     run = run or subprocess.run
     env = {**os.environ, **CI_COMPOSE_ENV}
     failed: list[str] = []
     with tempfile.TemporaryDirectory(prefix="compose-validate-") as work:
         for compose_path in paths:
+            path_str = str(compose_path)
             print(f"Validating: {compose_path}", flush=True)
-            try:
-                cmd = config_command(compose_path, Path(work), compose_cmd=compose_cmd)
-            except ComposeSourceError as exc:
-                print(f"ERROR: {compose_path}: {exc}", file=sys.stderr)
-                failed.append(str(compose_path))
-                continue
-            if run(cmd, env=env, stdout=subprocess.DEVNULL).returncode != 0:
-                failed.append(str(compose_path))
+            modes = ["deploy"]
+            if _compose_has_preview_overlay(compose_path):
+                modes.append("preview")
+            for mode in modes:
+                if mode != "deploy":
+                    print(f"Validating ({mode}): {compose_path}", flush=True)
+                try:
+                    cmd = config_command(
+                        compose_path, Path(work), compose_cmd=compose_cmd, mode=mode
+                    )
+                except ComposeSourceError as exc:
+                    print(f"ERROR: {compose_path}: {exc}", file=sys.stderr)
+                    if path_str not in failed:
+                        failed.append(path_str)
+                    continue
+                if run(cmd, env=env, stdout=subprocess.DEVNULL).returncode != 0:
+                    if path_str not in failed:
+                        failed.append(path_str)
     return failed
 
 
-__all__ = ["CI_COMPOSE_ENV", "COMPOSE_CMD", "config_command", "validate"]
+__all__ = [
+    "CI_COMPOSE_ENV",
+    "COMPOSE_CMD",
+    "config_command",
+    "has_preview_overlay",
+    "validate",
+]

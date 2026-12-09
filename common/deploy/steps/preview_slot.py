@@ -360,6 +360,7 @@ def _wait_for_readiness(
     http_get=None,
     _sleep=time.sleep,
     _now=time.monotonic,
+    last_errors: dict[str, str] | None = None,
 ) -> bool:
     """Require every configured public surface and its exact deploy version."""
     raw_getter = http_get or _http_get
@@ -396,8 +397,13 @@ def _wait_for_readiness(
                     interval_seconds=0,
                     sleep=lambda _: None,
                 )
-            except RuntimeError:
+            except RuntimeError as exc:
                 all_ready = False
+                if last_errors is not None:
+                    last_errors[url] = str(exc)
+            else:
+                if last_errors is not None:
+                    last_errors.pop(url, None)
         if all_ready:
             return True
         if _now() >= deadline:
@@ -529,6 +535,7 @@ def execute_preview_up(
                     _sleep=dep.sleep,
                     min_started_at=trigger_epoch,
                 )
+            last_errors: dict[str, str] = {}
             healthy = _wait_for_readiness(
                 url,
                 config.readiness_probes,
@@ -538,11 +545,17 @@ def execute_preview_up(
                 http_get=dep.http_get,
                 _sleep=dep.sleep,
                 _now=dep.monotonic,
+                last_errors=last_errors,
             )
             if not healthy:
+                detail = "; ".join(
+                    err if err.startswith(probe_url) else f"{probe_url}: {err}"
+                    for probe_url, err in sorted(last_errors.items())
+                )
+                suffix = f" (last probe errors: {detail})" if detail else ""
                 raise TimeoutError(
                     f"preview {alias.alias} did not serve the requested deployment "
-                    f"identity within {opt.health_timeout}s"
+                    f"identity within {opt.health_timeout}s{suffix}"
                 )
 
     return PreviewSlotResult(

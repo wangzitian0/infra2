@@ -157,3 +157,50 @@ def test_ci_compose_env_holds_todo_preview_throwaway_secrets():
         name for name in config.throwaway_secrets if not CI_COMPOSE_ENV.get(name)
     ]
     assert missing == []
+
+
+def test_validate_runs_preview_mode_for_x_infra2_preview_stacks():
+    seen: list[tuple[list[str], str]] = []
+    todo_v4_15 = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
+
+    def fake_run(cmd, *, env, stdout):
+        assert stdout is subprocess.DEVNULL
+        assert {k: env[k] for k in CI_COMPOSE_ENV} == CI_COMPOSE_ENV
+        compiled_text = Path(cmd[cmd.index("-f") + 1]).read_text(encoding="utf-8")
+        assert "x-infra2" not in yaml.safe_load(compiled_text)
+        seen.append((list(cmd), compiled_text))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    assert validate([todo_v4_15], run=fake_run) == []
+    assert len(seen) == 2
+    assert "todo_v4_15-preview-db" not in seen[0][1]
+    assert "todo_v4_15-preview-db" in seen[1][1]
+
+
+def test_validate_fails_when_preview_mode_compile_fails(tmp_path, capsys):
+    bad = tmp_path / "compose.yaml"
+    bad.write_text(
+        "x-infra2:\n"
+        "  preview:\n"
+        "    db_container: demo-preview-db\n"
+        "services:\n"
+        "  app:\n"
+        "    image: ghcr.io/example/demo:v1\n"
+        "    x-routes:\n"
+        "      service: demo-app\n"
+        "      port: 8000\n"
+        "      routes:\n"
+        "        - name: demo-app\n"
+        "          rule: Host(`demo.example.com`)\n"
+        "          preview: false\n",
+        encoding="utf-8",
+    )
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **_kw):
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    assert validate([bad], run=fake_run) == [str(bad)]
+    assert len(seen) == 1
+    assert "x-infra2 compile failed" in capsys.readouterr().err

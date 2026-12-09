@@ -107,9 +107,8 @@ class PublicRouteFacet:
     """The owning service's public HTTP health surface, probed FROM INSIDE
     (#543, reversing #209's internal-public-probes-off decision).
 
-    Declared as a SINGLE ``public_route`` attribute on a Deployer that also
-    declares a ``subdomain`` (the registry fails closed on one without the
-    other). The alerting deployer derives the per-environment probe line —
+    Declared in a ``public_routes`` tuple on a Deployer that also declares a
+    ``subdomain`` (or explicit ``subdomain`` on the facet). The alerting deployer derives the per-environment probe line —
     ``https://{subdomain}{ENV_DOMAIN_SUFFIX}.{INTERNAL_DOMAIN}{path}`` with
     probe name ``{service}-public-route`` — into ``PUBLIC_ROUTE_PROBE_SPECS``
     (see ``common.observability.probe_specs.render_public_route_spec_text``). Environment

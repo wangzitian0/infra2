@@ -957,3 +957,25 @@ def test_compiled_preview_overrides_environment_and_db_after_secrets_env():
     )
     assert ta_env["APP_HOST"] == "truealpha-pr-5.truealpha.club"
     assert ta_env["S3_ENDPOINT"] == "http://platform-s3-staging:9000"
+
+
+def test_up_timeout_reports_last_probe_errors():
+    client = FakeDokploy(existing=None)
+
+    def broken_get(url, _timeout):
+        return 404, '{"detail":"Not Found"}'
+
+    with pytest.raises(TimeoutError) as exc_info:
+        pl.execute_preview_up(
+            "pr",
+            77,
+            code=FULL_SHA,
+            options=PreviewOptions(
+                service="truealpha/app", health_timeout=0, health_interval=1
+            ),
+            deps=PreviewDeps(client=client, domain="z.p", http_get=broken_get),
+        )
+    msg = str(exc_info.value)
+    assert "last probe errors:" in msg
+    assert "https://truealpha-pr-77.z.p/api/health" in msg
+    assert "404" in msg
