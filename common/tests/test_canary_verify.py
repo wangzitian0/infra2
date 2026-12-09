@@ -1726,15 +1726,15 @@ def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
 def test_restart_grace_seconds_covers_start_period_and_probe_interval() -> None:
     from common.observability.canary_verify import RESTART_GRACE_SECONDS
 
-    assert RESTART_GRACE_SECONDS == 105
+    assert RESTART_GRACE_SECONDS == 150
     started_iso = (FIXED_NOW - timedelta(seconds=800)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    within_grace = _signal(ok=10, fail=1, fail_age=800 - 105, ok_age=30)
+    within_grace = _signal(ok=10, fail=1, fail_age=800 - 150, ok_age=30)
     ok_report = _monitoring_report(
         within_grace, environment="production", container_started_at=started_iso
     )
     assert ok_report.monitoring.ok is True
 
-    beyond_grace = _signal(ok=10, fail=1, fail_age=800 - 106, ok_age=30)
+    beyond_grace = _signal(ok=10, fail=1, fail_age=800 - 151, ok_age=30)
     fail_report = _monitoring_report(
         beyond_grace, environment="production", container_started_at=started_iso
     )
