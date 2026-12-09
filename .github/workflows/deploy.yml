@@ -24,7 +24,7 @@ on:
         type: choice
         options: [staging, preview]
       version_ref:
-        description: "Version surface: pr-<N> or PR# (preview) | main (preview) | tag vX.Y.Z (staging; defaults to harness/repos.yaml for apps or latest infra2 tag for platform)"
+        description: "Version surface: main or a 40-hex commit on App main (preview) | pr-<N> or PR# (preview) | tag vX.Y.Z (staging; defaults to harness/repos.yaml for apps or latest infra2 tag for platform)"
         required: false
         default: ""
       iac_ref:

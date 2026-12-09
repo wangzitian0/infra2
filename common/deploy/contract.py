@@ -484,7 +484,8 @@ _ALL_REF_FORMS = _CODE_FORMS + _RELEASE_FORMS
 #   staging        — RELEASE tag only; staging mirrors prod (promote-not-rebuild), so a
 #                    code ref (branch/sha) fails closed just like prod.
 #   prod           — RELEASE tag only (vX.Y.Z); a code ref fails closed.
-#   preview/branch — a branch tip (default main) -> report-branch-<name>.
+#   preview/branch — App main: its tip (`main`, the default) or one commit that main
+#                    contains (a 40-hex sha) -> report-branch-main.
 #   preview/pr     — a PR number (resolve_pr -> the PR head image) -> report-pr-<N>.
 # Every preview slot is uniformly <kind>-<value>; `branch` (not a bare `main`) is what makes
 # that uniform — so downstream slot parsing/generation never special-cases the main tip.
@@ -492,10 +493,16 @@ DEPLOY_TYPES: dict[str, DeployTypeSpec] = {
     "staging": DeployTypeSpec("staging", env="staging", accepted_forms=_RELEASE_FORMS),
     "prod": DeployTypeSpec("prod", env="prod", accepted_forms=_RELEASE_FORMS),
     "preview": DeployTypeSpec(
-        "preview", env="preview", alias_kind=None, accepted_forms=("branch", "pr")
+        "preview",
+        env="preview",
+        alias_kind=None,
+        accepted_forms=("branch", "sha", "pr"),
     ),
     "preview/branch": DeployTypeSpec(
-        "preview/branch", env="preview", alias_kind="branch", accepted_forms=("branch",)
+        "preview/branch",
+        env="preview",
+        alias_kind="branch",
+        accepted_forms=("branch", "sha"),
     ),
     "preview/pr": DeployTypeSpec(
         "preview/pr", env="preview", alias_kind="pr", accepted_forms=("pr",)
