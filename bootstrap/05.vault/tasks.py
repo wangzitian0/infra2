@@ -604,11 +604,16 @@ def _redeploy_with_vault_creds(
 
 
 def _has_no_source(compose: dict[str, Any]) -> bool:
-    """True for a raw compose with no compose file: Dokploy has nothing to start."""
-    return (
-        compose.get("sourceType") == "raw"
-        and not str(compose.get("composeFile") or "").strip()
-    )
+    """True when Dokploy has nothing to start: no compose file and no repository.
+
+    A compose with a repository holds no compose file in Dokploy. A raw compose has no
+    repository to read, whatever its repository fields hold.
+    """
+    if str(compose.get("composeFile") or "").strip():
+        return False
+    if compose.get("sourceType") == "raw":
+        return True
+    return not (compose.get("repository") or compose.get("customGitUrl"))
 
 
 def _create_app_compose(
