@@ -465,11 +465,13 @@ def _env_name(options: dict[str, Any], key: str, default: str, where: str) -> st
 def _capability_env(name: str, options: dict[str, Any], where: str) -> dict[str, str]:
     """The environment block of one capability. Values keep `${...}` for Compose."""
     if name == "s3":
-        env = {"S3_ENDPOINT": "http://platform-s3${ENV_SUFFIX}:9000"}
+        env = {"S3_ENDPOINT": "${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}"}
         if _flag(options, "public", where):
             env = {
                 **env,
-                "S3_PUBLIC_ENDPOINT": "https://s3${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}",
+                "S3_PUBLIC_ENDPOINT": (
+                    "${S3_PUBLIC_ENDPOINT:-https://s3${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}}"
+                ),
             }
         return env
     if name == "openpanel":

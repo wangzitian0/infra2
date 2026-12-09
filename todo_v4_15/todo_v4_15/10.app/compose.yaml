@@ -44,7 +44,7 @@ services:
       STATUS_CACHE_TTL_SECONDS: ${STATUS_CACHE_TTL_SECONDS:-30}
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
       OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
-      AUTHENTIK_ENDPOINT: http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/
+      AUTHENTIK_ENDPOINT: ${AUTHENTIK_ENDPOINT:-http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}

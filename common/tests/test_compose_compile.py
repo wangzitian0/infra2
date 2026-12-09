@@ -51,7 +51,7 @@ X_INFRA2_FILES = {
 # The Canary image has no default hosts: /api/canary/status turns red when the compiled
 # todo service lacks one of these (REDIS_URL comes from Vault via _todo_template()).
 CANARY_HOSTS = {
-    "S3_ENDPOINT": "http://platform-s3${ENV_SUFFIX}:9000",
+    "S3_ENDPOINT": "${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}",
     "SIGNOZ_OTEL_COLLECTOR": "http://platform-signoz-otel-collector:13133",
     "OPENPANEL_HEALTH_URL": "http://platform-openpanel-api:3000/healthcheck",
     "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.zitian.party/api}",
@@ -472,6 +472,17 @@ def test_openpanel_capability_honors_injected_urls_over_internal_domain() -> Non
     assert (
         env["OPENPANEL_SCRIPT_URL"]
         == "${OPENPANEL_SCRIPT_URL:-https://openpanel.zitian.party/op1.js}"
+    )
+
+
+def test_s3_capability_honors_injected_endpoints() -> None:
+    """Preview injects Staging S3 endpoints, so x-capabilities.s3 keeps `${VAR:-...}`."""
+    source = _x_stack(**{"x-capabilities": {"s3": {"public": True}}})
+    env = yaml.safe_load(compile_stack(source))["services"]["app"]["environment"]
+    assert env["S3_ENDPOINT"] == "${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}"
+    assert (
+        env["S3_PUBLIC_ENDPOINT"]
+        == "${S3_PUBLIC_ENDPOINT:-https://s3${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}}"
     )
 
 

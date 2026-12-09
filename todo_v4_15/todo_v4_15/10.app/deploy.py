@@ -90,9 +90,14 @@ class AppDeployer(Deployer):
     def compose_env_overrides(
         cls, *, env: str, domain: str, env_suffix: str
     ) -> dict[str, str]:
-        """Set environment-scoped S3 bucket for shared S3 isolation."""
+        """Set environment-scoped S3 bucket and Preview Authentik endpoint."""
         bucket = "todo-v4-15" if env in ("production", "prod") else "todo-v4-15-staging"
-        return {"S3_BUCKET": bucket}
+        overrides = {"S3_BUCKET": bucket}
+        if env not in ("production", "prod", "staging"):
+            overrides["AUTHENTIK_ENDPOINT"] = (
+                "http://platform-authentik-server-staging:9000/-/health/live/"
+            )
+        return overrides
 
     @classmethod
     def compose_env_base(cls, env: dict | None = None) -> dict[str, str]:
