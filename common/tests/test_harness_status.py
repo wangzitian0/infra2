@@ -965,7 +965,9 @@ def test_train_gate_asks_at_staging_verified_tags_after_production(
     )
 
     one_fewer = observe(("v1.2.4", "v1.2.35", *newer[:-1]))
-    assert one_fewer.train_gate["staging_verified_tags"] == PROD_PROMPT_VERIFIED_TAGS - 1
+    assert (
+        one_fewer.train_gate["staging_verified_tags"] == PROD_PROMPT_VERIFIED_TAGS - 1
+    )
     assert one_fewer.train_gate["prod_gatekeeper"] == "SILENT"
 
     unreadable = observe(None)
@@ -975,14 +977,29 @@ def test_train_gate_asks_at_staging_verified_tags_after_production(
 
 def test_read_staging_verified_tags_keeps_successful_tag_trains(tmp_path: Path) -> None:
     runs = [
-        {"display_title": "Reconcile IaC Inputs (staging v3.2.126)", "conclusion": "success"},
-        {"display_title": "Reconcile IaC Inputs (staging main)", "conclusion": "success"},
-        {"display_title": "Reconcile IaC Inputs (PROD v3.2.121)", "conclusion": "success"},
-        {"display_title": "Reconcile IaC Inputs (staging v3.2.124)", "conclusion": "failure"},
+        {
+            "display_title": "Reconcile IaC Inputs (staging v3.2.126)",
+            "conclusion": "success",
+        },
+        {
+            "display_title": "Reconcile IaC Inputs (staging main)",
+            "conclusion": "success",
+        },
+        {
+            "display_title": "Reconcile IaC Inputs (PROD v3.2.121)",
+            "conclusion": "success",
+        },
+        {
+            "display_title": "Reconcile IaC Inputs (staging v3.2.124)",
+            "conclusion": "failure",
+        },
     ]
 
     def runner(argv, **_kwargs):
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"workflow_runs": runs}), "")
+        assert "?event=push&status=success" in argv[-1]
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps({"workflow_runs": runs}), ""
+        )
 
     assert read_staging_verified_tags(tmp_path, runner=runner) == ("v3.2.126",)
 

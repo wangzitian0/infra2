@@ -531,16 +531,14 @@ def _unpromoted_metrics(
     return (len(timestamps), age_hours)
 
 
-def _tag_key(tag: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in tag[1:].split("."))
-
-
 def _verified_after_production(
     items: list[RepositoryStatus],
     root: Path,
     reader: Callable[[Path], tuple[str, ...] | None],
 ) -> int | None:
     """Staging-verified release tags after the served production release of the root repository."""
+    from common.deploy.release_markers import version_key
+
     train = next((item for item in items if item.path == "."), None)
     prod_ref = ((train.served or {}).get("production") if train else None) or ""
     if not RELEASE_TAG_RE.fullmatch(prod_ref):
@@ -548,9 +546,9 @@ def _verified_after_production(
     tags = reader(root)
     if tags is None:
         return None
-    floor = _tag_key(prod_ref)
+    floor = version_key(prod_ref)
     return sum(
-        1 for tag in tags if RELEASE_TAG_RE.fullmatch(tag) and _tag_key(tag) > floor
+        1 for tag in tags if RELEASE_TAG_RE.fullmatch(tag) and version_key(tag) > floor
     )
 
 
@@ -737,7 +735,9 @@ def render_online_table(status: WorkspaceStatus) -> list[str]:
         verified = ""
         if "staging_verified_tags" in tg:
             count = tg["staging_verified_tags"]
-            verified = f"staging_verified_tags={'unknown' if count is None else count}  "
+            verified = (
+                f"staging_verified_tags={'unknown' if count is None else count}  "
+            )
         lines.append(
             f"train_gate: total_unpromoted_prs={tg['total_unpromoted_prs']}  "
             f"oldest_unpromoted_age={tg['oldest_unpromoted_age_hours']:.1f}h  "
