@@ -215,6 +215,7 @@
   "common/tests/test_todo_service.py": 1.1,
   "common/tests/test_tools_thin.py": 0.34,
   "common/tests/test_truealpha_app.py": 1.2,
+  "common/tests/test_truealpha_app_smoke.py": 0.02,
   "common/tests/test_truealpha_data_engine.py": 1.45,
   "common/tests/test_uvicorn_keepalive_timeout.py": 0.32,
   "common/tests/test_vault_agent_cache_bust.py": 2.25,
