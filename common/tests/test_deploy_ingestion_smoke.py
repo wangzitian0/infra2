@@ -137,20 +137,46 @@ def test_resolve_trace_seed_url_targets_app_backend_openapi() -> None:
     assert _resolve_trace_seed_url("missing/service", "-staging") is None
 
 
-def test_rewrite_otel_service_version_restores_previous_version() -> None:
-    from common.deploy.steps.app_rollout import _rewrite_otel_service_version
+def test_handle_post_deploy_failure_restores_otel_service_version() -> None:
+    from unittest.mock import MagicMock
 
-    raw = (
-        "deployment.environment=staging,"
-        "service.version=v0.3.52,"
-        "service.namespace=truealpha"
+    from common.core.service_identity import ServiceIdentity
+    from common.deploy.steps.app_rollout import _handle_post_deploy_failure
+
+    client = MagicMock()
+    identity = ServiceIdentity.build(
+        "truealpha/app",
+        "staging",
+        component="app",
+        service_name="truealpha-llm-service",
+        version="v0.3.52",
+        iac_ref="7" * 40,
     )
-    assert _rewrite_otel_service_version(raw, "v0.3.51") == (
-        "deployment.environment=staging,"
-        "service.version=v0.3.51,"
-        "service.namespace=truealpha"
+    env_vars = {
+        "IMAGE_TAG": "v0.3.52",
+        "GIT_COMMIT_SHA": "v0.3.52",
+        **identity.deploy_env(),
+        "OTEL_RESOURCE_ATTRIBUTES": identity.otel_resource_attributes(),
+    }
+    _handle_post_deploy_failure(
+        exc=RuntimeError("boom"),
+        client=client,
+        compose_id="comp-1",
+        service="truealpha/app",
+        deploy_environment="staging",
+        image_tag="v0.3.52",
+        previous_image_tag="v0.3.51",
+        previous_config_hash="abc",
+        previous_rollback_attempts=0,
+        env_vars=env_vars,
+        rollback_class="A",
+        pause_rollback=False,
+        max_rollback_attempts=2,
+        rollback_notifier=lambda _ev: None,
+        identity=identity,
     )
-    assert (
-        _rewrite_otel_service_version("deployment.environment=staging", "v0.3.51")
-        == "deployment.environment=staging,service.version=v0.3.51"
-    )
+    rolled = client.update_compose_env.call_args.kwargs["env_vars"]
+    assert rolled["IMAGE_TAG"] == "v0.3.51"
+    assert rolled["INFRA_SERVICE_VERSION"] == "v0.3.51"
+    assert "service.version=v0.3.51" in rolled["OTEL_RESOURCE_ATTRIBUTES"]
+    assert "service.version=v0.3.52" not in rolled["OTEL_RESOURCE_ATTRIBUTES"]

@@ -277,18 +277,6 @@ def _seed_trace_request(url: str, *, http_get: Any = None) -> None:
         getter(url)
 
 
-def _rewrite_otel_service_version(raw: str, version: str) -> str:
-    """Restore ``service.version`` in ``OTEL_RESOURCE_ATTRIBUTES`` on rollback."""
-    parts = [part for part in raw.split(",") if part]
-    updated = [
-        f"service.version={version}" if part.startswith("service.version=") else part
-        for part in parts
-    ]
-    if not any(part.startswith("service.version=") for part in updated):
-        updated.append(f"service.version={version}")
-    return ",".join(updated)
-
-
 def verify_public_health(
     url: str,
     *,
@@ -717,6 +705,7 @@ def _handle_post_deploy_failure(
     pause_rollback: bool,
     max_rollback_attempts: int,
     rollback_notifier: Callable[[dict[str, Any]], None] | None,
+    identity: ServiceIdentity | None = None,
 ) -> None:
     """Apply rollback safety brake, Class C gate, circuit breaker, and notification."""
     reason = str(exc)
@@ -793,10 +782,20 @@ def _handle_post_deploy_failure(
     rollback_env["IMAGE_TAG"] = previous_image_tag
     rollback_env["GIT_COMMIT_SHA"] = previous_image_tag
     rollback_env["INFRA_SERVICE_VERSION"] = previous_image_tag
-    if raw_otel := rollback_env.get("OTEL_RESOURCE_ATTRIBUTES"):
-        rollback_env["OTEL_RESOURCE_ATTRIBUTES"] = _rewrite_otel_service_version(
-            raw_otel, previous_image_tag
+    if identity is not None:
+        rollback_identity = ServiceIdentity.build(
+            identity.service_id,
+            identity.environment,
+            component=identity.component,
+            service_name=identity.service_name,
+            version=previous_image_tag,
+            iac_ref=identity.iac_ref,
         )
+        rollback_env.update(rollback_identity.deploy_env())
+        if "OTEL_RESOURCE_ATTRIBUTES" in rollback_env:
+            rollback_env["OTEL_RESOURCE_ATTRIBUTES"] = (
+                rollback_identity.otel_resource_attributes()
+            )
     rollback_env["ROLLBACK_ATTEMPTS"] = str(attempt)
     if previous_config_hash is None:
         rollback_env.pop("CONFIGURATION_SHA256", None)
@@ -1033,6 +1032,7 @@ def execute_fixed_rollout(
                 pause_rollback=opt.pause_rollback,
                 max_rollback_attempts=opt.max_rollback_attempts,
                 rollback_notifier=dep.rollback_notifier,
+                identity=identity,
             )
             raise
 
