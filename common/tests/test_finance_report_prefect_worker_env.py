@@ -147,7 +147,7 @@ def test_s3_endpoints_isolate_staging_and_preview_from_production() -> None:
     assert frontend_env.get("GIT_COMMIT_SHA") == "${GIT_COMMIT_SHA:-unknown}"
 
     preview_env = build_preview_env_vars(
-        preview_alias("pr", "5"),
+        preview_alias("branch", "main"),
         service="finance_report/app",
         sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
         domain="zitian.party",
@@ -177,7 +177,7 @@ def test_preview_backend_disables_storage_sweep_and_raises_rate_limit() -> None:
     )
 
     preview_env = build_preview_env_vars(
-        preview_alias("pr", "5"),
+        preview_alias("branch", "main"),
         service="finance_report/app",
         sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
         domain="zitian.party",

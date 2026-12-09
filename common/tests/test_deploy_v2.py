@@ -1,7 +1,7 @@
 """Infra-009: unified deploy front door (deploy_v2) — the (type × version_ref) matrix.
 
 Tests routing / form-gating / image_ref threading / gates / data-lane red lines. The
-network resolvers (resolve_image_ref / resolve_pr / resolve_to_sha) and the backends
+network resolvers (resolve_image_ref / resolve_to_sha) and the backends
 (common.deploy.preview.up, common.deploy.promote.deploy) are monkeypatched, so NO git/Dokploy/HTTP
 call happens — classify_ref stays real, so form validation is exercised for real.
 """
@@ -73,12 +73,6 @@ def _fake_resolve_image_ref(ref, **_kw):
         s = ref.strip().lower()
         return ResolvedRef(sha=s, image_ref=s[:7], form=form)
     return ResolvedRef(sha=SHA_CODE, image_ref=SHA_CODE[:7], form=form)
-
-
-def _fake_resolve_pr(pr, **_kw):
-    if not (str(pr).strip().isdigit() and int(pr) > 0):
-        raise ValueError(f"PR number must be a positive integer, got {pr!r}")
-    return ResolvedRef(sha=SHA_CODE, image_ref=SHA_CODE[:7], form="pr")
 
 
 @dataclass
@@ -154,7 +148,6 @@ def calls(monkeypatch):
     )
     monkeypatch.setattr(dv2, "_wait_for_image_dependencies", fake_wait)
     monkeypatch.setattr(dv2, "resolve_image_ref", _fake_resolve_image_ref)
-    monkeypatch.setattr(dv2, "resolve_pr", _fake_resolve_pr)
     monkeypatch.setattr(dv2, "resolve_to_sha", lambda ref, **kw: SHA_IAC)
     monkeypatch.setattr(dv2, "newest_release_tag", lambda **kw: "v0.0.0")
     monkeypatch.setattr(dv2, "verify_app_manifests", lambda *a, **kw: {})
@@ -776,22 +769,10 @@ def test_preview_branch_defaults_version_ref_to_main(calls):
     assert res.target.sub_domain == "report-branch-main"
 
 
-def test_preview_pr_uses_resolve_pr_and_pr_slot(calls):
-    res = _deploy(deploy_type="preview/pr", version_ref=7)
-    assert res.target.sub_domain == "report-pr-7"
-    assert calls["preview"]["kind"] == "pr" and calls["preview"]["value"] == 7
-    assert calls["preview"]["code"] == SHA_CODE
-
-
-def test_preview_pr_rejects_non_numeric(calls):
-    with pytest.raises(ValueError, match="PR number"):
-        _deploy(deploy_type="preview/pr", version_ref="main")
-    assert calls["preview"] is None
-
-
 @pytest.mark.parametrize("retired_type", ["preview/commit", "preview/tag", "canary"])
 def test_retired_preview_and_canary_types_rejected(calls, retired_type):
-    # #1500: preview/commit, preview/tag, and canary are retired; only preview/branch and preview/pr remain
+    # #1500: preview/commit, preview/tag, and canary are retired; only preview and
+    # preview/branch remain (#2321).
     with pytest.raises(ValueError, match="unknown deploy type"):
         _deploy(deploy_type=retired_type, version_ref="main")
     assert calls["preview"] is None
@@ -801,19 +782,15 @@ def test_retired_preview_and_canary_types_rejected(calls, retired_type):
 
 
 def test_iac_branch_ref_is_cloned_verbatim(calls):
-    _deploy(deploy_type="preview/pr", version_ref=7, iac_ref="v1.2.3")
+    _deploy(deploy_type="preview/branch", version_ref="main", iac_ref="v1.2.3")
     assert calls["preview"]["branch"] == "v1.2.3"
 
 
-@pytest.mark.parametrize("preview_type", ["preview/pr", "preview/branch"])
+@pytest.mark.parametrize("preview_type", ["preview", "preview/branch"])
 def test_preview_rejects_bare_sha_iac_ref(calls, preview_type):
     # #1500 (AC4): preview requires a branch or release-tag iac_ref; bare 40-hex SHAs cannot be cloned by git clone -b
     with pytest.raises(ValueError, match="requires a branch or release-tag iac_ref"):
-        _deploy(
-            deploy_type=preview_type,
-            version_ref=7 if preview_type == "preview/pr" else "main",
-            iac_ref="d" * 40,
-        )
+        _deploy(deploy_type=preview_type, version_ref="main", iac_ref="d" * 40)
     assert calls["preview"] is None
 
 
@@ -951,14 +928,6 @@ def test_truealpha_preview_routes_to_preview_backend_with_its_own_service(calls)
     )
     assert calls["fixed"] is None
     assert calls["preview"]["service"] == "truealpha/app"
-
-
-def test_truealpha_preview_pr_routes_to_preview_backend_too(calls):
-    _deploy(service="truealpha/app", deploy_type="preview/pr", version_ref=42)
-    assert calls["fixed"] is None
-    assert calls["preview"]["service"] == "truealpha/app"
-    assert calls["preview"]["kind"] == "pr"
-    assert calls["preview"]["value"] == 42
 
 
 def test_unknown_service_rejected(calls):
@@ -1113,9 +1082,9 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
             "--service",
             "platform/todo",
             "--type",
-            "preview/pr",
+            "preview/branch",
             "--version-ref",
-            "7",
+            "main",
             "--iac-ref",
             "main",
             "--domain",
@@ -1341,7 +1310,7 @@ def test_cli_down_exits_nonzero_when_slot_containers_survive(monkeypatch, capsys
             )
         ),
     )
-    argv = ["--type", "preview/pr", "--version-ref", "5", "--iac-ref", "main"]
+    argv = ["--type", "preview/branch", "--version-ref", "main", "--iac-ref", "main"]
     rc = dv2.main([*argv, "--domain", "zp.io", "--down"])
     assert rc == 1
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
@@ -1392,7 +1361,8 @@ def test_cli_down_via_iac_runner_fails_closed_when_runner_fails_or_empty(
     )
 
     rc = dv2.main(
-        ["--type", "preview/pr", "--version-ref", "5", "--domain", "zp.io", "--down"]
+        ["--type", "preview/branch", "--version-ref", "main", "--domain", "zp.io"]
+        + ["--down"]
     )
     assert rc == 1
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
@@ -1504,9 +1474,9 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
     rc = dv2.main(
         [
             "--type",
-            "preview/pr",
+            "preview/branch",
             "--version-ref",
-            "5",
+            "main",
             "--iac-ref",
             "main",
             "--domain",
@@ -1517,14 +1487,14 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
 
     assert rc == 0
     assert rec == {
-        "kind": "pr",
-        "value": "5",
+        "kind": "branch",
+        "value": "main",
         "domain": "zp.io",
         "client": "client@cloud.zitian.party",
         "service": "finance_report/app",
     }
     out = json.loads(capsys.readouterr().out)
-    assert out["action"] == "down" and out["alias"] == "pr-5"
+    assert out["action"] == "down" and out["alias"] == "branch-main"
 
 
 @pytest.mark.parametrize(
@@ -1532,6 +1502,8 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
     [
         ("staging", "v1.2.3", "zp.io", "--down only tears down preview"),
         ("preview/branch", "main", "bad domain", "invalid domain"),
+        # #2321: each Preview type checks the form of its version_ref.
+        ("preview/branch", "typo-branch", "zp.io", "unrecognized deploy ref"),
     ],
 )
 def test_cli_down_rejects_invalid_targets_before_client(
@@ -1543,6 +1515,11 @@ def test_cli_down_rejects_invalid_targets_before_client(
         dk,
         "get_dokploy",
         lambda host: pytest.fail("must not build a client for an invalid --down"),
+    )
+    monkeypatch.setattr(
+        dv2,
+        "_trigger_and_poll",
+        lambda *a, **kw: pytest.fail("must not call the runner for an invalid --down"),
     )
     rc = dv2.main(
         [
@@ -1813,14 +1790,14 @@ def test_platform_preview_routes_to_runner_preview(monkeypatch, calls):
     monkeypatch.setattr(
         dv2, "trigger_platform_deploy", lambda **kw: trigger.append(kw) or {}
     )
-    res = _deploy(service="platform/todo", deploy_type="preview/pr", version_ref=5)
+    res = _deploy(service="platform/todo", deploy_type="preview/branch", version_ref="")
     assert trigger == []
     assert res.backend == "sync-pipeline"
     preview = calls["preview"]
     assert (preview["service"], preview["kind"], str(preview["value"])) == (
         "platform/todo",
-        "pr",
-        "5",
+        "branch",
+        "main",
     )
     assert preview["code"] == SHA_IAC and preview["repo"] == dv2._INFRA2_REPO
 
@@ -1828,7 +1805,7 @@ def test_platform_preview_routes_to_runner_preview(monkeypatch, calls):
 def test_platform_preview_without_registry_entry_fails_before_side_effects(calls):
     # The registry is the capability: platform/redis has no Preview entry.
     with pytest.raises(ValueError, match="no preview config registered"):
-        _deploy(service="platform/redis", deploy_type="preview/pr", version_ref=5)
+        _deploy(service="platform/redis", deploy_type="preview/branch", version_ref="")
     assert calls["preview"] is None
 
 
@@ -1836,7 +1813,7 @@ def test_platform_staging_still_rejects_a_non_deployable_env(monkeypatch):
     with pytest.raises(ValueError, match="staging/prod only"):
         dv2._deploy_platform(
             "platform/redis",
-            "preview/pr",
+            "preview/branch",
             "main",
             options=DeployOptions(wait=False, timeout=1, triggered_by="t"),
             deps=DeployDeps(iac_runner_url="", iac_webhook_secret=""),
@@ -1852,7 +1829,6 @@ def test_platform_infra2_service_uses_single_version_ref_and_rejects_conflict(
         raise AssertionError("platform must not resolve app version_ref")
 
     monkeypatch.setattr(dv2, "resolve_image_ref", boom)
-    monkeypatch.setattr(dv2, "resolve_pr", boom)
     sent, _res = _platform(monkeypatch, version_ref="v0.0.0")
     assert sent["ref"] == SHA_IAC
     assert sent.get("version_ref") is None
@@ -2114,10 +2090,10 @@ def test_platform_forwards_only_an_app_release_as_version_ref(monkeypatch):
         )
 
 
-def test_orthogonal_preview_type_resolves_branch_and_pr_and_defaults_iac_ref(
+def test_orthogonal_preview_type_resolves_branch_and_defaults_iac_ref(
     calls, monkeypatch
 ):
-    """#1781: callers can pass deploy_type='preview' with version_ref='main' or 'pr-7'."""
+    """#1781: callers can pass deploy_type='preview' with version_ref='main'."""
     res_branch = deploy_v2(
         service="finance_report/app",
         deploy_type="preview",
@@ -2127,24 +2103,15 @@ def test_orthogonal_preview_type_resolves_branch_and_pr_and_defaults_iac_ref(
     assert res_branch.target.sub_domain == "report-branch-main"
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
 
-    res_pr = deploy_v2(
-        service="finance_report/app",
-        deploy_type="preview",
-        version_ref="pr-7",
-        deps=DeployDeps(client=object()),
-    )
-    assert res_pr.target.sub_domain == "report-pr-7"
-    assert calls["preview"]["kind"] == "pr" and calls["preview"]["value"] == 7
-
     res_todo = deploy_v2(
         service="platform/todo",
         deploy_type="preview",
-        version_ref="pr-42",
+        version_ref="main",
         deps=DeployDeps(client=object()),
     )
     assert res_todo.backend == "sync-pipeline"
     assert calls["preview"]["service"] == "platform/todo"
-    assert calls["preview"]["value"] == 42
+    assert calls["preview"]["value"] == "main"
 
 
 def test_deploy_v2_signature_collapsed_rejects_flat_legacy_kwargs(calls):
@@ -2643,8 +2610,8 @@ def test_preview_and_promote_derive_repo_when_repo_is_none(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="stop-after-resolve"):
         preview_mod.execute_preview_up(
-            "pr",
-            "999",
+            "branch",
+            "main",
             code=SHA_CODE,
             options=PreviewOptions(service="truealpha/app"),
             deps=PreviewDeps(client=object(), domain="zitian.party", repo=None),

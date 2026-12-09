@@ -133,7 +133,7 @@ def _validate_request(env: str, ref: str, secret: str, base_url: str) -> None:
 
 
 def _validate_version_ref(version_ref: str, *, allow_preview_refs: bool = False) -> str:
-    """Validate version_ref as tag/sha (or branch/pr when preview/rollout actions allow)."""
+    """Validate version_ref as tag/sha (or branch when preview/rollout actions allow)."""
     candidate = str(version_ref).strip()
     try:
         form = classify_ref(candidate)
@@ -141,7 +141,7 @@ def _validate_version_ref(version_ref: str, *, allow_preview_refs: bool = False)
         raise ValueError(
             f"version_ref must be a vX.Y.Z tag or a 7-40 hex commit sha, got {version_ref!r}"
         ) from exc
-    allowed = ("tag", "sha", "branch", "pr") if allow_preview_refs else ("tag", "sha")
+    allowed = ("tag", "sha", "branch") if allow_preview_refs else ("tag", "sha")
     if form not in allowed:
         raise ValueError(
             f"version_ref must be a vX.Y.Z tag or a 7-40 hex commit sha, got {version_ref!r}"

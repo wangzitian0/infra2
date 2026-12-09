@@ -267,8 +267,8 @@ def _build_env(env_name: str, *, named: bool) -> dict[str, str | None]:
 def _routing_tier(norm: str) -> str:
     """Return the routing tier for a normalized env name.
 
-    A preview alias (``pr_5``, ``branch_main``, ``canary_preview``) keeps its slot token,
-    so ``resolve_app_hostname`` builds ``{slug}-pr-5`` and not ``{slug}-preview``.
+    A preview alias (``branch_main``, ``canary_preview``) keeps its slot token,
+    so ``resolve_app_hostname`` builds ``{slug}-branch-main`` and not ``{slug}-preview``.
     """
     from common.deploy.routing import is_preview_alias
 
@@ -387,8 +387,6 @@ def normalize_env_name(value: str | None) -> str:
         return "preview"
     if val in ("canary", "canary-preview", "canary_preview"):
         return "canary_preview"
-    if val.startswith("pr-") or val.startswith("pr_"):
-        return val.replace("-", "_")
     if val.startswith("preview-") or val.startswith("preview_"):
         return val.replace("-", "_")
     if val.startswith("branch-") or val.startswith("branch_"):

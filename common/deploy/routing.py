@@ -9,10 +9,10 @@ from infra2_sdk.config import EnvironmentTier, resolve_tier
 
 CANARY_SLOT = "canary-preview"
 _PREVIEW_ALIAS_RE = re.compile(
-    r"\A(?:branch-[a-z0-9][a-z0-9_-]*|pr-[1-9][0-9]*|commit-[0-9a-f]{7,40}|tag-v[0-9]+-[0-9]+-[0-9]+)\Z"
+    r"\A(?:branch-[a-z0-9][a-z0-9_-]*|commit-[0-9a-f]{7,40}|tag-v[0-9]+-[0-9]+-[0-9]+)\Z"
 )
 _UNDERSCORE_PREVIEW_PREFIX_RE = re.compile(
-    r"\A(?P<prefix>branch|pr|commit|tag)_(?P<rest>[a-z0-9][a-z0-9._-]*)\Z"
+    r"\A(?P<prefix>branch|commit|tag)_(?P<rest>[a-z0-9][a-z0-9._-]*)\Z"
 )
 
 
@@ -85,11 +85,7 @@ def resolve_app_hostname(
         return f"{slug}-staging.{base_domain}"
     if canonical_tier is EnvironmentTier.PREVIEW:
         if slot_id is not None:
-            clean_slot = (
-                f"pr-{slot_id}"
-                if isinstance(slot_id, int)
-                else str(slot_id).strip().lower()
-            )
+            clean_slot = str(slot_id).strip().lower()
             if is_preview_alias(clean_slot):
                 return f"{slug}-{_canonicalize_preview_alias(clean_slot)}.{base_domain}"
             return f"{slug}-preview-{clean_slot}.{base_domain}"
@@ -168,8 +164,6 @@ def derive_preview_coordinates(
         else:
             if is_preview_alias(raw_tier):
                 slot_label = _canonicalize_preview_alias(raw_tier)
-            elif isinstance(slot_id, int):
-                slot_label = f"pr-{slot_id}"
             elif slot_str and is_preview_alias(slot_str):
                 slot_label = _canonicalize_preview_alias(slot_str)
             elif slot_str:

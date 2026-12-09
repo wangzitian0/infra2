@@ -47,8 +47,8 @@ def resolve_probe_environment(*overrides: str) -> str:
     probe passes ``OBS_ROUNDTRIP_ENV`` here.
 
     Blank values count as unset. ``prod`` becomes ``production``, ``stg`` becomes
-    ``staging``, and a preview slot such as ``pr-5`` becomes ``pr_5``. The result is
-    ``production``, ``staging``, ``preview`` or a preview slot.
+    ``staging``, and a preview slot such as ``branch-main`` becomes ``branch_main``.
+    The result is ``production``, ``staging``, ``preview`` or a preview slot.
 
     Raises ``EnvironmentNotSetError`` when no variable holds a value. Raises
     ``ValueError`` when the first variable that holds a value names no known environment.
@@ -82,6 +82,6 @@ def _known_environment(name: str, raw: str, names: tuple[str, ...]) -> str:
 def _unknown_message(name: str, raw: str, names: tuple[str, ...]) -> str:
     return (
         f"{name}={raw!r} names no known environment. "
-        "Use production, staging, preview, or a preview slot such as pr-5. "
+        "Use production, staging, preview, or a preview slot such as branch-main. "
         f"The variables read, in order, are: {', '.join(names)}."
     )

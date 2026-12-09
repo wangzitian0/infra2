@@ -155,8 +155,8 @@ def test_up_fast_fails_when_dokploy_reports_deploy_error():
 
     with pytest.raises(RuntimeError, match="rollout entered error"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             options=PreviewOptions(health_timeout=600, health_interval=10),
             deps=PreviewDeps(
@@ -264,8 +264,8 @@ def test_preview_backend_health_budget_covers_measured_cold_start():
 def test_up_creates_compose_when_absent_and_deploys():
     client = FakeDokploy(existing=None)
     result = pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(
             client=client,
@@ -279,8 +279,8 @@ def test_up_creates_compose_when_absent_and_deploys():
     # here; passing them to create is the bug that left a first-ever preview source-less.
     assert len(client.created) == 1
     created = client.created[0]
-    assert created["name"] == "finance-report-preview-pr-5"
-    assert created["app_name"] == "finance-report-preview-pr-5"
+    assert created["name"] == "finance-report-preview-branch-main"
+    assert created["app_name"] == "finance-report-preview-branch-main"
     assert created["environment_id"] == "env-preview"
     assert created["source_type"] == "raw"
     assert len(client.updated) == 1
@@ -296,10 +296,10 @@ def test_up_creates_compose_when_absent_and_deploys():
     assert client.deployed == ["cmp-new"]
     # result identity
     assert result.action == "up"
-    assert result.alias == "pr-5"
+    assert result.alias == "branch-main"
     assert result.compose_id == "cmp-new"
     assert result.sha == FULL_SHA
-    assert result.url == "https://report-pr-5.zitian.party"
+    assert result.url == "https://report-branch-main.zitian.party"
     assert result.healthy is True
 
 
@@ -312,8 +312,8 @@ def test_up_adopts_deterministic_compose_after_create_timeout():
 
     client = CreateTimedOutAfterCommit(existing=None)
     result = pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         options=PreviewOptions(wait=False),
         deps=PreviewDeps(client=client, domain="zitian.party"),
@@ -345,8 +345,8 @@ def test_up_retries_alias_read_after_ambiguous_create_until_commit_is_visible():
     sleeps: list[int] = []
     client = EventuallyVisibleCreate(existing=None)
     result = pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         options=PreviewOptions(wait=False),
         deps=PreviewDeps(client=client, domain="zitian.party", sleep=sleeps.append),
@@ -366,8 +366,8 @@ def test_up_preserves_create_timeout_when_alias_did_not_appear():
     client = CreateTimedOutBeforeCommit(existing=None)
     with pytest.raises(httpx.ReadTimeout, match="create never committed"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             options=PreviewOptions(wait=False),
             deps=PreviewDeps(
@@ -492,8 +492,8 @@ def test_up_self_provisions_the_preview_environment():
     # a fresh box needs no out-of-band env-ensure step.
     client = FakeDokploy(existing=None)
     pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
     )
@@ -506,8 +506,8 @@ def test_up_fails_closed_when_source_env_app_compose_missing():
     client = FakeDokploy(existing=None, source_app=False)
     with pytest.raises(RuntimeError, match="cannot source preview Vault creds"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
         )
@@ -519,8 +519,8 @@ def test_up_fails_closed_when_source_env_has_no_vault_creds():
     client = FakeDokploy(existing=None, source_creds=False)
     with pytest.raises(RuntimeError, match="missing Vault creds"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
         )
@@ -532,8 +532,8 @@ def test_up_injects_source_env_vault_creds():
     # staging runs with), read off that env's app compose and merged into the preview env.
     client = FakeDokploy(existing=None)
     pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
     )
@@ -589,14 +589,18 @@ def test_up_updates_existing_compose_in_place():
 def test_up_looks_up_compose_by_deterministic_preview_name():
     client = FakeDokploy(existing=None)
     pl.execute_preview_up(
-        "pr",
-        7,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
     )
     # the alias is looked up by its deterministic name in the preview env (alongside the
     # source-app creds lookup, which is a separate find)
-    assert ("finance-report-preview-pr-7", "finance_report", "preview") in client.found
+    assert (
+        "finance-report-preview-branch-main",
+        "finance_report",
+        "preview",
+    ) in client.found
 
 
 # --- up: ordering + gates --------------------------------------------------------
@@ -606,8 +610,8 @@ def test_up_no_wait_skips_health_check():
     called = []
     client = FakeDokploy(existing=None)
     result = pl.execute_preview_up(
-        "pr",
-        5,
+        "branch",
+        "main",
         code="main",
         options=PreviewOptions(wait=False),
         deps=PreviewDeps(
@@ -625,8 +629,8 @@ def test_up_raises_when_health_never_passes():
     client = FakeDokploy(existing=None)
     with pytest.raises(TimeoutError, match="requested deployment identity"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             options=PreviewOptions(health_timeout=600),
             deps=PreviewDeps(
@@ -645,8 +649,8 @@ def test_up_rejects_bad_domain_before_any_side_effect():
     client = FakeDokploy(existing=None)
     with pytest.raises(ValueError, match="invalid domain"):
         pl.execute_preview_up(
-            "pr",
-            5,
+            "branch",
+            "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p\nINJECT=1"),
         )
@@ -675,16 +679,16 @@ def test_up_fails_closed_if_environment_cannot_be_ensured():
     client = FakeDokploy(existing=None, environment_id=None)
     with pytest.raises(RuntimeError, match="could not ensure"):
         pl.execute_preview_up(
-            "pr", 5, code="main", deps=PreviewDeps(client=client, domain="z.p")
+            "branch", "main", code="main", deps=PreviewDeps(client=client, domain="z.p")
         )
     assert client.created == []
 
 
 def test_up_invalid_alias_makes_no_calls():
     client = FakeDokploy(existing=None)
-    with pytest.raises(ValueError, match="positive PR number"):
+    with pytest.raises(ValueError, match="needs a branch name"):
         pl.execute_preview_up(
-            "pr", "0", code="main", deps=PreviewDeps(client=client, domain="z.p")
+            "branch", "a b", code="main", deps=PreviewDeps(client=client, domain="z.p")
         )
     assert client.created == []
     assert client.deployed == []
@@ -703,7 +707,7 @@ def test_up_signature_collapsed_rejects_flat_legacy_kwargs():
         {"service": "truealpha/app"},
     ):
         with pytest.raises(TypeError, match="unexpected keyword argument"):
-            pl.execute_preview_up("pr", 5, code="main", **bad_kw)
+            pl.execute_preview_up("branch", "main", code="main", **bad_kw)
 
 
 # --- down: teardown destroys the ephemeral DB volume -----------------------------
@@ -711,10 +715,12 @@ def test_up_signature_collapsed_rejects_flat_legacy_kwargs():
 
 def test_down_deletes_compose_with_volumes():
     client = FakeDokploy(existing={"composeId": "cmp-existing"})
-    result = pl.execute_preview_down("pr", 5, domain="zitian.party", client=client)
+    result = pl.execute_preview_down(
+        "branch", "main", domain="zitian.party", client=client
+    )
     assert client.deleted == [("cmp-existing", True)]  # delete_volumes=True
     assert result.action == "down"
-    assert result.alias == "pr-5"
+    assert result.alias == "branch-main"
     assert result.compose_id == "cmp-existing"
 
 
@@ -726,31 +732,6 @@ def test_down_is_idempotent_when_alias_absent():
     assert client.deleted == []  # nothing to delete -> no call
     assert result.compose_id is None
     assert result.url == "https://report-branch-feat-test-branch.zitian.party"
-
-
-def test_down_ignores_legacy_bare_pr_compose_in_test_env():
-    """Teardown looks up only the canonical preview compose name in preview env."""
-
-    class LegacyTestEnvDokploy(FakeDokploy):
-        def find_compose_by_name(self, name, project_name=None, env_name=None):
-            self.found.append((name, project_name, env_name))
-            if (
-                name == "pr-2656"
-                and project_name == "finance_report"
-                and env_name == "test"
-            ):
-                return {"composeId": "DSJ7jnbs8zz39s545ahmL"}
-            return None
-
-    fake = LegacyTestEnvDokploy(existing=None)
-    result = pl.execute_preview_down("pr", 2656, domain="zitian.party", client=fake)
-
-    assert fake.found == [
-        ("finance-report-preview-pr-2656", "finance_report", "preview")
-    ]
-    assert fake.deleted == []
-    assert result.compose_id is None
-    assert result.alias == "pr-2656"
 
 
 def test_down_fails_when_container_remains_after_second_read(monkeypatch):
@@ -767,12 +748,12 @@ def test_down_fails_when_container_remains_after_second_read(monkeypatch):
             self.reads += 1
             if self.reads == 1:
                 return []
-            return [{"name": "/finance-report-pr-5"}]
+            return [{"name": "/finance-report-branch-main"}]
 
     unit_client = SecondReadSurvivorDokploy()
     res = pl.execute_preview_down(
-        "pr",
-        5,
+        "branch",
+        "main",
         domain="zitian.party",
         client=unit_client,
         attempts=2,
@@ -787,9 +768,9 @@ def test_down_fails_when_container_remains_after_second_read(monkeypatch):
     rc = deploy_v2.main(
         [
             "--type",
-            "preview/pr",
+            "preview/branch",
             "--version-ref",
-            "5",
+            "main",
             "--iac-ref",
             "main",
             "--domain",
@@ -950,12 +931,12 @@ def test_compiled_preview_overrides_environment_and_db_after_secrets_env():
     assert "/pr-" not in ta_tmpl
 
     ta_env = pl.build_preview_env_vars(
-        preview_alias("pr", "5"),
+        preview_alias("branch", "main"),
         service="truealpha/app",
         sha=FULL_SHA,
         domain="truealpha.club",
     )
-    assert ta_env["APP_HOST"] == "truealpha-pr-5.truealpha.club"
+    assert ta_env["APP_HOST"] == "truealpha-branch-main.truealpha.club"
     assert ta_env["S3_ENDPOINT"] == "http://platform-s3-staging:9000"
 
 
@@ -967,8 +948,8 @@ def test_up_timeout_reports_last_probe_errors():
 
     with pytest.raises(TimeoutError) as exc_info:
         pl.execute_preview_up(
-            "pr",
-            77,
+            "branch",
+            "main",
             code=FULL_SHA,
             options=PreviewOptions(
                 service="truealpha/app", health_timeout=0, health_interval=1
@@ -977,5 +958,5 @@ def test_up_timeout_reports_last_probe_errors():
         )
     msg = str(exc_info.value)
     assert "last probe errors:" in msg
-    assert "https://truealpha-pr-77.z.p/api/health" in msg
+    assert "https://truealpha-branch-main.z.p/api/health" in msg
     assert "404" in msg

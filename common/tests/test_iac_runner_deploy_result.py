@@ -2624,11 +2624,11 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
         "mode": "preview",
         "action": "up",
         "service": "finance_report/app",
-        "alias_kind": "pr",
-        "alias_value": "5",
+        "alias_kind": "branch",
+        "alias_value": "main",
     }
     key = webhook_server._deployment_key(
-        "preview", ref, ["finance_report/app"], "5", "up", sync_spec=sync_spec
+        "preview", ref, ["finance_report/app"], "main", "up", sync_spec=sync_spec
     )
     webhook_server._in_flight_deploys.add(key)
     try:
@@ -2640,7 +2640,7 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
                 "ref": ref,
                 "action": "up",
                 "wait": True,
-                "version_ref": "5",
+                "version_ref": "main",
                 "services": ["finance_report/app"],
                 "sync_spec": sync_spec,
             },

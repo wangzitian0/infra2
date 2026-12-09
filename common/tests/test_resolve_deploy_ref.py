@@ -24,10 +24,6 @@ class _BoundRefs:
     def resolve_image_ref(ref: str, *, repo: str = DEFAULT_REPO, **kwargs):
         return refs.resolve_image_ref(ref, repo=repo, **kwargs)
 
-    @staticmethod
-    def resolve_pr(pr_number, *, repo: str = DEFAULT_REPO, **kwargs):
-        return refs.resolve_pr(pr_number, repo=repo, **kwargs)
-
 
 r = _BoundRefs()
 
@@ -67,8 +63,21 @@ def test_classify_ref_recognizes_the_surface(ref, expected_kind):
 @pytest.mark.parametrize(
     "bad",
     # release/x.y is retired: staging/prod deploy tags only, so it is no longer a
-    # recognized surface form.
-    ["", "   ", "develop", "release/1", "release/1.2", "v1.2", "xyz", "1.2.3"],
+    # recognized surface form. The pull-request forms pr-<N> and a 1-6 digit number
+    # are retired too (#2321).
+    [
+        "",
+        "   ",
+        "develop",
+        "release/1",
+        "release/1.2",
+        "v1.2",
+        "xyz",
+        "1.2.3",
+        "pr-7",
+        "7",
+        "123456",
+    ],
 )
 def test_classify_ref_rejects_unknown_shapes(bad):
     with pytest.raises(ValueError):
@@ -252,18 +261,3 @@ def test_resolve_image_ref_tag_uses_the_tag():
     rr = r.resolve_image_ref("v1.2.3", runner=runner)
     # release artifacts are pulled BY TAG (the retained image), sha stays the identity
     assert rr.image_ref == "v1.2.3" and rr.sha == "3" * 40 and rr.form == "tag"
-
-
-def test_resolve_pr_uses_pull_head_short_sha():
-    runner = FakeRunner(stdout="9" * 40 + "\trefs/pull/7/head\n")
-    rr = r.resolve_pr(7, runner=runner)
-    assert rr.sha == "9" * 40 and rr.image_ref == "9999999" and rr.form == "pr"
-
-
-def test_resolve_pr_rejects_bad_number():
-    import pytest
-
-    with pytest.raises(ValueError, match="positive integer"):
-        r.resolve_pr("abc", runner=FakeRunner())
-    with pytest.raises(ValueError, match="positive integer"):
-        r.resolve_pr(0, runner=FakeRunner())

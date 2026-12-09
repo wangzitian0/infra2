@@ -9,7 +9,7 @@ the containers (and volumes) survived as untraceable orphans.
 
 REALITY the test must model (observed live): Dokploy does NOT honor the requested
 ``app_name`` verbatim — it assigns ``appName = <name>-<random-suffix>`` (e.g.
-``finance-report-preview-pr-999-02gcji``). So **name != appName**. The teardown is
+``finance-report-preview-branch-main-02gcji``). So **name != appName**. The teardown is
 nonetheless orphan-proof because ``down`` keys off the stable record ``name`` →
 ``composeId`` and calls Dokploy's ``delete_compose(composeId)``; Dokploy prunes the docker
 project under the (suffixed) appName IT assigned. Teardown is therefore appName-agnostic —
@@ -145,7 +145,7 @@ def _ok_get(url, timeout):
     return 200, f'{{"git_sha":"{SHORT_SHA}","version":"{SHORT_SHA}"}}'
 
 
-_ALIASES = [("branch", "main"), ("pr", 7)]
+_ALIASES = [("branch", "main")]
 
 
 @pytest.mark.parametrize("kind,value", _ALIASES)
@@ -198,14 +198,14 @@ def test_teardown_is_composeid_based_not_name_based():
     # off the bare name (the #310 bug) leaks. The real lifecycle never does this.
     client = ConvergenceFakeDokploy()
     pl.execute_preview_up(
-        "pr",
-        7,
+        "branch",
+        "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
     )
-    bare_name = pl.preview_alias("pr", 7).compose_name
+    bare_name = pl.preview_alias("branch", "main").compose_name
     client.docker_projects[bare_name] = "cmp-stray"  # a #310-style divergent project
-    pl.execute_preview_down("pr", 7, domain="zitian.party", client=client)
+    pl.execute_preview_down("branch", "main", domain="zitian.party", client=client)
 
     # the real (suffixed) project is gone; the bare-name stray survives — proving the
     # model distinguishes the two keys and that composeId-teardown is what saves us.

@@ -45,7 +45,6 @@ class DeployType(StrEnum):
     STAGING = "staging"
     PRODUCTION = "prod"
     PREVIEW_BRANCH = "preview/branch"
-    PREVIEW_PR = "preview/pr"
     PREVIEW_COMMIT = "preview/commit"
     PREVIEW_TAG = "preview/tag"
     CANARY = "canary"
@@ -166,7 +165,6 @@ def _validate_deploy_request(req: DeployRequest) -> None:
         )
     if req.operation == DeployOperation.REMOVE and req.deploy_type not in {
         DeployType.PREVIEW_BRANCH,
-        DeployType.PREVIEW_PR,
         DeployType.PREVIEW_COMMIT,
         DeployType.PREVIEW_TAG,
         DeployType.CANARY,

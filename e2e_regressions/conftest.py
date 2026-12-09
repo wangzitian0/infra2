@@ -88,19 +88,12 @@ def _build_app_base_domain(base_domain: str, env_suffix: str) -> str:
 
 def _build_env_context() -> dict[str, str]:
     deploy_env = os.getenv("DEPLOY_ENV", "production").lower().strip()
-    if deploy_env not in {"production", "staging", "pr-test"}:
+    if deploy_env not in {"production", "staging"}:
         raise RuntimeError(
-            "DEPLOY_ENV must be one of: production, staging, pr-test. "
-            f"Got: {deploy_env}"
+            f"DEPLOY_ENV must be one of: production, staging. Got: {deploy_env}"
         )
 
-    pr_number = os.getenv("PR_NUMBER", "").strip()
-    if deploy_env == "pr-test" and not pr_number:
-        raise RuntimeError("PR_NUMBER is required when DEPLOY_ENV=pr-test")
-
     env_suffix = _normalize_env_suffix(deploy_env)
-    if deploy_env == "pr-test":
-        env_suffix = f"-pr-{pr_number}"
 
     base_domain = _resolve_base_domain()
     app_base_domain = _build_app_base_domain(base_domain, env_suffix)
@@ -109,7 +102,6 @@ def _build_env_context() -> dict[str, str]:
         "env_suffix": env_suffix,
         "base_domain": base_domain,
         "app_base_domain": app_base_domain,
-        "pr_number": pr_number,
     }
 
 
@@ -164,7 +156,7 @@ class TestConfig:
 
     Required: INTERNAL_DOMAIN (env or 1Password fallback).
     Optional: DEPLOY_ENV (defaults to production), BASE_DOMAIN (app domain override),
-    PR_NUMBER when DEPLOY_ENV=pr-test, E2E_USERNAME/E2E_PASSWORD, PORTAL_URL, DB creds.
+    E2E_USERNAME/E2E_PASSWORD, PORTAL_URL, DB creds.
     """
 
     ENV_CONTEXT = _build_env_context()
@@ -172,7 +164,6 @@ class TestConfig:
     ENV_SUFFIX = ENV_CONTEXT["env_suffix"]
     BASE_DOMAIN = ENV_CONTEXT["base_domain"]
     APP_BASE_DOMAIN = ENV_CONTEXT["app_base_domain"]
-    PR_NUMBER = ENV_CONTEXT["pr_number"]
 
     # Domain
     INTERNAL_DOMAIN = _resolve_internal_domain()
@@ -196,7 +187,7 @@ class TestConfig:
         "S3_API_URL", _default_url("S3_API_URL", ENV_SUFFIX, INTERNAL_DOMAIN)
     )
 
-    # App domain (e.g., report.zitian.party, report-pr-47.zitian.party, report-staging.zitian.party)
+    # App domain (e.g., report.zitian.party, report-staging.zitian.party)
     FINANCE_REPORT_BASE = os.getenv(
         "FINANCE_REPORT_BASE",
         _host_for_subdomain("report", ENV_SUFFIX, INTERNAL_DOMAIN),
@@ -245,9 +236,6 @@ class TestConfig:
         }
         for name, url in required_urls.items():
             _validate_url(name, url)
-
-        if cls.DEPLOY_ENV == "pr-test" and not cls.PR_NUMBER:
-            raise RuntimeError("PR_NUMBER must be set when DEPLOY_ENV=pr-test")
 
         finance_host = urlparse(cls.FINANCE_REPORT_URL).hostname
         api_host = urlparse(cls.FINANCE_REPORT_API_URL).hostname

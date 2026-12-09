@@ -143,7 +143,7 @@ def test_moomoo_origin_flags_are_on_in_staging_and_production_only():
         env = deployer._release_recomputable_env(environment)
         for flag in ("MOOMOO_KLINE_ORIGIN_ENABLED", "MOOMOO_FINANCIALS_ORIGIN_ENABLED"):
             assert env[flag] == "true", (environment, flag)
-    other = deployer._release_recomputable_env("pr-999")
+    other = deployer._release_recomputable_env("branch-main")
     for flag in ("MOOMOO_KLINE_ORIGIN_ENABLED", "MOOMOO_FINANCIALS_ORIGIN_ENABLED"):
         assert other[flag] == "false", flag
     compose = yaml.safe_load((SERVICE_DIR / "compose.yaml").read_text(encoding="utf-8"))

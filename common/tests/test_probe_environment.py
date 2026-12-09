@@ -20,7 +20,7 @@ ALERTING_COMPOSE = ROOT / "platform/12.alerting/compose.yaml"
 # The names that choose a probe environment, in precedence order, and one valid value
 # for each. The values differ, so a test sees which variable won.
 _ORDERED_VALUES = (
-    ("INFRA_ENVIRONMENT", "pr-1", "pr_1"),
+    ("INFRA_ENVIRONMENT", "branch-main", "branch_main"),
     ("ENV", "staging", "staging"),
     ("DEPLOY_ENV", "production", "production"),
 )
@@ -74,7 +74,6 @@ def test_an_unset_override_falls_through_to_the_shared_variables(monkeypatch):
         ("Staging", "staging"),
         (" stg ", "staging"),
         ("preview", "preview"),
-        ("pr-5", "pr_5"),
         ("branch-main", "branch_main"),
     ],
 )

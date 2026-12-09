@@ -478,7 +478,7 @@ variable with a value decides, in this order:
 `OBS_ROUNDTRIP_ENV` (round-trip probe only), `INFRA_ENVIRONMENT`, `ENV`, `DEPLOY_ENV`.
 
 The value must name `production`, `staging`, `preview` or a preview slot such as
-`pr-5`. `prod` means `production`. When no variable has a value, or the value is
+`branch-main`. `prod` means `production`. When no variable has a value, or the value is
 unknown, the runner exits with `EX_CONFIG` and the round-trip probe reports
 `roundtrip-misconfigured`. Neither one pages as production.
 

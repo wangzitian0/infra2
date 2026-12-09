@@ -65,9 +65,6 @@ def test_iac_runner_app_imports_without_repo_root(tmp_path: Path) -> None:
     [
         "main",
         "v4.11.2",
-        "pr-42",
-        "123",
-        123,
         "a1b2c3d",
         "abcdef1234567890abcdef1234567890abcdef12",
         "",
@@ -100,6 +97,28 @@ def test_webhook_server_classify_ref_matches_git_refs(
             module.classify_ref(raw_ref)
     else:
         assert module.classify_ref(raw_ref) == expected
+
+
+@pytest.mark.parametrize("raw_ref", ["pr-42", "123", 123])
+def test_webhook_server_keeps_the_retired_pull_request_ref_form(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, raw_ref: str | int
+) -> None:
+    """#2321: common.deploy.git_refs refuses the pull-request ref forms. The runner keeps
+    its own copy, which accepts them, until the next runner rebuild changes it."""
+    import importlib.util
+
+    monkeypatch.setenv("GIT_REPO_URL", "https://github.com/wangzitian0/infra2")
+    _copy_dockerfile_app_layout(tmp_path)
+    spec = importlib.util.spec_from_file_location(
+        "isolated_webhook_server_pr_form", tmp_path / "webhook_server.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with pytest.raises(ValueError, match="unrecognized deploy ref"):
+        repo_classify_ref(raw_ref)
+    assert module.classify_ref(raw_ref) == "pr"
 
 
 def test_iac_runner_input_hash_and_allowed_envs(

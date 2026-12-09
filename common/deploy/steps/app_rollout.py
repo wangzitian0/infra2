@@ -460,7 +460,7 @@ def validate_fixed_preconditions(
 
     if cfg.dynamic:
         raise ValueError(
-            f"{env!r} is a per-PR dynamic env with no fixed compose; "
+            f"{env!r} is a per-alias dynamic env with no fixed compose; "
             "deploy through preview mode instead."
         )
     if cfg.requires_staging_first and not staging_validated and not break_glass:

@@ -1385,12 +1385,6 @@ def test_todo_v4_15_app_compose_env_overrides_preview_uses_staging_bucket() -> N
     )
     deployer = deploy_mod.AppDeployer()
     assert deployer.compose_env_overrides(
-        env="pr-123", domain="zitian.party", env_suffix="-pr-123"
-    ) == {
-        "S3_BUCKET": "todo-v4-15-staging",
-        "AUTHENTIK_ENDPOINT": "http://platform-authentik-server-staging:9000/-/health/live/",
-    }
-    assert deployer.compose_env_overrides(
         env="branch-main", domain="zitian.party", env_suffix="-branch-main"
     ) == {
         "S3_BUCKET": "todo-v4-15-staging",

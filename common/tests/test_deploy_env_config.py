@@ -52,8 +52,13 @@ def test_preview_is_dynamic_and_defaults_to_staging_data():
     assert cfg.data_default == "staging"  # non-prod default (operator choice)
     app_cfg = ec.app_compose_env_config("finance_report/app", "preview")
     assert (
-        app_cfg.app_url(domain="zitian.party", number=42)
-        == "https://report-pr-42.zitian.party"
+        app_cfg.app_url(domain="zitian.party")
+        == "https://report-branch-main.zitian.party"
+    )
+    ta_cfg = ec.app_compose_env_config("truealpha/app", "preview")
+    assert (
+        ta_cfg.app_url(domain="truealpha.club")
+        == "https://truealpha-branch-main.truealpha.club"
     )
 
 
@@ -120,8 +125,8 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
 
 
 def test_app_compose_target_refuses_preview_and_a_service_that_is_not_an_app():
-    # Preview is per-PR: it has no fixed compose.
-    with pytest.raises(ValueError, match="per-PR dynamic env"):
+    # Preview is per alias: it has no fixed compose.
+    with pytest.raises(ValueError, match="per-alias dynamic env"):
         ec.app_compose_target("finance_report/app", "preview")
     # Only the service "app" of an App row has a target.
     with pytest.raises(ValueError, match="no compose target for service"):
@@ -149,44 +154,25 @@ def test_preview_alias_branch_defaults_to_main():
     assert ec.preview_alias("branch").alias == "branch-main"
 
 
-def test_preview_alias_pr():
-    a = ec.preview_alias("pr", 5)
-    assert a.alias == "pr-5"
-    assert a.env_suffix == "-pr-5"
-    assert a.compose_name == "finance-report-preview-pr-5"
-    assert a.deployment_environment == "pr-5"
-    assert a.app_url(domain="zitian.party") == "https://report-pr-5.zitian.party"
-
-
-def test_preview_alias_pr_accepts_string_value():
-    assert ec.preview_alias("pr", "42").alias == "pr-42"
-
-
-@pytest.mark.parametrize("bad", ["0", "-3", "abc", "", "1.5"])
-def test_preview_alias_pr_rejects_non_positive_int(bad):
-    with pytest.raises(ValueError, match="positive PR number"):
-        ec.preview_alias("pr", bad)
-
-
-@pytest.mark.parametrize("retired", ["commit", "tag", "canary", "release"])
+@pytest.mark.parametrize("retired", ["pr", "commit", "tag", "canary", "release"])
 def test_preview_alias_unknown_or_retired_kind_raises(retired):
     with pytest.raises(ValueError, match="unknown preview kind"):
         ec.preview_alias(retired, "v1.0.0")
 
 
 def test_preview_aliases_are_unique_per_kind_value():
-    # the coexisting kinds must never collide on suffix / compose name
+    # two aliases must never collide on suffix / compose name
     names = {
         ec.preview_alias("branch", "main").compose_name,
-        ec.preview_alias("pr", 5).compose_name,
+        ec.preview_alias("branch", "feat/x").compose_name,
     }
     assert len(names) == 2
 
 
 def test_preview_alias_is_frozen():
-    a = ec.preview_alias("pr", 5)
+    a = ec.preview_alias("branch", "main")
     with pytest.raises(Exception):
-        a.alias = "pr-6"  # type: ignore[misc]
+        a.alias = "branch-x"  # type: ignore[misc]
 
 
 def test_app_compose_env_config_rejects_unregistered_service():
@@ -228,7 +214,7 @@ def test_cors_allowed_origins_includes_truealpha():
     assert "https://truealpha.club" in origins
     assert "https://truealpha-staging.truealpha.club" in origins
     assert "https://truealpha-branch-main.truealpha.club" in origins
-    assert "https://truealpha-pr-*.truealpha.club" in origins
+    assert "https://truealpha-pr-*.truealpha.club" not in origins
     assert "https://truealpha.zitian.party" not in origins
     assert "https://truealpha-staging.zitian.party" not in origins
     assert "https://todo-v4-15-staging.zitian.party" in origins

@@ -80,7 +80,7 @@ Templated deterministically from the deploy context (deploy front door `deploy_v
 
 `<git sha>` comes from `GIT_COMMIT_SHA` passed by the deploy primitive (`unknown`
 fallback). For `preview/`, `<alias>` is the per-alias environment
-(`main` / `pr-<N>`), not the secrets-source env — preview spans stay
+(`branch-main`), not the secrets-source env — preview spans stay
 filterable by environment while still sourcing app secrets from `staging`.
 
 ### Frontend NEXT_PUBLIC_OTEL_* — runtime env in `compose.yaml` (`10.app/` and `preview/`)
@@ -155,10 +155,6 @@ REDIS_URL=redis://:<password>@finance_report-redis:6379/0
 # Staging (ENV_SUFFIX="-staging")
 DATABASE_URL=postgresql+asyncpg://postgres:<password>@finance_report-postgres-staging:5432/finance_report
 REDIS_URL=redis://:<password>@finance_report-redis-staging:6379/0
-
-# PR Environment (ENV_SUFFIX="-pr-123")
-DATABASE_URL=postgresql+asyncpg://postgres:<password>@finance_report-postgres-pr-123:5432/finance_report
-REDIS_URL=redis://:<password>@finance_report-redis-pr-123:6379/0
 ```
 
 This ensures correct hostname resolution in Dokploy's shared network where each environment has isolated containers.

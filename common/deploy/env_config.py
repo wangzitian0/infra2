@@ -28,7 +28,10 @@ import re
 from dataclasses import dataclass, replace
 
 from common.core.environ import normalize_env_name
-from common.core.constants import APP_HEALTH_PATH, PREVIEW_KINDS
+
+# PREVIEW_KINDS is re-exported: host hygiene, the leak check and alerting read it to
+# recognize the names of Preview stacks on the host. It keeps `pr` until #2321 slice 2b.
+from common.core.constants import APP_HEALTH_PATH, PREVIEW_KINDS  # noqa: F401
 from common.deploy.instance_names import AppRow, instance_names, load_app_rows
 
 # data default per env. Non-prod defaults to `staging` data (operator choice); prod is
@@ -44,13 +47,13 @@ class EnvConfig:
     name: str
     env_suffix: str
     data_default: str
-    # The public URL of an App service; contains {domain}, and {number} on preview.
+    # The public URL of an App service; contains {domain}.
     # ``app_compose_env_config`` sets it. A bare ``env_config(env)`` has none.
     app_url_pattern: str = ""
     gates_prod: bool = False  # prod must deploy here first (staging)
     requires_staging_first: bool = False  # this env (prod) requires a staging deploy
     dynamic: bool = (
-        False  # per-PR; the compose and the suffix are resolved at deploy time
+        False  # per alias; the compose and the suffix are resolved at deploy time
     )
     # R17 (#750): the short-swap promote — deterministic (tag/iac_ref-hashed) vault-agent
     # cache-bust and migrations applied before the swap. The truealpha app sidecar has no
@@ -59,15 +62,13 @@ class EnvConfig:
     # staging only (2026-09-17: "先在 staging 做吧，prod 回头再说").
     fast_swap: bool = False
 
-    def app_url(self, *, domain: str, number: int | str | None = None) -> str:
-        """Concrete public URL: fill {domain} (always) and {number} (preview only)."""
+    def app_url(self, *, domain: str) -> str:
+        """Concrete public URL: fill {domain}."""
         if not self.app_url_pattern:
             raise ValueError(
                 f"env {self.name!r} has no App URL: use app_compose_env_config(service, env)"
             )
-        return self.app_url_pattern.format(
-            domain=domain, number="" if number is None else number
-        )
+        return self.app_url_pattern.format(domain=domain)
 
 
 _ENVIRONMENTS: dict[str, EnvConfig] = {
@@ -85,7 +86,7 @@ _ENVIRONMENTS: dict[str, EnvConfig] = {
     ),
     "preview": EnvConfig(
         name="preview",
-        env_suffix="",  # actually -pr-<number>, set per-PR at deploy time
+        env_suffix="",  # actually -<alias> (preview_alias), set at deploy time
         data_default=_DATA_STAGING,
         dynamic=True,
     ),
@@ -123,12 +124,12 @@ def _app_service_row(service: str) -> AppRow:
 def _app_url_pattern(row: AppRow, env: EnvConfig) -> str:
     """The URL pattern of an App in ``env``, from the host of ``instance_names()``.
 
-    ``{domain}`` stands for the domain of the App: the platform domain, or the domain of
-    the row. The caller gives it (``common.core.environ.domain_for_service``).
+    On preview it is the host of the slot ``branch-main``. ``{domain}`` stands for the
+    domain of the App: the platform domain, or the domain of the row. The caller gives it
+    (``common.core.environ.domain_for_service``).
     """
-    if env.dynamic:
-        return f"https://{row.label}-pr-{{number}}.{{domain}}"
-    host = instance_names(row, env.name, platform_domain="{domain}").host
+    alias = preview_alias("branch").alias if env.dynamic else None
+    host = instance_names(row, env.name, alias, platform_domain="{domain}").host
     if row.domain and host == row.domain:
         host = "{domain}"
     elif row.domain and host.endswith(f".{row.domain}"):
@@ -166,7 +167,7 @@ def app_compose_target(service: str, env: str) -> ComposeTarget:
     """The compose of the App service ``<id>/app`` in the fixed environment ``env``."""
     base = env_config(env)
     if base.dynamic:
-        raise ValueError(f"{env!r} is a per-PR dynamic env with no fixed compose")
+        raise ValueError(f"{env!r} is a per-alias dynamic env with no fixed compose")
     names = instance_names(_app_service_row(service), base.name, platform_domain="")
     return ComposeTarget(
         service=service,
@@ -205,25 +206,22 @@ def app_compose_targets() -> tuple[ComposeTarget, ...]:
 # level down — the deterministic mapping from a concrete preview *alias*
 # (kind, value) to the names/suffixes/URLs a single Dokploy compose stack uses.
 #
-# Four alias kinds coexist, each its OWN compose stack + OWN ephemeral DB. Every alias is
-# uniformly <kind>-<value> (no bare special case), so downstream parses them the same way:
-#   branch-<name>   -> <base>-branch-<name>.<domain> (a branch tip, default main, on demand)
-#   pr-<N>          -> <base>-pr-<N>.<domain>       (a specific PR)
-#   commit-<sha7>   -> <base>-commit-<sha7>.<domain> (a pinned commit)
-#   tag-<v1-2-3>    -> <base>-tag-<v1-2-3>.<domain>  (a release tag, DNS-safe slug)
+# One alias kind, `branch`, with its OWN compose stack + OWN ephemeral DB. Every
+# alias is uniformly <kind>-<value> (no bare special case), so downstream parses them the
+# same way:
+#   branch-<name>   -> <base>-branch-<name>.<domain> (App main: its tip or a main commit)
 # where <base> is the deploying service's ``base_subdomain`` (``report`` for
 # finance_report/app, ``truealpha`` for truealpha/app — common.deploy.contract.ServiceSpec).
 #
 # This is PURE config: no Dokploy calls, no resolution. common/deploy/preview.py
 # turns the slug/suffix/url here into actual create_compose/deploy calls, and
-# infra2_sdk.refs turns `code` into the sha that a `commit` alias pins.
+# common.deploy.git_refs turns `code` into the sha that the stack runs.
 # The `deployment_environment` label mirrors the telemetry identity contract in
-# docs/ssot/core.environments.md §4.5 (values branch-<name> / pr-<N> / commit-<sha7> / tag-<slug>).
+# docs/ssot/core.environments.md §4.5 (value branch-<name>).
 
-# A Dokploy compose appName / container suffix must be DNS/label-safe. PR numbers
-# and 7-char shas already are; we still validate so a bad alias fails fast (a bad
-# suffix would silently produce an unroutable Host() rule or a name collision).
-_PR_VALUE_RE = re.compile(r"\A[1-9][0-9]*\Z")  # a positive PR number, no leading zero
+# A Dokploy compose appName / container suffix must be DNS/label-safe. We validate so a
+# bad alias fails fast (a bad suffix would silently produce an unroutable Host() rule or
+# a name collision).
 _BRANCH_VALUE_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")  # a git branch name (e.g. main)
 
 
@@ -368,17 +366,15 @@ def preview_service_config(service: str) -> PreviewServiceConfig:
 class PreviewAlias:
     """A single preview stack's deterministic identity.
 
-    kind/value are the human surface (``pr`` / ``5``); everything else is derived
+    kind/value are the human surface (``branch`` / ``main``); everything else is derived
     once, here, so the lifecycle, the compose env, the Traefik Host() rule, and the
     telemetry label all agree by construction instead of being re-formatted per call.
     """
 
     kind: str
     value: str
-    alias: str  # the canonical alias token: main | pr-<N> | commit-<sha7>
-    env_suffix: (
-        str  # ENV_SUFFIX / ENV_DOMAIN_SUFFIX, e.g. -main / -pr-5 / -commit-1ab32d5
-    )
+    alias: str  # the canonical alias token, e.g. branch-main
+    env_suffix: str  # ENV_SUFFIX / ENV_DOMAIN_SUFFIX, e.g. -branch-main
     domain_suffix: str  # same value; named separately to mirror the two compose vars
     compose_name: str  # Dokploy compose display name + appName slug
     deployment_environment: str  # telemetry display value (core.environments §4.5)
@@ -397,25 +393,15 @@ class PreviewAlias:
 def _normalize_alias(kind: str, value: int | str | None) -> tuple[str, str]:
     """Validate (kind, value) and return the (kind, canonical-value) pair.
 
-    `branch` takes a branch name (default `main`). `pr` requires a positive integer.
-    Raises ValueError on bad input — an invalid alias must fail loudly, never silently
-    produce an unroutable stack.
+    `branch` takes a branch name (default `main`). Raises ValueError on bad input — an
+    invalid alias must fail loudly, never silently produce an unroutable stack.
     """
     if kind == "branch":
         text = (str(value).strip() if value is not None else "") or "main"
         if not _BRANCH_VALUE_RE.match(text):
             raise ValueError(f"preview branch alias needs a branch name, got {value!r}")
         return "branch", text
-    if kind == "pr":
-        text = str(value).strip()
-        if not _PR_VALUE_RE.match(text):
-            raise ValueError(
-                f"preview pr alias needs a positive PR number, got {value!r}"
-            )
-        return "pr", text
-    raise ValueError(
-        f"unknown preview kind {kind!r}: expected one of {list(PREVIEW_KINDS)}"
-    )
+    raise ValueError(f"unknown preview kind {kind!r}: expected 'branch'")
 
 
 _DEFAULT_PREVIEW_SLUG_PREFIX = _PREVIEW_SERVICE_CONFIGS[
@@ -432,10 +418,9 @@ def preview_alias(
     """Map a preview (kind, value) to its full deterministic identity.
 
     Pure and total over the validated surface; the single source the lifecycle and
-    the tests both derive from. Every alias is uniformly ``<kind>-<slug>``. Examples:
+    the tests both derive from. Every alias is uniformly ``<kind>-<slug>``. Example:
 
         preview_alias("branch", "main") -> alias branch-main,     suffix -branch-main
-        preview_alias("pr", 5)          -> alias pr-5,            suffix -pr-5
 
     ``slug_prefix`` defaults to finance_report/app's (the original preview-capable
     service) so every pre-#522 call site is unchanged; a caller deploying a different
@@ -445,10 +430,7 @@ def preview_alias(
     # The URL/compose slug must be a single DNS label: a branch's dots and slashes
     # become dashes (branch-main). norm_value keeps the canonical value
     # (main) for the image ref + telemetry.
-    if norm_kind == "branch":
-        slug = norm_value.lower().replace(".", "-").replace("/", "-")
-    else:
-        slug = norm_value
+    slug = norm_value.lower().replace(".", "-").replace("/", "-")
     alias = f"{norm_kind}-{slug}"
     suffix = f"-{alias}"
     return PreviewAlias(
@@ -478,11 +460,6 @@ def preview_alias(
 # so it is named here rather than synthesized from an EnvConfig.
 _LOCAL_DEV_ORIGIN = "http://localhost:3000"
 
-# Preview kinds that get a *wildcard* CORS origin (report-<kind>-*.<domain>).
-# A wildcard is required because the concrete value (PR number) is
-# only known per-deploy. `branch-main` is enumerated explicitly below (the only
-# branch alias with a public, CORS-eligible URL today) rather than wildcarded.
-_PREVIEW_CORS_WILDCARD_KINDS = ("pr",)
 # Branch aliases with a public, CORS-eligible preview URL (currently just main).
 _PREVIEW_CORS_BRANCHES = ("main",)
 
@@ -495,7 +472,7 @@ def _append_origin(origins: list[str], origin: str) -> None:
 def cors_allowed_origins(domain: str) -> list[str]:
     """The OTLP collector's CORS allow-list, derived from every App in ``apps.yaml``.
 
-    Non-canary Apps get fixed (production, staging) and Preview (branch-main, pr-*)
+    Non-canary Apps get fixed (production, staging) and Preview (branch-main)
     origins; Canary lines get their fixed (staging, production) origins; local dev
     origin is appended last.
     """
@@ -516,9 +493,6 @@ def cors_allowed_origins(domain: str) -> list[str]:
                 row, "preview", f"branch-{branch}", platform_domain=domain
             ).host
             _append_origin(origins, f"https://{host}")
-        preview_domain = row.domain or domain
-        for kind in _PREVIEW_CORS_WILDCARD_KINDS:
-            _append_origin(origins, f"https://{row.label}-{kind}-*.{preview_domain}")
     for line in canary_lines():
         for env_name in ("staging", "production"):
             for host in (line.host(env_name), line.sso_host(env_name)):

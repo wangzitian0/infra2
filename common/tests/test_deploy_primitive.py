@@ -678,7 +678,7 @@ def test_finance_report_deploy_has_no_app_host_override():
     ("env_name", "domain", "expected_match"),
     [
         ("prod", "zitian.party", "requires a staging deploy"),
-        ("preview", "zitian.party", "per-PR dynamic env"),
+        ("preview", "zitian.party", "per-alias dynamic env"),
         ("staging", "zitian.party\nINJECT=1", "invalid domain"),
     ],
 )
