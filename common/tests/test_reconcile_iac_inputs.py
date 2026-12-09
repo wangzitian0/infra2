@@ -1028,9 +1028,11 @@ def test_promote_prod_refuses_a_tag_without_a_green_staging_soak() -> None:
     assert workflow["jobs"]["operation"]["permissions"] == {
         "contents": "write",
         "id-token": "write",
+        "actions": "read",
     }
     assert workflow["jobs"]["sync-inputs"]["permissions"] == {
         "contents": "read",
+        "actions": "read",
         "pull-requests": "write",
     }
     assert workflow["jobs"]["alert"]["permissions"]["issues"] == "write"

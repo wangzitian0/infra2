@@ -20,10 +20,11 @@ The longest tag train of that day took 26 minutes (v3.2.62). A train that takes 
 ``MIN_INTERVAL`` makes the next tag wait behind it in the concurrency group of the train
 workflow. The pull requests that merge within ``MIN_INTERVAL`` ride one tag.
 
-The tool reads git and the compare API of GitHub. It lists no workflow run: a run listing is eventually consistent,
-and the code of the release train must not decide from it (#970, #1646,
-``test_guard_lists_no_runs``). It does not see a dispatch replay; the concurrency group of
-the train workflow puts a tag behind that run.
+By default, the tool reads git and the compare API of GitHub without listing workflow runs
+(#970, #1646, ``test_guard_lists_no_runs``). When ``--skip-if-prod-active`` is passed, it
+queries ``common.core.harness.prod_queue.has_active_production_operation`` so automated Staging
+tag cuts hold while a Production ``operation`` job holds the shared host. It does not inspect
+a dispatch replay; the concurrency group of the train workflow puts a tag behind that run.
 
 Without ``--push`` the tool prints the decision and changes nothing. Exit code 0: ``cut`` or
 ``none``. Exit code 3: ``wait`` or ``hold``. Exit code 4: a source is not readable, or the tag or the
@@ -50,6 +51,7 @@ from common.core.constants import (
     STAGING_TAG_PRS,
     parse_repos_yaml_release_tags,
 )
+from common.core.harness.prod_queue import has_active_production_operation
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
 
 MIN_INTERVAL = timedelta(minutes=30)
@@ -286,13 +288,33 @@ def main(
     runner: Runner = subprocess.run,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     waiting: Callable[[str, str], Waiting] | None = None,
+    prod_active: Callable[[], tuple[list[int], str]] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--push", action="store_true", help="create and push the tag")
     parser.add_argument("-m", "--message", default="", help="the tag message")
+    parser.add_argument(
+        "--skip-if-prod-active",
+        action="store_true",
+        help="hold with exit 3 if a production operation job is in progress",
+    )
     args = parser.parse_args(argv)
     moment = now()
     try:
+        if args.skip_if_prod_active or prod_active is not None:
+            check_prod = prod_active or (
+                lambda: has_active_production_operation(root, runner=runner)
+            )
+            active_ids, prod_err = check_prod()
+            if prod_err:
+                print(f"release tag: unreadable: prod check failed: {prod_err}")
+                return EXIT_UNREADABLE
+            if active_ids:
+                joined = ", ".join(str(run_id) for run_id in active_ids)
+                print(
+                    f"release tag: hold: production operation in progress (run {joined})"
+                )
+                return EXIT_WAIT
         main_sha, tags = remote_refs(root, runner)
         read = waiting or (lambda base, head: waiting_prs(base, head, root, runner))
         decision = decide(
