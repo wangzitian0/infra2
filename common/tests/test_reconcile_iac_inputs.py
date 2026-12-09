@@ -7152,19 +7152,21 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
     }
 
 
-def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
+def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
     monkeypatch,
 ) -> None:
-    """PR #2293: not_yet_in_production Canary lines skip prod ingress, edge, and health."""
+    """A line with no Canary in production must not pass the production checks unread."""
     from common.deploy import promotion_guard
     from common.observability import canary_verify
 
-    def _forbidden_ingress(*_a, **_k):
-        raise AssertionError("probe_public_ingress must not be called")
-
-    monkeypatch.setattr(canary_verify, "probe_public_ingress", _forbidden_ingress)
-    ingress_detail = reconcile.check_public_ingress("prod")
-    assert "skipped" in ingress_detail
+    ingress_hosts: list[str] = []
+    monkeypatch.setattr(
+        canary_verify,
+        "probe_public_ingress",
+        lambda host, **_k: ingress_hosts.append(host) or (True, f"{host}: ok"),
+    )
+    reconcile.check_public_ingress("prod")
+    assert "todo-v4-15.zitian.party" in ingress_hosts
 
     edge_hosts: list[str] = []
     monkeypatch.setattr(
@@ -7172,10 +7174,8 @@ def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
         "probe_public_edge",
         lambda host, **_k: edge_hosts.append(host) or (True, f"{host}: ok"),
     )
-    edge_detail = reconcile.check_public_edge("prod")
-    assert "todo-v4-15.zitian.party" not in edge_hosts
-    assert "todo-v4-14.zitian.party" in edge_hosts
-    assert "todo-v4-14.zitian.party" in edge_detail
+    reconcile.check_public_edge("prod")
+    assert {"todo-v4-15.zitian.party", "todo-v4-14.zitian.party"} <= set(edge_hosts)
 
     health_urls: list[str] = []
     promotion_guard.check_prod_canary_health(
@@ -7184,10 +7184,10 @@ def test_not_yet_in_production_skips_public_edge_public_ingress_and_prod_health(
             health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
         ),
     )
-    assert "https://todo-v4-15.zitian.party/api/health" not in health_urls
+    assert "https://todo-v4-15.zitian.party/api/health" in health_urls
     assert "https://todo-v4-14.zitian.party/api/health" in health_urls
-    assert reconcile.hook_prover("platform/redis", target_env="prod") == "platform/todo"
-    assert (
-        reconcile.hook_prover("platform/redis", target_env="staging")
-        == "todo_v4_15/app"
-    )
+    for target_env in ("prod", "staging"):
+        assert (
+            reconcile.hook_prover("platform/redis", target_env=target_env)
+            == "todo_v4_15/app"
+        )

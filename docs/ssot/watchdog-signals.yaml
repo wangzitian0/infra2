@@ -448,6 +448,20 @@ signals:
     consecutive_failures: 2
     renotify_window_sec: 0
 
+  - signal_id: production.todo-v4-15-api.public-route
+    environment: production
+    component: app
+    signal: todo-v4-15-api-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: error
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
   - signal_id: staging.todo-v4-15-api.public-route
     environment: staging
     component: app

@@ -117,7 +117,7 @@ def test_probe_renders_into_the_probe_runner_specs() -> None:
         "todo-v4-15-app-http|http|http://todo_v4_15-app${ENV_SUFFIX}:8000/api/canary/status"
         "|200|error|15||todo_v4_15/app",
     ]
-    assert "todo-v4-15-app-http|" not in render_probe_spec_text(env="production")
+    assert "todo-v4-15-app-http|" in render_probe_spec_text(env="production")
 
 
 def test_todo_signal_is_a_debounced_minute_alert() -> None:
@@ -131,6 +131,7 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
     assert {(e["environment"], e["signal"]) for e in entries} == {
         ("production", "todo-v4-14-canary-status"),
         ("staging", "todo-v4-14-canary-status"),
+        ("production", "todo-v4-15-app-http"),
         ("staging", "todo-v4-15-app-http"),
     }
     for entry in entries:

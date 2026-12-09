@@ -56,7 +56,7 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     excluded = inventory_ids_not_in_production()
     # data_engine graduated 2026-07-27 (flag removed, prod deploy in the same
     # runbook) — every truealpha service has now left the set.
-    assert excluded == frozenset({"todo_v4_15/app", "todo_v4_15/preview"})
+    assert excluded == frozenset()
     # flip property 1: an app without the Deployer flag is not in the set, and its
     # on-behalf preview surface is not in the set, with no audit-side change
     assert "truealpha/app" not in excluded
