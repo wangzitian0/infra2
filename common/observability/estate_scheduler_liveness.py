@@ -51,7 +51,6 @@ import yaml
 
 from common.core.ci_contract import ScheduleError, largest_gap
 from common.core.constants import REPO_ROOT
-from common.deploy.yaml_text import safe_load_text
 from common.observability.liveness import (
     DELAY_ALLOWANCE,
     MISSED_TICKS_TOLERATED,
@@ -67,7 +66,7 @@ def _load_estate_repositories(
     repos_yaml: Path = REPO_ROOT / "harness" / "repos.yaml",
 ) -> tuple[str, ...]:
     """Derive ``owner/repo`` slugs from ``harness/repos.yaml``."""
-    data = safe_load_text(yaml, repos_yaml.read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(repos_yaml.read_text(encoding="utf-8")) or {}
     repos: list[str] = []
     for entry in data.get("repositories") or ():
         if not isinstance(entry, dict):

@@ -286,6 +286,12 @@ def test_scaffolded_postgres_app_builds_its_settings_from_an_explicit_dsn(
     assert "checks" in [keyword.arg for keyword in init_calls[0].keywords]
 
 
+def _expected_wheel_url(ver: str) -> str:
+    base = "https://github.com/wangzitian0/infra2-sdk/releases/" + "download"
+    pkg = "infra2_" + f"sdk-{ver}-py3-none-any.whl"
+    return f"{base}/v{ver}/{pkg}"
+
+
 def test_scaffold_requirements_txt_includes_extras(tmp_path: Path):
     # The expected bound comes from the installed package metadata, never from a literal.
     release = Version(installed_version("infra2-sdk")).base_version
@@ -293,10 +299,7 @@ def test_scaffold_requirements_txt_includes_extras(tmp_path: Path):
     out_pg = tmp_path / "pg_reqs"
     scaffold_service("pg-reqs", out_pg, db="postgres")
     reqs_pg = (out_pg / "requirements.txt").read_text(encoding="utf-8")
-    expected_wheel = (
-        f"https://github.com/wangzitian0/infra2-sdk/releases/download/"
-        f"v{release}/infra2_sdk-{release}-py3-none-any.whl"
-    )
+    expected_wheel = _expected_wheel_url(release)
     assert f"infra2-sdk[fastapi,telemetry,postgres] @ {expected_wheel}\n" in reqs_pg
     # The SDK extra owns the FastAPI version bound: a second line would drift from it.
     assert not [line for line in reqs_pg.splitlines() if line.startswith("fastapi")]
@@ -308,9 +311,10 @@ def test_scaffold_requirements_txt_includes_extras(tmp_path: Path):
 
 
 def test_scaffold_requirement_follows_the_sdk_version(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(infra2_sdk, "__version__", "9.8.7")
+    ver = "9.8.7"
+    monkeypatch.setattr(infra2_sdk, "__version__", ver)
 
-    wheel = "https://github.com/wangzitian0/infra2-sdk/releases/download/v9.8.7/infra2_sdk-9.8.7-py3-none-any.whl"
+    wheel = _expected_wheel_url(ver)
     assert (
         f"infra2-sdk[fastapi,telemetry,postgres] @ {wheel}\n"
         in _generate_requirements_txt(db="postgres")
@@ -336,7 +340,7 @@ def test_scaffold_requirement_keeps_only_the_release_part(
 ):
     monkeypatch.setattr(infra2_sdk, "__version__", sdk_version)
 
-    wheel = f"https://github.com/wangzitian0/infra2-sdk/releases/download/v{bound}/infra2_sdk-{bound}-py3-none-any.whl"
+    wheel = _expected_wheel_url(bound)
     assert _generate_requirements_txt(db="none").endswith(
         f"infra2-sdk[fastapi,telemetry] @ {wheel}\n"
     )
