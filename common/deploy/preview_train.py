@@ -1,0 +1,312 @@
+"""A Preview of each new App main commit (#2321).
+
+``plan`` runs in job ``plan`` of ``preview-train.yml``. It picks at most one App main commit
+and prints ``service=`` and ``sha=`` lines for ``$GITHUB_OUTPUT``. The job then dispatches
+``deploy.yml`` with ``check`` for that commit.
+
+``check`` runs in job ``deploy`` of ``deploy.yml`` when ``check`` is true. It deploys the
+commit into the slot ``branch-main`` and runs the App hook ``preview_gate`` with the image tag
+of the commit as the expected version. Then it tears the slot down. It writes one stage record
+``preview.runtime`` ``post`` with the subject ``sha:<commit>``: the checks ``deploy`` and
+``preview_gate``. A failed teardown fails the run, not the record.
+
+The record is the one fact of a checked commit. For each App, ``plan`` takes the oldest main
+commit after the newest commit that has a record. When none of the last ``WINDOW`` commits has
+a record, it takes the tip and checks no older commit. Of the Apps, it takes the commit that
+waits longest. It skips a commit while its App CI runs, because its image can be missing.
+``check`` stops before the deploy when the commit has a record: a second dispatch of a commit
+whose check still ran is then a no-op.
+
+A failed check is not repeated. To check a commit again, delete its record artifact and
+dispatch ``deploy.yml`` with ``type=preview``, ``version_ref=<sha>`` and ``check=true``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from common.deploy.github_api import Opener, get_json
+
+AGENT = "infra2-preview-train/1.0"
+WINDOW = 30
+#: A commit with no App CI run is ready after this time ([skip ci], or a CI that never ran).
+NO_CI_GRACE = timedelta(hours=1)
+#: Seconds for each step of ``check``. Their sum and the job setup stay under the 25 minutes of
+#: job ``deploy``. Measured on 2026-12-09: a Preview deploy 187-327 s, a ``preview_gate`` run
+#: 1.9-3.4 min with its job setup.
+DEPLOY_SECONDS, GATE_SECONDS, TEARDOWN_SECONDS = 600, 480, 240
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Candidate:
+    service: str
+    repository: str
+    sha: str
+    committed_at: datetime
+
+
+def preview_apps(apps_yaml: Path = ROOT / "harness" / "apps.yaml") -> dict[str, str]:
+    """``<id>/app`` -> GitHub repository of each App. A Canary row (``release_line``) proves
+    itself in its own slots (``docs/ssot/platform.canary_todo.md``), so it has no Preview."""
+    from common.core.constants import APP_SOURCES
+    from common.deploy.instance_names import load_app_rows
+
+    canaries = {f"{row.id}/app" for row in load_app_rows(apps_yaml) if row.release_line}
+    return {s: repo for s, repo in APP_SOURCES.items() if s not in canaries}
+
+
+def record_name(sha: str) -> str:
+    """The artifact name of the Preview record of one App commit."""
+    from infra2_sdk.delivery import CELL_POLICIES
+
+    from common.deploy.stage_record import artifact_name
+
+    return artifact_name(CELL_POLICIES["preview.post"].stage_id, "post", f"sha:{sha}")
+
+
+def has_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
+    """An artifact holds a Preview record of ``sha``, pass or fail, expired or not."""
+    name = urllib.parse.quote(record_name(sha))
+    data = get_json(
+        f"/repos/{repo}/actions/artifacts?name={name}&per_page=1", token, opener, AGENT
+    )
+    return int(data.get("total_count") or 0) > 0
+
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def candidates(
+    commits: Mapping[str, tuple[str, Sequence[Mapping[str, Any]]]],
+    recorded: Callable[[str], bool],
+) -> list[Candidate]:
+    """The next commit of each App, the one that waits longest first.
+
+    ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
+    asked from the newest commit down and stops at the first ``True``."""
+    found = []
+    for service, (repository, rows) in commits.items():
+        last = next(
+            (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
+        )
+        pending = rows[:last] if last is not None else rows[:1]
+        if pending:
+            row = pending[-1]
+            found.append(
+                Candidate(
+                    service,
+                    repository,
+                    str(row["sha"]),
+                    _when(row["commit"]["committer"]["date"]),
+                )
+            )
+    return sorted(found, key=lambda c: c.committed_at)
+
+
+def ci_ready(
+    check_runs: Mapping[str, Any], committed_at: datetime, now: datetime
+) -> bool:
+    """No App CI run of the commit is open, and one ran (or the grace time passed)."""
+    runs = check_runs.get("check_runs") or []
+    if any(run.get("status") != "completed" for run in runs):
+        return False
+    return bool(runs) or now - committed_at >= NO_CI_GRACE
+
+
+def plan(
+    repo: str,
+    token: str,
+    *,
+    apps: Mapping[str, str] | None = None,
+    opener: Opener = urllib.request.urlopen,
+    now: datetime | None = None,
+) -> tuple[Candidate | None, str]:
+    """The commit to check now, or ``None`` and the reason."""
+    now = now or datetime.now(timezone.utc)
+    commits = {
+        service: (
+            repository,
+            get_json(
+                f"/repos/{repository}/commits?sha=main&per_page={WINDOW}",
+                token,
+                opener,
+                AGENT,
+            ),
+        )
+        for service, repository in (apps or preview_apps()).items()
+    }
+    reasons = []
+    for candidate in candidates(
+        commits, lambda sha: has_record(repo, sha, token, opener)
+    ):
+        runs = get_json(
+            f"/repos/{candidate.repository}/commits/{candidate.sha}/check-runs?per_page=100",
+            token,
+            opener,
+            AGENT,
+        )
+        if ci_ready(runs, candidate.committed_at, now):
+            return candidate, f"{candidate.service} {candidate.sha[:7]}"
+        reasons.append(f"{candidate.service} {candidate.sha[:7]}: App CI runs")
+    return None, "; ".join(reasons) or "no new App main commit"
+
+
+def _run(argv: Sequence[str], seconds: int) -> tuple[int, str, float]:
+    """Exit code, standard output and seconds of one step. Standard error goes to the log."""
+    print(f"$ {' '.join(argv)}", flush=True)
+    start = time.monotonic()
+    try:
+        done = subprocess.run(
+            argv, stdout=subprocess.PIPE, text=True, timeout=seconds, check=False
+        )
+        code, out = done.returncode, done.stdout or ""
+    except subprocess.TimeoutExpired:
+        code, out = 124, f"timed out after {seconds} s"
+    print(out, flush=True)
+    return code, out, round(time.monotonic() - start, 1)
+
+
+def _last_json(text: str) -> dict[str, Any]:
+    for line in reversed(text.strip().splitlines()):
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _gate(service: str, sha: str, image: str, domain: str) -> tuple[int, str, float]:
+    from common.core.registry import domain_for_service
+    from common.deploy.env_config import app_compose_env_config
+
+    url = app_compose_env_config(service, "preview").app_url(
+        domain=domain_for_service(service) or domain
+    )
+    code, out, seconds = _run(
+        [
+            sys.executable, "-m", "tools.reconcile_iac_inputs",
+            "--run-hook-slot", "preview_gate",
+            "--domain", domain,
+            "--hook-service", service,
+            "--hook-source-sha", sha,
+            "--target-url", url,
+            "--version-ref", image,
+        ],
+        GATE_SECONDS,
+    )  # fmt: skip
+    return code, f"{_last_json(out).get('status', 'no result')} at {url}", seconds
+
+
+def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
+    """Deploy, gate and tear down one App main commit; write its stage record."""
+    from infra2_sdk.delivery import CELL_POLICIES
+
+    from common.core._sdk_wire import CheckVerdict
+    from common.deploy.stage_record import sdk_unit, utc_now, write_stage_record
+
+    if service not in preview_apps() or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        print(
+            f"::error::a Preview check takes an App service and a 40-hex sha, not {service!r} {sha!r}"
+        )
+        return 2
+    if has_record(repo, sha, token, urllib.request.urlopen):
+        print(
+            f"{service} {sha[:7]} has a Preview record ({record_name(sha)}): nothing to do"
+        )
+        return 0
+    started = utc_now()
+    deploy = [
+        sys.executable,
+        "-m",
+        "tools.deploy_v2",
+        "--service",
+        service,
+        "--type",
+        "preview",
+    ]
+    checks: list[CheckVerdict] = []
+    try:
+        code, out, seconds = _run(
+            [*deploy, "--version-ref", sha, "--timeout", "540"], DEPLOY_SECONDS
+        )
+        image = str((_last_json(out).get("detail") or {}).get("image_ref") or sha[:7])
+        detail = f"image {image}" if code == 0 else out[-300:]
+        checks.append(CheckVerdict("deploy", code == 0, detail, seconds=seconds))
+        if code == 0:
+            code, detail, seconds = _gate(service, sha, image, domain)
+            checks.append(
+                CheckVerdict("preview_gate", code == 0, detail, seconds=seconds)
+            )
+    except Exception as exc:  # noqa: BLE001 - any error is a failed check of this commit
+        name = "preview_gate" if checks else "deploy"
+        checks.append(CheckVerdict(name, False, f"{type(exc).__name__}: {exc}"))
+    finally:
+        # A record without a passing preview_gate never passes: a deploy that failed, or a
+        # run that stopped, still names the gate as not run.
+        if not any(c.name == "preview_gate" for c in checks):
+            checks.append(CheckVerdict("preview_gate", False, "not run"))
+        teardown, _, _ = _run(
+            [*deploy, "--version-ref", sha, "--down"], TEARDOWN_SECONDS
+        )
+        env = os.environ
+        write_stage_record(
+            env=CELL_POLICIES["preview.post"].stage_id,
+            phase="post",
+            subject=f"sha:{sha}",
+            ref=env.get("GITHUB_REF", "refs/heads/main"),
+            event="dispatch",
+            run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}",
+            started_at=started,
+            checks=checks,
+            units=(f"app:{service.split('/', 1)[0]}@{sha}", sdk_unit()),
+        )
+    for verdict in checks:
+        print(f"{'PASS' if verdict.ok else 'FAIL'} {verdict.name}: {verdict.detail}")
+    if teardown != 0:
+        print(
+            f"::error::the teardown of the slot branch-main of {service} failed (exit {teardown})"
+        )
+    return 0 if teardown == 0 and all(v.ok for v in checks) else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser(
+        "plan", help="print service= and sha= of the commit to check, or nothing"
+    )
+    one = sub.add_parser("check", help="deploy, gate and tear down one App main commit")
+    one.add_argument("--service", required=True)
+    one.add_argument("--sha", required=True)
+    one.add_argument("--domain", required=True)
+    args = parser.parse_args(argv)
+    if not args.repo:
+        parser.error("--repo or GITHUB_REPOSITORY names the repository of the records")
+    token = os.environ["GITHUB_TOKEN"]
+    if args.command == "check":
+        return check(
+            args.service, args.sha, domain=args.domain, repo=args.repo, token=token
+        )
+    candidate, reason = plan(args.repo, token)
+    print(f"plan: {reason}", file=sys.stderr)
+    if candidate:
+        print(f"service={candidate.service}\nsha={candidate.sha}")
+    return 0

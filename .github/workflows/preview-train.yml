@@ -1,0 +1,49 @@
+name: Preview train
+
+# A Preview of each new App main commit (#2321). `plan` picks at most one commit
+# (`common/deploy/preview_train.py`) and dispatches `deploy.yml` with `check` for it.
+# The job holds only its own GitHub token.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-train
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan one Preview check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up the train
+        uses: ./.github/actions/train-setup
+
+      - name: Plan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m tools.preview_train plan >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch the check
+        if: ${{ steps.plan.outputs.sha != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE: ${{ steps.plan.outputs.service }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f service="$SERVICE" -f type=preview -f version_ref="$SHA" -f check=true
+          echo "dispatched the Preview check of $SERVICE $SHA" >> "$GITHUB_STEP_SUMMARY"

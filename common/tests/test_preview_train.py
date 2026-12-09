@@ -1,0 +1,125 @@
+"""The Preview train picks each App main commit once and always tears the slot down (#2321)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from common.deploy import preview_train as train
+
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+
+
+def _commits(*pairs: tuple[str, str]) -> list[dict]:
+    """Rows of the commits API, newest first: (sha char, HH:MM)."""
+    return [
+        {"sha": c * 40, "commit": {"committer": {"date": f"2026-12-09T{hm}:00Z"}}}
+        for c, hm in pairs
+    ]
+
+
+def test_candidates_take_the_oldest_unchecked_commit_and_start_at_the_tip():
+    commits = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+        "truealpha/app": ("o/ta", _commits(("e", "10:30"), ("d", "08:00"))),
+    }
+    done = {"a" * 40}
+
+    picked = train.candidates(commits, done.__contains__)
+
+    # finance_report: b waits after the checked a. truealpha: nothing checked, so the tip e
+    # only, never the older d. The commit that waits longest comes first.
+    assert [(c.service, c.sha[0]) for c in picked] == [
+        ("finance_report/app", "b"),
+        ("truealpha/app", "e"),
+    ]
+    assert train.candidates(commits, (done | {"c" * 40, "e" * 40}).__contains__) == []
+
+
+def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():
+    committed = NOW - timedelta(minutes=10)
+    assert not train.ci_ready(
+        {"check_runs": [{"status": "in_progress"}]}, committed, NOW
+    )
+    assert train.ci_ready({"check_runs": [{"status": "completed"}]}, committed, NOW)
+    assert not train.ci_ready({"check_runs": []}, committed, NOW)
+    assert train.ci_ready({"check_runs": []}, NOW - train.NO_CI_GRACE, NOW)
+
+
+@pytest.mark.parametrize("deploy_code", [0, 1])
+def test_check_tears_down_and_records_whatever_the_deploy_gives(
+    monkeypatch, tmp_path, deploy_code
+):
+    calls: list[list[str]] = []
+    deploy_out = json.dumps({"detail": {"image_ref": "abcdef1"}})
+
+    def fake_run(argv, seconds):
+        calls.append(list(argv))
+        if "--run-hook-slot" in argv:
+            return 0, json.dumps({"status": "pass"}), 1.0
+        if "--down" in argv:
+            return 0, "", 1.0
+        return deploy_code, deploy_out, 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+    sha = "1" * 40
+
+    code = train.check(
+        "finance_report/app", sha, domain="example.org", repo="o/r", token="t"
+    )
+
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    gate_calls = [c for c in calls if "--run-hook-slot" in c]
+    assert calls[-1][-1] == "--down"
+    assert record["env"] == "preview.runtime" and record["subject"] == f"sha:{sha}"
+    if deploy_code == 0:
+        assert code == 0
+        assert (
+            gate_calls
+            and gate_calls[0][gate_calls[0].index("--version-ref") + 1] == "abcdef1"
+        )
+        assert [c["name"] for c in record["checks"]] == ["deploy", "preview_gate"]
+    else:
+        assert code == 1 and not gate_calls
+        assert [(c["name"], c["ok"]) for c in record["checks"]] == [
+            ("deploy", False),
+            ("preview_gate", False),
+        ]
+
+
+def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
+    monkeypatch.setattr(train, "_run", lambda *a: pytest.fail("no step may run"))
+    monkeypatch.setattr(train, "has_record", lambda *a: pytest.fail("no read may run"))
+    assert (
+        train.check(
+            "todo_v4_15/app", "1" * 40, domain="example.org", repo="o/r", token="t"
+        )
+        == 2
+    )
+    assert (
+        train.check(
+            "truealpha/app", "1234567", domain="example.org", repo="o/r", token="t"
+        )
+        == 2
+    )
+
+
+def test_check_of_a_recorded_commit_runs_no_step(monkeypatch):
+    monkeypatch.setattr(train, "_run", lambda *a: pytest.fail("no step may run"))
+    monkeypatch.setattr(train, "has_record", lambda *a: True)
+    assert (
+        train.check(
+            "truealpha/app", "1" * 40, domain="example.org", repo="o/r", token="t"
+        )
+        == 0
+    )
