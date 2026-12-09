@@ -24,6 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 RUN_URL = "https://github.com/o/r/actions/runs/777"
 RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"
 TAG_COMMIT = "c" * 40
+#: The App pins of `harness/repos.yaml` at the tags that the soak tests name. A CI checkout
+#: (fetch-depth 1) has no such tag, and `load_app_release_tags` then reads the working tree,
+#: whose pins change at each App release (#2323 pinned the Canary there).
+TAGGED_APP_PINS = {
+    "v3.1.22": {"finance_report/app": "v0.2.47", "truealpha/app": "v0.2.80"},
+    "v3.1.23": {"finance_report/app": "v0.2.47", "truealpha/app": "v0.2.81"},
+    "v3.1.24": {"finance_report/app": "v0.2.48", "truealpha/app": "v0.2.82"},
+}
 
 
 # -- the writer ---------------------------------------------------------------------------
@@ -51,6 +59,16 @@ def _drive_staging_reconcile(
     monkeypatch.setenv("GITHUB_RUN_ID", "777")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_k: None)
+    read_pins = reconcile.load_app_release_tags
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda root=reconcile.REPO_ROOT, *, rev=None, **kw: (
+            dict(TAGGED_APP_PINS[rev])
+            if rev in TAGGED_APP_PINS
+            else read_pins(root, rev=rev, **kw)
+        ),
+    )
 
     def _deploy(cmds, **_k):
         if deployed is not None:
