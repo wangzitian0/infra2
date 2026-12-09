@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import json
@@ -13,6 +14,7 @@ import os
 import sys
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from common.console import warning
 from common.core import registry as _registry
@@ -246,6 +248,33 @@ def _normalize_health_get(getter):
         return status_code, body
 
     return _wrapped
+
+
+def _resolve_trace_seed_url(service: str, env_suffix: str) -> str | None:
+    """Return an internal non-probe ``/openapi.json`` URL for the App backend."""
+    meta = _registry.service_attrs().get(service)
+    if meta is None:
+        return None
+    containers = {
+        c.replace("${ENV_SUFFIX}", env_suffix)
+        for sec in meta.secrets
+        for c in sec.app_containers
+    }
+    for probe in meta.probes:
+        parsed = urlparse(probe.target.replace("${ENV_SUFFIX}", env_suffix))
+        if parsed.scheme and parsed.netloc and parsed.hostname in containers:
+            return f"{parsed.scheme}://{parsed.netloc}/openapi.json"
+    if containers and meta.service_port:
+        host = sorted(containers)[0]
+        return f"http://{host}:{meta.service_port}/openapi.json"
+    return None
+
+
+def _seed_trace_request(url: str, *, http_get: Any = None) -> None:
+    """Issue one best-effort non-probe request so FastAPI emits a trace span."""
+    getter = http_get or default_http_get(timeout=5.0)
+    with suppress(Exception):
+        getter(url)
 
 
 def verify_public_health(
@@ -676,6 +705,7 @@ def _handle_post_deploy_failure(
     pause_rollback: bool,
     max_rollback_attempts: int,
     rollback_notifier: Callable[[dict[str, Any]], None] | None,
+    identity: ServiceIdentity | None = None,
 ) -> None:
     """Apply rollback safety brake, Class C gate, circuit breaker, and notification."""
     reason = str(exc)
@@ -752,6 +782,20 @@ def _handle_post_deploy_failure(
     rollback_env["IMAGE_TAG"] = previous_image_tag
     rollback_env["GIT_COMMIT_SHA"] = previous_image_tag
     rollback_env["INFRA_SERVICE_VERSION"] = previous_image_tag
+    if identity is not None:
+        rollback_identity = ServiceIdentity.build(
+            identity.service_id,
+            identity.environment,
+            component=identity.component,
+            service_name=identity.service_name,
+            version=previous_image_tag,
+            iac_ref=identity.iac_ref,
+        )
+        rollback_env.update(rollback_identity.deploy_env())
+        if "OTEL_RESOURCE_ATTRIBUTES" in rollback_env:
+            rollback_env["OTEL_RESOURCE_ATTRIBUTES"] = (
+                rollback_identity.otel_resource_attributes()
+            )
     rollback_env["ROLLBACK_ATTEMPTS"] = str(attempt)
     if previous_config_hash is None:
         rollback_env.pop("CONFIGURATION_SHA256", None)
@@ -963,6 +1007,9 @@ def execute_fixed_rollout(
             if opt.verify_ingestion:
                 from common.deploy.ingestion_verify import verify_deploy_ingestion
 
+                seed_url = _resolve_trace_seed_url(opt.service, cfg.env_suffix)
+                if seed_url:
+                    _seed_trace_request(seed_url, http_get=dep.http_get)
                 verify_deploy_ingestion(
                     service_name=identity.service_name,
                     environment=deploy_environment,
@@ -985,6 +1032,7 @@ def execute_fixed_rollout(
                 pause_rollback=opt.pause_rollback,
                 max_rollback_attempts=opt.max_rollback_attempts,
                 rollback_notifier=dep.rollback_notifier,
+                identity=identity,
             )
             raise
 
