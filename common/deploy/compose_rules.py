@@ -598,7 +598,7 @@ def _preview_overrides(
         url = f"{scheme}://ephemeral:ephemeral@{db_container}:5432/preview"
         lines.append(f'export DATABASE_URL="{url}"')
     if options.get("redis_url"):
-        lines.append(f'export REDIS_URL="redis://{redis_container}:6379/0"')
+        lines.append(f'export REDIS_URL="redis://:ephemeral@{redis_container}:6379/0"')
     if scheme is not None or options.get("redis_url") or options.get("environment"):
         # Compose fills `${ENV}` from the deploy, so the container needs no ENV (infra2#1823).
         lines.append('export ENVIRONMENT="${ENV}"')
@@ -633,8 +633,9 @@ def _preview_redis(redis_container: str) -> dict[str, Any]:
         "image": PREVIEW_REDIS_IMAGE,
         "container_name": redis_container,
         "mem_limit": "128m",
+        "command": ["redis-server", "--requirepass", "ephemeral"],
         "healthcheck": {
-            "test": ["CMD", "redis-cli", "ping"],
+            "test": ["CMD", "redis-cli", "-a", "ephemeral", "ping"],
             "start_period": "5s",
             "interval": "10s",
             "retries": 5,

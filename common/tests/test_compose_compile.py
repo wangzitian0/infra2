@@ -816,12 +816,24 @@ services:
         preview_doc["services"]["redis"]["container_name"]
         == "todo_v4_15-preview-redis${ENV_SUFFIX}"
     )
+    assert preview_doc["services"]["redis"]["command"] == [
+        "redis-server",
+        "--requirepass",
+        "ephemeral",
+    ]
+    assert preview_doc["services"]["redis"]["healthcheck"]["test"] == [
+        "CMD",
+        "redis-cli",
+        "-a",
+        "ephemeral",
+        "ping",
+    ]
     assert preview_doc["services"]["app"]["depends_on"]["redis"] == {
         "condition": "service_healthy"
     }
     entrypoint_str = " ".join(preview_doc["services"]["app"]["entrypoint"])
     assert (
-        'export REDIS_URL="redis://todo_v4_15-preview-redis${ENV_SUFFIX}:6379/0"'
+        'export REDIS_URL="redis://:ephemeral@todo_v4_15-preview-redis${ENV_SUFFIX}:6379/0"'
         in entrypoint_str
     )
 
