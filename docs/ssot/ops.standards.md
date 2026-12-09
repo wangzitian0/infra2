@@ -55,7 +55,7 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 
 ### Rule 7: Pre-deploy schema gate
 - current: infra2 runs the schema gate before it replaces a container (`common.deploy.schema_gate`). It runs the SDK command `check-schema` in the image to deploy; its docstring names the module of each SDK line. Its exit codes and blocking cases are in that module. The rollback classes `A` and `C` are in infra2-sdk `src/infra2_sdk/_schema_gate.py`.
-- first deploy: a service with no sidecar gets the same check. `schema_gate.database_url_from_store` composes the database URL from the manifest and the secret store.
+- first deploy: with no sidecar, `schema_gate.database_url_from_store` composes the URL from the service's own secret store, and the same check runs. A URL from another service's store stops the deploy.
 - target: the App runs its own schema check as an App task (Standing decisions D1, Workspace tier).
 
 ### Rule 8: 写入非幂等禁止盲目重试与幂等键铁律 (Safe Retries & Idempotency)
