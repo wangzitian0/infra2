@@ -421,6 +421,7 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
         "staging",
         "staging",
         "prod",
+        "prod",
     ]
     assert commands[0].argv[:3] == ["python", "-m", "tools.deploy_v2"]
     assert (
@@ -434,6 +435,8 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
     assert "--staging-validated" in commands[2].argv
     assert commands[2].argv[commands[2].argv.index("--version-ref") + 1] == SHA
     assert "--iac-ref" not in commands[2].argv
+    assert commands[3].service == "todo_v4_15/app"
+    assert "--code-reviewed" in commands[3].argv
 
 
 def test_deploy_commands_batch_services_by_environment() -> None:
@@ -455,6 +458,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
         "staging",
         "staging",
         "prod",
+        "prod",
     ]
     assert (
         commands[0].argv[commands[0].argv.index("--service") + 1]
@@ -462,6 +466,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
     )
     assert commands[0].argv[commands[0].argv.index("--timeout") + 1] == "3600"
     assert commands[1].service == "todo_v4_15/app"
+    assert commands[3].service == "todo_v4_15/app"
 
 
 def test_run_deploy_commands_stops_on_first_failure() -> None:
@@ -539,7 +544,11 @@ def test_default_applies_staging_only() -> None:
 def test_promote_prod_applies_prod_only() -> None:
     # prod is a separate, explicit promotion step.
     applied = commands_to_apply(_alerting_commands(), dry_run=False, promote_prod=True)
-    assert [c.deploy_type for c in applied] == ["prod"]
+    assert [c.deploy_type for c in applied] == ["prod", "prod"]
+    assert [c.service for c in applied] == [
+        "platform/alerting,platform/todo",
+        "todo_v4_15/app",
+    ]
 
 
 def test_production_marker_is_immutable_and_idempotent() -> None:
@@ -1197,7 +1206,7 @@ def test_env_flag_selects_staging_or_prod_commands(monkeypatch, capsys) -> None:
     assert [
         c.deploy_type
         for c in commands_to_apply(commands, dry_run=False, target_env="prod")
-    ] == ["prod"]
+    ] == ["prod", "prod"]
 
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_k: "v1.2.2"
