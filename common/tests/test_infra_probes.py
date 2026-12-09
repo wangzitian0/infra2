@@ -283,6 +283,78 @@ def test_s3_probe_fails_closed_without_credentials(monkeypatch) -> None:
     assert "PROBE_S3_BUCKET" in result.summary
 
 
+def test_redis_probe_runs_authenticated_rw_probe(monkeypatch) -> None:
+    """kind='redis' encodes special characters safely and uses infra2_sdk.storage.Redis."""
+    from urllib.parse import quote
+
+    token_value = "/".join(["unit@test", "value:1"])
+    monkeypatch.setenv("PROBE_REDIS_PASSWORD", token_value)
+    spec = parse_probe_specs(
+        "platform-redis-rw|redis|platform-redis:6379||error|10||platform/redis"
+    )[0]
+    seen_settings = {}
+
+    def fake_prober(settings):
+        seen_settings["url"] = settings.url
+        seen_settings["connect_timeout"] = settings.connect_timeout
+        seen_settings["socket_timeout"] = settings.socket_timeout
+        return SdkProbeResult(
+            name="redis",
+            ok=True,
+            detail="redis rw succeeded",
+            duration_ms=3.0,
+        )
+
+    result = run_probe(spec, redis_prober=fake_prober)
+
+    assert result.ok is True
+    assert result.observed == "redis rw succeeded"
+    assert (
+        seen_settings["url"]
+        == f"redis://:{quote(token_value, safe='')}@platform-redis:6379/0"
+    )
+    assert seen_settings["connect_timeout"] == 10.0
+    assert seen_settings["socket_timeout"] == 10.0
+
+
+def test_redis_probe_fails_closed_without_password(monkeypatch) -> None:
+    monkeypatch.delenv("PROBE_REDIS_PASSWORD", raising=False)
+    spec = parse_probe_specs("platform-redis-rw|redis|platform-redis:6379")[0]
+
+    result = run_probe(
+        spec,
+        redis_prober=lambda _settings: (_ for _ in ()).throw(
+            AssertionError("must not connect without a password")
+        ),
+    )
+
+    assert result.ok is False
+    assert "PROBE_REDIS_PASSWORD" in result.summary
+
+
+def test_redis_probe_redacts_password_on_failure(monkeypatch) -> None:
+    from urllib.parse import quote
+
+    token_value = "/".join(["unit@test", "value:1"])
+    monkeypatch.setenv("PROBE_REDIS_PASSWORD", token_value)
+    spec = parse_probe_specs("platform-redis-rw|redis|platform-redis:6379")[0]
+
+    result = run_probe(
+        spec,
+        redis_prober=lambda settings: SdkProbeResult(
+            name="redis",
+            ok=False,
+            detail=f"ConnectionError on {settings.url}",
+            duration_ms=2.0,
+        ),
+    )
+
+    assert result.ok is False
+    assert "ConnectionError" in result.summary
+    assert token_value not in result.summary
+    assert quote(token_value, safe="") not in result.summary
+
+
 def test_failed_probes_build_signoz_compatible_payload() -> None:
     spec = parse_probe_specs("vault|http|https://vault.example/v1/sys/health|200")[0]
     result = run_probe(spec, http_get=lambda *_args: (503, "sealed"))

@@ -1948,3 +1948,94 @@ def test_ci_reads_only_the_pinned_checkout_that_the_ci_step_names(
         f"https://raw.githubusercontent.com/wangzitian0/finance_report/{head}/"
         "apps/frontend/openapi.json"
     ]
+
+
+def test_alerting_deployer_syncs_probe_redis_password_and_renders_template(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AlertingDeployer mirrors platform/redis password into alerting PROBE_REDIS_PASSWORD (#2311)."""
+    from invoke import Context
+
+    from common.deploy.compose_compile import vault_template_for
+    from common.deploy.deployer import Deployer
+    from common.security import registry as secrets_registry
+    from common.security import supply as secrets_supply
+    from common.security.store import VaultSecrets
+    from common.tests.conftest import load_repo_module
+
+    service = secrets_registry.lookup("platform", "alerting")
+    assert service is not None
+    declared = {field.env for field in secrets_registry.merged_manifest(service).fields}
+    compose = ROOT / "platform/12.alerting/compose.yaml"
+    ctmpl = vault_template_for(compose, compose.read_text(encoding="utf-8"))
+    assert "PROBE_REDIS_PASSWORD" in declared
+    assert "PROBE_REDIS_PASSWORD" in ctmpl
+
+    module = load_repo_module("platform/12.alerting/deploy.py", "alerting_redis_sync")
+    monkeypatch.setattr(
+        Deployer, "apply_secret_supply", classmethod(lambda cls, c, env=None: True)
+    )
+    monkeypatch.setattr(
+        module.AlertingDeployer,
+        "_env_for",
+        classmethod(lambda cls, env=None: {"ENV": env or "production"}),
+    )
+
+    writes: list[tuple[str, str, str, dict[str, str]]] = []
+    monkeypatch.setattr(
+        secrets_supply,
+        "write_runtime_secrets",
+        lambda project, env_name, svc, values, **_k: (
+            writes.append((project, env_name, svc, dict(values))) or dict(values)
+        ),
+    )
+
+    state = {
+        ("redis", "production"): {"password": "updated"},
+        ("alerting", "production"): {"PROBE_REDIS_PASSWORD": "initial"},
+    }
+
+    class FakeStore:
+        def __init__(
+            self, *, service: str, env: str, project: str = "platform"
+        ) -> None:
+            self.key = (service, env)
+
+        def get(self, name: str):
+            data = state.get(self.key)
+            if data is None:
+                raise VaultSecrets.VaultSecretNotFoundError("missing")
+            return data.get(name)
+
+    monkeypatch.setattr(module, "get_secrets", lambda **kw: FakeStore(**kw))
+
+    assert (
+        module.AlertingDeployer.apply_secret_supply(Context(), env="production") is True
+    )
+    assert writes == [
+        ("platform", "production", "alerting", {"PROBE_REDIS_PASSWORD": "updated"})
+    ]
+
+    # Unchanged password triggers no duplicate Vault write.
+    writes.clear()
+    state[("alerting", "production")]["PROBE_REDIS_PASSWORD"] = "updated"
+    assert (
+        module.AlertingDeployer.apply_secret_supply(Context(), env="production") is True
+    )
+    assert writes == []
+
+    # Missing redis secret skips sync cleanly.
+    del state[("redis", "production")]
+    assert (
+        module.AlertingDeployer.apply_secret_supply(Context(), env="production") is True
+    )
+    assert writes == []
+
+    # Vault auth failure still propagates fail-closed.
+    class AuthErrorStore:
+        def get(self, _name: str):
+            raise VaultSecrets.VaultAuthError("403 forbidden")
+
+    monkeypatch.setattr(module, "get_secrets", lambda **_kw: AuthErrorStore())
+    with pytest.raises(VaultSecrets.VaultAuthError):
+        module.AlertingDeployer.apply_secret_supply(Context(), env="production")

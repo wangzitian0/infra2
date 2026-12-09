@@ -78,7 +78,7 @@ class ProbeFacet:
     """
 
     name: str
-    kind: str  # http | tcp | command | resource
+    kind: str  # http | tcp | command | resource | postgres | s3 | redis
     target: str
     expected: str = ""
     severity: str = "critical"

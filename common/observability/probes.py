@@ -14,9 +14,10 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from infra2_sdk.storage import Postgres, S3
+from infra2_sdk.storage import Postgres, Redis, S3
 
 from common.observability.probe_environment import resolve_probe_environment
 
@@ -104,6 +105,7 @@ def run_probe(
     | None = None,
     postgres_prober: Callable[[Postgres], object] | None = None,
     s3_prober: Callable[[S3], object] | None = None,
+    redis_prober: Callable[[Redis], object] | None = None,
 ) -> ProbeResult:
     started = time.monotonic()
     try:
@@ -119,6 +121,8 @@ def run_probe(
             observed = _run_postgres(spec, prober=postgres_prober)
         elif spec.kind == "s3":
             observed = _run_s3(spec, prober=s3_prober)
+        elif spec.kind == "redis":
+            observed = _run_redis(spec, prober=redis_prober)
         else:
             raise ValueError(f"Unsupported probe kind: {spec.kind}")
         ok = _matches_expected(spec, observed)
@@ -404,6 +408,36 @@ def _run_postgres(
         connect_timeout=float(max(1, min(60, int(spec.timeout_seconds)))),
     )
     return _check_dep(prober or (lambda cfg: cfg.probe()), adapter)
+
+
+def _run_redis(
+    spec: ProbeSpec,
+    *,
+    prober: Callable[[Redis], object] | None,
+) -> str:
+    """Authenticated read/write Redis probe via ``infra2_sdk.storage.Redis``."""
+    password = os.environ.get("PROBE_REDIS_PASSWORD", "").strip()
+    if not password:
+        raise RuntimeError("PROBE_REDIS_PASSWORD is not set")
+    timeout = float(max(1, min(60, int(spec.timeout_seconds))))
+    encoded_password = quote(password, safe="")
+    url = f"redis://:{encoded_password}@{spec.target}/0"
+    adapter = Redis(
+        url=url,
+        connect_timeout=timeout,
+        socket_timeout=timeout,
+    )
+    try:
+        return _check_dep(
+            prober
+            or (lambda cfg: cfg.probe(write=True, key_prefix="infra2:probe:redis")),
+            adapter,
+        )
+    except Exception as exc:
+        detail = str(exc).replace(encoded_password, "***").replace(password, "***")
+        if detail != str(exc):
+            raise RuntimeError(detail) from None
+        raise
 
 
 def _run_s3(
