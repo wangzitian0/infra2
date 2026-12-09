@@ -51,6 +51,13 @@ class SigNozDeployer(Deployer):
             path="/api/v1/health",
             expected="200,301,302,401",
         ),
+        PublicRouteFacet(
+            name="otel-public-route",
+            subdomain="otel",
+            path="/v1/traces",
+            expected="405",
+            severity="error",
+        ),
     )
     service_port = 8080  # SigNoz unified container port
     service_name = "signoz"

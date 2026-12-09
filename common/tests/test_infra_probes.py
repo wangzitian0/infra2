@@ -486,8 +486,14 @@ def test_public_route_probes_derive_from_facets_and_registered_signals() -> None
         assert name in registered, f"unregistered public-route probe: {name}"
     # prod_only services (signoz) render for production only — the staging host
     # never exists (the false-positive class the old literal documented)
-    assert "signoz-public-route" in prod_names
-    assert "signoz-public-route" not in staging_names
+    for route_name in (
+        "signoz-public-route",
+        "otel-public-route",
+        "openpanel-public-route",
+        "openpanel-script-public-route",
+    ):
+        assert route_name in prod_names
+        assert route_name not in staging_names
     # non-production renders are warning severity — a broken staging route is
     # not a page-worthy production incident
     for line in staging.splitlines():
