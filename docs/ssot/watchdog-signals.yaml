@@ -247,6 +247,48 @@ signals:
     consecutive_failures: 2
     renotify_window_sec: 0
 
+  - signal_id: production.signoz.otel-public-route
+    environment: production
+    component: signoz
+    signal: otel-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: error
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
+  - signal_id: production.openpanel.openpanel-public-route
+    environment: production
+    component: openpanel
+    signal: openpanel-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: error
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
+  - signal_id: production.openpanel.openpanel-script-public-route
+    environment: production
+    component: openpanel
+    signal: openpanel-script-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: warning
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
   - signal_id: staging.s3.public-route
     environment: staging
     component: s3

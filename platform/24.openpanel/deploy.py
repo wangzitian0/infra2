@@ -8,6 +8,7 @@ from common.console import success, warning, info, error
 from common.core.facets import (
     BackupFacet,
     ProbeFacet,
+    PublicRouteFacet,
     RestartAfterFacet,
     SecretsFacet,
     SignalFacet,
@@ -43,6 +44,22 @@ class OpenPanelDeployer(Deployer):
 
     # Domain configuration - None to use compose.yaml Traefik labels
     subdomain = None
+    public_routes = (
+        PublicRouteFacet(
+            name="openpanel-public-route",
+            subdomain="openpanel",
+            path="/api/healthcheck",
+            expected="200",
+            severity="error",
+        ),
+        PublicRouteFacet(
+            name="openpanel-script-public-route",
+            subdomain="openpanel",
+            path="/op1.js",
+            expected="200",
+            severity="warning",
+        ),
+    )
     service_port = 3000
     service_name = "op-dashboard"
 
