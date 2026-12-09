@@ -1368,6 +1368,21 @@ def test_cli_down_via_iac_runner_fails_closed_when_runner_fails_or_empty(
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
 
 
+def test_walk_env_passes_the_three_names_only_when_a_check_asks(monkeypatch):
+    """#2321: a Preview check gives its walk accounts to the App; nothing else does."""
+    for name in ("TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"):
+        monkeypatch.setenv(name, f"value-of-{name}")
+    assert dv2.preview_walk_env(dv2.DeployOptions()) == {}
+    assert dv2.preview_walk_env(dv2.DeployOptions(walk_env=True)) == {
+        "TA_EMAIL": "value-of-TA_EMAIL",
+        "TA_MEMBER_EMAIL": "value-of-TA_MEMBER_EMAIL",
+        "TA_PASSWORD": "value-of-TA_PASSWORD",
+    }
+    monkeypatch.delenv("TA_PASSWORD")
+    with pytest.raises(ValueError, match="TA_PASSWORD"):
+        dv2.preview_walk_env(dv2.DeployOptions(walk_env=True))
+
+
 @pytest.mark.parametrize(
     "task_success, cached, rc", [(True, False, 0), (False, False, 1), (True, True, 1)]
 )

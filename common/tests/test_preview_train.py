@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -56,10 +57,12 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
     monkeypatch, tmp_path, deploy_code
 ):
     calls: list[list[str]] = []
+    passwords: list[str] = []
     deploy_out = json.dumps({"detail": {"image_ref": "abcdef1"}})
 
     def fake_run(argv, seconds):
         calls.append(list(argv))
+        passwords.append(os.environ["TA_PASSWORD"])
         if "--run-hook-slot" in argv:
             return 0, json.dumps({"status": "pass"}), 1.0
         if "--down" in argv:
@@ -72,6 +75,8 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
     monkeypatch.setenv("GITHUB_RUN_ID", "7")
     monkeypatch.delenv("GITHUB_ENV", raising=False)
+    for name in ("TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"):
+        monkeypatch.setenv(name, "a value of the Staging accounts")
     sha = "1" * 40
 
     code = train.check(
@@ -81,6 +86,9 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
     record = json.loads(next(tmp_path.glob("*.json")).read_text())
     gate_calls = [c for c in calls if "--run-hook-slot" in c]
     assert calls[-1][-1] == "--down"
+    # Every step of one check sees the walk accounts of that check, not the Staging ones.
+    assert "--walk-env" in calls[0] and len(set(passwords)) == 1
+    assert passwords[0] != "a value of the Staging accounts" and len(passwords[0]) >= 24
     assert record["env"] == "preview.runtime" and record["subject"] == f"sha:{sha}"
     if deploy_code == 0:
         assert code == 0
