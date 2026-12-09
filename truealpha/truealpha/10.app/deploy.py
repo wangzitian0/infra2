@@ -13,6 +13,7 @@ from common.core.constants import APP_HEALTH_PATH
 from common.core.environ import get_env, infra_domain
 from common.console import error, header, info, success, warning
 from common.deploy.deployer import Deployer, make_tasks
+from common.deploy.env_config import otel_env
 from common.observability.openpanel import openpanel_env
 from common.security.store import VaultSecrets, generate_password
 from common.core.facets import (
@@ -183,6 +184,7 @@ class AppDeployer(Deployer):
         e = env or cls.env()
         deploy_env = e.get("ENV", "production")
         base.update(openpanel_env(deploy_env, app="truealpha", domain=infra_domain()))
+        base.update(otel_env(domain=infra_domain()))
         base.update(
             cls.compose_env_overrides(
                 env=deploy_env,

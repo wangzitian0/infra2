@@ -55,12 +55,6 @@ class EnvConfig:
     dynamic: bool = (
         False  # per alias; the compose and the suffix are resolved at deploy time
     )
-    # R17 (#750): the short-swap promote — deterministic (tag/iac_ref-hashed) vault-agent
-    # cache-bust and migrations applied before the swap. The truealpha app sidecar has no
-    # fast healthcheck start interval since #1822 Slice 3: the SDK sidecar sets none.
-    # Opted in per service and env (``_FAST_SWAP``); the owner put it on
-    # staging only (2026-09-17: "先在 staging 做吧，prod 回头再说").
-    fast_swap: bool = False
 
     def app_url(self, *, domain: str) -> str:
         """Concrete public URL: fill {domain}."""
@@ -106,10 +100,6 @@ def env_config(env: str) -> EnvConfig:
         ) from None
 
 
-# The short-swap promote of ``EnvConfig.fast_swap``: (service, env) pairs that opted in.
-_FAST_SWAP: frozenset[tuple[str, str]] = frozenset({("truealpha/app", "staging")})
-
-
 def _app_service_row(service: str) -> AppRow:
     """The App row of the service ``<id>/app``. Raises ValueError for each other service."""
     for row in load_app_rows():
@@ -148,7 +138,6 @@ def app_compose_env_config(service: str, env: str) -> EnvConfig:
     return replace(
         base,
         app_url_pattern=_app_url_pattern(row, base),
-        fast_swap=(service, base.name) in _FAST_SWAP,
     )
 
 

@@ -845,7 +845,7 @@ def test_truealpha_compose_services_provide_every_injected_contract_variable():
     )
     for contract_path, compose_path, template_text, roles in checks:
         contract_data = json.loads(contract_path.read_text(encoding="utf-8"))
-        compose_data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+        compose_data = {"services": compose_services(compose_path)}
         missing = _missing_injected_contract_vars(
             contract_data, compose_data, roles, template_text
         )
