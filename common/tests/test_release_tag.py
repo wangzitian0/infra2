@@ -286,3 +286,65 @@ def test_active_production_operation_holds_tag_cut_with_exit_3(
     )
     assert err_rc == 4
     assert "prod check failed" in capsys.readouterr().out
+
+
+def test_skip_if_prod_active_flag_uses_runner_and_handles_timeout(
+    tmp_path, capsys
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    def active_runner(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            body = json.dumps(
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 999,
+                            "display_title": "Reconcile IaC Inputs (PROD v3.2.1)",
+                            "status": "in_progress",
+                            "created_at": "2026-11-10T10:00:00Z",
+                            "html_url": "https://github.com/o/r/actions/runs/999",
+                        }
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=body, stderr="")
+        if "runs/999/jobs" in url:
+            body = json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "name": "operation (deploy, smoke, marker)",
+                            "status": "in_progress",
+                        }
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=body, stderr="")
+        raise AssertionError(f"unexpected call: {argv}")
+
+    rc = release_tag.main(
+        ["--skip-if-prod-active", "--push"],
+        root=tmp_path,
+        runner=active_runner,
+        now=lambda: LATER,
+        waiting=lambda *_: DUE,
+    )
+    assert rc == 3
+    assert "production operation in progress (run 999)" in capsys.readouterr().out
+
+    def raising_prod_active():
+        raise subprocess.TimeoutExpired(["gh", "api"], 30)
+
+    rc_exc = release_tag.main(
+        ["--skip-if-prod-active"],
+        root=tmp_path,
+        runner=_Git(),
+        now=lambda: LATER,
+        waiting=lambda *_: DUE,
+        prod_active=raising_prod_active,
+    )
+    assert rc_exc == 4
+    assert "release tag: unreadable:" in capsys.readouterr().out

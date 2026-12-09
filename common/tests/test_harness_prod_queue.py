@@ -153,11 +153,27 @@ def test_run_name_contract_matches_workflow_file() -> None:
     assert prod is not None and prod.group("tag") == "v9.9.9"
     assert PROD_TITLE.search(render(False, "v9.9.9")) is None
 
-    assert workflow["jobs"]["operation"]["concurrency"] == {
-        "group": "vps-host-deploy",
-        "cancel-in-progress": False,
-    }
-    assert workflow["jobs"]["sync-inputs"]["permissions"]["actions"] == "read"
+    operation = workflow["jobs"]["operation"]
+    # Job-level concurrency must NOT sit on `operation` because it evaluates before
+    # `environment: production` approval (#1125).
+    assert "concurrency" not in operation
+    assert operation["permissions"]["actions"] == "read"
+    step_names = [s.get("name") for s in operation["steps"]]
+    assert prod_queue.PEER_WAIT_STEP_NAME in step_names
+    assert (
+        step_names.index("Set up the train")
+        < step_names.index(prod_queue.PEER_WAIT_STEP_NAME)
+        < step_names.index(prod_queue.OPERATION_PHASE_STEP_NAME)
+    )
+    wait_step = operation["steps"][step_names.index(prod_queue.PEER_WAIT_STEP_NAME)]
+    assert "common.core.harness.prod_queue --wait-peer" in wait_step["run"]
+
+    sync = workflow["jobs"]["sync-inputs"]
+    assert sync["permissions"]["actions"] == "read"
+    tag_step = next(
+        s for s in sync["steps"] if s.get("name") == "Cut the Staging release tag at a D3 trigger"
+    )
+    assert "--skip-if-prod-active" in tag_step["run"]
 
 
 def test_has_active_production_operation_detects_in_progress_operation(
@@ -165,7 +181,8 @@ def test_has_active_production_operation_detects_in_progress_operation(
 ) -> None:
     from common.core.harness.prod_queue import has_active_production_operation
 
-    def fake_runner(argv, **_kwargs):
+    def fake_runner(argv, **kwargs):
+        assert kwargs.get("timeout") == prod_queue.API_TIMEOUT_SECONDS
         url = argv[2]
         if "runs?status=in_progress" in url:
             body = json.dumps(
@@ -189,6 +206,192 @@ def test_has_active_production_operation_detects_in_progress_operation(
     ids, err = has_active_production_operation(tmp_path, runner=fake_runner)
     assert ids == [999]
     assert err == ""
+
+
+def test_find_active_train_operations_handles_waiting_staging_steps_and_errors(
+    tmp_path: Path,
+) -> None:
+    def make_runner(runs: list[dict], jobs_by_id: dict[int, list[dict]]):
+        def fake_runner(argv, **kwargs):
+            assert kwargs.get("timeout") == prod_queue.API_TIMEOUT_SECONDS
+            url = argv[2]
+            if "runs?status=in_progress" in url:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps({"workflow_runs": runs}),
+                    stderr="",
+                )
+            for run_id, jobs in jobs_by_id.items():
+                if f"runs/{run_id}/jobs" in url:
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout=json.dumps({"jobs": jobs}),
+                        stderr="",
+                    )
+            raise AssertionError(f"unexpected call: {argv}")
+
+        return fake_runner
+
+    # Waiting-on-approval PROD run (`status == "waiting"`) is ignored, and an in_progress
+    # PROD run still running `pre` (with `operation` not in_progress yet) does not block.
+    prod_in_pre = WAITING | {"id": 112, "status": "in_progress"}
+    waiting_and_pre = make_runner(
+        [WAITING, prod_in_pre],
+        {
+            112: [
+                {"name": "pre (guards and upstream record)", "status": "in_progress"},
+                {"name": "operation (deploy, smoke, marker)", "status": "waiting"},
+            ]
+        },
+    )
+    ids, err = prod_queue.find_active_train_operations(
+        tmp_path, target_env="production", runner=waiting_and_pre
+    )
+    assert ids == [] and err == ""
+
+    # Staging run still inside PEER_WAIT_STEP_NAME does NOT hold the host (prevents deadlock),
+    # while Staging run past PEER_WAIT_STEP_NAME or inside Operation phase DOES hold the host.
+    staging_early = STAGING | {"id": 401}
+    staging_holding = STAGING | {"id": 402}
+    staging_runner = make_runner(
+        [staging_early, staging_holding],
+        {
+            401: [
+                {
+                    "name": "operation (deploy, smoke, marker)",
+                    "status": "in_progress",
+                    "steps": [
+                        {"name": prod_queue.PEER_WAIT_STEP_NAME, "status": "in_progress"},
+                        {"name": prod_queue.OPERATION_PHASE_STEP_NAME, "status": "queued"},
+                    ],
+                }
+            ],
+            402: [
+                {
+                    "name": "operation (deploy, smoke, marker)",
+                    "status": "in_progress",
+                    "steps": [
+                        {"name": prod_queue.PEER_WAIT_STEP_NAME, "status": "completed"},
+                        {"name": prod_queue.OPERATION_PHASE_STEP_NAME, "status": "in_progress"},
+                    ],
+                }
+            ],
+        },
+    )
+    ids, err = prod_queue.find_active_train_operations(
+        tmp_path, target_env="staging", exclude_run_id=402, runner=staging_runner
+    )
+    assert ids == [] and err == ""
+    ids, err = prod_queue.find_active_train_operations(
+        tmp_path, target_env="staging", runner=staging_runner
+    )
+    assert ids == [402] and err == ""
+
+    # TimeoutExpired on /jobs fails closed.
+    def timeout_jobs(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"workflow_runs": [WAITING | {"id": 500, "status": "in_progress"}]}),
+                stderr="",
+            )
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    ids, err = prod_queue.find_active_train_operations(
+        tmp_path, target_env="production", runner=timeout_jobs
+    )
+    assert ids == [] and "TimeoutExpired" in err
+
+
+def test_wait_for_peer_train_operation_waits_clears_and_times_out(
+    tmp_path: Path, capsys
+) -> None:
+    polls = iter(
+        [
+            [
+                {
+                    "name": "operation (deploy, smoke, marker)",
+                    "status": "in_progress",
+                }
+            ],
+            [],
+        ]
+    )
+    sleeps: list[float] = []
+    clock = [0.0]
+
+    def runner(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {"workflow_runs": [WAITING | {"id": 777, "status": "in_progress"}]}
+                ),
+                stderr="",
+            )
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"jobs": next(polls)}), stderr=""
+        )
+
+    def sleeper(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        current_run_id=888,
+        timeout_seconds=60,
+        poll_seconds=15,
+        runner=runner,
+        sleeper=sleeper,
+        monotonic=lambda: clock[0],
+    )
+    assert rc == 0
+    assert sleeps == [15]
+    assert "clear (no active production operation)" in capsys.readouterr().out
+
+    # Timeout returns EXIT_OCCUPIED (1).
+    clock[0] = 0.0
+
+    def always_busy(argv, **_k):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "workflow_runs": [WAITING | {"id": 777, "status": "in_progress"}],
+                    "jobs": [
+                        {
+                            "name": "operation (deploy, smoke, marker)",
+                            "status": "in_progress",
+                        }
+                    ],
+                }
+            ),
+            stderr="",
+        )
+    rc_timeout = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        timeout_seconds=10,
+        poll_seconds=15,
+        runner=always_busy,
+        sleeper=sleeper,
+        monotonic=lambda: clock[0],
+    )
+    assert rc_timeout == prod_queue.EXIT_OCCUPIED
+    assert "TIMED OUT" in capsys.readouterr().out
+
+    # Unreadable returns EXIT_UNREADABLE (4).
+    rc_err = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="production",
+        runner=lambda argv, **_k: SimpleNamespace(returncode=1, stdout="", stderr="api down"),
+    )
+    assert rc_err == prod_queue.EXIT_UNREADABLE
+    assert "UNREADABLE" in capsys.readouterr().out
 
 
 def test_online_table_includes_queue_lines_when_reader_is_passed(

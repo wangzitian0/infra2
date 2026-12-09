@@ -7,13 +7,19 @@ pending run, and GitHub cancels the replaced run. This module prints the queue.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
+import sys
+import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+
+from common.core.constants import REPO_ROOT
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -23,6 +29,11 @@ ACTIVE_STATUSES = ("requested", "queued", "pending", "waiting", "in_progress")
 PROD_TITLE = re.compile(r"\(PROD\s+(?P<tag>[^\s)]+)\)")
 # The `run-name` of a Staging train is `Reconcile IaC Inputs (staging <tag>)`.
 STAGING_TAG_TITLE = re.compile(r"\(staging\s+(?P<tag>v\d+\.\d+\.\d+)\)")
+# Any Staging train dispatch or tag run title (`(staging ...)`).
+STAGING_ANY_TITLE = re.compile(r"\(staging\s+[^\s)]+\)")
+PEER_WAIT_STEP_NAME = "Wait for peer train operation on shared host"
+OPERATION_PHASE_STEP_NAME = "Operation phase"
+API_TIMEOUT_SECONDS = 30
 
 EXIT_EMPTY = 0
 EXIT_OCCUPIED = 1
@@ -53,14 +64,23 @@ def _parse_time(value: str) -> datetime:
 
 
 def _read_status(
-    root: Path, status: str, runner: Runner, now: datetime
+    root: Path,
+    status: str,
+    runner: Runner,
+    now: datetime,
+    *,
+    title_pattern: re.Pattern[str] = PROD_TITLE,
 ) -> list[ProductionRun]:
     endpoint = (
         f"repos/{{owner}}/{{repo}}/actions/workflows/{WORKFLOW_FILE}/runs"
         f"?status={status}&per_page=100"
     )
     completed = runner(
-        ["gh", "api", endpoint], cwd=root, capture_output=True, text=True
+        ["gh", "api", endpoint],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=API_TIMEOUT_SECONDS,
     )
     if completed.returncode != 0:
         detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
@@ -68,14 +88,15 @@ def _read_status(
     payload = json.loads(completed.stdout)
     runs: list[ProductionRun] = []
     for raw in payload["workflow_runs"]:
-        match = PROD_TITLE.search(raw["display_title"])
+        match = title_pattern.search(raw["display_title"])
         if match is None:
             continue
+        tag = match.groupdict().get("tag", "")
         created = _parse_time(raw["created_at"])
         runs.append(
             ProductionRun(
                 run_id=int(raw["id"]),
-                tag=match.group("tag"),
+                tag=tag,
                 status=str(raw["status"]),
                 created_at=str(raw["created_at"]),
                 age_minutes=max(0, int((now - created).total_seconds() // 60)),
@@ -98,44 +119,157 @@ def read_production_queue(
         for status in ACTIVE_STATUSES:  # one call per status: no old run is paged out
             for run in _read_status(root, status, runner, observed):
                 found.setdefault(run.run_id, run)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ) as exc:
         return ProductionQueue(error=f"{type(exc).__name__}: {exc}")
     ordered = sorted(found.values(), key=lambda run: (run.created_at, run.run_id))
     return ProductionQueue(runs=tuple(ordered))
+
+
+def _production_operation_active(job: Mapping[str, Any]) -> bool:
+    return (
+        str(job.get("name") or "").startswith("operation")
+        and job.get("status") == "in_progress"
+    )
+
+
+def _staging_operation_holds_host(job: Mapping[str, Any]) -> bool:
+    if not _production_operation_active(job):
+        return False
+    steps = job.get("steps") or ()
+    return any(
+        isinstance(step, Mapping)
+        and (
+            (
+                step.get("name") == PEER_WAIT_STEP_NAME
+                and step.get("status") == "completed"
+            )
+            or (
+                step.get("name") == OPERATION_PHASE_STEP_NAME
+                and step.get("status") in ("in_progress", "completed")
+            )
+        )
+        for step in steps
+    )
+
+
+def find_active_train_operations(
+    root: Path,
+    *,
+    target_env: str,
+    exclude_run_id: int | None = None,
+    runner: Runner = subprocess.run,
+) -> tuple[list[int], str]:
+    """Return active train run IDs executing `operation` in `target_env`."""
+    if target_env == "production":
+        title_pattern = PROD_TITLE
+        predicate = _production_operation_active
+    elif target_env == "staging":
+        title_pattern = STAGING_ANY_TITLE
+        predicate = _staging_operation_holds_host
+    else:
+        raise ValueError(f"unsupported target_env: {target_env!r}")
+
+    observed = datetime.now(timezone.utc)
+    try:
+        running = _read_status(
+            root, "in_progress", runner, observed, title_pattern=title_pattern
+        )
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        return [], f"{type(exc).__name__}: {exc}"
+
+    active_ids: list[int] = []
+    for run in running:
+        if run.status != "in_progress":
+            continue
+        if exclude_run_id is not None and run.run_id == exclude_run_id:
+            continue
+        endpoint = (
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run.run_id}/jobs?per_page=30"
+        )
+        try:
+            completed = runner(
+                ["gh", "api", endpoint],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=API_TIMEOUT_SECONDS,
+            )
+            if completed.returncode != 0:
+                detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
+                return [], f"gh api jobs failed for {run.run_id}: {detail}"
+            jobs = json.loads(completed.stdout).get("jobs") or ()
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            subprocess.TimeoutExpired,
+        ) as exc:
+            return [], f"{type(exc).__name__}: {exc}"
+        if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
+            active_ids.append(run.run_id)
+    return active_ids, ""
 
 
 def has_active_production_operation(
     root: Path, *, runner: Runner = subprocess.run
 ) -> tuple[list[int], str]:
     """Return active production run IDs executing `operation` (not merely waiting on approval)."""
-    observed = datetime.now(timezone.utc)
-    try:
-        running = _read_status(root, "in_progress", runner, observed)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return [], f"{type(exc).__name__}: {exc}"
-    active_ids: list[int] = []
-    for run in running:
-        endpoint = (
-            f"repos/{{owner}}/{{repo}}/actions/runs/{run.run_id}/jobs?per_page=30"
+    return find_active_train_operations(root, target_env="production", runner=runner)
+
+
+def wait_for_peer_train_operation(
+    root: Path,
+    *,
+    current_env: str,
+    current_run_id: int | None = None,
+    timeout_seconds: int = 1800,
+    poll_seconds: int = 15,
+    runner: Runner = subprocess.run,
+    sleeper: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> int:
+    """Wait until no peer train `operation` holds the shared VPS host."""
+    if current_env not in ("staging", "production"):
+        raise ValueError(f"unsupported current_env: {current_env!r}")
+    peer_env = "staging" if current_env == "production" else "production"
+    deadline = monotonic() + max(0, timeout_seconds)
+    while True:
+        active_ids, err = find_active_train_operations(
+            root,
+            target_env=peer_env,
+            exclude_run_id=current_run_id,
+            runner=runner,
         )
-        completed = runner(
-            ["gh", "api", endpoint], cwd=root, capture_output=True, text=True
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
-            return [], f"gh api jobs failed for {run.run_id}: {detail}"
-        try:
-            jobs = json.loads(completed.stdout).get("jobs") or ()
-        except (ValueError, TypeError, AttributeError) as exc:
-            return [], f"{type(exc).__name__}: {exc}"
-        if any(
-            str(job.get("name") or "").startswith("operation")
-            and job.get("status") == "in_progress"
-            for job in jobs
-            if isinstance(job, dict)
-        ):
-            active_ids.append(run.run_id)
-    return active_ids, ""
+        if err:
+            print(f"peer-wait: UNREADABLE ({err})")
+            return EXIT_UNREADABLE
+        if not active_ids:
+            print(f"peer-wait: clear (no active {peer_env} operation)")
+            return EXIT_EMPTY
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            joined = ", ".join(str(run_id) for run_id in active_ids)
+            print(f"peer-wait: TIMED OUT waiting for {peer_env} operation run(s): {joined}")
+            return EXIT_OCCUPIED
+        joined = ", ".join(str(run_id) for run_id in active_ids)
+        print(f"peer-wait: waiting for {peer_env} operation run(s): {joined}")
+        sleeper(min(max(1, poll_seconds), remaining))
 
 
 def read_staging_verified_tags(
@@ -151,7 +285,11 @@ def read_staging_verified_tags(
     )
     try:
         completed = runner(
-            ["gh", "api", endpoint], cwd=root, capture_output=True, text=True
+            ["gh", "api", endpoint],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=API_TIMEOUT_SECONDS,
         )
         if completed.returncode != 0:
             return None
@@ -162,7 +300,14 @@ def read_staging_verified_tags(
             if raw.get("conclusion") == "success"
             and (match := STAGING_TAG_TITLE.search(str(raw["display_title"])))
         }
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ):
         return None
     return tuple(sorted(tags))
 
@@ -204,15 +349,56 @@ def preflight(queue: ProductionQueue) -> tuple[int, list[str]]:
     return EXIT_OCCUPIED, lines
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--wait-peer",
+        action="store_true",
+        required=True,
+        help="wait until no peer train operation holds the shared host",
+    )
+    parser.add_argument(
+        "--env",
+        choices=("staging", "production"),
+        required=True,
+        help="current train job environment",
+    )
+    parser.add_argument("--run-id", type=int, default=None, help="current GitHub run ID")
+    parser.add_argument("--timeout", type=int, default=1800, help="wait timeout in seconds")
+    parser.add_argument(
+        "--poll-seconds", type=int, default=15, help="poll interval in seconds"
+    )
+    parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root")
+    args = parser.parse_args(argv)
+    return wait_for_peer_train_operation(
+        args.root,
+        current_env=args.env,
+        current_run_id=args.run_id,
+        timeout_seconds=args.timeout,
+        poll_seconds=args.poll_seconds,
+    )
+
+
 __all__ = [
     "ACTIVE_STATUSES",
+    "API_TIMEOUT_SECONDS",
+    "OPERATION_PHASE_STEP_NAME",
+    "PEER_WAIT_STEP_NAME",
     "PROD_TITLE",
+    "STAGING_ANY_TITLE",
     "STAGING_TAG_TITLE",
     "ProductionQueue",
     "ProductionRun",
+    "find_active_train_operations",
     "has_active_production_operation",
+    "main",
     "preflight",
     "read_production_queue",
     "read_staging_verified_tags",
     "render_queue_lines",
+    "wait_for_peer_train_operation",
 ]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
