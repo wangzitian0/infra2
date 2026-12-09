@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -192,6 +193,15 @@ def _last_json(text: str) -> dict[str, Any]:
     return {}
 
 
+def walk_accounts() -> dict[str, str]:
+    """New walk account values for one check; the App writes them only in tier preview."""
+    return {
+        "TA_EMAIL": "walk-admin@preview.invalid",
+        "TA_MEMBER_EMAIL": "walk-member@preview.invalid",
+        "TA_PASSWORD": secrets.token_urlsafe(24),
+    }
+
+
 def _gate(service: str, sha: str, image: str, domain: str) -> tuple[int, str, float]:
     from common.core.registry import domain_for_service
     from common.deploy.env_config import app_compose_env_config
@@ -241,10 +251,18 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
         "--type",
         "preview",
     ]
+    # The walk accounts of this check (#2321): the App writes them in the new Preview
+    # database, and the hook logs in with them. They die with the slot.
+    walk = walk_accounts()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The Actions log masks a value only when it is a secret or announced as one.
+        print(f"::add-mask::{walk['TA_PASSWORD']}", flush=True)
+    os.environ.update(walk)
     checks: list[CheckVerdict] = []
     try:
         code, out, seconds = _run(
-            [*deploy, "--version-ref", sha, "--timeout", "540"], DEPLOY_SECONDS
+            [*deploy, "--version-ref", sha, "--timeout", "540", "--walk-env"],
+            DEPLOY_SECONDS,
         )
         image = str((_last_json(out).get("detail") or {}).get("image_ref") or sha[:7])
         detail = f"image {image}" if code == 0 else out[-300:]

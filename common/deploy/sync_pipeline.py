@@ -821,6 +821,10 @@ def run_sync_spec(
                     branch=str(spec.get("branch") or "main"),
                     wait=bool(spec.get("wait", True)),
                     health_timeout=int(spec.get("timeout", 600)),
+                    walk_env=tuple(
+                        (str(name), str(value))
+                        for name, value in (spec.get("walk_env") or {}).items()
+                    ),
                 ),
                 deps=PreviewSlotDeps(
                     client=effective_client,

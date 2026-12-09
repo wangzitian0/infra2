@@ -68,7 +68,11 @@ from common.deploy.preflight import (
 )
 from common.deploy.env_config import env_config, preview_service_config
 from common.core.registry import domain_for_service
-from common.deploy.app_contract import encode_rendered_templates, verify_app_manifests
+from common.deploy.app_contract import (
+    HOOK_RUNNER_SECRET_NAMES,
+    encode_rendered_templates,
+    verify_app_manifests,
+)
 from common.deploy.steps.app_rollout import AppRolloutDeps, AppRolloutOptions
 from common.deploy.steps.preview_slot import (
     PreviewSlotDeps,
@@ -128,6 +132,8 @@ class DeployOptions:
     image_poll_seconds: float | None = None
     expected_sha: str | None = None
     triggered_by: str = "deploy_v2"
+    # A Preview check passes the walk accounts of its own hook to the App (#2321).
+    walk_env: bool = False
 
 
 @dataclass(frozen=True)
@@ -769,6 +775,7 @@ def _deploy_preview_v2(
             "timeout": opt.timeout,
             "vault_secrets_template": encoded
             or os.environ.get("VAULT_SECRETS_TEMPLATE", ""),
+            "walk_env": preview_walk_env(opt),
         }
         url = resolve_iac_runner_url("preview", dep.iac_runner_url)
         sec = dep.iac_webhook_secret or os.getenv("IAC_WEBHOOK_SECRET", "")
@@ -834,6 +841,7 @@ def _deploy_preview_v2(
                 branch=clone_ref,
                 wait=opt.wait,
                 health_timeout=opt.timeout,
+                walk_env=tuple(preview_walk_env(opt).items()),
             ),
             deps=PreviewSlotDeps(
                 client=effective_client,
@@ -853,6 +861,21 @@ def _deploy_preview_v2(
         "healthy": result.healthy,
     }
     return DeployV2Result(target, data_lane, "sync-pipeline", detail)
+
+
+def preview_walk_env(opt: DeployOptions) -> dict[str, str]:
+    """The walk account values that this process gives to an App Preview (#2321).
+
+    Only a Preview check asks for them (``--walk-env``). It generates the values and gives the
+    same values to the hook, so the App writes accounts that the hook can log in with.
+    """
+    if not opt.walk_env:
+        return {}
+    values = {name: os.environ.get(name, "") for name in HOOK_RUNNER_SECRET_NAMES}
+    missing = sorted(name for name, value in values.items() if not value)
+    if missing:
+        raise ValueError(f"--walk-env needs {', '.join(missing)} in the environment")
+    return values
 
 
 def _deploy_fixed_v2(
@@ -1294,6 +1317,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--timeout", type=int, default=600, help="health-check seconds")
     parser.add_argument(
+        "--walk-env",
+        action="store_true",
+        help="give TA_EMAIL, TA_MEMBER_EMAIL and TA_PASSWORD of this process to an App Preview",
+    )
+    parser.add_argument(
         "--expected-sha",
         default=None,
         help="optional full commit sha that version_ref must resolve to before deploy",
@@ -1484,6 +1512,7 @@ def main(argv: list[str] | None = None) -> int:
             image_wait_seconds=args.image_wait_seconds,
             image_poll_seconds=args.image_poll_seconds,
             expected_sha=args.expected_sha,
+            walk_env=args.walk_env,
         )
         deps = DeployDeps(
             client=client,
