@@ -604,11 +604,16 @@ def _redeploy_with_vault_creds(
 
 
 def _has_no_source(compose: dict[str, Any]) -> bool:
-    """True for a raw compose with no compose file: Dokploy has nothing to start."""
-    return (
-        compose.get("sourceType") == "raw"
-        and not str(compose.get("composeFile") or "").strip()
-    )
+    """True when Dokploy has nothing to start: no compose file and no repository.
+
+    A compose with a repository holds no compose file in Dokploy. A raw compose has no
+    repository to read, whatever its repository fields hold.
+    """
+    if str(compose.get("composeFile") or "").strip():
+        return False
+    if compose.get("sourceType") == "raw":
+        return True
+    return not (compose.get("repository") or compose.get("customGitUrl"))
 
 
 def _create_app_compose(
@@ -619,6 +624,7 @@ def _create_app_compose(
     Returns ``None`` for a service that is not the service ``app`` of a row of the App
     table: the ``sync`` task of each other service makes its own compose.
     """
+    from common.deploy.dokploy_adapter import raw_source_fields
     from common.deploy.env_config import app_compose_target
 
     try:
@@ -639,6 +645,8 @@ def _create_app_compose(
         app_name=f"{project}-{service}{suffix}",
         source_type="raw",
     )
+    # Dokploy stores its default source type at the create, not ``raw``.
+    client.update_compose(compose["composeId"], **raw_source_fields(""))
     info(
         f"   Created compose {project}/{target.dokploy_env_name}/{service} (no deploy)"
     )

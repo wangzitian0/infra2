@@ -117,11 +117,13 @@ class FakeDokployTokenDeploy(FakeDokployDeployments):
     def __init__(self, deployment_snapshots: list[list[dict]]) -> None:
         super().__init__(deployment_snapshots, compose_id="compose-iac-runner")
         self.updated_env: dict[str, str] = {}
+        self.source: dict = {"sourceType": "raw", "composeFile": "services: {}\n"}
 
     def find_compose_by_name(self, *_args, **_kwargs) -> dict:
         return {
             "composeId": self.compose_id,
             "env": "VAULT_APP_TOKEN=hvs.old-token\nENV=production\n",
+            **self.source,
         }
 
     def update_compose_env(
@@ -191,10 +193,22 @@ def test_vault_token_targets_includes_the_canary_todo(monkeypatch) -> None:
     assert (ROOT / "platform" / todo.service_dir / "vault-policy.hcl").exists()
 
 
-def test_configure_dokploy_approle_injects_creds_and_redeploys(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"sourceType": "raw", "composeFile": "services: {}\n"},
+        {"sourceType": "github", "composeFile": "", "repository": "infra2"},
+    ],
+    ids=["raw-with-file", "repository-with-no-file"],
+)
+def test_configure_dokploy_approle_injects_creds_and_redeploys(
+    monkeypatch, source: dict
+) -> None:
     """#257: AppRole injection (VAULT_ROLE_ID/VAULT_SECRET_ID) succeeds only after a runtime
     apply proof — same shared spine (`_redeploy_with_vault_creds`) and record-wait as the
-    token path. This path previously had no direct unit test."""
+    token path. This path previously had no direct unit test.
+
+    A record with a repository holds no compose file in Dokploy and is deployed."""
     tasks, _exit_cls = _load_vault_tasks(monkeypatch)
     client = FakeDokployTokenDeploy(
         [
@@ -207,6 +221,7 @@ def test_configure_dokploy_approle_injects_creds_and_redeploys(monkeypatch) -> N
             ],
         ]
     )
+    client.source = source
     _install_fake_dokploy(monkeypatch, client)
     monkeypatch.setattr(
         "common.core.environ.get_env",
@@ -276,6 +291,9 @@ class _FirstAppDeploy:
         self.calls.append(("create_compose", environment_id, name, kwargs))
         return {"composeId": "c-new"}
 
+    def update_compose(self, compose_id, **fields):
+        self.calls.append(("update_compose", compose_id, fields))
+
     def update_compose_env(self, compose_id, env_vars=None, replace=False):
         self.calls.append(("update_compose_env", compose_id, env_vars, replace))
 
@@ -324,6 +342,18 @@ def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
         "app",
         {"app_name": expected_app_name, "source_type": "raw"},
     ) in client.calls
+    # Dokploy stores its default source type at the create (read in production on
+    # 2026-12-09: ``github``), so the task sets the raw source with no file.
+    assert client.calls[-2] == (
+        "update_compose",
+        "c-new",
+        {
+            "compose_file": "",
+            "source_type": "raw",
+            "autoDeploy": False,
+            "composePath": "./docker-compose.yml",
+        },
+    )
     assert client.calls[-1] == (
         "update_compose_env",
         "c-new",
@@ -336,15 +366,25 @@ def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"sourceType": "raw", "composeFile": ""},
+        {"sourceType": "github", "composeFile": "", "repository": None},
+    ],
+    ids=["raw-with-no-file", "no-repository-and-no-file"],
+)
 def test_configure_dokploy_approle_does_not_deploy_a_compose_with_no_source(
-    monkeypatch,
+    monkeypatch, source: dict
 ) -> None:
     """A second run before the first deploy of the App finds the compose of the first run.
-    Dokploy has nothing to start: the task stores the credentials and deploys nothing."""
+    Dokploy has nothing to start: the task stores the credentials and deploys nothing.
+
+    The second record is the one that a create without the raw source leaves."""
     tasks, _exit_cls = _load_vault_tasks(monkeypatch)
     client = _FirstAppDeploy(
         [{"name": "todo_v4_15", "environments": []}],
-        existing={"composeId": "c-first", "sourceType": "raw", "composeFile": ""},
+        existing={"composeId": "c-first", **source},
     )
     _install_fake_dokploy(monkeypatch, client)
     monkeypatch.setattr(
