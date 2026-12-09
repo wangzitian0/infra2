@@ -2,8 +2,7 @@
 #
 # v2 deploy model: fixed-compose promotion via deploy_v2(service="truealpha/app", ...).
 # Images are built and pushed to GHCR by the truealpha app
-# repo's CI; Dokploy compose pulls pinned ${IMAGE_TAG}. Fast-swap short promote enabled
-# on staging.
+# repo's CI; Dokploy compose pulls pinned ${IMAGE_TAG}.
 #
 # The app repo owns the DB schema DDL (db/migrations, idempotent SQL) — see
 # ../01.postgres/README.md for the bootstrap command.
@@ -40,6 +39,9 @@ services:
     x-vault: {}
     x-preview:
       database_url: postgresql
+    x-capabilities:
+      s3: {}
+      otel: {}
     command:
       - sh
       - -c
@@ -57,17 +59,6 @@ services:
       # only human / runtime values, so the deployment states these here.
       ENVIRONMENT: ${ENV}
       NODE_ENV: production
-      S3_ENDPOINT: ${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}
-      # Telemetry (infra2#906, docs/ssot/ops.observability.md 4.2). The endpoint is the ONE
-      # shared collector: no ${ENV_SUFFIX}, reachable only on dokploy-network. Identity is
-      # issued by the deployment (common.service_identity, every deploy path), never defaulted
-      # here: the service refuses to start when export is on without it, and the issued
-      # value is what separates production / staging / branch-main in SigNoz. llm is the only
-      # service that gets these -- web is Node with no OTel SDK, and one compose-level
-      # OTEL_SERVICE_NAME cannot name two services (finance_report's backend-only precedent).
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://platform-signoz-otel-collector:4318
-      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
-      OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
     healthcheck:
       # python stdlib probe: the uv-based slim image ships no curl/wget.
       # 127.0.0.1, not localhost: alpine/slim images often resolve localhost to
@@ -76,8 +67,8 @@ services:
       # The entrypoint applies the schema before it serves (db/apply_migrations.sh).
       # The replay took 22 s to 27 s of the boot, and a busy host made one boot 69 s
       # (truealpha#1513). Docker counts no failed check inside the start period.
-      # 120 s is the start period that infra2_sdk.scaffold gives an app with a Vault
-      # sidecar. common/tests/test_truealpha_app.py reads that value from the SDK.
+      # 120 s is the standard start period from common.core.scaffold for an app with a
+      # Vault sidecar. common/tests/test_truealpha_app.py reads that value from scaffold.
       start_period: 120s
       start_interval: 2s
       interval: 10s
@@ -87,30 +78,18 @@ services:
       - secrets:/secrets:ro
     networks:
       - dokploy-network
-    labels:
-      - "traefik.enable=true"
-      # Scoped to what this FastAPI app handles via the /api prefix rewrite (/mcp and
-      # /health), plus /api/v1/* via router truealpha-v1 below -- NOT a bare
-      # PathPrefix(`/api`). Legacy v0.3.6 Next.js releases also served /api/auth/* on
-      # web under /api (truealpha#463); newer releases serve /api/v1/auth/* on llm.
-      # Host uses ${APP_HOST} (deploy.py-computed), not the literal
-      # truealpha${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN} pattern -- that pattern
-      # collapsed to the malformed truealpha.truealpha.club in production, since
-      # INTERNAL_DOMAIN is already truealpha.club here (see truealpha#474).
-      - "traefik.http.routers.truealpha-api${ENV_DOMAIN_SUFFIX}.rule=Host(`${APP_HOST}`) && (PathPrefix(`/api/mcp`) || Path(`/api/health`))"
-      - "traefik.http.routers.truealpha-api${ENV_DOMAIN_SUFFIX}.entrypoints=websecure"
-      - "traefik.http.routers.truealpha-api${ENV_DOMAIN_SUFFIX}.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.truealpha-api${ENV_DOMAIN_SUFFIX}.service=truealpha-api${ENV_DOMAIN_SUFFIX}"
-      - "traefik.http.services.truealpha-api${ENV_DOMAIN_SUFFIX}.loadbalancer.server.port=8000"
-      # Strip /api prefix before forwarding to the llm-service
-      - "traefik.http.middlewares.truealpha-api-strip${ENV_DOMAIN_SUFFIX}.stripprefix.prefixes=/api"
-      - "traefik.http.routers.truealpha-api${ENV_DOMAIN_SUFFIX}.middlewares=truealpha-api-strip${ENV_DOMAIN_SUFFIX}@docker"
-      # Route /api/v1/* directly to FastAPI OpenAPI v1 handlers without stripping /api (truealpha#1716).
-      - "traefik.http.routers.truealpha-v1${ENV_DOMAIN_SUFFIX}.rule=Host(`${APP_HOST}`) && PathPrefix(`/api/v1`)"
-      - "traefik.http.routers.truealpha-v1${ENV_DOMAIN_SUFFIX}.entrypoints=websecure"
-      - "traefik.http.routers.truealpha-v1${ENV_DOMAIN_SUFFIX}.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.truealpha-v1${ENV_DOMAIN_SUFFIX}.service=truealpha-api${ENV_DOMAIN_SUFFIX}"
-      - "traefik.http.routers.truealpha-v1${ENV_DOMAIN_SUFFIX}.priority=20"
+    x-routes:
+      service: truealpha-api
+      port: 8000
+      routes:
+        # Scoped to what FastAPI handles under /api (/mcp and /health) plus /api/v1/*.
+        # Host uses ${APP_HOST} (deploy.py-computed), not a literal pattern (truealpha#474).
+        - name: truealpha-api
+          rule: Host(`${APP_HOST}`) && (PathPrefix(`/api/mcp`) || Path(`/api/health`))
+          strip_prefix: /api
+        - name: truealpha-v1
+          rule: Host(`${APP_HOST}`) && PathPrefix(`/api/v1`)
+          priority: 20
 
   web:
     image: ghcr.io/wangzitian0/truealpha-app-web:${IMAGE_TAG:?IMAGE_TAG must be set}
@@ -143,8 +122,6 @@ services:
       # The app-web origin resolver reads it (truealpha v0.2.132); no fixed host.
       LLM_SERVICE_URL: http://truealpha-llm${ENV_SUFFIX}:8000
       NODE_ENV: production
-      # Kept for stack-level 10.app/env.manifest.json injected contract parity; only llm uses S3.
-      S3_ENDPOINT: ${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}
       HOSTNAME: 0.0.0.0
       PORT: "3000"
     healthcheck:
@@ -159,17 +136,13 @@ services:
       timeout: 10s
     networks:
       - dokploy-network
-    labels:
-      - "traefik.enable=true"
-      # See the llm router's comment above (truealpha#474) -- ${APP_HOST}, not the
-      # literal truealpha${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN} pattern.
-      - "traefik.http.routers.truealpha-web${ENV_DOMAIN_SUFFIX}.rule=Host(`${APP_HOST}`)"
-      - "traefik.http.routers.truealpha-web${ENV_DOMAIN_SUFFIX}.entrypoints=websecure"
-      - "traefik.http.routers.truealpha-web${ENV_DOMAIN_SUFFIX}.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.truealpha-web${ENV_DOMAIN_SUFFIX}.service=truealpha-web${ENV_DOMAIN_SUFFIX}"
-      - "traefik.http.services.truealpha-web${ENV_DOMAIN_SUFFIX}.loadbalancer.server.port=3000"
-      # Lower priority than the /api route
-      - "traefik.http.routers.truealpha-web${ENV_DOMAIN_SUFFIX}.priority=1"
+    x-routes:
+      service: truealpha-web
+      port: 3000
+      routes:
+        - name: truealpha-web
+          rule: Host(`${APP_HOST}`)
+          priority: 1
 
 volumes:
   secrets:

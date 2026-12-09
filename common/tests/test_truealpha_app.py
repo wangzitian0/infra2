@@ -27,8 +27,8 @@ def test_api_router_does_not_claim_the_bare_api_prefix() -> None:
     apps/llm-service/src/llm_service/main.py serves (GET /health, and the MCP
     app mounted at /mcp) so the rest of /api/* falls through to web's
     lower-priority Host()-only router."""
-    compose = yaml.safe_load((SERVICE_DIR / "compose.yaml").read_text(encoding="utf-8"))
-    llm_labels = compose["services"]["llm"]["labels"]
+    compose = compose_services(SERVICE_DIR / "compose.yaml")
+    llm_labels = compose["llm"]["labels"]
     rule_label = next(
         label for label in llm_labels if ".rule=" in label and "truealpha-api" in label
     )
@@ -40,7 +40,7 @@ def test_api_router_does_not_claim_the_bare_api_prefix() -> None:
     assert "PathPrefix(`/api/mcp`)" in rule
     assert "Path(`/api/health`)" in rule
 
-    web_labels = compose["services"]["web"]["labels"]
+    web_labels = compose["web"]["labels"]
     web_rule_label = next(
         label for label in web_labels if ".rule=" in label and "truealpha-web" in label
     )
@@ -64,9 +64,9 @@ def test_both_routers_use_the_computed_app_host_not_the_literal_prefix_pattern()
     the malformed `truealpha.truealpha.club` in production (empty ENV_DOMAIN_SUFFIX,
     INTERNAL_DOMAIN already `truealpha.club`). Both routers must use the
     deploy.py-computed ${APP_HOST} instead."""
-    compose = yaml.safe_load((SERVICE_DIR / "compose.yaml").read_text(encoding="utf-8"))
+    compose = compose_services(SERVICE_DIR / "compose.yaml")
     for service in ("llm", "web"):
-        labels = compose["services"][service]["labels"]
+        labels = compose[service]["labels"]
         router_name = "truealpha-api" if service == "llm" else "truealpha-web"
         rule = next(
             label for label in labels if ".rule=" in label and router_name in label
@@ -121,9 +121,11 @@ def test_app_host_is_bare_domain_in_production_and_prefixed_elsewhere() -> None:
         "ENV_DOMAIN_SUFFIX": "-staging",
         "INTERNAL_DOMAIN": "zitian.party",
     }
+    staging_base = deployer.compose_env_base(staging_env)
+    assert staging_base["APP_HOST"] == "truealpha-staging.zitian.party"
     assert (
-        deployer.compose_env_base(staging_env)["APP_HOST"]
-        == "truealpha-staging.zitian.party"
+        staging_base["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"]
+        == "https://otel.zitian.party/v1/traces"
     )
 
 
