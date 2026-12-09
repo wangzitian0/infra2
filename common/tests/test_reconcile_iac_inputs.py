@@ -4625,12 +4625,13 @@ def test_pre_apply_guard_runs_train_version_match_before_any_unit_deploys(
     assert deploy_calls == []
 
 
-def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot_chain_per_service(
+def test_run_post_deploy_app_hooks_runs_one_service_at_a_time_and_stops_slot_chain_per_service(
     monkeypatch, tmp_path
 ) -> None:
-    """#1608, #1602 (S3.1): run_post_deploy_app_hooks executes deployed services concurrently
-    so total wall-clock is bounded by max(services) rather than sum(services), while stopping
-    a failing service's own smoke->staging_gate chain without dropping sibling verdicts."""
+    """#2333: run_post_deploy_app_hooks runs the hooks of one service after the hooks of the
+    service before it. Gates that run at the same time take CPU from each other, and a gate
+    then fails on a deployment that passes it alone. A failed service stops only its own
+    smoke->staging_gate chain; the verdicts of the other services stay."""
     import threading
     import time as _time
     from common.deploy.stage_hooks import HookRunResult
@@ -4671,22 +4672,21 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
 
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", _fake_fetch)
 
-    barrier = threading.Barrier(3, timeout=2.0)
     lock = threading.Lock()
-    seen: list[tuple[str, str]] = []
-    waited: set[str] = set()
+    running: list[int] = [0]
+    most_running: list[int] = [0]
+    order: list[str] = []
 
-    def _concurrent_exec(
+    def _recording_exec(
         manifest, slot: str, *, app_url: str, environment: str, version_ref: str, **_kw
     ):
         with lock:
-            first = slot == "smoke" and manifest.service not in waited
-            waited.add(manifest.service)
-        if first:
-            barrier.wait()  # proves all 3 services run concurrently in separate threads!
+            running[0] += 1
+            most_running[0] = max(most_running[0], running[0])
+            order.append(manifest.service)
         _time.sleep(0.05)
         with lock:
-            seen.append((manifest.service, slot))
+            running[0] -= 1
         failed = manifest.service == "finance_report/app" and slot == "smoke"
         return HookRunResult(
             service=manifest.service,
@@ -4700,7 +4700,7 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
             summary="smoke failed" if failed else "ok",
         )
 
-    monkeypatch.setattr(reconcile, "execute_app_hook_slot", _concurrent_exec)
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", _recording_exec)
 
     plan = build_plan(
         ["platform/30.todo/compose.yaml", "harness/repos.yaml"],
@@ -4723,8 +4723,11 @@ def test_run_post_deploy_app_hooks_executes_services_concurrently_and_stops_slot
         target_env="staging",
         slot="smoke,staging_gate",
     )
-    # finance_report/app stopped after failed smoke, while platform/todo & truealpha/app
-    # still ran both smoke and staging_gate concurrently and reported full verdicts!
+    # No two hooks ran at the same time, and each service ended before the next one started.
+    assert most_running[0] == 1
+    assert order == sorted(order)
+    # finance_report/app stopped after its failed smoke; platform/todo and truealpha/app
+    # ran smoke and staging_gate and reported each verdict.
     by_svc_slot = {(r["service"], r["slot"]): r["ok"] for r in results}
     # The Canary runs smoke and staging_gate once for each SDK line (#2239).
     todo_lines = [r["line"] for r in results if r["service"] == "platform/todo"]
