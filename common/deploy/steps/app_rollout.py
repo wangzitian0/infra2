@@ -479,16 +479,12 @@ def evaluate_schema_gate(
     image_tag: str,
     *,
     force_promote: bool = False,
-    deployments: Callable[[], list[dict]] | None = None,
+    environment: str | None = None,
 ) -> str | None:
     """Run pre-deploy schema gate when applicable to ``service``.
 
-    A first deploy has no instance that holds a schema, and the gate reads the database
-    URL from a running sidecar. The gate does not run when two sources agree that no
-    instance exists: Dokploy holds no ``done`` deployment of the compose
-    (``deployments``), and the host holds no sidecar of the service. One fact alone, a
-    caller that gives no ``deployments``, or a host that gives no answer, does not skip
-    the gate.
+    ``environment`` names the secret store that gives the database URL for a first
+    deploy. Without it, a service with no sidecar stops at the gate.
     """
     if not schema_gate.gate_applies(service):
         return None
@@ -498,22 +494,20 @@ def evaluate_schema_gate(
             f"{service}: pre-deploy schema gate registered without compose_path"
         )
     try:
-        never_done = deployments is not None and not any(
-            d.get("status") == "done" for d in deployments()
-        )
-        if never_done and schema_gate.instance_absent(
-            service, compose_path=meta.compose_path, env_suffix=cfg.env_suffix
-        ):
-            print(
-                f"[schema gate] {service}: first deploy in this environment (no done "
-                "deployment, no sidecar on the host); no schema to compare"
-            )
-            return None
         return schema_gate.run_schema_gate(
             service,
             compose_path=meta.compose_path,
             env_suffix=cfg.env_suffix,
             image_ref=image_tag,
+            store_url=(
+                (
+                    lambda: schema_gate.database_url_from_store(
+                        service, environment, env_suffix=cfg.env_suffix
+                    )
+                )
+                if environment
+                else None
+            ),
         )
     except schema_gate.SchemaGateError as exc:
         if not force_promote:
@@ -830,7 +824,7 @@ def execute_fixed_rollout(
         cfg,
         image_tag,
         force_promote=opt.force_promote,
-        deployments=lambda: dep.client.get_compose_deployments(compose_id),
+        environment=deploy_environment,
     )
 
     source_fields = rollout_source_fields(

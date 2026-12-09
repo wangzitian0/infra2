@@ -185,43 +185,6 @@ def test_read_database_url_raises_when_key_is_absent():
         sg._read_database_url("1.2.3.4", "vault-agent-x", runner=runner, timeout=5)
 
 
-# --- instance_absent: the host fact of a first deploy ----------------------------------
-
-
-def _absent_kwargs(**overrides):
-    kwargs = dict(
-        service="finance_report/app",
-        compose_path="finance_report/finance_report/10.app/compose.yaml",
-        env_suffix="-staging",
-        host="1.2.3.4",
-        timeout=5,
-    )
-    kwargs.update(overrides)
-    return kwargs
-
-
-def test_instance_absent_is_true_when_the_host_lists_no_sidecar():
-    runner = FakeRunner([_ok(stdout="")])
-    assert sg.instance_absent(**_absent_kwargs(runner=runner)) is True
-    remote = runner.calls[0]["args"][-1]
-    assert remote == (
-        "docker ps -a --filter 'name=^/finance_report-app-vault-agent-staging$' "
-        "--format '{{.Names}}'"
-    )
-
-
-def test_instance_absent_is_false_when_the_host_lists_the_sidecar():
-    runner = FakeRunner([_ok(stdout="finance_report-app-vault-agent-staging\n")])
-    assert sg.instance_absent(**_absent_kwargs(runner=runner)) is False
-
-
-def test_instance_absent_raises_when_the_host_gives_no_answer():
-    runner = FakeRunner([_fail(255, stderr="ssh: connect refused")])
-    with pytest.raises(sg.SchemaGateError) as exc_info:
-        sg.instance_absent(**_absent_kwargs(runner=runner))
-    assert exc_info.value.args[0].endswith("(ssh/docker exit 255)")
-
-
 # --- run_schema_gate: the fail-closed decision ----------------------------------------
 
 
@@ -365,6 +328,140 @@ def test_run_schema_gate_blocks_on_ssh_transport_failure():
     runner = FakeRunner([_fail(255, stderr="ssh: connect refused")])
     with pytest.raises(sg.SchemaGateError, match="could not read the rendered secrets"):
         sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
+
+
+# --- first deploy: no sidecar, the URL comes from the secret store --------------------
+
+_SIDECAR = "finance_report-app-vault-agent-staging"
+_NO_SIDECAR = f"Error response from daemon: No such container: {_SIDECAR}"
+
+
+def test_run_schema_gate_takes_the_store_url_when_the_sidecar_does_not_exist():
+    runner = FakeRunner(
+        [
+            _fail(1),
+            _fail(1, stderr=f"{_NO_SIDECAR}\n"),
+            _ok(stdout="ROLLBACK_CLASS: C pending=True\n"),
+        ]
+    )
+    url = "postgresql://role:word@db-staging:5432/app"
+    result = sg.run_schema_gate(
+        **_gate_kwargs(runner=runner, timeout=5, store_url=lambda: url)
+    )
+    assert result == "C"
+    assert runner.calls[1]["args"][-1] == (
+        f"docker container inspect --format '{{{{.Name}}}}' {_SIDECAR}"
+    )
+    assert runner.calls[2]["input"] == f"{url}\n"
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        _ok(stdout=f"/{_SIDECAR}\n"),
+        _ok(stdout=""),
+        _fail(255, stderr="ssh: connect refused"),
+        _fail(1, stderr="Cannot connect to the Docker daemon"),
+        _fail(1, stderr=f"{_NO_SIDECAR}-old"),
+        _fail(125, stderr=_NO_SIDECAR),
+    ],
+    ids=[
+        "the-sidecar-exists",
+        "no-name-and-no-error",
+        "no-connection",
+        "no-daemon",
+        "another-container-does-not-exist",
+        "another-exit-code",
+    ],
+)
+def test_run_schema_gate_stops_unless_the_host_says_the_sidecar_does_not_exist(lookup):
+    asked = []
+    runner = FakeRunner([_fail(1), lookup])
+    with pytest.raises(sg.SchemaGateError):
+        sg.run_schema_gate(
+            **_gate_kwargs(
+                runner=runner, timeout=5, store_url=lambda: asked.append(1) or "url"
+            )
+        )
+    assert asked == []
+    assert len(runner.calls) == 2
+
+
+class _Store:
+    def __init__(self, values=None, error=None):
+        self.values, self.error = values or {}, error
+
+    def get(self, key):
+        if self.error is not None:
+            raise self.error
+        return self.values.get(key)
+
+
+def _deployer_with(store, environments):
+    class _Deployer:
+        @classmethod
+        def secrets_backend(cls, env=None):
+            environments.append(env)
+            return store
+
+    return lambda _service: _Deployer
+
+
+@pytest.mark.parametrize(
+    ("environment", "env_suffix", "host"),
+    [
+        ("staging", "-staging", "platform-postgres-staging"),
+        ("production", "", "platform-postgres"),
+    ],
+)
+def test_database_url_from_store_composes_the_field_of_the_manifest(
+    monkeypatch, environment, env_suffix, host
+):
+    environments = []
+    monkeypatch.setattr(
+        "common.deploy.deployer.load_deployer_class",
+        _deployer_with(_Store({"POSTGRES_PASSWORD": "word"}), environments),
+    )
+    url = sg.database_url_from_store(
+        "todo_v4_15/app", environment, env_suffix=env_suffix
+    )
+    assert url == f"postgresql://todo_v4_15_app:word@{host}:5432/todo_v4_15"
+    assert environments == [environment]
+
+
+def test_database_url_from_store_stops_for_a_url_from_the_store_of_another_service(
+    monkeypatch,
+):
+    environments = []
+    monkeypatch.setattr(
+        "common.deploy.deployer.load_deployer_class",
+        _deployer_with(_Store({"POSTGRES_PASSWORD": "word"}), environments),
+    )
+    with pytest.raises(sg.SchemaGateError, match="from its own store"):
+        sg.database_url_from_store(
+            "finance_report/app", "staging", env_suffix="-staging"
+        )
+    assert environments == []
+
+
+def test_database_url_from_store_stops_when_the_store_holds_no_value(monkeypatch):
+    monkeypatch.setattr(
+        "common.deploy.deployer.load_deployer_class", _deployer_with(_Store(), [])
+    )
+    with pytest.raises(sg.SchemaGateError, match="holds no POSTGRES_PASSWORD"):
+        sg.database_url_from_store("todo_v4_15/app", "staging", env_suffix="-staging")
+
+
+def test_database_url_from_store_keeps_the_store_error_out_of_the_message(monkeypatch):
+    marker = "word-that-the-store-answered"
+    monkeypatch.setattr(
+        "common.deploy.deployer.load_deployer_class",
+        _deployer_with(_Store(error=RuntimeError(marker)), []),
+    )
+    with pytest.raises(sg.SchemaGateError) as exc_info:
+        sg.database_url_from_store("todo_v4_15/app", "staging", env_suffix="-staging")
+    assert marker not in str(exc_info.value)
+    assert "(RuntimeError)" in str(exc_info.value)
 
 
 def test_run_schema_gate_blocks_an_unparseable_pass_rather_than_trusting_it():

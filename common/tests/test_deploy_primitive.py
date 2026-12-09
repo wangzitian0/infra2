@@ -163,12 +163,8 @@ def _stub_schema_gate(monkeypatch):
     this whole file fakes — neutralize it by default (a passing ROLLBACK_CLASS); the
     dedicated tests in the "pre-deploy schema gate" section re-arm it via their own
     monkeypatch on the schema_gate module itself.
-
-    The host of these tests holds the sidecar of each service (``instance_absent`` is
-    false): the first-deploy tests set their own answer.
     """
     monkeypatch.setattr(dp.schema_gate, "run_schema_gate", lambda *a, **k: "A")
-    monkeypatch.setattr(dp.schema_gate, "instance_absent", lambda *a, **k: False)
 
 
 @pytest.fixture(autouse=True)
@@ -905,16 +901,13 @@ def test_deploy_with_wait_snapshots_before_then_polls_the_new_record():
 
 
 def test_deploy_without_wait_does_not_poll_deployments():
-    # default wait=False: the rollout poll is never consulted. The one read of the
-    # deployments is the first-deploy check of the schema gate, before the deploy.
+    # default wait=False: the rollout poll is never consulted (no get_compose_deployments).
     calls = []
-    client = FakeDokploy(
-        deployments=lambda self: calls.append(len(self.deployed)) or []
-    )
+    client = FakeDokploy(deployments=lambda self: calls.append(1) or [])
     dp.execute_fixed_rollout(
         "staging", "deadbeef", deps=PromoteDeps(client=client, domain="zitian.party")
     )
-    assert calls == [0]
+    assert calls == []
 
 
 # --- deterministic SHA-256 content hash & skip ------------------------------------
@@ -1126,88 +1119,30 @@ def test_deploy_skips_schema_gate_for_an_unregistered_service(monkeypatch):
     assert client.deployed  # yet the deploy proceeded normally to completion
 
 
-def test_deploy_runs_no_schema_gate_for_a_first_deploy(monkeypatch):
-    """No deployment of the compose is done and the host holds no sidecar. No instance
-    holds a schema: the gate has nothing to compare, and the deploy goes on."""
-    gate_calls, host_calls = [], []
+def test_deploy_gives_the_schema_gate_the_secret_store_of_its_environment(monkeypatch):
+    """A first deploy has no sidecar: the gate gets the store that holds the same URL."""
+    seen, stores = {}, []
     monkeypatch.setattr(
-        dp.schema_gate, "run_schema_gate", lambda *a, **k: gate_calls.append(k) or "A"
+        dp.schema_gate,
+        "run_schema_gate",
+        lambda _service, **kwargs: seen.update(kwargs) or "A",
     )
     monkeypatch.setattr(
         dp.schema_gate,
-        "instance_absent",
-        lambda service, **k: host_calls.append((service, k)) or True,
+        "database_url_from_store",
+        lambda service, environment, *, env_suffix: (
+            stores.append((service, environment, env_suffix)) or "url"
+        ),
     )
-    client = FakeDokploy(deployments=[{"deploymentId": "d1", "status": "error"}])
-    plan = dp.execute_fixed_rollout(
+    dp.execute_fixed_rollout(
         "staging",
         FULL_SHA,
         options=PromoteOptions(iac_ref="b" * 40),
-        deps=PromoteDeps(client=client, domain="zitian.party"),
+        deps=PromoteDeps(client=FakeDokploy(), domain="zitian.party"),
     )
-    assert gate_calls == []
-    assert host_calls == [
-        (
-            "finance_report/app",
-            {
-                "compose_path": "finance_report/finance_report/10.app/compose.yaml",
-                "env_suffix": "-staging",
-            },
-        )
-    ]
-    assert plan.rollback_class is None
-    assert client.deployed
-
-
-@pytest.mark.parametrize(
-    ("deployments", "absent"),
-    [
-        ([{"deploymentId": "d1", "status": "done"}], True),
-        ([], False),
-    ],
-    ids=["a-done-deployment", "a-sidecar-on-the-host"],
-)
-def test_deploy_runs_the_schema_gate_when_an_instance_can_hold_a_schema(
-    monkeypatch, deployments, absent
-):
-    """One fact is not sufficient to skip the gate: a done deployment with no sidecar is
-    a stopped instance, and a sidecar with no done deployment is a running one."""
-    gate_calls = []
-
-    def _block(service, **_kwargs):
-        gate_calls.append(service)
-        raise dp.schema_gate.SchemaGateError("blocked: 2 discrepancies")
-
-    monkeypatch.setattr(dp.schema_gate, "run_schema_gate", _block)
-    monkeypatch.setattr(dp.schema_gate, "instance_absent", lambda *a, **k: absent)
-    client = FakeDokploy(deployments=deployments)
-    with pytest.raises(dp.schema_gate.SchemaGateError, match="blocked"):
-        dp.execute_fixed_rollout(
-            "staging",
-            FULL_SHA,
-            options=PromoteOptions(iac_ref="b" * 40),
-            deps=PromoteDeps(client=client, domain="zitian.party"),
-        )
-    assert gate_calls == ["finance_report/app"]
-    assert client.deployed == []
-
-
-def test_deploy_stops_when_the_host_gives_no_answer_about_the_instance(monkeypatch):
-    """A host that does not answer is not a host with no instance: the deploy stops."""
-
-    def _no_answer(*_a, **_k):
-        raise dp.schema_gate.SchemaGateError("no answer from the host")
-
-    monkeypatch.setattr(dp.schema_gate, "instance_absent", _no_answer)
-    client = FakeDokploy()
-    with pytest.raises(dp.schema_gate.SchemaGateError, match="no answer"):
-        dp.execute_fixed_rollout(
-            "staging",
-            FULL_SHA,
-            options=PromoteOptions(iac_ref="b" * 40),
-            deps=PromoteDeps(client=client, domain="zitian.party"),
-        )
-    assert client.deployed == []
+    assert stores == []
+    assert seen["store_url"]() == "url"
+    assert stores == [("finance_report/app", "staging", "-staging")]
 
 
 def test_deploy_carries_the_gates_rollback_class_into_the_returned_plan(monkeypatch):
