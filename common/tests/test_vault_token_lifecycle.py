@@ -999,3 +999,42 @@ def test_revoke_earlier_role_tokens_fails_on_unreadable_token_list_or_revoke_err
     failure2 = _run_setup_approle(monkeypatch, vault_revoke_fail)
     assert failure2 is not None and failure2.code == 1
     assert "revoke:tok-old-1" in events2
+
+
+def test_revoke_earlier_role_tokens_logs_last_error_line_on_lookup_failure() -> None:
+    """#2318: failed token accessor lookup preserves the last stderr/stdout line."""
+    from common.security.approle import revoke_earlier_role_tokens
+
+    class _FakeCtx:
+        def run(self, cmd: str, **_kwargs: object) -> SimpleNamespace:
+            if "list -format=json auth/token/accessors" in cmd:
+                return SimpleNamespace(
+                    ok=True,
+                    stdout=json.dumps(["acc-expired", "acc-broken", "acc-empty"]),
+                    stderr="",
+                )
+            if "accessor=acc-expired" in cmd:
+                return SimpleNamespace(
+                    ok=False,
+                    stdout="",
+                    stderr="Code: 400. Errors:\n* invalid accessor\n",
+                )
+            if "accessor=acc-broken" in cmd:
+                return SimpleNamespace(
+                    ok=False,
+                    stdout="",
+                    stderr="Error making API request.\nCode: 500. Errors:\n* connection reset by peer\n",
+                )
+            if "accessor=acc-empty" in cmd:
+                return SimpleNamespace(ok=False, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+    errors: list[str] = []
+    ok = revoke_earlier_role_tokens(
+        _FakeCtx(), {}, "todo_v4_15-production-app", "issue-1", on_error=errors.append
+    )
+    assert ok is False
+    assert errors == [
+        "   todo_v4_15-production-app: failed to inspect token accessor acc-broken: * connection reset by peer",
+        "   todo_v4_15-production-app: failed to inspect token accessor acc-empty: no error output",
+    ]
