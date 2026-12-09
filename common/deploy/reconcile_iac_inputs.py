@@ -1986,6 +1986,8 @@ def _single_service_deploy_command(
     if iac_ref:
         argv.extend(["--iac-ref", iac_ref])
     argv.extend(["--domain", domain, "--timeout", str(timeout)])
+    if deploy_type == "staging" and not service_spec(service).iac_pinned:
+        argv.append("--verify-ingestion")
     if deploy_type == "prod":
         argv.append("--code-reviewed")
         if staging_validated:

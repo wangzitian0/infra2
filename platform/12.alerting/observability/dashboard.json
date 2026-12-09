@@ -1,0 +1,220 @@
+{
+  "title": "Infra2 Apps — Overview (SDK Golden Signals)",
+  "description": "Generic overview across infra2 Apps using SDK standard OpenTelemetry signals (http.server.request.duration.*, process.uptime, ERROR/FATAL logs). Filter by $service_name and $deployment_environment.",
+  "tags": ["infra2", "apps", "sdk", "config-as-code"],
+  "version": "v5",
+  "variables": {
+    "service_name": {
+      "type": "QUERY",
+      "name": "service_name",
+      "description": "service.name resource attribute",
+      "multiSelect": true,
+      "showALLOption": true,
+      "queryValue": "SELECT DISTINCT resources_string['service.name'] FROM signoz_logs.distributed_logs_v2 WHERE resources_string['service.name'] != ''"
+    },
+    "deployment_environment": {
+      "type": "QUERY",
+      "name": "deployment_environment",
+      "description": "deployment.environment.name (production / staging / pr-N)",
+      "multiSelect": true,
+      "showALLOption": true,
+      "queryValue": "SELECT DISTINCT resources_string['deployment.environment.name'] FROM signoz_logs.distributed_logs_v2 WHERE resources_string['deployment.environment.name'] != ''"
+    }
+  },
+  "widgets": [
+    {
+      "id": "apps-request-rate",
+      "title": "Request rate by service",
+      "description": "Requests per second from http.server.request.duration.count grouped by service.name.",
+      "panelTypes": "graph",
+      "yAxisUnit": "reqps",
+      "query": {
+        "builder": {
+          "queryData": [
+            {
+              "queryName": "A",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "http.server.request.duration.count", "timeAggregation": "rate", "spaceAggregation": "sum"}],
+              "filter": {"expression": "(service.name IN $service_name AND deployment.environment.name IN $deployment_environment)"},
+              "groupBy": [{"dataType": "string", "key": "service.name", "type": "tag"}],
+              "having": {"expression": ""},
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "legend": "{{service.name}}"
+            }
+          ]
+        },
+        "queryType": "builder"
+      },
+      "opacity": "1",
+      "nullZeroValues": "zero",
+      "timePreferance": "GLOBAL_TIME",
+      "softMin": null,
+      "softMax": null,
+      "selectedLogFields": null,
+      "selectedTracesFields": null
+    },
+    {
+      "id": "apps-error-rate-5xx",
+      "title": "5xx share of requests",
+      "description": "5xx requests divided by all requests (http.server.request.duration.count).",
+      "panelTypes": "graph",
+      "yAxisUnit": "percentunit",
+      "query": {
+        "builder": {
+          "queryData": [
+            {
+              "queryName": "A",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "http.server.request.duration.count", "timeAggregation": "rate", "spaceAggregation": "sum"}],
+              "filter": {"expression": "(service.name IN $service_name AND http.response.status_code REGEXP '^5[0-9][0-9]' AND deployment.environment.name IN $deployment_environment)"},
+              "having": {"expression": ""},
+              "expression": "A",
+              "disabled": true,
+              "stepInterval": 60,
+              "legend": "5xx"
+            },
+            {
+              "queryName": "B",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "http.server.request.duration.count", "timeAggregation": "rate", "spaceAggregation": "sum"}],
+              "filter": {"expression": "(service.name IN $service_name AND deployment.environment.name IN $deployment_environment)"},
+              "having": {"expression": ""},
+              "expression": "B",
+              "disabled": true,
+              "stepInterval": 60,
+              "legend": "all"
+            }
+          ],
+          "queryFormulas": [
+            {"queryName": "F1", "expression": "A/B", "disabled": false, "legend": "5xx share"}
+          ]
+        },
+        "queryType": "builder"
+      },
+      "opacity": "1",
+      "nullZeroValues": "zero",
+      "timePreferance": "GLOBAL_TIME",
+      "softMin": null,
+      "softMax": null,
+      "selectedLogFields": null,
+      "selectedTracesFields": null
+    },
+    {
+      "id": "apps-latency",
+      "title": "Request latency p50 / p95",
+      "description": "p50 and p95 request duration from http.server.request.duration.bucket.",
+      "panelTypes": "graph",
+      "yAxisUnit": "s",
+      "query": {
+        "builder": {
+          "queryData": [
+            {
+              "queryName": "A",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "http.server.request.duration.bucket", "spaceAggregation": "p50"}],
+              "filter": {"expression": "(service.name IN $service_name AND deployment.environment.name IN $deployment_environment)"},
+              "having": {"expression": ""},
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "legend": "p50"
+            },
+            {
+              "queryName": "B",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "http.server.request.duration.bucket", "spaceAggregation": "p95"}],
+              "filter": {"expression": "(service.name IN $service_name AND deployment.environment.name IN $deployment_environment)"},
+              "having": {"expression": ""},
+              "expression": "B",
+              "disabled": false,
+              "stepInterval": 60,
+              "legend": "p95"
+            }
+          ]
+        },
+        "queryType": "builder"
+      },
+      "opacity": "1",
+      "nullZeroValues": "zero",
+      "timePreferance": "GLOBAL_TIME",
+      "softMin": null,
+      "softMax": null,
+      "selectedLogFields": null,
+      "selectedTracesFields": null
+    },
+    {
+      "id": "apps-error-logs",
+      "title": "Error log volume",
+      "description": "ERROR and FATAL log rate across selected services.",
+      "panelTypes": "graph",
+      "query": {
+        "builder": {
+          "queryData": [
+            {
+              "queryName": "A",
+              "dataSource": "logs",
+              "aggregations": [{"expression": "count()"}],
+              "filter": {"expression": "(service.name IN $service_name AND severity_text IN ['ERROR', 'FATAL'] AND deployment.environment.name IN $deployment_environment)"},
+              "groupBy": [{"dataType": "string", "key": "service.name", "type": "tag"}],
+              "having": {"expression": ""},
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "legend": "{{service.name}}"
+            }
+          ]
+        },
+        "queryType": "builder"
+      },
+      "opacity": "1",
+      "nullZeroValues": "zero",
+      "timePreferance": "GLOBAL_TIME",
+      "softMin": null,
+      "softMax": null,
+      "selectedLogFields": null,
+      "selectedTracesFields": null
+    },
+    {
+      "id": "apps-process-uptime",
+      "title": "Telemetry heartbeat (process.uptime)",
+      "description": "Latest process.uptime gauge reported by infra2-sdk processes.",
+      "panelTypes": "graph",
+      "yAxisUnit": "s",
+      "query": {
+        "builder": {
+          "queryData": [
+            {
+              "queryName": "A",
+              "dataSource": "metrics",
+              "aggregations": [{"metricName": "process.uptime", "timeAggregation": "latest", "spaceAggregation": "max"}],
+              "filter": {"expression": "(service.name IN $service_name AND deployment.environment.name IN $deployment_environment)"},
+              "groupBy": [{"dataType": "string", "key": "service.name", "type": "tag"}],
+              "having": {"expression": ""},
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "legend": "{{service.name}}"
+            }
+          ]
+        },
+        "queryType": "builder"
+      },
+      "opacity": "1",
+      "nullZeroValues": "zero",
+      "timePreferance": "GLOBAL_TIME",
+      "softMin": null,
+      "softMax": null,
+      "selectedLogFields": null,
+      "selectedTracesFields": null
+    }
+  ],
+  "layout": [
+    {"i": "apps-request-rate", "x": 0, "y": 0, "w": 6, "h": 6, "moved": false, "static": false},
+    {"i": "apps-error-rate-5xx", "x": 6, "y": 0, "w": 6, "h": 6, "moved": false, "static": false},
+    {"i": "apps-latency", "x": 0, "y": 6, "w": 6, "h": 6, "moved": false, "static": false},
+    {"i": "apps-error-logs", "x": 6, "y": 6, "w": 6, "h": 6, "moved": false, "static": false},
+    {"i": "apps-process-uptime", "x": 0, "y": 12, "w": 12, "h": 6, "moved": false, "static": false}
+  ]
+}

@@ -743,7 +743,12 @@ def test_adding_one_app_row_derives_all_names_with_no_other_edit(tmp_path) -> No
         "sample_app": "sample-app-"
     }
     rules = build_app_standard_rules(apps_file)
-    assert len(rules) == 1
-    assert rules[0]["alert_name"] == "SampleAppAppErrorLogs"
-    assert rules[0]["service_id"] == "sample_app/app"
-    assert rules[0]["service_name"] == "sample-app-app"
+    assert [r["alert_name"] for r in rules] == [
+        "SampleAppAppErrorLogs",
+        "SampleAppAppHigh5xxRate",
+        "SampleAppAppTelemetryAbsent",
+    ]
+    assert all(
+        r["service_id"] == "sample_app/app" and r["service_name"] == "sample-app-app"
+        for r in rules
+    )

@@ -265,6 +265,7 @@ _EXPECTED_RULES = {
     "PlatformAlertingErrorLogs": ("threshold_rule", "error", 5, "4", "15m0s", ""),
     "PlatformTodoErrorLogs": ("threshold_rule", "error", 10, "4", "15m0s", ""),
     "TodoV415AppErrorLogs": ("threshold_rule", "error", 10, "4", "15m0s", ""),
+    "TodoV415AppHigh5xxRate": ("promql_rule", "critical", 0.05, "1", "5m0s", "%"),
     "TodoV415AppTelemetryAbsent": ("promql_rule", "error", 0.0, "1", "5m0s", ""),
     "CanaryTodoTelemetryAbsent": ("promql_rule", "error", 0.0, "1", "5m0s", ""),
 }
@@ -301,14 +302,27 @@ def test_the_catalog_holds_exactly_the_reviewed_rules() -> None:
 
 
 def test_staging_catalog_is_derived_with_report_delivery() -> None:
-    """#1649: every production rule has one staging twin from the same source. The twin
-    filters on staging and is a report; no catalog file holds a standard rule name."""
+    """#1649 / #2306: every production rule has one staging twin, and not_yet_in_production
+    apps may carry staging-only baseline metric rules; all staging rules carry delivery=report
+    and no catalog file holds a standard rule name."""
     from common.alerting import is_report_payload
     from common.alerting.standard_rules import STANDARD_RULES
+    from common.core.registry import service_attrs
 
     production, staging = _rendered_rules(), _rendered_rules("staging")
+    staging_only_services = {
+        sid for sid, meta in service_attrs().items() if meta.not_yet_in_production
+    }
+    expected_staging_only = {
+        f"{rule['alert_name']}Staging"
+        for rule in STANDARD_RULES
+        if rule.get("environments") == ("staging",)
+        and rule["service_id"] in staging_only_services
+    }
 
-    assert {f"{name}Staging" for name in production} == set(staging)
+    assert {f"{name}Staging" for name in production} | expected_staging_only == set(
+        staging
+    )
     for name, payload in staging.items():
         (query,) = payload["condition"]["compositeQuery"]["queries"]
         text = json.dumps(query["spec"])
@@ -318,9 +332,10 @@ def test_staging_catalog_is_derived_with_report_delivery() -> None:
         ), name
         assert "production" not in text, name
         assert is_report_payload({"commonLabels": payload["labels"]}), name
-        assert not is_report_payload(
-            {"commonLabels": production[name.removesuffix("Staging")]["labels"]}
-        ), name
+        if name not in expected_staging_only:
+            assert not is_report_payload(
+                {"commonLabels": production[name.removesuffix("Staging")]["labels"]}
+            ), name
     standard = {rule["alert_name"] for rule in STANDARD_RULES}
     for path in ALERT_RULES_FILES:
         text = path.read_text(encoding="utf-8")
@@ -560,6 +575,12 @@ _TRUEALPHA_STABLE_PROBES = (
     "^(/health|/livez|/readyz|/api/v1/system/health)$",
 )
 
+_TODO_STANDARD_PROBES = (
+    "http.route",
+    "!~",
+    "^(/health|/api/health|/livez|/readyz)$",
+)
+
 # (rule, service, 5xx matcher, probe exclusion)
 _FIVE_XX_RULES = [
     (
@@ -573,6 +594,12 @@ _FIVE_XX_RULES = [
         "truealpha-app",
         ("http.response.status_code", "=~", "^5..$"),
         _TRUEALPHA_STABLE_PROBES,
+    ),
+    (
+        "TodoV415AppHigh5xxRate",
+        "todo-v4-15-app",
+        ("http.response.status_code", "=~", "^5..$"),
+        _TODO_STANDARD_PROBES,
     ),
 ]
 
@@ -693,6 +720,7 @@ def test_http_rules_read_only_the_stable_http_metric() -> None:
         ("FinanceReportP95LatencyHigh", "http.server.request.duration.bucket"),
         ("TrueAlphaHigh5xxRate", "http.server.request.duration.count"),
         ("TrueAlphaP95LatencyHigh", "http.server.request.duration.bucket"),
+        ("TodoV415AppHigh5xxRate", "http.server.request.duration.count"),
     ):
         selectors = _selectors(_promql_rules()[rule])
         assert selectors and {name for name, _ in selectors} == {metric}, rule
@@ -901,16 +929,18 @@ _FINANCE_REPORT_SERVICES = frozenset(
 )
 _TODO_METRICS = _NEW_HTTP | {
     "http.server.active_requests",
+    "process.uptime",
     "canary.probe.duration_ms.bucket",
     "canary.probe.outcomes",
     # Slice 3 of #1807: emitted by infra2_sdk.runtime.llm (read from staging SigNoz).
     "gen_ai.client.token.usage.sum",
     "gen_ai.client.operation.duration.bucket",
 }
+_SDK_GENERIC_METRICS = _NEW_HTTP | {"http.server.active_requests", "process.uptime"}
 SERVICE_METRICS = {
-    "truealpha-app": _NEW_HTTP | {"http.server.active_requests"},
+    "truealpha-app": _NEW_HTTP | {"http.server.active_requests", "process.uptime"},
     "truealpha-data-engine": set(),
-    "platform-alerting": _NEW_HTTP | {"http.server.active_requests"},
+    "platform-alerting": _NEW_HTTP | {"http.server.active_requests", "process.uptime"},
     "platform-todo": _TODO_METRICS,
     "platform-todo-v4-14": _TODO_METRICS,
     "platform-todo-v4-15": _TODO_METRICS,
@@ -965,15 +995,32 @@ def _environment_problems(dashboard: dict) -> list[str]:
 
 def _service_problems(dashboard: dict) -> list[str]:
     problems = []
+    service_var = (dashboard.get("variables") or {}).get("service_name") or {}
+    service_var_query = str(service_var.get("queryValue") or "")
+    has_service_var = (
+        "distributed_logs_v2" in service_var_query
+        and "resources_string['service.name']" in service_var_query
+    )
     for wid, query in _queries(dashboard):
-        services = _services(query["filter"]["expression"])
-        if not services or not services <= KNOWN_SERVICES:
-            problems.append(f"widget {wid} queries unknown services {sorted(services)}")
-            continue
-        exported = set().union(*(_exported_by(s) for s in services))
+        expr = query["filter"]["expression"]
+        if "service.name IN $service_name" in expr:
+            if not has_service_var:
+                problems.append(
+                    f"widget {wid} references $service_name without valid service_name variable"
+                )
+                continue
+            exported = _SDK_GENERIC_METRICS
+        else:
+            services = _services(expr)
+            if not services or not services <= KNOWN_SERVICES:
+                problems.append(
+                    f"widget {wid} queries unknown services {sorted(services)}"
+                )
+                continue
+            exported = set().union(*(_exported_by(s) for s in services))
         names = _metric_names(query) if query["dataSource"] == "metrics" else []
         problems += [
-            f"widget {wid}: metric {name} is not exported by {sorted(services)}"
+            f"widget {wid}: metric {name} is not exported by selector"
             for name in names
             if name not in exported
         ]
@@ -1125,7 +1172,9 @@ def test_the_dashboard_checks_fail_on_the_change_each_one_guards(path) -> None:
 
     typo = load_dashboard(path)
     first(typo)["filter"]["expression"] = re.sub(
-        r"service\.name (=|IN) ('[^']+'|\[[^\]]*\])", "service.name = 'x'", expression
+        r"service\.name (=|IN) ('[^']+'|\[[^\]]*\]|\$service_name)",
+        "service.name = 'x'",
+        expression,
     )
     assert any("unknown services ['x']" in p for p in _service_problems(typo))
 
@@ -3293,12 +3342,12 @@ def test_apply_observability_workflow_watches_every_alert_rules_file() -> None:
         for pat in line.strip()[:-1].split("|")
     ]
     expected_patterns = [
-        "finance_report/finance_report/observability/*",
-        "truealpha/truealpha/observability/*",
-        "todo_v4_15/todo_v4_15/observability/*",
+        "*/*/observability/*",
         "platform/12.alerting/dashboard.json",
+        "platform/12.alerting/observability/*",
         "platform/30.todo/alert_rules.json",
         "platform/30.todo/dashboard.json",
+        "harness/apps.yaml",
         "common/alerting/*",
         "common/observability_dashboards.py",
         "common/observability/apply_tasks.py",
@@ -3307,7 +3356,12 @@ def test_apply_observability_workflow_watches_every_alert_rules_file() -> None:
     ]
     assert train_patterns == expected_patterns
 
-    for target in (*ALERT_RULES_FILES, *DASHBOARD_FILES):
+    for target in (
+        *ALERT_RULES_FILES,
+        *DASHBOARD_FILES,
+        ROOT / "harness/apps.yaml",
+        ROOT / "sample_app/sample_app/observability/alert_rules.json",
+    ):
         rel = target.relative_to(ROOT).as_posix()
         assert any(fnmatch.fnmatch(rel, pat) for pat in train_patterns), (
             f"{rel} is not matched by any observability pattern in reconcile-iac-inputs.yml: {train_patterns}"
@@ -3931,9 +3985,61 @@ def test_standard_rules_name_every_counted_log_level() -> None:
     from common.alerting.standard_rules import STANDARD_RULES
     from common.observability.signoz_queries import ERROR_LOG_LEVELS
 
-    for rule in STANDARD_RULES:
+    log_rules = [r for r in STANDARD_RULES if r.get("signal", "logs") == "logs"]
+    assert log_rules
+    for rule in log_rules:
         assert "/".join(ERROR_LOG_LEVELS) in rule["summary"], rule["alert_name"]
         assert "ERROR/FATAL" not in rule["summary"]
+
+
+def test_build_app_standard_rules_generates_default_5xx_and_absent(
+    tmp_path: Path,
+) -> None:
+    """#2306: new Apps get ErrorLogs, High5xxRate, and TelemetryAbsent automatically,
+    respecting not_yet_in_production and per-App custom overrides."""
+    from types import SimpleNamespace
+
+    from common.alerting.standard_rules import build_app_standard_rules, expand_rules
+
+    apps_file = tmp_path / "apps.yaml"
+    apps_file.write_text(
+        "schema_version: 1\n"
+        "apps:\n"
+        "  - id: alpha\n"
+        "    repository: alpha\n"
+        "    path: .\n"
+        "    stores: {postgres: shared}\n"
+        "    images: [alpha-app]\n"
+        "    task_prefix: al-\n"
+        "  - id: beta\n"
+        "    repository: beta\n"
+        "    path: .\n"
+        "    stores: {postgres: shared}\n"
+        "    images: [beta-app]\n"
+        "    task_prefix: be-\n",
+        encoding="utf-8",
+    )
+    meta = {
+        "alpha/app": SimpleNamespace(not_yet_in_production=False),
+        "beta/app": SimpleNamespace(not_yet_in_production=True),
+    }
+    rules = build_app_standard_rules(apps_file, alert_rules_files=(), metadata=meta)
+    prod = {r["alert_name"] for r in expand_rules(rules, "production")}
+    stg = {r["alert_name"] for r in expand_rules(rules, "staging")}
+    assert prod == {
+        "AlphaAppErrorLogs",
+        "AlphaAppHigh5xxRate",
+        "AlphaAppTelemetryAbsent",
+        "BetaAppErrorLogs",
+    }
+    assert stg == {
+        "AlphaAppErrorLogsStaging",
+        "AlphaAppHigh5xxRateStaging",
+        "AlphaAppTelemetryAbsentStaging",
+        "BetaAppErrorLogsStaging",
+        "BetaAppHigh5xxRateStaging",
+        "BetaAppTelemetryAbsentStaging",
+    }
 
 
 def test_standard_rules_file_is_under_the_apply_path_filter() -> None:
@@ -4009,6 +4115,7 @@ def test_apply_observability_preflight_blocks_when_alerting_code_leads_productio
         "platform/12.alerting common/alerting common/observability_dashboards.py"
         in script
     )
+    assert "harness/apps.yaml ':(glob)*/*/observability/**'" in script
 
 
 def _selects(
