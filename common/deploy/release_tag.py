@@ -10,8 +10,8 @@ behind it, and was refused for the red Canary check of v3.2.59. This tool cuts n
 
 The D3 Staging trigger: ``STAGING_TAG_PRS`` merged pull requests wait after the newest release
 tag, or the oldest of them waited ``STAGING_TAG_AGE_HOURS`` (``common/core/constants.py``). The
-pull requests that wait are the commits of this repository after the newest tag (one squash
-merge each), plus the commits of each App repository between the two App release tags that
+pull requests that wait are the commits of this repository after the newest tag (a squash
+merge is one commit), plus the commits of each App repository between the two App release tags that
 those commits pin in ``harness/repos.yaml``. The age is the time since the oldest commit of
 this repository reached ``origin/main``: an App pull request waits for this train only from
 the merge of its pin.
@@ -44,9 +44,11 @@ from pathlib import Path
 
 from common.core.constants import (
     APP_SOURCES,
+    HARNESS_REPOS_YAML,
     REPO_ROOT,
     STAGING_TAG_AGE_HOURS,
     STAGING_TAG_PRS,
+    parse_repos_yaml_release_tags,
 )
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
 
@@ -186,19 +188,31 @@ def _compare(
     return int(total), [datetime.fromisoformat(date) for date in dates]
 
 
+def _app_pins(runner: Runner, root: Path, rev: str) -> dict[str, str]:
+    """``{App service: release tag}`` of ``harness/repos.yaml`` at ``rev``.
+
+    ``RuntimeError`` when git cannot read the file: an empty answer would drop the App pull
+    requests from the count and hold the tag in silence.
+    """
+    import yaml
+
+    from common.deploy.yaml_text import safe_load_text
+
+    path = HARNESS_REPOS_YAML.relative_to(REPO_ROOT).as_posix()
+    text = _git(runner, root, "show", f"{rev}:{path}")
+    data = safe_load_text(yaml, text)
+    return parse_repos_yaml_release_tags(data if isinstance(data, Mapping) else None)
+
+
 def waiting_prs(
     base: str, main_sha: str, root: Path, runner: Runner = subprocess.run
 ) -> Waiting:
     """The merged pull requests of the train in ``base..main_sha`` (module docstring)."""
-    from common.deploy.reconcile_iac_inputs import load_app_release_tags
-
     prs, times = _compare(runner, root, "{owner}/{repo}", base, main_sha)
     _git(runner, root, "fetch", "--quiet", "--no-tags", ORIGIN, main_sha)
-    pinned = load_app_release_tags(root, rev=base, runner=runner)
+    pinned = _app_pins(runner, root, base)
     parts = [f"infra2 {prs}"]
-    for service, tag in sorted(
-        load_app_release_tags(root, rev=main_sha, runner=runner).items()
-    ):
+    for service, tag in sorted(_app_pins(runner, root, main_sha).items()):
         old = pinned.get(service)
         if old and old != tag and service in APP_SOURCES:
             count, _ = _compare(runner, root, APP_SOURCES[service], old, tag)

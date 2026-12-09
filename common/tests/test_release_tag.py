@@ -86,6 +86,14 @@ def test_the_waiting_prs_add_the_app_commits_of_each_changed_pin(tmp_path) -> No
         "repos/wangzitian0/truealpha/compare/v0.3.48...v0.3.50",
     ] == calls[-1][:3]
 
+    def unreadable(argv, **kwargs):
+        if argv[1] == "show":
+            return subprocess.CompletedProcess(argv, 128, "", "missing object")
+        return runner(argv, **kwargs)
+
+    with pytest.raises(RuntimeError, match="git show failed"):
+        release_tag.waiting_prs("BASE", MAIN, tmp_path, unreadable)
+
 
 def test_no_tag_and_no_time_read_when_the_newest_tag_is_the_head_of_main() -> None:
     def unread(_name: str):
