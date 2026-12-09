@@ -66,7 +66,7 @@ def _generate_compose_yaml(
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:{port}/health || exit 1"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null --max-time 5 http://localhost:{port}/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -172,7 +172,7 @@ class {cls_name}(Deployer):
     compose_path = "{prj}/{svc}/compose.yaml"
     service_port = {port}
     subdomain = "{svc}"
-    public_route = PublicRouteFacet()
+    public_routes = (PublicRouteFacet(),)
 
     backups = ()
 
@@ -296,7 +296,7 @@ set -e
 
 if [ -f "alembic.ini" ]; then
   echo "Applying database migrations..."
-  alembic upgrade head || echo "Alembic upgrade completed with warnings"
+  alembic upgrade head
 fi
 
 echo "Starting service on port ${{PORT:-{port}}}..."
@@ -395,7 +395,12 @@ def _generate_requirements_txt(template: str = "fastapi", db: str = "postgres") 
     extras = ",".join(
         ["fastapi", "telemetry", *(["postgres"] if db == "postgres" else [])]
     )
-    return f"uvicorn[standard]>=0.28.0,<1.0.0\ninfra2-sdk[{extras}]>={_sdk_release_version()}\n"
+    ver = _sdk_release_version()
+    wheel = (
+        f"https://github.com/wangzitian0/infra2-sdk/releases/download/"
+        f"v{ver}/infra2_sdk-{ver}-py3-none-any.whl"
+    )
+    return f"uvicorn[standard]>=0.28.0,<1.0.0\ninfra2-sdk[{extras}] @ {wheel}\n"
 
 
 def scaffold_service(

@@ -1092,3 +1092,40 @@ def test_build_digest_card_marks_a_check_without_events_as_empty_not_green() -> 
     assert "🟢 预发备份 ok 4/fail 0" in text
     assert "⚪ 恢复演练 ok 0/fail 0" in text
     assert "🟢 恢复演练" not in text
+
+
+def test_fetch_estate_app_health_derives_specs_from_apps_yaml(monkeypatch) -> None:
+    from types import SimpleNamespace
+    import common.core.registry as reg
+    import common.deploy.instance_names as inames
+
+    digest = _load_module()
+    fake_rows = (
+        SimpleNamespace(id="finance_report", label="report", release_line=None),
+        SimpleNamespace(id="new_app", label="newapp", release_line=None),
+        SimpleNamespace(id="staging_only", label="stg", release_line=None),
+        SimpleNamespace(id="todo_v4_15", label="todo-v4-15", release_line="v4.15"),
+    )
+    monkeypatch.setattr(inames, "load_app_rows", lambda: fake_rows)
+    monkeypatch.setattr(
+        reg,
+        "service_attrs",
+        lambda: {
+            "finance_report/app": SimpleNamespace(not_yet_in_production=False),
+            "new_app/app": SimpleNamespace(not_yet_in_production=False),
+            "staging_only/app": SimpleNamespace(not_yet_in_production=True),
+        },
+    )
+    monkeypatch.setattr(digest, "domain_for_service", lambda _sid: None)
+
+    seen_urls: list[str] = []
+
+    def fake_urlopen(request, timeout=5.0):  # noqa: ARG001
+        seen_urls.append(request.full_url)
+        return _Response({"status": "healthy", "version": "1.0.0"})
+
+    monkeypatch.setattr(digest, "urlopen", fake_urlopen)
+    apps = digest.fetch_estate_app_health("zitian.party")
+    assert [a["app"] for a in apps] == ["finance_report", "new_app"]
+    assert "https://newapp.zitian.party/api/health" in seen_urls
+    assert "https://newapp-staging.zitian.party/api/health" in seen_urls

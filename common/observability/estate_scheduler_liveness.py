@@ -44,11 +44,13 @@ import binascii
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 import yaml
 
 from common.core.ci_contract import ScheduleError, largest_gap
+from common.core.constants import REPO_ROOT
 from common.observability.liveness import (
     DELAY_ALLOWANCE,
     MISSED_TICKS_TOLERATED,
@@ -59,12 +61,27 @@ from common.observability.liveness import (
     parse_bound_cap_hours,
 )
 
-ESTATE_REPOSITORIES = (
-    "wangzitian0/truealpha",
-    "wangzitian0/infra2",
-    "wangzitian0/finance_report",
-    "wangzitian0/infra2-sdk",
-)
+
+def _load_estate_repositories(
+    repos_yaml: Path = REPO_ROOT / "harness" / "repos.yaml",
+) -> tuple[str, ...]:
+    """Derive ``owner/repo`` slugs from ``harness/repos.yaml``."""
+    data = yaml.safe_load(repos_yaml.read_text(encoding="utf-8")) or {}
+    repos: list[str] = []
+    for entry in data.get("repositories") or ():
+        if not isinstance(entry, dict):
+            continue
+        source = str(entry.get("source") or "").strip().rstrip("/")
+        if source.startswith("https://github.com/"):
+            slug = source.removeprefix("https://github.com/").removesuffix(".git")
+            if slug and slug not in repos:
+                repos.append(slug)
+    if not repos:
+        raise ValueError(f"{repos_yaml} defines no GitHub repositories")
+    return tuple(repos)
+
+
+ESTATE_REPOSITORIES = _load_estate_repositories()
 WORKFLOW_DIR = ".github/workflows/"
 BOUND_CAP_ENV = "INFRA2_PEER_LIVENESS_BOUND_CAP_HOURS"
 LISTING_PAGE = 100

@@ -479,46 +479,38 @@ _PREVIEW_CORS_WILDCARD_KINDS = ("pr",)
 _PREVIEW_CORS_BRANCHES = ("main",)
 
 
-# The App whose frontend sends browser telemetry from each environment and Preview.
-_BROWSER_TELEMETRY_APP = "finance_report/app"
+def _append_origin(origins: list[str], origin: str) -> None:
+    if origin not in origins:
+        origins.append(origin)
 
 
 def cors_allowed_origins(domain: str) -> list[str]:
-    """The OTLP collector's CORS allow-list, derived from the FE origins.
+    """The OTLP collector's CORS allow-list, derived from every App in ``apps.yaml``.
 
-    Order is stable so the rendered config is deterministic: the fixed envs of the
-    browser telemetry App (prod, then staging), its Preview branch origins, its Preview
-    pr wildcard, the fixed envs of each other App (staging, then prod) in the
-    shared-domain form ``<label><suffix>.<domain>``, then the local dev origin. The own
-    domain of an App is a separate change to the collector.
+    Non-canary Apps get fixed (production, staging) and Preview (branch-main, pr-*)
+    origins; Canary lines get their fixed (staging, production) origins; local dev
+    origin is appended last.
     """
-    origins: list[str] = []
-    preview_base = _PREVIEW_SERVICE_CONFIGS[_BROWSER_TELEMETRY_APP].base_subdomain
-    # Fixed, non-dynamic envs (prod first, then staging) — straight from their URL pattern.
-    for env_name in ("prod", "staging"):
-        cfg = app_compose_env_config(_BROWSER_TELEMETRY_APP, env_name)
-        origins.append(cfg.app_url(domain=domain))
-    # Preview branch aliases — a concrete public URL each.
-    for branch in _PREVIEW_CORS_BRANCHES:
-        origins.append(
-            preview_alias("branch", branch).app_url(
-                domain=domain, base_subdomain=preview_base
-            )
-        )
-    # Preview pr aliases — wildcard, since the value is per-deploy.
-    for kind in _PREVIEW_CORS_WILDCARD_KINDS:
-        origins.append(f"https://{preview_base}-{kind}-*.{domain}")
     from common.deploy.canary_lines import canary_lines
 
+    origins: list[str] = []
     for row in load_app_rows():
-        if f"{row.id}/app" == _BROWSER_TELEMETRY_APP:
+        if row.release_line:
+            for env_name in ("staging", "production"):
+                host = instance_names(row, env_name, platform_domain=domain).host
+                _append_origin(origins, f"https://{host}")
             continue
-        for env_name in ("staging", "production"):
-            origin = (
-                f"https://{instance_names(row, env_name, platform_domain=domain).host}"
-            )
-            if origin not in origins:
-                origins.append(origin)
+        for env_name in ("production", "staging"):
+            host = instance_names(row, env_name, platform_domain=domain).host
+            _append_origin(origins, f"https://{host}")
+        for branch in _PREVIEW_CORS_BRANCHES:
+            host = instance_names(
+                row, "preview", f"branch-{branch}", platform_domain=domain
+            ).host
+            _append_origin(origins, f"https://{host}")
+        preview_domain = row.domain or domain
+        for kind in _PREVIEW_CORS_WILDCARD_KINDS:
+            _append_origin(origins, f"https://{row.label}-{kind}-*.{preview_domain}")
     for line in canary_lines():
         for env_name in ("staging", "production"):
             for host in (line.host(env_name), line.sso_host(env_name)):
@@ -526,10 +518,8 @@ def cors_allowed_origins(domain: str) -> list[str]:
                     continue
                 if domain != "zitian.party" and host.endswith(".zitian.party"):
                     host = host.removesuffix(".zitian.party") + f".{domain}"
-                origin = f"https://{host}"
-                if origin not in origins:
-                    origins.append(origin)
-    origins.append(_LOCAL_DEV_ORIGIN)
+                _append_origin(origins, f"https://{host}")
+    _append_origin(origins, _LOCAL_DEV_ORIGIN)
     return origins
 
 

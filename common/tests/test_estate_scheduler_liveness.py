@@ -851,3 +851,19 @@ def test_a_started_tick_dated_in_the_future_is_unverifiable_beyond_the_skew(
     assert verdict.status == status, verdict
     if status == est.UNVERIFIABLE:
         assert "clock skew" in verdict.detail
+
+
+def test_load_estate_repositories_picks_up_new_repo_from_repos_yaml(tmp_path) -> None:
+    repos_file = tmp_path / "repos.yaml"
+    repos_file.write_text(
+        "repositories:\n"
+        "  - id: infra2\n"
+        "    source: https://github.com/wangzitian0/infra2\n"
+        "  - id: new_app\n"
+        "    source: https://github.com/wangzitian0/new_app.git\n",
+        encoding="utf-8",
+    )
+    assert est._load_estate_repositories(repos_file) == (
+        "wangzitian0/infra2",
+        "wangzitian0/new_app",
+    )
