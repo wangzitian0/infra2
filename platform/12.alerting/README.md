@@ -160,10 +160,11 @@ result in a Feishu group message.
 `init_service` of `infra2-sdk` serves one health route, `/health`. The bridge adds
 no `/health` of its own. `/health` answers with the SDK report
 (`{"status": "healthy", "checks": {...}, "reasons": [], "service": "platform-alerting"}`)
-and 200 when the delivery config is valid. It answers 503 with `"status": "unhealthy"` and
-the reason when the config is not valid. Readers of the status code are the container
+and 200 when the delivery config is valid. On invalid config, `/health` answers 200 with
+`"status": "degraded"` and sanitized `"failed"` details, while `/health/feishu` answers
+503 with the delivery error. Readers of `/health` are the container
 healthcheck, the probe runner (`alert-bridge-http`), `invoke alerting.status` and the
-out-of-band watchdog. `/health/feishu` keeps
+out-of-band watchdog. `/health/feishu` (probed by `lark-delivery-http`) keeps
 the delivery mode and the Feishu reachability.
 
 `AlertingDeployer.telemetry_service_name = "platform-alerting"` makes the deploy issue

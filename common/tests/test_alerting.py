@@ -1055,7 +1055,7 @@ def test_alerting_fastapi_endpoints_contract(monkeypatch: pytest.MonkeyPatch) ->
     assert health["service"] == "platform-alerting"
     assert health["reasons"] == []
     assert health["checks"]["delivery"]["ok"] is True
-    assert health["checks"]["delivery"]["detail"] == "delivery config valid"
+    assert health["checks"]["delivery"]["detail"] == "ok"
 
     # 4. /health/feishu
     feishu_res = client.get("/health/feishu")
@@ -1145,10 +1145,10 @@ def _load_alerting_app(name: str, monkeypatch: pytest.MonkeyPatch):
 def test_alerting_health_and_readyz_fail_on_a_bad_delivery_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A bad delivery config must stop the bridge from reporting healthy (#1209).
+    """A bad delivery config marks /health degraded and /health/feishu 503 (#1209).
 
-    The probe runner, the container healthcheck and the out-of-band watchdog read only the
-    status code of /health. The SDK report gives 503 and names the reason.
+    SDK v4.15.10+ keeps /health at HTTP 200 with status="degraded" and sanitized
+    check details, while /health/feishu returns 503 with the config error.
     """
     from starlette.testclient import TestClient
 
@@ -1157,13 +1157,19 @@ def test_alerting_health_and_readyz_fail_on_a_bad_delivery_config(
     monkeypatch.setenv("ALERT_DELIVERY_MODE", "no-such-mode")
 
     health_res = client.get("/health")
-    assert health_res.status_code == 503
+    assert health_res.status_code == 200
     health = health_res.json()
-    assert health["status"] == "unhealthy"
+    assert health["status"] == "degraded"
     assert health["checks"]["delivery"]["ok"] is False
-    assert health["reasons"] == [
-        "delivery: Unsupported ALERT_DELIVERY_MODE: no-such-mode"
-    ]
+    assert health["checks"]["delivery"]["detail"] == "failed"
+    assert health["reasons"] == ["delivery: failed"]
+
+    feishu_res = client.get("/health/feishu")
+    assert feishu_res.status_code == 503
+    assert feishu_res.json() == {
+        "status": "degraded",
+        "error": "Unsupported ALERT_DELIVERY_MODE: no-such-mode",
+    }
 
     ready_res = client.get("/readyz")
     assert ready_res.status_code == 404
