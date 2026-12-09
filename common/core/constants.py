@@ -34,10 +34,12 @@ APP_HEALTH_PATH = "/api/health"
 PUBLIC_PROBE_ATTEMPTS = 4
 PUBLIC_PROBE_PAUSE_SECONDS = 3.0
 
-# The production promotion question (`[PROD GATEKEEPER]`). The train asks it when this many
-# merged PRs wait after the served production release, or when the oldest of them waits this long.
+# The production promotion question (`[PROD GATEKEEPER]`), Standing decisions D3 (Workspace tier).
+# The train asks it when this many merged PRs wait after the served production release, when the
+# oldest of them waits this long, or when this many Staging-verified release tags wait after it.
 PROD_PROMPT_PRS = 16
 PROD_PROMPT_AGE_HOURS = 48.0
+PROD_PROMPT_VERIFIED_TAGS = 4
 
 # GitHub Repository Configuration
 GITHUB_OWNER = "wangzitian0"

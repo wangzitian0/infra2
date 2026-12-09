@@ -293,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             queue_reader=harness_prod_queue.read_production_queue,
             sdk_lock_reader=read_sdk_version,
             iac_runner_health_url=runner_health_url,
+            verified_tags_reader=harness_prod_queue.read_staging_verified_tags,
         )
     if args.json_output:
         print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))

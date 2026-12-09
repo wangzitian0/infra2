@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from common.core.constants import (
     PROD_PROMPT_AGE_HOURS,
     PROD_PROMPT_PRS,
+    PROD_PROMPT_VERIFIED_TAGS,
     _load_service_to_submodule_path,
     load_app_sdk_locks,
 )
@@ -530,12 +531,34 @@ def _unpromoted_metrics(
     return (len(timestamps), age_hours)
 
 
+def _verified_after_production(
+    items: list[RepositoryStatus],
+    root: Path,
+    reader: Callable[[Path], tuple[str, ...] | None],
+) -> int | None:
+    """Staging-verified release tags after the served production release of the root repository."""
+    from common.deploy.release_markers import version_key
+
+    train = next((item for item in items if item.path == "."), None)
+    prod_ref = ((train.served or {}).get("production") if train else None) or ""
+    if not RELEASE_TAG_RE.fullmatch(prod_ref):
+        return None
+    tags = reader(root)
+    if tags is None:
+        return None
+    floor = version_key(prod_ref)
+    return sum(
+        1 for tag in tags if RELEASE_TAG_RE.fullmatch(tag) and version_key(tag) > floor
+    )
+
+
 def _compute_train_gate(
     items: list[RepositoryStatus],
     root: Path,
     observed_dt: datetime,
     *,
     runner: Runner = subprocess.run,
+    verified_tags_reader: Callable[[Path], tuple[str, ...] | None] | None = None,
 ) -> dict[str, Any] | None:
     per_repo: dict[str, dict[str, Any]] = {}
     total_prs = 0
@@ -559,12 +582,18 @@ def _compute_train_gate(
     if not per_repo:
         return None
     prompt = total_prs >= PROD_PROMPT_PRS or oldest_hours >= PROD_PROMPT_AGE_HOURS
-    return {
+    gate: dict[str, Any] = {
         "total_unpromoted_prs": total_prs,
         "oldest_unpromoted_age_hours": oldest_hours,
-        "prod_gatekeeper": "PROMPT_REQUIRED" if prompt else "SILENT",
-        "repositories": per_repo,
     }
+    if verified_tags_reader is not None:
+        verified = _verified_after_production(items, root, verified_tags_reader)
+        gate["staging_verified_tags"] = verified
+        if verified is not None and verified >= PROD_PROMPT_VERIFIED_TAGS:
+            prompt = True
+    gate["prod_gatekeeper"] = "PROMPT_REQUIRED" if prompt else "SILENT"
+    gate["repositories"] = per_repo
+    return gate
 
 
 _ROOT_LOCK_NAME = "uv.lock"
@@ -626,6 +655,7 @@ def observe_online(
     queue_reader: Callable[[Path], ProductionQueue] | None = None,
     sdk_lock_reader: Callable[[Path], str] | None = None,
     iac_runner_health_url: str | None = None,
+    verified_tags_reader: Callable[[Path], tuple[str, ...] | None] | None = None,
 ) -> WorkspaceStatus:
     """`status` plus what each repository serves online and its contract lock.
 
@@ -656,7 +686,13 @@ def observe_online(
         items.append(replace(item, served=served, contract_lock=lock))
     observed_dt = now().astimezone(timezone.utc)
     observed_at = observed_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    train_gate = _compute_train_gate(items, root, observed_dt, runner=runner)
+    train_gate = _compute_train_gate(
+        items,
+        root,
+        observed_dt,
+        runner=runner,
+        verified_tags_reader=verified_tags_reader,
+    )
     prod_queue = queue_reader(root) if queue_reader is not None else None
     sdk_locks = _read_sdk_locks(root, sdk_lock_reader)
     iac_runner = _probe_iac_runner(iac_runner_health_url, fetcher)
@@ -696,10 +732,16 @@ def render_online_table(status: WorkspaceStatus) -> list[str]:
         lines.append(f"{cells}  {note}".rstrip())
     if status.train_gate is not None:
         tg = status.train_gate
+        verified = ""
+        if "staging_verified_tags" in tg:
+            count = tg["staging_verified_tags"]
+            verified = (
+                f"staging_verified_tags={'unknown' if count is None else count}  "
+            )
         lines.append(
             f"train_gate: total_unpromoted_prs={tg['total_unpromoted_prs']}  "
             f"oldest_unpromoted_age={tg['oldest_unpromoted_age_hours']:.1f}h  "
-            f"prod_gatekeeper={tg['prod_gatekeeper']}"
+            f"{verified}prod_gatekeeper={tg['prod_gatekeeper']}"
         )
     if status.prod_queue is not None:
         lines.extend(render_queue_lines(status.prod_queue))
