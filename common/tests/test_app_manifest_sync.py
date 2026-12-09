@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
+from common.security.default_bindings import minimal_binding
 from common.security.manifest_model import (
     EnvironmentManifest,
     binding_of,
@@ -212,7 +213,16 @@ def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -
     problems = sync.check(tags, root=tmp_path, services=services, fetcher=fetch)
     assert len(problems) == 1
     assert problems[0].startswith(f"--- {sync.binding_path(services[0])}")
-    binding.write_text(render_binding(binding_of(projection)), encoding="utf-8")
+    binding.write_text(
+        render_binding(
+            minimal_binding(
+                services[0].id,
+                binding_of(projection),
+                manifest=projection.to_dict(),
+            )
+        ),
+        encoding="utf-8",
+    )
 
     _seed(tmp_path, expected.replace('"small"', '"stale"'))
     problems = sync.check(tags, root=tmp_path, services=services, fetcher=fetch)

@@ -32,7 +32,7 @@ from common.alerting import (
     deliver_report_card,
 )
 from common.alerting.types import _one_line
-from common.core.registry import domain_for_service
+from common.core.registry import domain_for_service, service_attrs
 from common.observability.delivery_section import delivery_lines, summarize_delivery
 
 _DEFAULT_URLOPEN = urlopen
@@ -713,19 +713,24 @@ def fetch_estate_app_health(
     active_opener = opener or urlopen
     specs = _estate_app_health_specs()
     results: list[dict[str, Any]] = []
+    attrs = service_attrs()
     for app_id, service_id, slug in specs:
         custom_domain = domain_for_service(service_id)
         service_domain = custom_domain or internal_domain
+        meta = attrs.get(service_id)
+        health_path = (
+            meta.health_path if meta is not None else None
+        ) or APP_HEALTH_PATH
         envs: dict[str, dict[str, str]] = {}
         for env_name in ("production", "staging"):
             url = (
-                f"https://{custom_domain}{APP_HEALTH_PATH}"
+                f"https://{custom_domain}{health_path}"
                 if env_name == "production" and custom_domain
                 else resolve_service_url(
                     slug,
                     env_name,
                     base_domain=service_domain,
-                    path=APP_HEALTH_PATH,
+                    path=health_path,
                 )
             )
             try:

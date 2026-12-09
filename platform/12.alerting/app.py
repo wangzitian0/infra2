@@ -112,7 +112,8 @@ _basic_security = HTTPBasic(auto_error=False)
 
 # FastAPI service with the infra2_sdk standard runtime.
 # init_service mounts one health route, /health: the SDK report.
-# _alerting_readiness_checker is its one check: a bad delivery config gives 503.
+# _alerting_readiness_checker marks /health "degraded" (HTTP 200) on bad config;
+# /health/feishu returns 503 with the validation error.
 # The standard OTEL_* variables of compose.yaml configure the export (#1209). From SDK
 # 4.15.3, a bad endpoint gives a warning and no export; it never stops the bridge.
 fastapi_app = FastAPI(title="platform-alerting")

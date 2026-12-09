@@ -24,20 +24,40 @@ from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import httpx
 from infra2_sdk.http import create_http_client
 
+from common.core.constants import APP_SOURCES
+from common.deploy.instance_names import APPS_YAML, load_app_rows
+
 OWNER = "wangzitian0"
-# The App packages that publish one version set per commit. Small packages
-# (infra2-canary-todo, infra2-s3) are not listed: each version there is a release.
-PACKAGE_REPOS = {
-    "truealpha-app-web": "truealpha",
-    "truealpha-data-engine": "truealpha",
-    "truealpha-llm-service": "truealpha",
-    "finance_report-backend": "finance_report",
-    "finance_report-frontend": "finance_report",
-}
+
+
+def _build_package_repos(
+    apps_path: Path | None = None,
+    app_sources: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Derive non-release App container packages and repos from ``harness/apps.yaml``."""
+    sources = APP_SOURCES if app_sources is None else app_sources
+    packages: dict[str, str] = {}
+    for row in load_app_rows(apps_path or APPS_YAML):
+        if row.release_line:
+            # Release-line apps publish immutable releases only (e.g. infra2-canary-todo).
+            continue
+        source = sources.get(f"{row.id}/app", "")
+        repo_name = source.split("/", 1)[1] if "/" in source else row.repository
+        for image in row.images:
+            packages[image] = repo_name
+        for companion in row.companions:
+            packages[f"{row.id.replace('_', '-')}-{companion.replace('_', '-')}"] = (
+                repo_name
+            )
+    return packages
+
+
+PACKAGE_REPOS = _build_package_repos()
 PACKAGES = tuple(PACKAGE_REPOS)
 KEEP_DAYS = 30
 # Several sessions and the release train share one GitHub login (5,000 REST calls per

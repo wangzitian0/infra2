@@ -46,7 +46,12 @@ import yaml
 from common.deploy.git_refs import classify_ref
 from common.deploy.routing import is_preview_alias
 
-from common.core.constants import APP_REPO_ID_TO_SERVICE, APP_SOURCES, REPO_ROOT
+from common.core.constants import (
+    APP_HEALTH_PATH,
+    APP_REPO_ID_TO_SERVICE,
+    APP_SOURCES,
+    REPO_ROOT,
+)
 from common.core import registry as service_registry
 from common.deploy.env_config import env_config, preview_alias
 from common.deploy.instance_names import (
@@ -116,6 +121,7 @@ class ServiceSpec:
     worker_identity_service_name: str = ""
     companions: tuple[str, ...] = ()
     artifact_source: ArtifactSource = "infra2"
+    health_path: str = APP_HEALTH_PATH
 
     def resolved_identity_service_name(self) -> str:
         if self.identity_service_name:
@@ -234,6 +240,7 @@ def _iac_pinned_specs() -> dict[str, ServiceSpec]:
             iac_pinned=True,
             image_repositories=commit_image_repositories(sid),
             artifact_source="app" if sid in _APP_COMPANION_KEYS else "infra2",
+            health_path=meta.health_path or APP_HEALTH_PATH,
         )
     return out
 
@@ -254,6 +261,7 @@ def _with_deployer_rollout_state(spec: ServiceSpec) -> ServiceSpec:
         spec,
         prod_only=meta.prod_only,
         not_yet_in_production=meta.not_yet_in_production,
+        health_path=meta.health_path or spec.health_path,
     )
 
 
