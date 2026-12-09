@@ -1347,6 +1347,33 @@ def test_cli_down_exits_nonzero_when_slot_containers_survive(monkeypatch, capsys
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
 
 
+def test_cli_down_of_a_main_commit_removes_the_main_slot(monkeypatch, capsys):
+    """#2321: a Preview of a main commit runs in branch-main, so --down removes that slot."""
+    import common.deploy.dokploy_client as dk
+
+    downs = []
+    monkeypatch.delenv("IAC_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setattr(dk, "get_dokploy", lambda host: "client")
+    monkeypatch.setattr(
+        dv2.SyncPipeline,
+        "run_preview_down",
+        classmethod(
+            lambda cls, kind, value, *, domain, client, service: (
+                downs.append((kind, value))
+                or _fake_down_result(kind, value, domain=domain, client=client)
+            )
+        ),
+    )
+    argv = ["--type", "preview", "--version-ref", SHA_MAIN_COMMIT, "--iac-ref", "main"]
+    assert dv2.main([*argv, "--domain", "zp.io", "--down"]) == 0
+    assert downs == [("branch", "main")]
+
+
+def test_platform_preview_reads_a_blank_version_ref_as_main(calls):
+    _deploy(service="platform/todo", deploy_type="preview", version_ref="  ")
+    assert (calls["preview"]["kind"], calls["preview"]["value"]) == ("branch", "main")
+
+
 def test_cli_down_via_iac_runner_fails_closed_when_runner_fails_or_empty(
     monkeypatch, capsys
 ):

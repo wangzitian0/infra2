@@ -111,8 +111,6 @@ jobs:
           DOMAIN_INPUT: ${{ github.event.inputs.domain || '' }}
           BOOTSTRAP_INPUT: ${{ github.event.inputs.bootstrap }}
           TIMEOUT_INPUT: ${{ github.event.inputs.timeout || '600' }}
-          # The GitHub compare API proves that an App version is on App main (preflight.py).
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
