@@ -37,7 +37,7 @@ class PrefectDeployer(Deployer):
             kind="command",
             target="python /app/tools/observability_roundtrip_probe.py prefect --url http://platform-prefect-server${ENV_SUFFIX}:4200",
             expected="roundtrip-ok",
-            timeout_seconds=15,
+            timeout_seconds=20,
             depends_on="prefect-internal-http",
         ),
     )

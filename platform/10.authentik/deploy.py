@@ -63,7 +63,7 @@ class AuthentikDeployer(Deployer):
             kind="command",
             target="python /app/tools/observability_roundtrip_probe.py authentik --url http://platform-authentik-server${ENV_SUFFIX}:9000",
             expected="roundtrip-ok",
-            timeout_seconds=15,
+            timeout_seconds=20,
             depends_on="authentik-internal-http",
         ),
     )

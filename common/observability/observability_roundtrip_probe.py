@@ -168,9 +168,9 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
         "http://platform-clickhouse:8123",
     )
     deploy_env = _deploy_env()
-    _post_json(logs_url, _signoz_log_payload(nonce, deploy_env))
-    _post_json(traces_url, _signoz_trace_payload(nonce, deploy_env))
-    _post_json(metrics_url, _signoz_metric_payload(nonce, deploy_env))
+    _post_json(logs_url, _signoz_log_payload(nonce, deploy_env), timeout=5.0)
+    _post_json(traces_url, _signoz_trace_payload(nonce, deploy_env), timeout=5.0)
+    _post_json(metrics_url, _signoz_metric_payload(nonce, deploy_env), timeout=5.0)
 
     log_query = (
         "SELECT count() FROM signoz_logs.distributed_logs_v2 "
@@ -197,15 +197,27 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
         f"AND attrs['infra_nonce'] = {_ch_string(nonce)} "
         "AND unix_milli >= toUnixTimestamp64Milli(now64(3) - INTERVAL 2 HOUR)"
     )
-    log_count = _wait_for_count(clickhouse_url, log_query)
-    trace_count = _wait_for_count(clickhouse_url, trace_query)
-    metric_count = _wait_for_count(clickhouse_url, metric_query)
+    counts = _wait_for_counts(
+        clickhouse_url,
+        (("logs", log_query), ("traces", trace_query), ("metrics", metric_query)),
+    )
     return ProbeResult(
         backend="signoz",
         nonce=nonce,
-        count=min(log_count, trace_count, metric_count),
-        details={"logs": log_count, "traces": trace_count, "metrics": metric_count},
+        count=min(counts.values()),
+        details=counts,
     )
+
+
+def _default_authentik_probe_host(deploy_env: str) -> str:
+    if deploy_env == "production":
+        from common.core.environ import infra_domain
+
+        # todo_v4_15 has not_yet_in_production = True; update once promoted (#2239).
+        return f"todo.{infra_domain()}"
+    from common.deploy.instance_names import app_row, instance_names
+
+    return instance_names(app_row("todo_v4_15"), deploy_env).host
 
 
 def run_authentik_binding_probe(
@@ -220,15 +232,15 @@ def run_authentik_binding_probe(
     )
     host = probe_host.strip() or os.getenv("AUTHENTIK_PROBE_HOST", "").strip()
     if not host:
-        from common.deploy.instance_names import app_row, instance_names
+        host = _default_authentik_probe_host(_deploy_env())
 
-        host = instance_names(app_row("todo_v4_15"), _deploy_env()).host
-
-    ready_status, _, _ = _http_get_no_redirect(f"{root}/-/health/ready/")
+    ready_status, _, _ = _http_get_no_redirect(f"{root}/-/health/ready/", timeout=4.0)
     if ready_status != 200:
         raise RuntimeError(f"authentik readiness failed: HTTP {ready_status}")
 
-    ping_status, _, _ = _http_get_no_redirect(f"{root}/outpost.goauthentik.io/ping")
+    ping_status, _, _ = _http_get_no_redirect(
+        f"{root}/outpost.goauthentik.io/ping", timeout=4.0
+    )
     if ping_status not in {200, 204}:
         raise RuntimeError(
             f"authentik embedded outpost ping failed: HTTP {ping_status}"
@@ -241,6 +253,7 @@ def run_authentik_binding_probe(
             "X-Forwarded-Proto": "https",
             "X-Forwarded-Uri": "/api/todos/summary",
         },
+        timeout=4.0,
     )
     location = {k.lower(): v for k, v in headers.items()}.get("location", "")
     if auth_status not in AUTHENTIK_SSO_REDIRECT_CODES or not (
@@ -262,7 +275,7 @@ def run_prefect_work_pools_probe(base_url: str = "") -> ProbeResult:
             or "http://platform-prefect-server:4200"
         ).rstrip("/")
     )
-    pools = _post_json(f"{root}/api/work_pools/filter", {})
+    pools = _post_json(f"{root}/api/work_pools/filter", {}, timeout=5.0)
     if (
         not isinstance(pools, list)
         or not pools
@@ -462,21 +475,34 @@ def _openpanel_client_id(deploy_env: str) -> str:
     return client_id
 
 
-def _wait_for_count(clickhouse_url: str, query: str) -> int:
+def _wait_for_counts(
+    clickhouse_url: str, named_queries: tuple[tuple[str, str], ...]
+) -> dict[str, int]:
+    """Wait concurrently within one deadline across one or more ClickHouse queries."""
     deadline = time.monotonic() + float(
         os.getenv("OBS_ROUNDTRIP_QUERY_WAIT_SECONDS", str(DEFAULT_QUERY_WAIT_SECONDS))
     )
     poll_seconds = float(DEFAULT_QUERY_POLL_SECONDS)
-    last_count = 0
+    counts = {name: 0 for name, _ in named_queries}
     while True:
-        last_count = _clickhouse_count(clickhouse_url, query)
-        if last_count > 0:
-            return last_count
+        pending: list[str] = []
+        for name, query in named_queries:
+            if counts[name] <= 0:
+                counts[name] = _clickhouse_count(clickhouse_url, query)
+                if counts[name] <= 0:
+                    pending.append(name)
+        if not pending:
+            return counts
         if time.monotonic() >= deadline:
             raise RuntimeError(
-                f"round-trip nonce not observed; last_count={last_count}"
+                f"round-trip nonce not observed for {', '.join(pending)}; counts={counts}"
             )
-        time.sleep(max(0.1, poll_seconds))
+        remaining = max(0.0, deadline - time.monotonic())
+        time.sleep(max(0.1, min(poll_seconds, remaining)))
+
+
+def _wait_for_count(clickhouse_url: str, query: str) -> int:
+    return _wait_for_counts(clickhouse_url, (("signal", query),))["signal"]
 
 
 def _clickhouse_count(base_url: str, query: str) -> int:
@@ -493,7 +519,11 @@ def _clickhouse_count(base_url: str, query: str) -> int:
 
 
 def _post_json(
-    url: str, payload: dict, *, headers: dict[str, str] | None = None
+    url: str,
+    payload: dict,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
 ) -> Any:
     body = json.dumps(payload).encode("utf-8")
     request_headers = {"Content-Type": "application/json", **(headers or {})}
@@ -505,7 +535,7 @@ def _post_json(
     )
     with urllib.request.urlopen(  # noqa: S310 - internal Docker-network probe URL.
         request,
-        timeout=10.0,
+        timeout=timeout,
     ) as response:
         response_body = response.read().decode("utf-8", errors="replace")
     if not response_body:
@@ -517,7 +547,10 @@ def _post_json(
 
 
 def _http_get_no_redirect(
-    url: str, *, headers: dict[str, str] | None = None
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
 ) -> tuple[int, dict[str, str], str]:
     opener = urllib.request.build_opener(_NoRedirect())
     request = urllib.request.Request(
@@ -526,7 +559,7 @@ def _http_get_no_redirect(
         method="GET",
     )
     try:
-        with opener.open(request, timeout=10.0) as response:  # noqa: S310
+        with opener.open(request, timeout=timeout) as response:  # noqa: S310
             return (
                 int(response.status),
                 dict(response.headers.items()),

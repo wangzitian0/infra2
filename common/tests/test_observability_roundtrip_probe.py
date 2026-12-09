@@ -38,11 +38,11 @@ def test_signoz_roundtrip_posts_otlp_log_and_queries_nonce(monkeypatch) -> None:
         lambda url, payload, **_kwargs: posted.append({"url": url, "payload": payload}),
     )
 
-    def fake_wait(url, query):
+    def fake_count(url, query):
         queries.append({"url": url, "query": query})
         return 1
 
-    monkeypatch.setattr(probe, "_wait_for_count", fake_wait)
+    monkeypatch.setattr(probe, "_clickhouse_count", fake_count)
 
     result = probe.run_signoz_roundtrip("nonce-1")
 
@@ -304,7 +304,7 @@ def _signoz_resource(monkeypatch, *, env: str = "staging", iac_ref: str | None =
     monkeypatch.setattr(
         probe, "_post_json", lambda _url, payload, **_kw: posted.append(payload)
     )
-    monkeypatch.setattr(probe, "_wait_for_count", lambda *_args: 1)
+    monkeypatch.setattr(probe, "_clickhouse_count", lambda *_args: 1)
 
     probe.run_signoz_roundtrip("nonce-1")
 
@@ -412,7 +412,7 @@ def test_authentik_binding_probe_verifies_ready_ping_and_forward_auth(
 ) -> None:
     calls: list[tuple[str, dict[str, str] | None]] = []
 
-    def fake_get(url: str, *, headers: dict[str, str] | None = None):
+    def fake_get(url: str, *, headers: dict[str, str] | None = None, **_kwargs):
         calls.append((url, headers))
         if url.endswith("/-/health/ready/"):
             return 200, {}, "ok"
@@ -435,6 +435,11 @@ def test_authentik_binding_probe_verifies_ready_ping_and_forward_auth(
     assert result.nonce == "todo-v4-15-staging.zitian.party"
     assert result.mode == "verified"
     assert calls[2][1]["X-Forwarded-Host"] == "todo-v4-15-staging.zitian.party"
+
+    monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "production")
+    prod_result = probe.run_authentik_binding_probe("http://authentik:9000")
+    assert prod_result.nonce == "todo.zitian.party"
+    assert calls[5][1]["X-Forwarded-Host"] == "todo.zitian.party"
 
     monkeypatch.setattr(
         probe,
@@ -467,3 +472,67 @@ def test_prefect_work_pools_probe_verifies_non_empty_list(monkeypatch) -> None:
     monkeypatch.setattr(probe, "_post_json", lambda *_a, **_kw: [])
     with pytest.raises(RuntimeError, match="invalid pools"):
         probe.run_prefect_work_pools_probe("http://prefect:4200")
+
+
+def test_main_runs_stateless_authentik_and_prefect_cli_probes(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    state_file = tmp_path / "state.json"
+    monkeypatch.setenv("OBS_ROUNDTRIP_STATE_FILE", str(state_file))
+    monkeypatch.setenv("ALERTING_ENV_FILE", str(tmp_path / "absent.env"))
+    monkeypatch.setattr(
+        probe,
+        "_http_get_no_redirect",
+        lambda url, **_k: (
+            (200, {}, "ok")
+            if url.endswith("/-/health/ready/")
+            else (
+                (204, {}, "")
+                if url.endswith("/ping")
+                else (
+                    302,
+                    {"Location": "https://sso.zitian.party/application/o/authorize/"},
+                    "",
+                )
+            )
+        ),
+    )
+    for _ in range(2):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "observability_roundtrip_probe.py",
+                "authentik",
+                "--url",
+                "http://authentik:9000",
+                "--probe-host",
+                "todo.zitian.party",
+                "--json",
+            ],
+        )
+        assert probe.main() == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "roundtrip-ok"
+        assert payload["mode"] == "verified"
+        assert payload["nonce"] == "todo.zitian.party"
+
+    monkeypatch.setattr(
+        probe, "_post_json", lambda *_a, **_kw: [{"id": "1", "name": "default"}]
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "observability_roundtrip_probe.py",
+            "prefect",
+            "--url",
+            "http://prefect:4200",
+            "--json",
+        ],
+    )
+    assert probe.main() == 0
+    prefect_payload = json.loads(capsys.readouterr().out)
+    assert prefect_payload["status"] == "roundtrip-ok"
+    assert prefect_payload["count"] == 1
+    assert not state_file.exists()

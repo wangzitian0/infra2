@@ -91,7 +91,7 @@ class SigNozDeployer(Deployer):
             kind="command",
             target="python /app/tools/observability_roundtrip_probe.py signoz",
             expected="roundtrip-ok",
-            timeout_seconds=45,
+            timeout_seconds=55,
             depends_on="signoz-internal-http",
         ),
     )
