@@ -9,6 +9,11 @@ name: Deploy (deploy_v2)
 # This replaces the per-env App-repo bash (tools/dokploy_deploy.sh).
 #
 # No pre-deploy App canary (#1477): the Canary Todo (platform/30.todo) is the one Canary.
+#
+# `check` runs the Preview check of one App main commit (`common/deploy/preview_train.py`, #2321).
+# `preview-train.yml` dispatches it.
+
+run-name: ${{ inputs.check && format('Preview check {0} {1}', inputs.service, inputs.version_ref) || 'Deploy (deploy_v2)' }}
 
 on:
   workflow_dispatch:
@@ -44,6 +49,11 @@ on:
         description: "health-check seconds"
         required: false
         default: "600"
+      check:
+        description: "preview only — deploy the App main commit version_ref, run preview_gate, tear down, write a stage record"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,6 +86,11 @@ jobs:
       IAC_WEBHOOK_SECRET: ${{ secrets.IAC_WEBHOOK_SECRET }}
       IAC_RUNNER_STAGING_URL: ${{ vars.IAC_RUNNER_STAGING_URL || 'https://iac-staging.zitian.party' }}
       IAC_RUNNER_URL: ${{ vars.IAC_RUNNER_URL || 'https://iac.zitian.party' }}
+      # HOOK_RUNNER_SECRET_NAMES in common/deploy/app_contract.py: the Staging test accounts
+      # that the App hook preview_gate reads. Only a check run gets them.
+      TA_EMAIL: ${{ inputs.check && secrets.TA_EMAIL || '' }}
+      TA_MEMBER_EMAIL: ${{ inputs.check && secrets.TA_MEMBER_EMAIL || '' }}
+      TA_PASSWORD: ${{ inputs.check && secrets.TA_PASSWORD || '' }}
     steps:
       - name: Reject retired prod dispatch
         if: ${{ inputs.type == 'prod' }}
@@ -90,11 +105,19 @@ jobs:
           filter: blob:none
 
       - name: Set up Python
+        if: ${{ !inputs.check }}
         uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
 
+      - name: Set up the train
+        if: ${{ inputs.check }}
+        uses: ./.github/actions/train-setup
+        with:
+          bun: "true"
+
       - name: Install runtime dependencies
+        if: ${{ !inputs.check }}
         # common/security/store.py reads secret stores through infra2-sdk; install the wheel uv.lock
         # pins, hash-verified (#649, #1115). The IaC runner image can hold an older SDK
         # until a production rebuild; test_runner_sdk_compat.py guards that gap.
@@ -103,6 +126,7 @@ jobs:
           scripts/ci_retry.sh python -m pip install invoke httpx python-dotenv rich "$sdk"
 
       - name: Run deploy_v2
+        if: ${{ !inputs.check }}
         env:
           SERVICE_INPUT: ${{ github.event.inputs.service || 'finance_report/app' }}
           TYPE_INPUT: ${{ github.event.inputs.type }}
@@ -147,6 +171,29 @@ jobs:
             exit $rc
           fi
           echo "deploy_v2 $TYPE_INPUT succeeded."
+
+      - name: Run the Preview check
+        if: ${{ inputs.check }}
+        env:
+          SERVICE_INPUT: ${{ inputs.service }}
+          TYPE_INPUT: ${{ inputs.type }}
+          VERSION_REF_INPUT: ${{ inputs.version_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$TYPE_INPUT" != "preview" ]]; then
+            echo "::error::check takes type=preview, not $TYPE_INPUT"
+            exit 1
+          fi
+          python -m tools.preview_train check --service "$SERVICE_INPUT" --sha "$VERSION_REF_INPUT" --domain "$INTERNAL_DOMAIN"
+
+      - name: Upload the record
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        if: ${{ always() && inputs.check && env.STAGE_RECORD_POST != '' }}
+        with:
+          name: ${{ env.STAGE_RECORD_POST }}
+          path: stage-records/${{ env.STAGE_RECORD_POST }}.json
+          if-no-files-found: ignore
 
   # IaC runner bootstrap jobs
   bootstrap:
