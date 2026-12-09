@@ -4,7 +4,7 @@ import sys
 
 from common.deploy.deployer import Deployer, make_tasks
 from common.security.store import VaultSecrets, get_secrets
-from common.console import success
+from common.console import success, warning
 from common.core.facets import (
     PublicRouteFacet,
     BackupFacet,
@@ -314,6 +314,50 @@ class AlertingDeployer(Deployer):
         result["INFRA_PROBE_SPECS"] = cls._probe_specs_env_value(e)
         result["PUBLIC_ROUTE_PROBE_SPECS"] = cls._public_route_specs_env_value(e)
         return result
+
+    @classmethod
+    def _sync_probe_redis_password(cls, env_name: str) -> None:
+        from common.security.supply import write_runtime_secrets
+
+        try:
+            redis_secrets = get_secrets(
+                service="redis", env=env_name, project="platform"
+            )
+            password = (redis_secrets.get("password") or "").strip()
+        except VaultSecrets.VaultSecretNotFoundError:
+            warning(
+                f"platform/{env_name}/redis missing in Vault; skipping PROBE_REDIS_PASSWORD sync"
+            )
+            return
+
+        if not password:
+            return
+
+        try:
+            alerting_secrets = get_secrets(
+                service="alerting", env=env_name, project="platform"
+            )
+            current = (alerting_secrets.get("PROBE_REDIS_PASSWORD") or "").strip()
+        except VaultSecrets.VaultSecretNotFoundError:
+            current = ""
+
+        if password != current:
+            write_runtime_secrets(
+                "platform",
+                env_name,
+                "alerting",
+                {"PROBE_REDIS_PASSWORD": password},
+            )
+
+    @classmethod
+    def apply_secret_supply(cls, c, *, env: str | None = None) -> bool:
+        """Apply base secret supply, then mirror platform/redis password for probes."""
+        if not super().apply_secret_supply(c, env=env):
+            return False
+        e = cls._env_for(env)
+        env_name = env or e.get("ENV", "production")
+        cls._sync_probe_redis_password(env_name)
+        return True
 
     @classmethod
     def pre_compose(cls, c):

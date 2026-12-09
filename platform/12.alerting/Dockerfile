@@ -5,7 +5,7 @@ WORKDIR /app
 # Install base PyPI dependencies before copying uv.lock so lockfile bumps do not
 # invalidate the heavy third-party layer cache on the VPS (#967).
 RUN pip install --no-cache-dir httpx python-dotenv rich invoke "pyyaml>=6,<7" \
-    "psycopg[binary]>=3.2,<4" "boto3>=1.34,<2" \
+    "psycopg[binary]>=3.2,<4" "boto3>=1.34,<2" "redis>=5,<7" \
     "opentelemetry-api>=1.24,<2" "opentelemetry-sdk>=1.24,<2" \
     "opentelemetry-exporter-otlp-proto-http>=1.24,<2" \
     "opentelemetry-instrumentation-logging>=0.45b0,<1" \

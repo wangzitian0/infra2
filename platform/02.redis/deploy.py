@@ -22,13 +22,15 @@ class RedisDeployer(Deployer):
     )
     secret_key = "password"
 
-    # Infra probes (#541): rendered into INFRA_PROBE_SPECS by platform/alerting.
+    # Infra probes (#541 / #2311): rendered into INFRA_PROBE_SPECS by platform/alerting.
     probes = (
         ProbeFacet(
-            name="platform-redis-tcp",
-            kind="tcp",
+            name="platform-redis-rw",
+            kind="redis",
             target="platform-redis${ENV_SUFFIX}:6379",
-            expected="connected",
+            expected="",
+            severity="error",
+            timeout_seconds=10,
         ),
     )
     # Signal classification (#425 T5 / #543): every probe above is a
