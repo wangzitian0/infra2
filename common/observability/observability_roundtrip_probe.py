@@ -210,11 +210,6 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
 
 
 def _default_authentik_probe_host(deploy_env: str) -> str:
-    if deploy_env == "production":
-        from common.core.environ import infra_domain
-
-        # todo_v4_15 has not_yet_in_production = True; update once promoted (#2239).
-        return f"todo.{infra_domain()}"
     from common.deploy.instance_names import app_row, instance_names
 
     return instance_names(app_row("todo_v4_15"), deploy_env).host

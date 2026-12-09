@@ -109,6 +109,13 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
             compose_name="app",
             dokploy_env_name="staging",
         ),
+        ec.ComposeTarget(
+            service="todo_v4_15/app",
+            env="prod",
+            project_name="todo_v4_15",
+            compose_name="app",
+            dokploy_env_name="production",
+        ),
     )
 
 
