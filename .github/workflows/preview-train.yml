@@ -1,12 +1,13 @@
 name: Preview train
 
-# A Preview of each new App main commit (#2321). `plan` picks at most one commit
-# (`common/deploy/preview_train.py`) and dispatches `deploy.yml` with `check` for it.
+# A Preview of the newest App main commit, one check at a time (#2321). `plan` picks at
+# most one commit (`common/deploy/preview_train.py`) and dispatches `deploy.yml` with `check`
+# for it. While a check runs, the dispatch waits in the concurrency group of `deploy.yml`.
 # The job holds only its own GitHub token.
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:

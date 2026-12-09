@@ -21,7 +21,7 @@ def _commits(*pairs: tuple[str, str]) -> list[dict]:
     ]
 
 
-def test_candidates_take_the_oldest_unchecked_commit_and_start_at_the_tip():
+def test_candidates_take_the_newest_unchecked_commit_of_the_app_that_waits_longest():
     commits = {
         "finance_report/app": (
             "o/fr",
@@ -33,13 +33,38 @@ def test_candidates_take_the_oldest_unchecked_commit_and_start_at_the_tip():
 
     picked = train.candidates(commits, done.__contains__)
 
-    # finance_report: b waits after the checked a. truealpha: nothing checked, so the tip e
-    # only, never the older d. The commit that waits longest comes first.
-    assert [(c.service, c.sha[0]) for c in picked] == [
-        ("finance_report/app", "b"),
-        ("truealpha/app", "e"),
+    # finance_report: the tip c, which also carries b; it waits since b (10:00). truealpha:
+    # nothing checked in the window, so the tip e; it waits since d (08:00) and goes first.
+    assert [(c.service, c.sha[0], c.waiting_since.hour) for c in picked] == [
+        ("truealpha/app", "e", 8),
+        ("finance_report/app", "c", 10),
     ]
     assert train.candidates(commits, (done | {"c" * 40, "e" * 40}).__contains__) == []
+
+
+def test_plan_skips_a_commit_whose_check_started_inside_the_hold(monkeypatch):
+    commits = {
+        "finance_report/app": ("o/fr", _commits(("c", "11:00"))),
+        "truealpha/app": ("o/ta", _commits(("e", "10:30"))),
+    }
+    started = {"e" * 40: NOW - timedelta(minutes=5), "c" * 40: NOW - train.STARTED_HOLD}
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
+    )
+    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setattr(train, "started_at", lambda repo, sha, *a: started.get(sha))
+
+    def get_json(path, *a):
+        if "/check-runs" in path:
+            return {"check_runs": [{"status": "completed"}]}
+        return next(rows for _, (r, rows) in commits.items() if f"/repos/{r}/" in path)
+
+    monkeypatch.setattr(train, "get_json", get_json)
+
+    # truealpha e waits longer, but its check started 5 minutes ago: it runs, so the
+    # dispatch of finance_report c waits behind it. A marker as old as the hold is a dead run.
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert (picked.service, picked.sha[0]) == ("finance_report/app", "c")
 
 
 def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():

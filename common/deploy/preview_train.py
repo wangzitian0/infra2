@@ -1,8 +1,10 @@
-"""A Preview of each new App main commit (#2321).
+"""A Preview of the newest App main commit, one check at a time (#2321).
 
 ``plan`` runs in job ``plan`` of ``preview-train.yml``. It picks at most one App main commit
 and prints ``service=`` and ``sha=`` lines for ``$GITHUB_OUTPUT``. The job then dispatches
-``deploy.yml`` with ``check`` for that commit.
+``deploy.yml`` with ``check`` for that commit. The concurrency group of ``deploy.yml`` runs
+one Preview at a time: a dispatch waits while a check runs, and the newest waiting dispatch
+replaces an older one.
 
 ``check`` runs in job ``deploy`` of ``deploy.yml`` when ``check`` is true. It deploys the
 commit into the slot ``branch-main`` and runs the App hook ``preview_gate`` with the image tag
@@ -10,10 +12,14 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 ``preview.runtime`` ``post`` with the subject ``sha:<commit>``: the checks ``deploy`` and
 ``preview_gate``. A failed teardown fails the run, not the record.
 
-The record is the one fact of a checked commit. For each App, ``plan`` takes the oldest main
-commit after the newest commit that has a record. When none of the last ``WINDOW`` commits has
-a record, it takes the tip and checks no older commit. Of the Apps, it takes the commit that
-waits longest. It skips a commit while its App CI runs, because its image can be missing.
+The record is the one fact of a checked commit. Owner, 2026-12-09: "preview 应该是串行的，
+如果没有执行的就拉新的 main commit，有执行的就等着". So ``plan`` takes the newest main
+commit of each App when that commit has no record. The commits between the newest checked
+commit and the tip ride the check of the tip. Of the Apps, it takes the App that waits
+longest: since its oldest commit after its newest checked commit. It skips a commit while its
+App CI runs, because its image can be missing. Each check uploads a start marker first. A
+commit with a marker younger than ``STARTED_HOLD`` and no record is running, or its run ended
+with no record; ``plan`` skips it, so a failing run starts again at most once each hold.
 ``check`` stops before the deploy when the commit has a record: a second dispatch of a commit
 whose check still ran is then a no-op.
 
@@ -43,6 +49,10 @@ from common.deploy.github_api import Opener, get_json
 
 AGENT = "infra2-preview-train/1.0"
 WINDOW = 30
+#: The artifact name of the start marker is this prefix and the commit (``deploy.yml``).
+START_PREFIX = "preview-start-"
+#: Longer than the 25 minutes of job ``deploy``: a younger marker can belong to a running check.
+STARTED_HOLD = timedelta(minutes=30)
 #: A commit with no App CI run is ready after this time ([skip ci], or a CI that never ran).
 NO_CI_GRACE = timedelta(hours=1)
 #: Seconds for each step of ``check``. Their sum and the job setup stay under the 25 minutes of
@@ -58,6 +68,8 @@ class Candidate:
     repository: str
     sha: str
     committed_at: datetime
+    #: The commit time of the oldest commit after the newest checked commit of the App.
+    waiting_since: datetime
 
 
 def preview_apps(apps_yaml: Path = ROOT / "harness" / "apps.yaml") -> dict[str, str]:
@@ -96,7 +108,7 @@ def candidates(
     commits: Mapping[str, tuple[str, Sequence[Mapping[str, Any]]]],
     recorded: Callable[[str], bool],
 ) -> list[Candidate]:
-    """The next commit of each App, the one that waits longest first.
+    """The newest unchecked commit of each App, the App that waits longest first.
 
     ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
     asked from the newest commit down and stops at the first ``True``."""
@@ -105,18 +117,29 @@ def candidates(
         last = next(
             (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
         )
-        pending = rows[:last] if last is not None else rows[:1]
+        pending = rows[:last] if last is not None else rows
         if pending:
-            row = pending[-1]
+            tip, oldest = pending[0], pending[-1]
             found.append(
                 Candidate(
                     service,
                     repository,
-                    str(row["sha"]),
-                    _when(row["commit"]["committer"]["date"]),
+                    str(tip["sha"]),
+                    _when(tip["commit"]["committer"]["date"]),
+                    _when(oldest["commit"]["committer"]["date"]),
                 )
             )
-    return sorted(found, key=lambda c: c.committed_at)
+    return sorted(found, key=lambda c: c.waiting_since)
+
+
+def started_at(repo: str, sha: str, token: str, opener: Opener) -> datetime | None:
+    """The time of the newest start marker of ``sha``, or ``None``."""
+    name = urllib.parse.quote(f"{START_PREFIX}{sha}")
+    data = get_json(
+        f"/repos/{repo}/actions/artifacts?name={name}&per_page=1", token, opener, AGENT
+    )
+    rows = data.get("artifacts") or []
+    return _when(str(rows[0]["created_at"])) if rows else None
 
 
 def ci_ready(
@@ -155,6 +178,12 @@ def plan(
     for candidate in candidates(
         commits, lambda sha: has_record(repo, sha, token, opener)
     ):
+        started = started_at(repo, candidate.sha, token, opener)
+        if started is not None and now - started < STARTED_HOLD:
+            reasons.append(
+                f"{candidate.service} {candidate.sha[:7]}: its check started at {started:%H:%MZ}"
+            )
+            continue
         runs = get_json(
             f"/repos/{candidate.repository}/commits/{candidate.sha}/check-runs?per_page=100",
             token,
