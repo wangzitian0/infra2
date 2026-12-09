@@ -1,0 +1,21 @@
+{
+  "$comment": "Config-as-code SigNoz alert rules for Canary Todo v4.15 (todo_v4_15/app). Applied idempotently by `invoke fr-observability.shared.apply-alerts`, routing alerts to the shared Feishu bridge channel.",
+  "runbook_url": "https://github.com/wangzitian0/infra2/blob/main/docs/ssot/platform.canary_todo.md#2-what-each-check-proves",
+  "service_id": "todo_v4_15/app",
+  "rules": [
+    {
+      "signal": "metrics",
+      "alert_name": "TodoV415AppTelemetryAbsent",
+      "service_name": "todo-v4-15-app",
+      "severity": "error",
+      "threshold": 0,
+      "threshold_unit": "",
+      "op": "above",
+      "match_type": "at_least_once",
+      "eval_window": "5m0s",
+      "frequency": "1m",
+      "promql": "absent_over_time({\"canary.probe.outcomes\",\"service.name\"=\"todo-v4-15-app\",\"deployment.environment.name\"=\"{env}\"}[10m])",
+      "summary": "todo-v4-15-app reported no canary.probe.outcomes metric for 10 minutes: the Canary App service or its OTLP export stopped. Severity P1."
+    }
+  ]
+}

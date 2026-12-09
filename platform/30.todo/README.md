@@ -1,10 +1,10 @@
-# Canary Todo (Infrastructure Verification Tool)
+# Canary Todo (Legacy v4.14 Slot)
 
-Canary service at `todo.zitian.party` (with per-slot domain `todo-<slot>.zitian.party` declared in `platform/30.todo/slots.yaml`: `v4-15` primary, `v4-14` secondary). It proves the platform's real runtime paths. The full contract is in [`docs/ssot/platform.canary_todo.md`](../../docs/ssot/platform.canary_todo.md); its section 1A is the deploy path decision (#2239).
+Legacy Canary slot `v4-14` (`todo-v4-14<suffix>.<domain>` in `platform/30.todo/slots.yaml`) while `v4.15` runs on the standard App path at `todo_v4_15/todo_v4_15/10.app/` (#2239). The full contract is in [`docs/ssot/platform.canary_todo.md`](../../docs/ssot/platform.canary_todo.md); its section 1A is the deploy path decision (#2239).
 
 ## Overview
 
-- **Service**: todo (`todo-v4-15` primary, `todo-v4-14` secondary via `slots.yaml`)
+- **Service**: `platform/todo` (`v4-14` slot via `slots.yaml`; `todo_v4_15/app` serves `v4.15`)
 - **Port**: 8000 (container) -> 443 (Traefik)
 - **Subdomain**: per-slot routes (`todo-<slot>.zitian.party`, plus primary `todo.zitian.party`) using Authentik ForwardAuth proxy labels in `compose.yaml`
 - **Deployer**: `TodoDeployer` (`platform/30.todo/deploy.py`)

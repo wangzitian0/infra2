@@ -363,10 +363,12 @@ def test_a_compiler_input_change_selects_each_x_infra2_stack(path: str) -> None:
 
 
 def test_deployer_change_reconciles_all_iac_pinned_services() -> None:
-    """Select all iac_pinned services when the shared source config hash formula changes."""
+    """Select all iac_pinned services (plus Canary App todo_v4_15/app) when the shared source config hash formula changes."""
     plan = build_plan(["common/deploy/deployer.py"])
 
-    assert set(plan.services) == set(reconcile.iac_pinned_services())
+    assert set(plan.services) == set(reconcile.iac_pinned_services()) | {
+        "todo_v4_15/app"
+    }
     assert (
         plan.selected["platform/postgres"]
         == "source config hash formula changed (common/deploy/deployer.py)"
@@ -415,17 +417,26 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
         python_executable="python",
     )
 
-    assert [command.deploy_type for command in commands] == ["staging", "prod"]
+    assert [command.deploy_type for command in commands] == [
+        "staging",
+        "staging",
+        "prod",
+        "prod",
+    ]
     assert commands[0].argv[:3] == ["python", "-m", "tools.deploy_v2"]
     assert (
         commands[0].argv[commands[0].argv.index("--service") + 1]
         == "platform/alerting,platform/todo"
     )
+    assert commands[1].service == "todo_v4_15/app"
+    assert "--version-ref" in commands[1].argv
     assert "--code-reviewed" not in commands[0].argv
-    assert "--code-reviewed" in commands[1].argv
-    assert "--staging-validated" in commands[1].argv
-    assert commands[1].argv[commands[1].argv.index("--version-ref") + 1] == SHA
-    assert "--iac-ref" not in commands[1].argv
+    assert "--code-reviewed" in commands[2].argv
+    assert "--staging-validated" in commands[2].argv
+    assert commands[2].argv[commands[2].argv.index("--version-ref") + 1] == SHA
+    assert "--iac-ref" not in commands[2].argv
+    assert commands[3].service == "todo_v4_15/app"
+    assert "--code-reviewed" in commands[3].argv
 
 
 def test_deploy_commands_batch_services_by_environment() -> None:
@@ -443,12 +454,19 @@ def test_deploy_commands_batch_services_by_environment() -> None:
         python_executable="python",
     )
 
-    assert [command.deploy_type for command in commands] == ["staging", "prod"]
+    assert [command.deploy_type for command in commands] == [
+        "staging",
+        "staging",
+        "prod",
+        "prod",
+    ]
     assert (
         commands[0].argv[commands[0].argv.index("--service") + 1]
         == "platform/alerting,platform/prefect,platform/todo"
     )
     assert commands[0].argv[commands[0].argv.index("--timeout") + 1] == "3600"
+    assert commands[1].service == "todo_v4_15/app"
+    assert commands[3].service == "todo_v4_15/app"
 
 
 def test_run_deploy_commands_stops_on_first_failure() -> None:
@@ -516,13 +534,21 @@ def _alerting_commands():
 def test_default_applies_staging_only() -> None:
     # release decoupling: a tag push auto-applies staging (soak), never prod.
     applied = commands_to_apply(_alerting_commands(), dry_run=False, promote_prod=False)
-    assert [c.deploy_type for c in applied] == ["staging"]
+    assert [c.deploy_type for c in applied] == ["staging", "staging"]
+    assert [c.service for c in applied] == [
+        "platform/alerting,platform/todo",
+        "todo_v4_15/app",
+    ]
 
 
 def test_promote_prod_applies_prod_only() -> None:
     # prod is a separate, explicit promotion step.
     applied = commands_to_apply(_alerting_commands(), dry_run=False, promote_prod=True)
-    assert [c.deploy_type for c in applied] == ["prod"]
+    assert [c.deploy_type for c in applied] == ["prod", "prod"]
+    assert [c.service for c in applied] == [
+        "platform/alerting,platform/todo",
+        "todo_v4_15/app",
+    ]
 
 
 def test_production_marker_is_immutable_and_idempotent() -> None:
@@ -1176,11 +1202,11 @@ def test_env_flag_selects_staging_or_prod_commands(monkeypatch, capsys) -> None:
     assert [
         c.deploy_type
         for c in commands_to_apply(commands, dry_run=False, target_env="staging")
-    ] == ["staging"]
+    ] == ["staging", "staging"]
     assert [
         c.deploy_type
         for c in commands_to_apply(commands, dry_run=False, target_env="prod")
-    ] == ["prod"]
+    ] == ["prod", "prod"]
 
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_k: "v1.2.2"

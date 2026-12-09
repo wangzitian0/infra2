@@ -125,6 +125,15 @@ services:
       - common/observability/**
       - uv.lock
 
+  todo_v4_15/app:
+    # Canary App v4.15 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).
+    depends_on:
+      - platform/**
+      - common/deploy/**
+      - common/security/**
+      - common/observability/**
+      - uv.lock
+
   bootstrap/iac-runner:
     depends_on:
       - uv.lock
