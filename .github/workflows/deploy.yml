@@ -97,6 +97,21 @@ jobs:
           echo "::error::Direct prod deploy via deploy.yml is retired; use reconcile-iac-inputs.yml promote_prod=true"
           exit 1
 
+      - name: Write the start marker
+        if: ${{ inputs.check }}
+        run: mkdir -p stage-markers && date -u +%Y-%m-%dT%H:%M:%SZ > stage-markers/start.txt
+
+      - name: Upload the start marker
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        if: ${{ inputs.check }}
+        with:
+          # Before Checkout: a run that fails in its setup also holds its commit.
+          # `preview_train.plan` reads `START_PREFIX` + the commit and skips a running commit.
+          name: preview-start-${{ inputs.version_ref }}
+          path: stage-markers/start.txt
+          retention-days: 1
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
