@@ -570,23 +570,78 @@ def _read_policy_file(policy_path: str, env_name: str) -> str:
 
 def _redeploy_with_vault_creds(
     service: str, env_vars: dict[str, str], project: str
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any], bool] | None:
     """Shared spine for injecting Vault creds into a Dokploy service and redeploying.
 
     Finds the ``service`` compose in ``project``, merges ``env_vars`` into its runtime env,
     triggers a redeploy, and waits for the new deployment record. Returns the *pre-update*
-    compose dict (so callers can read the previous env), or ``None`` if the service is not
-    registered in Dokploy. Raises on Dokploy/API errors — callers own how to report them.
+    compose dict (so callers can read the previous env) and ``True`` for a redeploy, or
+    ``None`` if the service is not registered in Dokploy. Raises on Dokploy/API errors —
+    callers own how to report them.
     Backs ``_configure_dokploy_approle`` (VAULT_ROLE_ID/VAULT_SECRET_ID).
+
+    An App service with no compose in this environment gets one (``_create_app_compose``).
+    The release-train deploy of an App reads its compose by name and stops without the
+    credentials in it; it does not make the compose. A compose with no source is not
+    deployed (``False``): Dokploy has nothing to start. The first release-train deploy
+    of the App sets the source and starts it.
     """
     client, env_name = _dokploy_client()
     compose = client.find_compose_by_name(service, project, env_name=env_name)
+    created = False
     if not compose:
-        return None
+        compose = _create_app_compose(client, service, project, env_name)
+        if not compose:
+            return None
+        created = True
     compose_id = compose["composeId"]
     client.update_compose_env(compose_id, env_vars=env_vars, replace=False)
+    if created or _has_no_source(compose):
+        return compose, False
     info("   Triggering redeploy and waiting for runtime deployment record...")
     _deploy_compose_with_record_check(client, compose_id)
+    return compose, True
+
+
+def _has_no_source(compose: dict[str, Any]) -> bool:
+    """True for a raw compose with no compose file: Dokploy has nothing to start."""
+    return (
+        compose.get("sourceType") == "raw"
+        and not str(compose.get("composeFile") or "").strip()
+    )
+
+
+def _create_app_compose(
+    client: Any, service: str, project: str, env_name: str
+) -> dict[str, Any] | None:
+    """Make the Dokploy compose of an App service that has none in ``env_name``.
+
+    Returns ``None`` for a service that is not the service ``app`` of a row of the App
+    table: the ``sync`` task of each other service makes its own compose.
+    """
+    from common.deploy.env_config import app_compose_target
+
+    try:
+        target = app_compose_target(f"{project}/{service}", env_name)
+    except ValueError:
+        return None
+    if (target.project_name, target.compose_name) != (project, service):
+        return None
+    if not any(p.get("name") == project for p in client.list_projects()):
+        client.create_project(project, f"App {project}")
+    environment, _ = client.ensure_environment(project, target.dokploy_env_name)
+    suffix = (
+        "" if target.dokploy_env_name == "production" else f"-{target.dokploy_env_name}"
+    )
+    compose = client.create_compose(
+        environment["environmentId"],
+        service,
+        app_name=f"{project}-{service}{suffix}",
+        source_type="raw",
+    )
+    info(
+        f"   Created compose {project}/{target.dokploy_env_name}/{service} (no deploy)"
+    )
     return compose
 
 
@@ -626,7 +681,8 @@ def _deploy_compose_with_record_check(client: Any, compose_id: str) -> None:
         "project": "Limit setup to one project, e.g. finance_report.",
         "service": "Limit setup to one service, e.g. app.",
         "deploy": "Issue a secret id, give it to every compose of the role, redeploy, "
-        "then destroy the earlier secret ids. False writes policy and role only.",
+        "then destroy the earlier secret ids. False writes policy and role only. "
+        "An App service with no compose gets one, with the credentials and no deploy.",
     }
 )
 def setup_approle(c, project=None, service=None, deploy=True):
@@ -777,7 +833,7 @@ def _configure_dokploy_approle(
 ) -> bool:
     """Inject VAULT_ROLE_ID/VAULT_SECRET_ID into Dokploy env and redeploy."""
     try:
-        compose = _redeploy_with_vault_creds(
+        result = _redeploy_with_vault_creds(
             service,
             {
                 "VAULT_ROLE_ID": role_id,
@@ -786,10 +842,16 @@ def _configure_dokploy_approle(
             },
             project,
         )
-        if compose is None:
+        if result is None:
             warning(f"   Service '{service}' not found in Dokploy project '{project}'")
             return False
-        success("   Auto-configured in Dokploy and runtime redeploy recorded")
+        _compose, deployed = result
+        if deployed:
+            success("   Auto-configured in Dokploy and runtime redeploy recorded")
+        else:
+            success(
+                "   Compose with no source holds the credentials; the first deploy of the App starts it"
+            )
         return True
     except Exception as exc:  # noqa: BLE001 - report and let caller mark failure.
         error(f"   Dokploy approle config failed: {exc}")
