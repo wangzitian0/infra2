@@ -18,7 +18,7 @@ uv run python -m tools.harness status --fetch --online
 
 - A release tag that the production marker has not reached waits for a production decision.
 - A `hold` in the handover notes (`recall` skill) answers that decision.
-- The `train_gate:` summary names `total_unpromoted_prs`, `oldest_unpromoted_age` and `prod_gatekeeper`.
+- The `train_gate:` summary names `total_unpromoted_prs`, `oldest_unpromoted_age`, `staging_verified_tags` and `prod_gatekeeper`.
 
 ## 2. Staging train
 

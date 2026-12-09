@@ -21,6 +21,8 @@ WORKFLOW_FILE = "reconcile-iac-inputs.yml"
 ACTIVE_STATUSES = ("requested", "queued", "pending", "waiting", "in_progress")
 # The `run-name` of the workflow is `Reconcile IaC Inputs (PROD <tag>)` for a promotion.
 PROD_TITLE = re.compile(r"\(PROD\s+(?P<tag>[^\s)]+)\)")
+# The `run-name` of a Staging train is `Reconcile IaC Inputs (staging <tag>)`.
+STAGING_TAG_TITLE = re.compile(r"\(staging\s+(?P<tag>v\d+\.\d+\.\d+)\)")
 
 EXIT_EMPTY = 0
 EXIT_OCCUPIED = 1
@@ -102,6 +104,35 @@ def read_production_queue(
     return ProductionQueue(runs=tuple(ordered))
 
 
+def read_staging_verified_tags(
+    root: Path, *, runner: Runner = subprocess.run
+) -> tuple[str, ...] | None:
+    """Release tags whose Staging train run concluded `success`. None when unreadable.
+
+    One API call reads the newest 100 successful push runs of the train workflow.
+    """
+    endpoint = (
+        f"repos/{{owner}}/{{repo}}/actions/workflows/{WORKFLOW_FILE}/runs"
+        "?event=push&status=success&per_page=100"
+    )
+    try:
+        completed = runner(
+            ["gh", "api", endpoint], cwd=root, capture_output=True, text=True
+        )
+        if completed.returncode != 0:
+            return None
+        payload = json.loads(completed.stdout)
+        tags = {
+            match.group("tag")
+            for raw in payload["workflow_runs"]
+            if raw.get("conclusion") == "success"
+            and (match := STAGING_TAG_TITLE.search(str(raw["display_title"])))
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return tuple(sorted(tags))
+
+
 def render_queue_lines(queue: ProductionQueue) -> list[str]:
     if queue.error:
         return [f"prod_queue: UNREADABLE ({queue.error})"]
@@ -142,9 +173,11 @@ def preflight(queue: ProductionQueue) -> tuple[int, list[str]]:
 __all__ = [
     "ACTIVE_STATUSES",
     "PROD_TITLE",
+    "STAGING_TAG_TITLE",
     "ProductionQueue",
     "ProductionRun",
     "preflight",
     "read_production_queue",
+    "read_staging_verified_tags",
     "render_queue_lines",
 ]

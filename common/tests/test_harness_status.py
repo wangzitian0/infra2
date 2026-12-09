@@ -15,9 +15,12 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from common.core.constants import PROD_PROMPT_PRS
+from common.core.constants import PROD_PROMPT_PRS, PROD_PROMPT_VERIFIED_TAGS
 from common.deploy.release_markers import MarkerStatus
-from common.core.harness.prod_queue import ProductionQueue
+from common.core.harness.prod_queue import (
+    ProductionQueue,
+    read_staging_verified_tags,
+)
 from common.core.harness.status import (
     RepositoryStatus,
     WorkspaceStatus,
@@ -928,6 +931,65 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
     assert below_status.train_gate is not None
     assert below_status.train_gate["total_unpromoted_prs"] == PROD_PROMPT_PRS - 1
     assert below_status.train_gate["prod_gatekeeper"] == "SILENT"
+
+
+def test_train_gate_asks_at_staging_verified_tags_after_production(
+    tmp_path: Path,
+) -> None:
+    # BEHIND serves v1.2.35 in production. v1.2.4 is older by number and newer by text.
+    now_dt = datetime.fromisoformat("2026-11-10T12:00:00+00:00")
+    young = str(int(now_dt.timestamp()) - 3600)
+
+    def runner(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 0, young + "\n", "")
+
+    def observe(tags):
+        return observe_online(
+            _status(),
+            tmp_path,
+            _manifest(),
+            fetcher=FakeFetcher(BODIES),
+            marker_status=_markers(BEHIND),
+            now=lambda: now_dt,
+            runner=runner,
+            verified_tags_reader=lambda _root: tags,
+        )
+
+    newer = tuple(f"v1.2.{36 + n}" for n in range(PROD_PROMPT_VERIFIED_TAGS))
+    asked = observe(("v1.2.4", "v1.2.35", *newer))
+    assert asked.train_gate["staging_verified_tags"] == PROD_PROMPT_VERIFIED_TAGS
+    assert asked.train_gate["prod_gatekeeper"] == "PROMPT_REQUIRED"
+    assert (
+        f"staging_verified_tags={PROD_PROMPT_VERIFIED_TAGS}  prod_gatekeeper=PROMPT_REQUIRED"
+        in render_online_table(asked)[-1]
+    )
+
+    one_fewer = observe(("v1.2.4", "v1.2.35", *newer[:-1]))
+    assert one_fewer.train_gate["staging_verified_tags"] == PROD_PROMPT_VERIFIED_TAGS - 1
+    assert one_fewer.train_gate["prod_gatekeeper"] == "SILENT"
+
+    unreadable = observe(None)
+    assert unreadable.train_gate["staging_verified_tags"] is None
+    assert "staging_verified_tags=unknown" in render_online_table(unreadable)[-1]
+
+
+def test_read_staging_verified_tags_keeps_successful_tag_trains(tmp_path: Path) -> None:
+    runs = [
+        {"display_title": "Reconcile IaC Inputs (staging v3.2.126)", "conclusion": "success"},
+        {"display_title": "Reconcile IaC Inputs (staging main)", "conclusion": "success"},
+        {"display_title": "Reconcile IaC Inputs (PROD v3.2.121)", "conclusion": "success"},
+        {"display_title": "Reconcile IaC Inputs (staging v3.2.124)", "conclusion": "failure"},
+    ]
+
+    def runner(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"workflow_runs": runs}), "")
+
+    assert read_staging_verified_tags(tmp_path, runner=runner) == ("v3.2.126",)
+
+    def failing(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "HTTP 502")
+
+    assert read_staging_verified_tags(tmp_path, runner=failing) is None
 
 
 def test_online_status_reports_sdk_locks_and_iac_runner(tmp_path: Path) -> None:
