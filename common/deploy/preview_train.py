@@ -253,7 +253,11 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
     ]
     # The walk accounts of this check (#2321): the App writes them in the new Preview
     # database, and the hook logs in with them. They die with the slot.
-    os.environ.update(walk_accounts())
+    walk = walk_accounts()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The Actions log masks a value only when it is a secret or announced as one.
+        print(f"::add-mask::{walk['TA_PASSWORD']}", flush=True)
+    os.environ.update(walk)
     checks: list[CheckVerdict] = []
     try:
         code, out, seconds = _run(
