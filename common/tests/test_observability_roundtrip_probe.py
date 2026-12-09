@@ -78,6 +78,20 @@ def test_signoz_roundtrip_posts_otlp_log_and_queries_nonce(monkeypatch) -> None:
         in queries[0]["query"]
     )
     assert "AND timestamp >= now64(3)" not in queries[0]["query"]
+    assert posted[1]["url"] == "http://collector/v1/traces"
+    span = posted[1]["payload"]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    assert span["name"] == probe.SIGNOZ_SPAN_NAME
+    assert {"key": "infra_nonce", "value": {"stringValue": "nonce-1"}} in span[
+        "attributes"
+    ]
+    assert posted[2]["url"] == "http://collector/v1/metrics"
+    metric = posted[2]["payload"]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]
+    assert metric["name"] == probe.SIGNOZ_METRIC_NAME
+    assert "signoz_traces.distributed_signoz_index_v3" in queries[1]["query"]
+    assert "attributes_string['infra_nonce'] = 'nonce-1'" in queries[1]["query"]
+    assert "signoz_metrics.distributed_time_series_v4" in queries[2]["query"]
+    assert "INTERVAL 2 HOUR" in queries[2]["query"]
+    assert result.details == {"logs": 1, "traces": 1, "metrics": 1}
 
 
 def test_openpanel_roundtrip_tracks_event_and_queries_nonce(monkeypatch) -> None:
@@ -391,3 +405,65 @@ def test_deploy_issued_release_ref_reaches_the_canary_log(monkeypatch) -> None:
     resource = _signoz_resource(monkeypatch, iac_ref=runner_env["INFRA_IAC_REF"])
     assert resource["service.version"] == SHA40
     assert resource["infra.iac.ref"] == SHA40
+
+
+def test_authentik_binding_probe_verifies_ready_ping_and_forward_auth(
+    monkeypatch,
+) -> None:
+    calls: list[tuple[str, dict[str, str] | None]] = []
+
+    def fake_get(url: str, *, headers: dict[str, str] | None = None):
+        calls.append((url, headers))
+        if url.endswith("/-/health/ready/"):
+            return 200, {}, "ok"
+        if url.endswith("/outpost.goauthentik.io/ping"):
+            return 204, {}, ""
+        return (
+            302,
+            {
+                "Location": "https://sso-staging.zitian.party/application/o/authorize/?client_id=abc"
+            },
+            "",
+        )
+
+    monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "staging")
+    monkeypatch.setattr(probe, "_http_get_no_redirect", fake_get)
+
+    result = probe.run_authentik_binding_probe("http://authentik:9000")
+
+    assert result.backend == "authentik"
+    assert result.nonce == "todo-v4-15-staging.zitian.party"
+    assert result.mode == "verified"
+    assert calls[2][1]["X-Forwarded-Host"] == "todo-v4-15-staging.zitian.party"
+
+    monkeypatch.setattr(
+        probe,
+        "_http_get_no_redirect",
+        lambda url, **_k: (
+            (200, {}, "ok")
+            if url.endswith("/-/health/ready/")
+            else ((204, {}, "") if url.endswith("/ping") else (404, {}, "not found"))
+        ),
+    )
+    with pytest.raises(RuntimeError, match="binding check failed"):
+        probe.run_authentik_binding_probe(
+            "http://authentik:9000", probe_host="missing.zitian.party"
+        )
+
+
+def test_prefect_work_pools_probe_verifies_non_empty_list(monkeypatch) -> None:
+    monkeypatch.setattr(
+        probe,
+        "_post_json",
+        lambda url, payload, **_kw: [{"id": "wp-1", "name": "default"}],
+    )
+
+    result = probe.run_prefect_work_pools_probe("http://prefect:4200")
+
+    assert result.backend == "prefect"
+    assert result.count == 1
+    assert result.mode == "verified"
+
+    monkeypatch.setattr(probe, "_post_json", lambda *_a, **_kw: [])
+    with pytest.raises(RuntimeError, match="invalid pools"):
+        probe.run_prefect_work_pools_probe("http://prefect:4200")

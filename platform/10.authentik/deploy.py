@@ -58,6 +58,14 @@ class AuthentikDeployer(Deployer):
             target="http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/",
             expected="200,204,302",
         ),
+        ProbeFacet(
+            name="authentik-outpost-binding",
+            kind="command",
+            target="python /app/tools/observability_roundtrip_probe.py authentik --url http://platform-authentik-server${ENV_SUFFIX}:9000",
+            expected="roundtrip-ok",
+            timeout_seconds=15,
+            depends_on="authentik-internal-http",
+        ),
     )
     # Signal classification (#425 T5 / #543): every probe above is a
     # minute-tier alert debounced by the probe runner's shared loop —

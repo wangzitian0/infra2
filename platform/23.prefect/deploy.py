@@ -32,6 +32,14 @@ class PrefectDeployer(Deployer):
             target="http://platform-prefect-server${ENV_SUFFIX}:4200/api/health",
             expected="200",
         ),
+        ProbeFacet(
+            name="prefect-work-pools",
+            kind="command",
+            target="python /app/tools/observability_roundtrip_probe.py prefect --url http://platform-prefect-server${ENV_SUFFIX}:4200",
+            expected="roundtrip-ok",
+            timeout_seconds=15,
+            depends_on="prefect-internal-http",
+        ),
     )
     # Signal classification (#425 T5 / #543): every probe above is a
     # minute-tier alert debounced by the probe runner's shared loop —
