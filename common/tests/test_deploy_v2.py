@@ -684,6 +684,51 @@ def test_preview_branch(calls):
     )
 
 
+SHA_MAIN_COMMIT = "a" * 40
+
+
+@pytest.mark.parametrize("deploy_type", ["preview", "preview/branch"])
+def test_preview_deploys_a_commit_of_app_main_into_the_main_slot(
+    calls, monkeypatch, deploy_type
+):
+    """#2321: a Preview takes one App main commit; it shares slot branch-main with main."""
+    checked = []
+    monkeypatch.setattr(
+        dv2,
+        "assert_app_version_ref_on_main",
+        lambda ref, deploy_type, **kw: checked.append(
+            (ref, deploy_type, kw["service"])
+        ),
+    )
+    res = _deploy(deploy_type=deploy_type, version_ref=SHA_MAIN_COMMIT)
+    assert res.target.sub_domain == "report-branch-main"
+    assert (calls["preview"]["kind"], calls["preview"]["value"]) == ("branch", "main")
+    assert calls["preview"]["code"] == SHA_MAIN_COMMIT
+    assert calls["image_waits"][-1]["image_ref"] == SHA_MAIN_COMMIT[:7]
+    assert checked == [(SHA_MAIN_COMMIT, "preview/branch", "finance_report/app")]
+
+
+def test_preview_refuses_a_commit_off_app_main_before_side_effects(calls, monkeypatch):
+    def off_main(ref, deploy_type, **kw):
+        raise ValueError(
+            f"version_ref {ref!r} is not on wangzitian0/finance_report main"
+        )
+
+    monkeypatch.setattr(dv2, "assert_app_version_ref_on_main", off_main)
+    with pytest.raises(ValueError, match="is not on wangzitian0/finance_report main"):
+        _deploy(deploy_type="preview", version_ref=SHA_MAIN_COMMIT)
+    assert calls["preview"] is None
+    assert calls["image_waits"] == []
+
+
+def test_platform_preview_refuses_a_commit_sha(calls):
+    with pytest.raises(ValueError, match="deploys its iac_ref"):
+        _deploy(
+            service="platform/todo", deploy_type="preview", version_ref=SHA_MAIN_COMMIT
+        )
+    assert calls["preview"] is None
+
+
 def test_preview_branch_expected_sha_allows_matching_main(calls):
     res = _deploy(
         deploy_type="preview/branch",
@@ -2683,6 +2728,33 @@ def test_assert_app_version_ref_on_main_rejects_off_main_commit(status):
             repo="https://github.com/wangzitian0/truealpha.git",
             transport=fake_transport,
         )
+
+
+def test_assert_app_version_ref_on_main_checks_a_preview_commit_only():
+    """#2321: a Preview of a commit needs the compare API; a Preview of main does not."""
+    from common.deploy.preflight import assert_app_version_ref_on_main
+
+    asked = []
+
+    def fake_transport(url, *, headers, timeout):
+        asked.append(url)
+        return httpx.Response(
+            200, json={"status": "ahead"}, request=httpx.Request("GET", url)
+        )
+
+    assert_app_version_ref_on_main(
+        "main", "preview/branch", service="truealpha/app", transport=fake_transport
+    )
+    assert asked == []
+    with pytest.raises(ValueError, match="is not on wangzitian0/truealpha main"):
+        assert_app_version_ref_on_main(
+            "b" * 40,
+            "preview/branch",
+            service="truealpha/app",
+            repo="https://github.com/wangzitian0/truealpha.git",
+            transport=fake_transport,
+        )
+    assert asked[0].endswith("/compare/main..." + "b" * 40)
 
 
 def test_assert_app_version_ref_on_main_falls_back_to_local_git_on_api_error(

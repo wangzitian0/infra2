@@ -168,7 +168,9 @@ def _resolve_for_type(spec, version_ref, *, repo: str):
 
     - ``preview/pr``      — ``version_ref`` IS a PR ref (``pr-<N>`` or 1-6 digit int ->
                             ``resolve_pr`` -> PR-head image); its slot is that number.
-    - ``preview/branch``  — a branch tip (default main); slot ``branch-<name>``.
+    - ``preview/branch``  — App main: its tip (default) or a commit that main contains;
+                            slot ``branch-main``. ``assert_app_version_ref_on_main`` checks
+                            the commit.
     - ``staging`` / ``prod`` — ``version_ref`` is a release tag ``vX.Y.Z``: validate its form
                             against the type, then ``resolve_image_ref``.
     """
@@ -193,7 +195,7 @@ def _resolve_for_type(spec, version_ref, *, repo: str):
             "sha — pass main, a tag vX.Y.Z, or a full 40-hex sha"
         ) from err
     alias_value = {
-        "branch": ref,  # the branch name -> slot branch-<name>
+        "branch": "main",  # main and each main commit share the slot branch-main
         None: None,  # fixed staging / prod carry no preview slot
     }[spec.alias_kind]
     return resolved, alias_value
@@ -266,6 +268,11 @@ def _deploy_platform_preview(
     """Deploy a platform unit into its Preview slot via SyncPipeline v2."""
     preview_service_config(service)
     spec = resolve_deploy_type_for_ref(deploy_type, version_ref)
+    if version_ref and classify_ref(str(version_ref).strip()) == "sha":
+        raise ValueError(
+            f"a platform Preview of {service!r} deploys its iac_ref; version_ref takes "
+            f"main, not the commit {version_ref!r}"
+        )
     alias_value = (
         _default_main(version_ref)
         if spec.alias_kind == "branch"
@@ -1156,12 +1163,12 @@ def deploy_v2(
             bootstrap=opt.bootstrap,
             iac_ref=effective_iac_ref,
         )
-        assert_app_version_ref_on_main(
-            str(effective_version_ref).strip(),
-            spec.key,
-            service=service,
-            repo=dep.repo,
-        )
+    assert_app_version_ref_on_main(
+        str(effective_version_ref or "").strip(),
+        spec.key,
+        service=service,
+        repo=dep.repo,
+    )
     target = make_target(
         spec.key,
         service=service,

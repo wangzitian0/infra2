@@ -17,6 +17,7 @@ from common.core.ci_contract import parse_github_time
 from common.deploy.git_refs import (
     ReleaseError,
     assert_after_on_main,
+    classify_ref,
     resolve_image_digest,
 )
 
@@ -214,10 +215,13 @@ def assert_app_version_ref_on_main(
     max_attempts: int = 3,
     repo_root: Path | None = None,
 ) -> None:
-    """Fail-closed: a fixed-env (staging/prod) App ``version_ref`` must be on the App repo's ``main``."""
-    if not is_tag_only_iac_env(deploy_type):
-        return
+    """Fail-closed: the App ``version_ref`` of a staging or prod deploy, and the commit of a
+    Preview, must be on the App repo's ``main`` (or its release branch)."""
     ref = version_ref.strip()
+    if not is_tag_only_iac_env(deploy_type) and not (
+        ref and classify_ref(ref) == "sha"
+    ):
+        return
     target_repo = repo or f"https://github.com/{APP_SOURCES.get(service, '')}"
     owner_name = _infra2_owner_name(target_repo)
     if not owner_name or "/" not in owner_name:
@@ -284,8 +288,8 @@ def assert_app_version_ref_on_main(
     bases_label = allowed_bases[0] if len(allowed_bases) == 1 else str(allowed_bases)
     raise ValueError(
         f"version_ref {version_ref!r} is not on {owner_name} {bases_label} "
-        f"(compare status={status!r}); staging/prod require an on-main or release-branch tag "
-        f"(#1500, #2239). Re-cut/use a tag on main."
+        f"(compare status={status!r}); a staging/prod tag or a Preview commit must be on main "
+        f"or the release branch (#1500, #2239, #2321)."
     )
 
 
