@@ -49,6 +49,11 @@ path "secret/data/truealpha/{{env}}/*" {
   capabilities = ["create", "read", "update", "patch", "list"]
 }
 
+# Canary Todo v4.15 secrets for syncing app services.
+path "secret/data/todo_v4_15/{{env}}/*" {
+  capabilities = ["create", "read", "update", "patch", "list"]
+}
+
 # KV v2 LIST resolves to the secret/metadata/ path, not secret/data/, so the `list`
 # capabilities above are no-ops for actual enumeration. Grant metadata read/list for the
 # service-secret paths the runner lists.
@@ -59,5 +64,8 @@ path "secret/metadata/finance_report/{{env}}/*" {
   capabilities = ["read", "list"]
 }
 path "secret/metadata/truealpha/{{env}}/*" {
+  capabilities = ["read", "list"]
+}
+path "secret/metadata/todo_v4_15/{{env}}/*" {
   capabilities = ["read", "list"]
 }

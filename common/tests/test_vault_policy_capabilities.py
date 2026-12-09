@@ -13,11 +13,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from common.deploy.instance_names import load_app_rows
+
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "bootstrap/06.iac_runner/vault-policy.hcl"
 
 #: Every project whose service secrets the runner supplies during a deploy.
-WRITTEN_PREFIXES = ("platform", "finance_report", "truealpha")
+WRITTEN_PREFIXES = ("platform", *(row.id for row in load_app_rows()))
 
 
 def _capabilities(policy: str) -> dict[str, list[str]]:
@@ -42,6 +44,13 @@ def test_every_written_secret_path_admits_patch_as_well_as_create_and_update() -
         granted = set(capabilities[path])
         assert {"create", "read", "update", "patch", "list"} <= granted, (
             f"{path}: {sorted(granted)}"
+        )
+        metadata_path = f"secret/metadata/{project}/{{{{env}}}}/*"
+        assert metadata_path in capabilities, (
+            f"{metadata_path} is not in the runner policy"
+        )
+        assert {"read", "list"} <= set(capabilities[metadata_path]), (
+            f"{metadata_path}: {sorted(capabilities[metadata_path])}"
         )
 
 
