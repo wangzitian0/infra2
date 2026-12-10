@@ -1,6 +1,7 @@
 {
   "bootstrap/1password-connect": "bootstrap/1password",
   "bootstrap/iac_runner": "bootstrap/iac-runner",
+  "bootstrap/iac_runner_staging": "bootstrap/iac-runner",
   "bootstrap/vault": "bootstrap/vault",
   "finance_report/app": "finance_report/app",
   "finance_report/postgres": "finance_report/postgres",

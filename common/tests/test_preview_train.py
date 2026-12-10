@@ -121,13 +121,56 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
             gate_calls
             and gate_calls[0][gate_calls[0].index("--version-ref") + 1] == "abcdef1"
         )
-        assert [c["name"] for c in record["checks"]] == ["deploy", "preview_gate"]
+        assert [c["name"] for c in record["checks"]] == [
+            "deploy",
+            "preview_gate",
+            "teardown",
+        ]
+        assert record["checks"][2]["ok"] is True
     else:
         assert code == 1 and not gate_calls
         assert [(c["name"], c["ok"]) for c in record["checks"]] == [
             ("deploy", False),
             ("preview_gate", False),
+            ("teardown", True),
         ]
+
+
+def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
+    monkeypatch, tmp_path
+):
+    down_codes = iter((124, 124))
+    calls: list[list[str]] = []
+
+    def fake_run(argv, seconds):
+        calls.append(list(argv))
+        if "--down" in argv:
+            return next(down_codes), "", 1.0
+        if "--run-hook-slot" in argv:
+            return 0, json.dumps({"status": "pass"}), 1.0
+        return 0, json.dumps({"detail": {"image_ref": "abcdef1"}}), 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "8")
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+    for name in ("TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"):
+        monkeypatch.setenv(name, "staging-secret")
+
+    code = train.check(
+        "finance_report/app", "2" * 40, domain="example.org", repo="o/r", token="t"
+    )
+
+    assert code == 1
+    assert sum(1 for c in calls if "--down" in c) == 2
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert [(c["name"], c["ok"]) for c in record["checks"]] == [
+        ("deploy", True),
+        ("preview_gate", True),
+        ("teardown", False),
+    ]
 
 
 def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
