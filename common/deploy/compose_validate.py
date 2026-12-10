@@ -192,9 +192,12 @@ def _check_rendered_shell_syntax(
         return [f"rendered YAML parse failed: {exc}"]
     errors: list[str] = []
     for svc_name, shell_bin, script in scripts:
+        # ``docker compose config`` preserves Compose's ``$$`` escaping in YAML output so the
+        # rendered config remains re-entrant; container runtime un-escapes ``$$`` -> ``$`` before ``sh``.
+        runtime_script = script.replace("$$", "$")
         proc = shell_run(
             [shell_bin, "-n"],
-            input=script,
+            input=runtime_script,
             text=True,
             capture_output=True,
             check=False,
