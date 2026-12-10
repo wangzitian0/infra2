@@ -64,6 +64,8 @@ services:
     # signoz ingestion is the heavier consumer.
     init: true
     mem_limit: 3584m
+    # Compete below production workloads under shared-host CPU contention.
+    cpu_shares: 512
     depends_on:
       init-clickhouse:
         condition: service_completed_successfully
