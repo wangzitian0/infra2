@@ -101,14 +101,16 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
     healthcheck:
       # Probe /health (SDK v4.15.10+ always returns HTTP 200 for liveness with status=healthy|degraded).
-      test: [ "CMD", "curl", "-f", "http://127.0.0.1:8000/health" ]
+      # timeout=15s + --max-time 12 gives >3x headroom over finance_report's bounded 4.5s /health
+      # probe budget so transient dependency latency under parallel load cannot trigger Traefik 503.
+      test: [ "CMD", "curl", "-fsS", "--max-time", "12", "http://127.0.0.1:8000/health" ]
       # Keep the fixed stack aligned with preview. A live staging cold start on
       # 2026-08-18 needed 177s before the first successful /health response.
       start_period: 450s
       start_interval: 5s
       interval: 30s
-      retries: 3
-      timeout: 5s
+      retries: 5
+      timeout: 15s
     volumes:
       - secrets:/secrets:ro
     networks:
