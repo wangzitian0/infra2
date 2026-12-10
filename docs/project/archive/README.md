@@ -52,7 +52,7 @@ Read one file with `git show a77e6f06:docs/project/archive/<file>.md`.
 ### Infra-016: CI Gate Inventory
 
 - **Status**: Archived — Closed (#460 and #461 completed and frozen; epic #459 closed as not planned)
-- **Outcome**: infra2 CI has a coordinate inventory, [`ci-gate-inventory.yaml`](../../ssot/ci-gate-inventory.yaml), and a fail-closed audit, `tools/ci_gate_audit.py`. The app-side phases 3 and 4 moved into boundary governance (finance_report#876).
+- **Outcome**: infra2 CI has a coordinate inventory, [`ci-gate-inventory.yaml`](../../ssot/ci-gate-inventory.yaml), and a live ruleset audit, `tools/ci_gate_ruleset_audit.py` (historical standalone inventory audit retired after #2366). The app-side phases 3 and 4 moved into boundary governance (finance_report#876).
 - **Links**: [#280](https://github.com/wangzitian0/infra2/issues/280), [#459](https://github.com/wangzitian0/infra2/issues/459), [#460](https://github.com/wangzitian0/infra2/issues/460), [#461](https://github.com/wangzitian0/infra2/issues/461), [#465](https://github.com/wangzitian0/infra2/issues/465); finance_report [#876](https://github.com/wangzitian0/finance_report/issues/876), [#1435](https://github.com/wangzitian0/finance_report/issues/1435), [#1491](https://github.com/wangzitian0/finance_report/issues/1491), [#1492](https://github.com/wangzitian0/finance_report/issues/1492).
 - **Source file**: `Infra-016.ci_gate_inventory.md`
 

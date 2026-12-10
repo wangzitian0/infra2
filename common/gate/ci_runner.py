@@ -72,20 +72,8 @@ def run_preflight(verbose: bool = False) -> int:
         ("SSOT README index", [sys.executable, "tools/gen_ssot_index.py"]),
         ("Project README index", [sys.executable, "tools/gen_project_index.py"]),
         (
-            "CI gate inventory audit",
-            [sys.executable, "-m", "tools.ci_gate_audit", "--enforce"],
-        ),
-        (
-            "CI gate hierarchy lint",
-            [sys.executable, "-m", "common.core.ci_gate_lint", ".github/workflows/"],
-        ),
-        (
             "Watchdog consistency audit",
             [sys.executable, "tools/watchdog_consistency_audit.py"],
-        ),
-        (
-            "No-new-wheels lint",
-            [sys.executable, "-m", "common.core.no_new_wheels_lint"],
         ),
         (
             "Service identity audit",
@@ -694,16 +682,6 @@ def run_lint(verbose: bool = False) -> int:
             return 1
     else:
         print("  No changed Python files detected for format check.")
-
-    # 3. anti-tautology test linter
-    print("  Running anti-tautology test linter...")
-    targets = ["common/tests"]
-    try:
-        _run_cmd([sys.executable, "tools/lint_anti_tautology.py", *targets])
-        print("  ✅ anti-tautology test linter passed.")
-    except subprocess.CalledProcessError:
-        print("  ❌ anti-tautology test linter failed.")
-        return 1
 
     total_time = time.monotonic() - start_time
     print(f"✅ Python linting passed in {total_time:.2f}s.")

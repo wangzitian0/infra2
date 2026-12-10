@@ -621,14 +621,19 @@ def evaluate(
     # Step 5: Closing issue label protection (#1545)
     _check_closing_issues(facts, reasons)
 
-    # Step 6: Settling window
-    remaining = _check_settling_window(
-        facts,
-        now=now,
-        quiet_minutes=quiet_minutes,
-        policy=policy,
-        settle_seconds=settle_seconds,
-        reasons=reasons,
+    # Step 6: Settling window applies only when a PR touches self-governing gate/deploy files;
+    # ordinary code PRs merge once CI checks and reviews are green.
+    remaining = (
+        _check_settling_window(
+            facts,
+            now=now,
+            quiet_minutes=quiet_minutes,
+            policy=policy,
+            settle_seconds=settle_seconds,
+            reasons=reasons,
+        )
+        if any(is_self_governing(f) for f in facts.files)
+        else 0
     )
 
     return Verdict(

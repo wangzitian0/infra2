@@ -20,7 +20,6 @@ from __future__ import annotations
 from common.deploy.yaml_text import safe_load_text
 
 import fnmatch
-import inspect
 import json
 import os
 import re
@@ -172,8 +171,6 @@ class FanoutDecision:
     dropped: list[str] = field(default_factory=list)
 
 
-_SDK_COMPILER_PATHS = frozenset({"uv.lock"})
-_RAW_BYTE_COMPILER_PATHS = frozenset({"tools/sdk_requirement.py"})
 _COMPILE_AT_REF_TIMEOUT_S = 60
 _SECRET_ENV_RE = re.compile(
     r"TOKEN|SECRET|PASSWORD|PRIVATE|WEBHOOK|API_KEY|_KEY$", re.I
@@ -207,16 +204,6 @@ def _is_valid_git_ref(ref: str | None) -> bool:
         return False
     stripped = str(ref).strip()
     return bool(stripped) and set(stripped) != {"0"}
-
-
-def _call_with_optional_root(fn, *args, repo_root: Path):
-    if Path(repo_root).resolve() != _ROOT.resolve():
-        try:
-            if "root" in inspect.signature(fn).parameters:
-                return fn(*args, root=repo_root)
-        except (TypeError, ValueError):
-            pass
-    return fn(*args)
 
 
 def _is_ancestor_commit(ref: str, *targets: str, repo_root: Path) -> bool:
@@ -295,68 +282,6 @@ def _select_compiler_affected_stacks(
             )
         return True
 
-    from common.deploy import config_drift
-
-    sdk_hits = [f for f in compiler_hits if f in _SDK_COMPILER_PATHS]
-    raw_byte_hits = [f for f in compiler_hits if f in _RAW_BYTE_COMPILER_PATHS]
-    local_hits = [
-        f
-        for f in compiler_hits
-        if f not in _SDK_COMPILER_PATHS and f not in _RAW_BYTE_COMPILER_PATHS
-    ]
-
-    if sdk_hits:
-        try:
-            sdk_before = _call_with_optional_root(
-                config_drift.sdk_at_ref, before_ref, repo_root=repo_root
-            )
-            sdk_after = _call_with_optional_root(
-                config_drift.sdk_at_ref, after_ref, repo_root=repo_root
-            )
-            sdk_changed = (
-                sdk_before is None or sdk_after is None or sdk_before != sdk_after
-            )
-        except Exception:  # noqa: BLE001 - unreadable refs fall back conservatively
-            sdk_changed = True
-        if sdk_changed:
-            for service_key in stacks:
-                selected.setdefault(
-                    service_key, f"x-infra2 compiler input ({sdk_hits[0]})"
-                )
-            return True
-
-    if raw_byte_hits:
-        try:
-            bytes_before = _call_with_optional_root(
-                config_drift.contents_at_ref,
-                before_ref,
-                raw_byte_hits,
-                repo_root=repo_root,
-            )
-            bytes_after = _call_with_optional_root(
-                config_drift.contents_at_ref,
-                after_ref,
-                raw_byte_hits,
-                repo_root=repo_root,
-            )
-            raw_changed = any(
-                p not in bytes_before
-                or p not in bytes_after
-                or bytes_before[p] != bytes_after[p]
-                for p in raw_byte_hits
-            )
-        except Exception:  # noqa: BLE001 - unreadable refs fall back conservatively
-            raw_changed = True
-        if raw_changed:
-            for service_key in stacks:
-                selected.setdefault(
-                    service_key, f"x-infra2 compiler input ({raw_byte_hits[0]})"
-                )
-            return True
-
-    if not local_hits:
-        return False
-
     candidates = [
         (service_key, compose_rel)
         for service_key, compose_rel in stacks.items()
@@ -382,7 +307,7 @@ def _select_compiler_affected_stacks(
     if before_hashes is None or after_hashes is None:
         for service_key, _ in candidates:
             selected.setdefault(
-                service_key, f"x-infra2 compiler input ({local_hits[0]})"
+                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
             )
         return True
 
@@ -396,7 +321,7 @@ def _select_compiler_affected_stacks(
             or compiled_before != compiled_after
         ):
             selected.setdefault(
-                service_key, f"x-infra2 compiler input ({local_hits[0]})"
+                service_key, f"x-infra2 compiler input ({compiler_hits[0]})"
             )
             added = True
     return added

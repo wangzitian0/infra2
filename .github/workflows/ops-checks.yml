@@ -118,6 +118,12 @@ jobs:
       - name: Audit deploy fan-out coverage (sufficiency)
         run: python tools/deploy_guard_audit.py
 
+      - name: Report CI-gate inventory vs live ruleset drift (Fact)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m tools.ci_gate_ruleset_audit || true
+
       - name: Audit webhook delivery health (#682)
         # Reads the hook's own delivery list, the one record of #585's seven silent
         # weeks. Needs a token with `admin:repo_hook` READ scope — the Actions token

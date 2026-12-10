@@ -13,6 +13,34 @@ name: Platform Images
 # This workflow writes images only. It deploys nothing and changes no environment.
 on:
   pull_request:
+    paths:
+      - "platform/03.s3/**"
+      - "platform/12.alerting/**"
+      - "uv.lock"
+      - "tools/sdk_requirement.py"
+      - "common/__init__.py"
+      - "common/dokploy_identity_map.json"
+      - "common/alerting/**"
+      - "common/core/**"
+      - "common/observability/**"
+      - "common/security/**"
+      - "common/deploy/__init__.py"
+      - "common/deploy/compose_lock.py"
+      - "common/deploy/dokploy_client.py"
+      - "common/deploy/env_config.py"
+      - "common/deploy/env_util.py"
+      - "common/deploy/in_service.py"
+      - "common/deploy/ingestion_verify.py"
+      - "common/deploy/instance_names.py"
+      - "common/deploy/queue.py"
+      - "common/deploy/routing.py"
+      - "common/deploy/yaml_text.py"
+      - "common/deploy/platform_images.py"
+      - "common/deploy/config_hash.py"
+      - "harness/apps.yaml"
+      - "tools/infra_probe_runner.py"
+      - "tools/observability_roundtrip_probe.py"
+      - ".github/workflows/platform-images.yml"
   push:
     branches: [main]
   workflow_dispatch:

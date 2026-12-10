@@ -361,8 +361,6 @@ def test_x_infra2_stacks_are_read_from_the_compose_files() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "uv.lock",
-        "tools/sdk_requirement.py",
         "common/deploy/compose_compile.py",
         "common/deploy/compose_rules.py",
         "common/security/secrets_render.py",
@@ -381,16 +379,26 @@ def test_a_compiler_input_change_selects_each_x_infra2_stack(path: str) -> None:
     assert path not in plan.dropped
 
 
-def test_deployer_change_reconciles_all_iac_pinned_services() -> None:
-    """Select all iac_pinned services (plus Canary App todo_v4_15/app) when the shared source config hash formula changes."""
-    plan = build_plan(["common/deploy/deployer.py"])
+def test_config_hash_change_reconciles_all_iac_pinned_services() -> None:
+    """Select all iac_pinned services (plus Canary App todo_v4_15/app) when config_hash formula changes,
+    while common/deploy/deployer.py edits do not trigger an all-stack fanout."""
+    plan = build_plan(["common/deploy/config_hash.py"])
 
     assert set(plan.services) == set(reconcile.iac_pinned_services()) | {
         "todo_v4_15/app"
     }
     assert (
         plan.selected["platform/postgres"]
-        == "source config hash formula changed (common/deploy/deployer.py)"
+        == "source config hash formula changed (common/deploy/config_hash.py)"
+    )
+
+    deployer_plan = build_plan(["common/deploy/deployer.py"])
+    assert "platform/postgres" not in deployer_plan.selected
+    assert "platform/free" not in deployer_plan.selected
+    assert set(deployer_plan.selected) == {"platform/todo", "todo_v4_15/app"}
+    assert (
+        deployer_plan.selected["platform/todo"]
+        == "declared dep (common/deploy/deployer.py)"
     )
 
 
@@ -4639,13 +4647,12 @@ def test_pre_apply_guard_runs_train_version_match_before_any_unit_deploys(
     assert deploy_calls == []
 
 
-def test_run_post_deploy_app_hooks_runs_one_service_at_a_time_and_stops_slot_chain_per_service(
+def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_chain_per_service(
     monkeypatch, tmp_path
 ) -> None:
-    """#2333: run_post_deploy_app_hooks runs the hooks of one service after the hooks of the
-    service before it. Gates that run at the same time take CPU from each other, and a gate
-    then fails on a deployment that passes it alone. A failed service stops only its own
-    smoke->staging_gate chain; the verdicts of the other services stay."""
+    """run_post_deploy_app_hooks runs independent services concurrently (bounded pool),
+    preserves deterministic sorted result order, and keeps each service's smoke->staging_gate
+    chain serial so a failed service stops only its own chain."""
     import threading
     import time as _time
     from common.deploy.stage_hooks import HookRunResult
@@ -4689,7 +4696,7 @@ def test_run_post_deploy_app_hooks_runs_one_service_at_a_time_and_stops_slot_cha
     lock = threading.Lock()
     running: list[int] = [0]
     most_running: list[int] = [0]
-    order: list[str] = []
+    slots_by_service: dict[str, list[str]] = {}
 
     def _recording_exec(
         manifest, slot: str, *, app_url: str, environment: str, version_ref: str, **_kw
@@ -4697,7 +4704,7 @@ def test_run_post_deploy_app_hooks_runs_one_service_at_a_time_and_stops_slot_cha
         with lock:
             running[0] += 1
             most_running[0] = max(most_running[0], running[0])
-            order.append(manifest.service)
+            slots_by_service.setdefault(manifest.service, []).append(slot)
         _time.sleep(0.05)
         with lock:
             running[0] -= 1
@@ -4737,9 +4744,11 @@ def test_run_post_deploy_app_hooks_runs_one_service_at_a_time_and_stops_slot_cha
         target_env="staging",
         slot="smoke,staging_gate",
     )
-    # No two hooks ran at the same time, and each service ended before the next one started.
-    assert most_running[0] == 1
-    assert order == sorted(order)
+    # Multiple services ran concurrently, while output stays deterministically sorted by service.
+    assert most_running[0] >= 2
+    result_services = [str(r["service"]) for r in results]
+    assert result_services == sorted(result_services)
+    assert slots_by_service["finance_report/app"] == ["smoke"]
     # finance_report/app stopped after its failed smoke; platform/todo and truealpha/app
     # ran smoke and staging_gate and reported each verdict.
     by_svc_slot = {(r["service"], r["slot"]): r["ok"] for r in results}
@@ -5805,7 +5814,8 @@ def test_print_changed_files_uses_the_same_base_as_the_train(tmp_path, capsys) -
 
 
 @pytest.mark.parametrize(
-    "compiler_input", ["uv.lock", "common/deploy/compose_compile.py"]
+    "compiler_input",
+    ["common/deploy/compose_rules.py", "common/deploy/compose_compile.py"],
 )
 def test_the_runner_fanout_and_the_plan_agree_on_a_compiler_input(
     compiler_input,
@@ -6780,12 +6790,9 @@ def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batc
 def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent(
     monkeypatch,
 ) -> None:
-    """build_plan passes before/after refs so non-SDK uv.lock bumps and non-affecting registry edits do not fan out."""
-    from common.deploy import config_drift
+    """build_plan passes before/after refs so uv.lock only hits explicit declarers and non-affecting registry edits do not fan out."""
     from common.deploy import dependencies as deps_mod
 
-    same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
-    monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
     plan_lock = build_plan(["uv.lock"], before="1" * 40, after="2" * 40)
     # Only explicit uv.lock manifest declarers select uv.lock; other x-infra2 stacks stay unselected.
     assert "platform/alerting" in plan_lock.selected

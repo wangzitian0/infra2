@@ -33,13 +33,10 @@ from common.deploy.yaml_text import safe_load_text
 
 X_INFRA2 = "x-infra2"
 # The files that decide the compiled text of an x-infra2 stack, besides the stack's own
-# directory: the SDK compiler that the runner installs (uv.lock, sdk_requirement.py),
-# this module, and the Vault template renderer with the registry that names the
-# manifests. A change to one can change CONFIGURATION_SHA256 of every x-infra2 stack,
-# so the deploy fan-out selects each such stack (common.deploy.dependencies.explain_fanout).
+# directory: this module, common/deploy/compose_rules.py (100% local compiler), and the Vault
+# template renderer with the registry that names the manifests. Per-stack fan-out compares
+# compiled YAML hashes before vs after (common.deploy.dependencies.explain_fanout).
 COMPILER_INPUT_PATHS: tuple[str, ...] = (
-    "uv.lock",
-    "tools/sdk_requirement.py",
     "common/deploy/compose_compile.py",
     "common/deploy/compose_rules.py",
     "common/security/secrets_render.py",

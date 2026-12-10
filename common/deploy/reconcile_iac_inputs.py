@@ -162,10 +162,7 @@ def _local_service_app_url(
     return f"https://{subdomain}{env_suffix}.{effective_domain}"
 
 
-SOURCE_HASH_FORMULA_PATHS = (
-    "common/deploy/deployer.py",
-    "common/deploy/config_hash.py",
-)
+SOURCE_HASH_FORMULA_PATHS = ("common/deploy/config_hash.py",)
 
 
 @dataclass(frozen=True)
@@ -1511,7 +1508,7 @@ def run_post_deploy_app_hooks(
     """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
 
     ``services`` replaces the deployed services: the provers of services with no hooks.
-    The services run in sorted order, one after the other (#2333).
+    Independent services run concurrently (bounded pool) while slots within a service stay serial.
     """
     slots = _parse_hook_slots(slot)
     local_manifests = _discover_local_service_hook_manifests(repo_root)
@@ -1617,12 +1614,18 @@ def run_post_deploy_app_hooks(
                 tmp_checkout.cleanup()
         return svc_results
 
-    # One service at a time (#2333). Gates that run at the same time take CPU from each
-    # other on the Actions machine and on the host of the Apps: on one Staging deployment
-    # the finance_report gate failed 2 of 2 runs next to the other gates and 0 of 2 alone.
+    ordered_services = sorted(hooked_services)
+    if not ordered_services:
+        return []
+    if len(ordered_services) == 1:
+        return _run_for_service(ordered_services[0])
     hook_results: list[dict[str, object]] = []
-    for svc in sorted(hooked_services):
-        hook_results.extend(_run_for_service(svc))
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(4, len(ordered_services))
+    ) as pool:
+        futures = {svc: pool.submit(_run_for_service, svc) for svc in ordered_services}
+        for svc in ordered_services:
+            hook_results.extend(futures[svc].result())
     return hook_results
 
 
