@@ -163,6 +163,8 @@ class State:
     incident_since: int
     #: How many keys the identity had; more than ``keys`` holds when it was cut.
     total: int = 0
+    #: The run that paged this identity; empty in a marker from before #2367.
+    run: str = ""
 
 
 def state_title(job: str) -> str:
@@ -178,6 +180,7 @@ def encode_marker(job: str, state: State, count: int) -> str:
         "count": count,
         "since": state.since,
         "incident_since": state.incident_since,
+        **({"run": state.run} if state.run else {}),
     }
     text = canonical_json_bytes(payload).decode("utf-8")
     # `-->` or a tag inside a key must not end the HTML comment.
@@ -205,12 +208,14 @@ def parse_marker(body: str, job: str) -> State | None:
         ):
             return None
         total = payload.get("count")
+        run = payload.get("run")
         return State(
             payload["fingerprint"],
             tuple(keys),
             payload["since"],
             payload["incident_since"],
             total if type(total) is int else len(keys),
+            run if isinstance(run, str) else "",
         )
     except (ValueError, KeyError, TypeError):
         return None
@@ -571,6 +576,7 @@ def _record(
         int(now),
         int(incident),
         len(identity.keys),
+        run_url,
     )
     body = state_body(job, label, state, identity, run_url)
     if lookup.numbers:
@@ -602,6 +608,7 @@ def _narrow(
         old.since,
         old.incident_since,
         len(identity.keys),
+        old.run,
     )
     number = lookup.numbers[0]
     api.update_body(number, state_body(job, label, state, identity, run_url))
@@ -623,6 +630,32 @@ def _change_comment(decision: Decision, identity: Identity, run_url: str) -> str
     return "\n".join(lines)
 
 
+def _cleared_record(state: State | None) -> list[str]:
+    """What a cleared state issue keeps of its last page (#2367): the finding names
+    (never readings), when that set was first paged and the run that paged it. The
+    closed issue is the only record of the page once the run log is gone.
+
+    It is text only and never stops the clear: a time that cannot be shown is left
+    out, and the list has the bound of the open body (``MAX_STORED_KEYS``)."""
+    if state is None:
+        return []
+    try:
+        paged = datetime.fromtimestamp(state.since, tz=DISPLAY_TIMEZONE)
+        when = f"this set was first paged {paged:%Y-%m-%d %H:%M} (UTC+8)"
+    except (OverflowError, OSError, ValueError):
+        when = "the time of the page is not readable"
+    shown = state.keys[:MAX_STORED_KEYS]
+    more = max(state.total, len(state.keys)) - len(shown)
+    lines = [
+        "",
+        f"Findings of the last page (names only, never readings); {when}:",
+        *(f"- `{key}`" for key in shown),
+    ]
+    if more > 0:
+        lines.append(f"- ...and {more} more")
+    return [*lines, "", f"- Paged by: {state.run or '(not recorded)'}"]
+
+
 def _close(
     api: StateApi, job: str, lookup: Lookup, *, now: float, run_url: str
 ) -> None:
@@ -633,6 +666,7 @@ def _close(
     state, so even when the comment or the close call then fails, a relapse of the same
     identity is a new incident that pages, not "still unresolved". If the marker
     itself cannot be written nothing is cleared and the next run resolves again.
+    The cleared body keeps the findings of the last page as text (`_cleared_record`).
     """
     state = lookup.state
     duration = (
@@ -643,7 +677,7 @@ def _close(
         f"{run_url or 'the latest run'}. Closed by the page-dedup state "
         "(`common/observability/page_dedup.py`, #962). A later red run opens a new issue."
     )
-    cleared = f"{body}\n\n{encode_cleared_marker(job)}"
+    cleared = "\n".join([body, *_cleared_record(state), "", encode_cleared_marker(job)])
     failures: list[str] = []
     for number in lookup.numbers:
         api.update_body(number, cleared)
