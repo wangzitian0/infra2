@@ -69,6 +69,7 @@ _EXTERNAL_COMPONENT_IDS = {
 _BOOTSTRAP_COMPOSE_IDS = {
     "1password-connect": "bootstrap/1password",
     "iac_runner": "bootstrap/iac-runner",
+    "iac_runner_staging": "bootstrap/iac-runner",
     "vault": "bootstrap/vault",
 }
 

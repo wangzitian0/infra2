@@ -312,6 +312,17 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
         teardown, _, _ = _run(
             [*deploy, "--version-ref", sha, "--down"], TEARDOWN_SECONDS
         )
+        if teardown == 124:
+            teardown, _, _ = _run(
+                [*deploy, "--version-ref", sha, "--down"], TEARDOWN_SECONDS
+            )
+        checks.append(
+            CheckVerdict(
+                "teardown",
+                teardown == 0,
+                "ok" if teardown == 0 else f"exit {teardown}",
+            )
+        )
         env = os.environ
         write_stage_record(
             env=CELL_POLICIES["preview.post"].stage_id,
