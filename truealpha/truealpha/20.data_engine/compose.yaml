@@ -26,6 +26,7 @@ x-dagster-service: &dagster-service
   # 768m in staging let the kernel kill the code server five times on 2026-10-20, and
   # every run in it died (truealpha#1467). Production peaked at 590 MB of 1536m.
   mem_limit: 1536m
+  cpus: ${TIER_CPU_LIMIT:-0}
   cpu_shares: ${TIER_CPU_SHARES:-1024}
   depends_on:
     vault-agent:

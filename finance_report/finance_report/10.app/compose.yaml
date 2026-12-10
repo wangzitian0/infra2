@@ -184,7 +184,7 @@ services:
       test:
         - CMD-SHELL
         - |
-          tr '\0' ' ' < /proc/1/cmdline | grep -q 'prefect worker start' || exit 1
+          for f in /proc/[0-9]*/cmdline; do tr '\0' ' ' < "$f" 2>/dev/null | grep -q 'prefect worker start' && exit 0; done; exit 1
       start_period: 60s
       interval: 30s
       retries: 3

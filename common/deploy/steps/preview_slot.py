@@ -34,7 +34,11 @@ from common.deploy.env_config import (
 from common.deploy.env_util import _parse_env_text
 from common.deploy.evidence import poll_until_healthy
 from common.deploy.git_refs import resolve_to_sha
-from common.deploy.routing import PreviewStackCoordinates, derive_preview_coordinates
+from common.deploy.routing import (
+    PreviewStackCoordinates,
+    derive_preview_coordinates,
+    tier_oom_score_adj,
+)
 from common.deploy.steps.app_rollout import wait_for_rollout
 from common.observability.openpanel import openpanel_env
 
@@ -158,6 +162,7 @@ def build_preview_env_vars(
         **otel_env(domain=infra_domain()),
         **openpanel_env("preview", app=service, domain=infra_domain()),
         "TIER_CPU_SHARES": str(coords.cpu_shares),
+        "TIER_OOM_SCORE_ADJ": str(tier_oom_score_adj("preview")),
         "ENV_SUFFIX": coords.env_suffix,
         "ENV_DOMAIN_SUFFIX": coords.env_domain_suffix,
         "ENV": alias.deployment_environment,
