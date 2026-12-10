@@ -536,3 +536,44 @@ def test_main_runs_stateless_authentik_and_prefect_cli_probes(
     assert prefect_payload["status"] == "roundtrip-ok"
     assert prefect_payload["count"] == 1
     assert not state_file.exists()
+
+
+def test_run_in_process_isolates_rotated_env_and_avoids_subprocess(
+    monkeypatch, tmp_path
+) -> None:
+    """In-process execution reads fresh /secrets/.env without mutating os.environ."""
+    from common.observability import probes as probes_mod
+
+    env_file = tmp_path / "secrets.env"
+    env_file.write_text("PREFECT_PROBE_URL=http://prefect-v1:4200\n", encoding="utf-8")
+    monkeypatch.setenv("ALERTING_ENV_FILE", str(env_file))
+    monkeypatch.delenv("PREFECT_PROBE_URL", raising=False)
+    seen_urls: list[str] = []
+
+    def fake_post(url: str, payload: dict, *, timeout: float = 10.0):
+        seen_urls.append(url)
+        return [{"id": "1", "name": "default"}]
+
+    monkeypatch.setattr(probe, "_post_json", fake_post)
+    monkeypatch.setattr(
+        probes_mod.subprocess,
+        "run",
+        lambda *_a, **_kw: pytest.fail("roundtrip probe must run in-process"),
+    )
+
+    spec = probes_mod.ProbeSpec(
+        name="prefect-roundtrip",
+        kind="command",
+        target="python /app/tools/observability_roundtrip_probe.py prefect",
+    )
+    first = probes_mod.run_probe(spec)
+    assert first.ok, first.summary
+    assert os.environ.get("PREFECT_PROBE_URL") is None
+
+    env_file.write_text("PREFECT_PROBE_URL=http://prefect-v2:4200\n", encoding="utf-8")
+    second = probes_mod.run_probe(spec)
+    assert second.ok, second.summary
+    assert seen_urls == [
+        "http://prefect-v1:4200/api/work_pools/filter",
+        "http://prefect-v2:4200/api/work_pools/filter",
+    ]

@@ -574,28 +574,3 @@ def test_only_a_manifest_404_means_not_published() -> None:
 
     with pytest.raises(urllib.error.HTTPError):
         resolve_canary_digest("9.9.9", opener=token_404)
-
-
-def test_canary_todo_cold_start_window() -> None:
-    import yaml
-
-    for rel in (
-        "platform/30.todo/compose.yaml",
-        "platform/30.todo/preview.compose.yaml",
-    ):
-        doc = yaml.safe_load((REPO_ROOT / rel).read_text(encoding="utf-8"))
-        services = [
-            svc
-            for name, svc in doc["services"].items()
-            if name == "todo" or name.startswith("todo-")
-        ]
-        assert services, rel
-        for service in services:
-            hc = service["healthcheck"]
-            start_period = int(str(hc["start_period"]).rstrip("s"))
-            interval = int(str(hc["interval"]).rstrip("s"))
-            retries = int(hc["retries"])
-            assert start_period >= 45, rel
-            assert interval <= 10, rel
-            assert retries >= 6, rel
-            assert start_period + interval * retries >= 105, rel

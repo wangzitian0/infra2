@@ -14,6 +14,7 @@ This module needs no SDK. The watchdog-style jobs that install few packages can 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
 
 from common.core.environ import EnvironmentNotSetError, normalize_env_name
@@ -40,7 +41,9 @@ PROBE_ENVIRONMENT_VARIABLES = (
 )
 
 
-def resolve_probe_environment(*overrides: str) -> str:
+def resolve_probe_environment(
+    *overrides: str, environ: Mapping[str, str] | None = None
+) -> str:
     """Return the normalized environment name of this process.
 
     ``overrides`` name extra variables that rank before the shared ones. The round-trip
@@ -54,9 +57,10 @@ def resolve_probe_environment(*overrides: str) -> str:
     ``ValueError`` when the first variable that holds a value names no known environment.
     A bad value does not fall through to a later variable: that would hide a typo.
     """
+    env_map = os.environ if environ is None else environ
     names = (*overrides, *PROBE_ENVIRONMENT_VARIABLES)
     for name in names:
-        raw = (os.environ.get(name) or "").strip()
+        raw = (env_map.get(name) or "").strip()
         if raw:
             return _known_environment(name, raw, names)
     raise EnvironmentNotSetError(

@@ -12,6 +12,7 @@ import socket
 import subprocess
 import time
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -363,6 +364,17 @@ def _run_tcp(
     return "connected"
 
 
+def _in_process_roundtrip_argv(target: str) -> list[str] | None:
+    parts = shlex.split(target)
+    if (
+        len(parts) >= 3
+        and Path(parts[0]).name.startswith("python")
+        and parts[1].endswith("/observability_roundtrip_probe.py")
+    ):
+        return parts[2:]
+    return None
+
+
 def _run_command(
     spec: ProbeSpec,
     *,
@@ -370,6 +382,10 @@ def _run_command(
 ) -> str:
     if command_runner:
         result = command_runner(spec.target, spec.timeout_seconds)
+    elif (roundtrip_argv := _in_process_roundtrip_argv(spec.target)) is not None:
+        from common.observability.observability_roundtrip_probe import run_in_process
+
+        result = run_in_process(roundtrip_argv)
     else:
         result = subprocess.run(
             shlex.split(spec.target),
@@ -527,6 +543,45 @@ def _disk_percent(path: str) -> float:
     return max(0.0, min(100.0, (total - available) / total * 100.0))
 
 
+def collect_host_facts(proc_root: str | Path = "/proc") -> dict[str, float | int]:
+    """Read zero-cost host Facts (CPU PSI avg60/avg300 and zombie process count)."""
+    root = Path(proc_root)
+    facts: dict[str, float | int] = {}
+    psi_path = root / "pressure" / "cpu"
+    try:
+        for line in psi_path.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("some "):
+                continue
+            for token in line.split()[1:]:
+                key, _, raw_val = token.partition("=")
+                if key in {"avg60", "avg300"} and raw_val:
+                    with_key = f"cpu_psi_{key}"
+                    facts[with_key] = float(raw_val)
+    except (OSError, ValueError):
+        pass
+
+    try:
+        zombies = 0
+        for entry in root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat_text = (entry / "stat").read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            except OSError:
+                continue
+            rparen = stat_text.rfind(")")
+            if rparen != -1:
+                after = stat_text[rparen + 2 :].lstrip()
+                if after.startswith("Z"):
+                    zombies += 1
+        facts["zombie_count"] = zombies
+    except OSError:
+        pass
+    return facts
+
+
 def _matches_expected(spec: ProbeSpec, observed: str) -> bool:
     if not spec.expected:
         return True
@@ -568,6 +623,7 @@ __all__ = [
     "ProbeResult",
     "ProbeSpec",
     "build_probe_alert_payload",
+    "collect_host_facts",
     "execute_probe",
     "failed_results",
     "failure_domain",

@@ -74,7 +74,7 @@ services:
       # Vault sidecar. common/tests/test_truealpha_app.py reads that value from scaffold.
       start_period: 120s
       start_interval: 2s
-      interval: 10s
+      interval: 30s
       retries: 3
       timeout: 5s
     volumes:

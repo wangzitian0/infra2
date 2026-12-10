@@ -1,8 +1,11 @@
+from pathlib import Path
 import os
 import time
 import httpx
 import sys
 import logging
+
+UNSEALER_HEARTBEAT_FILE = Path("/tmp/.unsealer_ok")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("vault-unsealer")
@@ -84,7 +87,7 @@ def health_check() -> int:
     return 0
 
 
-def unseal():
+def unseal() -> bool:
     logger.info("Checking Vault health at %s...", VAULT_ADDR)
     try:
         # Check health
@@ -95,7 +98,7 @@ def unseal():
 
             if not data.get("sealed"):
                 logger.info("Vault is already unsealed.")
-                return
+                return True
 
             logger.warning("Vault is SEALED. Starting unseal process...")
 
@@ -114,7 +117,7 @@ def unseal():
                 logger.error(
                     "Not enough unseal keys found in 1Password (found %s)", len(keys)
                 )
-                return
+                return False
 
             # Submit keys
             for i, key in enumerate(keys[:3]):
@@ -127,11 +130,13 @@ def unseal():
 
                 if not status.get("sealed"):
                     logger.info("Vault successfully unsealed.")
-                    return
+                    return True
                 logger.info("Progress: %s/3", status.get("progress"))
+            return False
 
     except Exception as e:
         logger.exception("Error during unseal: %s", e)
+        return False
 
 
 if __name__ == "__main__":
@@ -149,7 +154,8 @@ if __name__ == "__main__":
     )
     while True:
         try:
-            unseal()
+            if unseal():
+                UNSEALER_HEARTBEAT_FILE.touch()
         except Exception as e:
             logger.exception("Unexpected error in main loop: %s", e)
         time.sleep(CHECK_INTERVAL)

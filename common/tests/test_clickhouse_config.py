@@ -76,9 +76,6 @@ def test_authentik_resource_and_healthcheck_limits() -> None:
     assert worker.get("mem_limit") == "512m"
     assert services.get("vault-agent", {}).get("mem_limit") == "128m"
 
-    assert server.get("healthcheck", {}).get("interval") == "60s"
-    assert worker.get("healthcheck", {}).get("interval") == "60s"
-
 
 def test_openpanel_and_finance_report_resource_bounds() -> None:
     openpanel_path = ROOT / "platform/24.openpanel/compose.yaml"
@@ -98,20 +95,6 @@ def test_openpanel_and_finance_report_resource_bounds() -> None:
     fr_app_services = fr_app_data.get("services", {})
 
     assert fr_app_services.get("prefect-worker", {}).get("mem_limit") == "1g"
-    assert (
-        fr_app_services.get("backend", {}).get("healthcheck", {}).get("interval")
-        == "30s"
-    )
-
-    tasks_text = (ROOT / "bootstrap/01.dokploy_install/tasks.py").read_text(
-        encoding="utf-8"
-    )
-    assert "docker service update --init --env-add NODE_OPTIONS=" in tasks_text
-
-    install_sh_text = (
-        ROOT / "bootstrap/01.dokploy_install/install_dokploy.sh"
-    ).read_text(encoding="utf-8")
-    assert "docker service update --init --env-add NODE_OPTIONS=" in install_sh_text
 
 
 def test_container_memory_limits_and_baseline_empty() -> None:

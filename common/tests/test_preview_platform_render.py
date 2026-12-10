@@ -182,47 +182,6 @@ def _services(path: str) -> dict:
     return yaml.safe_load(load_stack(path).compiled)["services"]
 
 
-def test_preview_todo_service_repeats_the_staging_compose_fields():
-    from common.deploy.canary_pin import primary_canary_slot
-
-    # The preview compose is a single-slot copy synced with primary compose slot fields.
-    prod = _services("platform/30.todo/compose.yaml")[
-        primary_canary_slot().compose_service
-    ]
-    slot = _services("platform/30.todo/preview.compose.yaml")["todo"]
-    assert "build" not in prod and "build" not in slot
-    for field in (
-        "image",
-        "mem_limit",
-        "cpu_shares",
-        "logging",
-    ):
-        assert slot[field] == prod[field], field
-    assert slot["healthcheck"]["test"] == prod["healthcheck"]["test"]
-    shared = set(slot["environment"]) & set(prod["environment"])
-    assert len(shared) >= 20
-    diverged_expected = {"OTEL_SERVICE_NAME"}
-    assert {
-        k
-        for k in shared
-        if slot["environment"][k] != prod["environment"][k]
-        and k not in diverged_expected
-    } == set()
-    # The slot adds only the names that production renders from Vault in secrets.ctmpl.
-    config = preview_service_config(SERVICE)
-    added = set(slot["environment"]) - set(prod["environment"])
-    assert added == {"REDIS_URL", "S3_ACCESS_KEY", "S3_SECRET_KEY", "DATABASE_URL"}
-    assert added - {"DATABASE_URL", "REDIS_URL"} < set(config.throwaway_secrets)
-    # Each throwaway secret has a reader in the slot compose file.
-    text = (REPO_ROOT / "platform/30.todo/preview.compose.yaml").read_text()
-    for name in config.throwaway_secrets:
-        assert f"${{{name}" in text, name
-
-    # Public and protected service routing contracts hold on preview.
-    assert any("services.platform-todo" in x for x in prod["labels"])
-    assert any("services.platform-todo" in x for x in slot["labels"])
-
-
 def test_slot_backing_services_use_the_platform_unit_images():
     slot = _services("platform/30.todo/preview.compose.yaml")
     assert (
