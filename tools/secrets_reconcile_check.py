@@ -26,6 +26,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.security.secrets_reconcile import (  # noqa: E402
+    merge_remote_reports,
+    remote_script_for_env,
+)
+
 RUNNER_CONTAINER = "iac-runner"
 STAGING_RUNNER_CONTAINER = "iac-runner-staging"
 ENV_TARGETS: tuple[tuple[str, str, bool], ...] = (
@@ -34,48 +39,7 @@ ENV_TARGETS: tuple[tuple[str, str, bool], ...] = (
 )
 DEFAULT_REPORT_PATH = "secrets-reconcile-report.json"
 PAGING_FINDINGS = ("missing", "empty", "stale", "over_privileged")
-
-
-def _remote_script(target_env: str, *, with_capacity: bool) -> str:
-    cap_flag = "" if with_capacity else " --no-capacity"
-    # Support existing runner containers whose /workspace/infra2 predates --env (#2370).
-    fallback_py = (
-        "import datetime as dt, json; "
-        "from common.security import secrets_reconcile as sr; "
-        "from common.security.registry import SERVICES; "
-        f"envs = ({target_env!r},); "
-        "svcs = tuple(s for s in SERVICES if not s.preview and set(s.environments) & set(envs)); "
-        "rows = sr.reconcile_stores(services=svcs, environments=envs); "
-        "cap = cap_err = trend = trend_err = None; "
-        + (
-            "try:\n    cap, trend, trend_err = sr.capacity_section()\n"
-            "except Exception as exc:\n    cap_err = str(exc)\n"
-            if with_capacity
-            else ""
-        )
-        + "exceeded = bool(cap and cap.at_level('exceeded')); "
-        "rep = {'generated_at': dt.datetime.now(dt.UTC).isoformat(timespec='seconds'), "
-        "'ok': all(r['ok'] for r in rows) and not exceeded, "
-        "'stores': rows, "
-        "'capacity': cap.to_dict() if cap else None, "
-        "'capacity_error': cap_err, "
-        "'capacity_trend': trend, "
-        "'capacity_trend_error': trend_err, "
-        "'rendered': sr.render(rows, cap, cap_err, trend, trend_err)}; "
-        "print(json.dumps(rep, indent=1))"
-    )
-    return (
-        "set -a; . /secrets/.env; set +a; "
-        "cd /workspace/infra2 && "
-        "if python3 tools/secrets_reconcile.py --help 2>&1 | grep -q -- --env; then "
-        f"python3 tools/secrets_reconcile.py --json --env {shlex.quote(target_env)}{cap_flag}; "
-        "else "
-        f"python3 -c {shlex.quote(fallback_py)}; "
-        "fi"
-    )
-
-
-REMOTE_SCRIPT = _remote_script("production", with_capacity=True)
+REMOTE_SCRIPT = remote_script_for_env("production", with_capacity=True)
 
 
 def remote_command(
@@ -86,8 +50,12 @@ def remote_command(
 ) -> str:
     script = (
         REMOTE_SCRIPT
-        if (container == RUNNER_CONTAINER and target_env == "production" and with_capacity)
-        else _remote_script(target_env, with_capacity=with_capacity)
+        if (
+            container == RUNNER_CONTAINER
+            and target_env == "production"
+            and with_capacity
+        )
+        else remote_script_for_env(target_env, with_capacity=with_capacity)
     )
     return f"docker exec {shlex.quote(container)} sh -c {shlex.quote(script)}"
 
@@ -123,91 +91,42 @@ def ssh_args(
         *args,
         f"{user}@{host}",
         remote_command(
-            container=container,
-            target_env=target_env,
-            with_capacity=with_capacity,
+            container=container, target_env=target_env, with_capacity=with_capacity
         ),
     ]
-
-
-def _run_one(
-    env: Mapping[str, str],
-    *,
-    container: str,
-    target_env: str,
-    with_capacity: bool,
-    runner,
-) -> dict[str, Any]:
-    result = runner(
-        ssh_args(
-            env,
-            container=container,
-            target_env=target_env,
-            with_capacity=with_capacity,
-        ),
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=600,
-    )
-    stdout = (result.stdout or "").strip()
-    try:
-        report = json.loads(stdout[stdout.index("{") :]) if "{" in stdout else None
-    except json.JSONDecodeError:
-        report = None
-    if not isinstance(report, dict):
-        return {
-            "ok": False,
-            "transport_error": (
-                f"{container} ({target_env}) ssh/docker exec exited {result.returncode}: "
-                f"{(result.stderr or stdout or 'no output').strip()[-800:]}"
-            ),
-        }
-    return report
 
 
 def run(
     env: Mapping[str, str] | None = None, *, runner=subprocess.run
 ) -> dict[str, Any]:
     env = os.environ if env is None else env
-    reports = [
-        _run_one(
-            env,
-            container=container,
-            target_env=target_env,
-            with_capacity=with_capacity,
-            runner=runner,
+    reports: list[tuple[str, dict[str, Any]]] = []
+    for target_env, container, with_capacity in ENV_TARGETS:
+        res = runner(
+            ssh_args(
+                env,
+                container=container,
+                target_env=target_env,
+                with_capacity=with_capacity,
+            ),
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=600,
         )
-        for target_env, container, with_capacity in ENV_TARGETS
-    ]
-    transport_errors = [
-        str(rep["transport_error"]) for rep in reports if rep.get("transport_error")
-    ]
-    if transport_errors:
-        return {"ok": False, "transport_error": "; ".join(transport_errors)}
-
-    stores_by_key: dict[tuple[Any, Any], dict[str, Any]] = {}
-    for rep in reports:
-        for row in rep.get("stores") or []:
-            key = (row.get("service"), row.get("env"))
-            stores_by_key[key] = row
-
-    prod = reports[0]
-    rendered_parts = [
-        f"[{target_env}] {rep.get('rendered', '').strip()}"
-        for (target_env, _c, _cap), rep in zip(ENV_TARGETS, reports, strict=True)
-        if rep.get("rendered")
-    ]
-    return {
-        "generated_at": prod.get("generated_at"),
-        "ok": all(bool(rep.get("ok")) for rep in reports),
-        "stores": list(stores_by_key.values()),
-        "capacity": prod.get("capacity"),
-        "capacity_error": prod.get("capacity_error"),
-        "capacity_trend": prod.get("capacity_trend"),
-        "capacity_trend_error": prod.get("capacity_trend_error"),
-        "rendered": "\n".join(rendered_parts),
-    }
+        out = (res.stdout or "").strip()
+        try:
+            rep = json.loads(out[out.index("{") :]) if "{" in out else None
+        except json.JSONDecodeError:
+            rep = None
+        if not isinstance(rep, dict):
+            tail = (res.stderr or out or "no output").strip()[-800:]
+            rep = {
+                "ok": False,
+                "transport_error": f"{container} ({target_env}) ssh/docker exec exited {res.returncode}: {tail}",
+            }
+        reports.append((target_env, rep))
+    return merge_remote_reports(reports)
 
 
 def _page_worthy(report: Mapping[str, Any]) -> list[tuple[tuple[str, ...], str]]:

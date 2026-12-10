@@ -7,9 +7,11 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import shlex
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # runnable as a script
 
@@ -320,6 +322,73 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(with_capacity=not args.no_capacity, environments=envs)
     print(json.dumps(report, indent=1) if args.json else report["rendered"])
     return 0 if report["ok"] else 1
+
+
+def remote_script_for_env(target_env: str, *, with_capacity: bool) -> str:
+    """Build shell command for docker-exec inside an environment runner container."""
+    cap_flag = "" if with_capacity else " --no-capacity"
+    cap_py = (
+        "try:\n    cap, trend, trend_err = sr.capacity_section()\n"
+        "except Exception as exc:\n    cap_err = str(exc)\n"
+        if with_capacity
+        else ""
+    )
+    fallback_py = (
+        "import datetime as dt, json; "
+        "from common.security import secrets_reconcile as sr; "
+        "from common.security.registry import SERVICES; "
+        f"envs = ({target_env!r},); "
+        "svcs = tuple(s for s in SERVICES if not s.preview and set(s.environments) & set(envs)); "
+        "rows = sr.reconcile_stores(services=svcs, environments=envs); "
+        "cap = cap_err = trend = trend_err = None; "
+        f"{cap_py}"
+        "exceeded = bool(cap and cap.at_level('exceeded')); "
+        "rep = {'generated_at': dt.datetime.now(dt.UTC).isoformat(timespec='seconds'), "
+        "'ok': all(r['ok'] for r in rows) and not exceeded, 'stores': rows, "
+        "'capacity': cap.to_dict() if cap else None, 'capacity_error': cap_err, "
+        "'capacity_trend': trend, 'capacity_trend_error': trend_err, "
+        "'rendered': sr.render(rows, cap, cap_err, trend, trend_err)}; "
+        "print(json.dumps(rep, indent=1))"
+    )
+    return (
+        "set -a; . /secrets/.env; set +a; cd /workspace/infra2 && "
+        "if python3 tools/secrets_reconcile.py --help 2>&1 | grep -q -- --env; then "
+        f"python3 tools/secrets_reconcile.py --json --env {shlex.quote(target_env)}{cap_flag}; "
+        f"else python3 -c {shlex.quote(fallback_py)}; fi"
+    )
+
+
+def merge_remote_reports(
+    reports_by_env: list[tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
+    """Merge per-environment reconcile reports from separate runner containers."""
+    transport_errors = [
+        str(rep["transport_error"])
+        for _env, rep in reports_by_env
+        if rep.get("transport_error")
+    ]
+    if transport_errors:
+        return {"ok": False, "transport_error": "; ".join(transport_errors)}
+    stores_by_key: dict[tuple[Any, Any], dict[str, Any]] = {}
+    for _env, rep in reports_by_env:
+        for row in rep.get("stores") or []:
+            stores_by_key[(row.get("service"), row.get("env"))] = row
+    prod = reports_by_env[0][1]
+    rendered = "\n".join(
+        f"[{env}] {str(rep.get('rendered', '')).strip()}"
+        for env, rep in reports_by_env
+        if rep.get("rendered")
+    )
+    return {
+        "generated_at": prod.get("generated_at"),
+        "ok": all(bool(rep.get("ok")) for _env, rep in reports_by_env),
+        "stores": list(stores_by_key.values()),
+        "capacity": prod.get("capacity"),
+        "capacity_error": prod.get("capacity_error"),
+        "capacity_trend": prod.get("capacity_trend"),
+        "capacity_trend_error": prod.get("capacity_trend_error"),
+        "rendered": rendered,
+    }
 
 
 if __name__ == "__main__":

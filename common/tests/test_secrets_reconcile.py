@@ -568,13 +568,25 @@ def test_reconcile_stores_intersects_environments_with_service_environments(
     manifest = {"contract_version": 2, "source": "t", "fields": []}
     (tmp_path / "m.json").write_text(json.dumps(manifest), encoding="utf-8")
     prod_only = Service(
-        str(tmp_path), "bootstrap", "iac_runner", (str(tmp_path / "m.json"),), environments=("production",)
+        str(tmp_path),
+        "bootstrap",
+        "iac_runner",
+        (str(tmp_path / "m.json"),),
+        environments=("production",),
     )
     staging_only = Service(
-        str(tmp_path), "platform", "alerting", (str(tmp_path / "m.json"),), environments=("staging",)
+        str(tmp_path),
+        "platform",
+        "alerting",
+        (str(tmp_path / "m.json"),),
+        environments=("staging",),
     )
     both = Service(
-        str(tmp_path), "finance_report", "app", (str(tmp_path / "m.json"),), environments=("production", "staging")
+        str(tmp_path),
+        "finance_report",
+        "app",
+        (str(tmp_path / "m.json"),),
+        environments=("production", "staging"),
     )
     monkeypatch.setattr(secrets_reconcile, "resolver_for", _resolver_for_root(tmp_path))
 
@@ -627,7 +639,9 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
                 "capacity": {"ok": True, "items": []},
                 "rendered": "prod fail",
             }
-        return types.SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        return types.SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        )
 
     report = secrets_reconcile_check.run({"VPS_HOST": "vps"}, runner=fake_runner)
 
