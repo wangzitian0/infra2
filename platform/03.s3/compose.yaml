@@ -22,6 +22,9 @@ services:
     environment:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_HEALTH_ENDPOINT_ENABLE: "true"
+      RUSTFS_SCANNER_SPEED: "slowest"
+      RUSTFS_SCANNER_CYCLE: "3600"
+      RUSTFS_SCANNER_IDLE_MODE: "true"
     # x-vault waits for /secrets/.env, exports it, then runs this command. MINIO_ROOT_USER
     # and MINIO_ROOT_PASSWORD come from that file; they are never compose env, so Dokploy
     # never stores them.

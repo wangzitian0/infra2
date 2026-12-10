@@ -32,7 +32,7 @@ CRITICAL_BOOTSTRAP_SERVICES = {
             ],
         },
         "unsealer": {
-            "healthcheck_contains": ["python", "unsealer.py", "health"],
+            "healthcheck_contains": ["/tmp/.unsealer_ok"],
         },
     },
 }
@@ -111,3 +111,43 @@ def test_1password_deploy_initializes_authenticated_connect_sync() -> None:
     assert "/v1/vaults" in tasks
     assert "sync did not become active" in tasks
     assert "TOKEN_NEEDED" in tasks
+
+
+def test_unsealer_returns_true_only_when_unsealed(monkeypatch) -> None:
+    import importlib.util
+    import types
+
+    path = ROOT / "bootstrap/05.vault/unsealer.py"
+    spec = importlib.util.spec_from_file_location("vault_unsealer", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class _Resp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _Client:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def get(self, _url: str):
+            return _Resp(self._payload)
+
+    monkeypatch.setattr(mod, "httpx", types.SimpleNamespace(Client=lambda **_k: _Client({"sealed": False})))
+    assert mod.unseal() is True
+
+    def _boom(**_k):
+        raise RuntimeError("vault down")
+
+    monkeypatch.setattr(mod, "httpx", types.SimpleNamespace(Client=_boom))
+    assert mod.unseal() is False

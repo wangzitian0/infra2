@@ -70,9 +70,10 @@ services:
       - "traefik.http.routers.prefect${ENV_DOMAIN_SUFFIX}.middlewares=prefect-auth${ENV_DOMAIN_SUFFIX}@docker"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u, sys; sys.exit(0 if u.urlopen('http://localhost:4200/api/health', timeout=1).read().strip() == b'true' else 1)"]
-      interval: 30s
+      interval: 60s
+      start_interval: 5s
       timeout: 10s
-      retries: 3
+      retries: 2
       start_period: 60s
 
   prefect-services:
@@ -146,8 +147,9 @@ services:
                   bad.append(host)
           sys.exit(1 if bad else 0)
           "
-      interval: 30s
+      interval: 60s
+      start_interval: 5s
       timeout: 10s
-      retries: 3
+      retries: 2
       start_period: 60s
 

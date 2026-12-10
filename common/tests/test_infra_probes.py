@@ -2804,3 +2804,26 @@ def test_host_cpu_honors_elevated_failure_threshold_while_other_probes_keep_defa
     runner.run_once(state_path=state_path, failure_threshold=3)
     assert len(posted) == 2
     assert _firing_names(posted[1]) == ["host-cpu", "host-mem"]
+
+
+def test_collect_host_facts_reads_cpu_psi_and_zombies(tmp_path) -> None:
+    from common.observability.probes import collect_host_facts
+
+    psi = tmp_path / "pressure"
+    psi.mkdir()
+    (psi / "cpu").write_text(
+        "some avg10=12.50 avg60=18.25 avg300=22.10 total=100\n"
+        "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        encoding="utf-8",
+    )
+    for pid, state in (("101", "S"), ("102", "Z"), ("103", "Z")):
+        pdir = tmp_path / pid
+        pdir.mkdir()
+        (pdir / "stat").write_text(f"{pid} (git) {state} 1 1 1 0\n", encoding="utf-8")
+
+    facts = collect_host_facts(tmp_path)
+    assert facts == {
+        "cpu_psi_avg60": 18.25,
+        "cpu_psi_avg300": 22.1,
+        "zombie_count": 2,
+    }

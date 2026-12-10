@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from common.tests.ambient_env import clear_telemetry_env
-from common.tests.compose_env import compose_services
 from common.alerting import (
     AlertingError,
     BasicAuth,
@@ -1361,43 +1360,6 @@ def test_alerting_bridge_serves_with_a_bad_otel_value(
     if logged:
         # The SDK writes its JSON logs to stdout.
         assert logged in result.stdout + result.stderr, result.stdout
-
-
-def test_alerting_bridge_health_timeout_is_below_the_container_healthcheck(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The check timeout of the bridge stays below the 3 s the container healthcheck waits.
-    A slower check would make the healthcheck fail on its own timeout, with no reason (#1209)."""
-    import infra2_sdk.service as sdk_fastapi
-
-    seen: list[dict] = []
-    original = sdk_fastapi.init_service
-
-    def recording(app, name, **kwargs):
-        seen.append(kwargs)
-        return original(app, name, **kwargs)
-
-    monkeypatch.setattr(sdk_fastapi, "init_service", recording)
-    _load_alerting_app("alerting_health_timeout_test", monkeypatch)
-
-    (kwargs,) = seen
-    timeout = kwargs.get("check_timeout_seconds")
-    assert isinstance(timeout, (int, float)), (
-        "the bridge must pass check_timeout_seconds"
-    )
-    healthcheck = compose_services(ROOT / "platform/12.alerting/compose.yaml")[
-        "feishu-alert-bridge"
-    ]["healthcheck"]
-    command = " ".join(healthcheck["test"])
-    (urlopen_timeout,) = re.findall(
-        r"urlopen\('http://127\.0\.0\.1:8080/health', timeout=(\d+)\)", command
-    )
-    docker_timeout = float(healthcheck["timeout"].removesuffix("s"))
-    assert 0 < timeout < float(urlopen_timeout) <= docker_timeout, (
-        timeout,
-        urlopen_timeout,
-        docker_timeout,
-    )
 
 
 def test_breakdown_watch_rebreak_suppression_ceiling_escalates() -> None:

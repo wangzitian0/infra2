@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping, MutableMapping, Sequence
+import contextlib
+from contextvars import ContextVar
 from dataclasses import dataclass
+import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 from typing import Any
@@ -74,7 +79,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def main() -> int:
+_SCOPED_ENV: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "_obs_roundtrip_scoped_env", default=None
+)
+
+
+def _getenv(key: str, default: str | None = None) -> str | None:
+    scoped = _SCOPED_ENV.get()
+    if scoped is not None:
+        return scoped.get(key, default)
+    return os.getenv(key, default)
+
+
+def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "backend", choices=("signoz", "openpanel", "authentik", "prefect")
@@ -84,55 +101,89 @@ def main() -> int:
     parser.add_argument("--url", default="")
     parser.add_argument("--probe-host", default="")
     parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(list(argv) if argv is not None else None)
 
-    _load_env_file(Path(os.getenv("ALERTING_ENV_FILE") or DEFAULT_ALERTING_ENV_FILE))
-    stateful = args.backend in {"signoz", "openpanel"}
-    state_path = Path(os.getenv("OBS_ROUNDTRIP_STATE_FILE", DEFAULT_STATE_FILE))
-    now = time.time()
-    state = _load_state(state_path) if stateful else {}
+    env_path = Path(
+        (env.get("ALERTING_ENV_FILE") if env is not None else None)
+        or _getenv("ALERTING_ENV_FILE")
+        or DEFAULT_ALERTING_ENV_FILE
+    )
+    if env is None:
+        _load_env_file(env_path)
+    else:
+        _load_env_file(env_path, target=env, overwrite=True)
 
-    if stateful:
-        interval_seconds = int(
-            os.getenv("OBS_ROUNDTRIP_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS))
-        )
-        if not args.force and not _due(state, args.backend, now, interval_seconds):
-            result = {
-                "status": "roundtrip-ok",
-                "backend": args.backend,
-                "mode": "suppressed",
-                "last_success_at": state.get(args.backend, {}).get("last_success_at"),
-            }
-            _print_result(result, as_json=args.json)
-            return 0
-
-    nonce = args.nonce.strip() or uuid.uuid4().hex
+    token = _SCOPED_ENV.set(env) if env is not None else None
     try:
-        result = _run_backend_probe(args, nonce)
-    except ProbeConfigError as exc:
-        print(
-            f"roundtrip-misconfigured backend={args.backend} error={exc}",
-            file=sys.stderr,
-        )
-        return MISCONFIGURED_EXIT_CODE
-    except Exception as exc:  # noqa: BLE001 - command probe should emit one clear error.
-        print(f"roundtrip-failed backend={args.backend} error={exc}", file=sys.stderr)
-        return 1
+        stateful = args.backend in {"signoz", "openpanel"}
+        state_path = Path(_getenv("OBS_ROUNDTRIP_STATE_FILE", DEFAULT_STATE_FILE) or DEFAULT_STATE_FILE)
+        now = time.time()
+        state = _load_state(state_path) if stateful else {}
 
-    if stateful:
-        state[args.backend] = {"last_success_at": now, "last_nonce": nonce}
-        _save_state(state_path, state)
-    payload: dict[str, Any] = {
-        "status": "roundtrip-ok",
-        "backend": result.backend,
-        "mode": result.mode,
-        "nonce": result.nonce,
-        "count": result.count,
-    }
-    if result.details is not None:
-        payload["details"] = result.details
-    _print_result(payload, as_json=args.json)
-    return 0
+        if stateful:
+            interval_seconds = int(
+                _getenv("OBS_ROUNDTRIP_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS))
+                or str(DEFAULT_INTERVAL_SECONDS)
+            )
+            if not args.force and not _due(state, args.backend, now, interval_seconds):
+                result = {
+                    "status": "roundtrip-ok",
+                    "backend": args.backend,
+                    "mode": "suppressed",
+                    "last_success_at": state.get(args.backend, {}).get("last_success_at"),
+                }
+                _print_result(result, as_json=args.json)
+                return 0
+
+        nonce = args.nonce.strip() or uuid.uuid4().hex
+        try:
+            result = _run_backend_probe(args, nonce)
+        except ProbeConfigError as exc:
+            print(
+                f"roundtrip-misconfigured backend={args.backend} error={exc}",
+                file=sys.stderr,
+            )
+            return MISCONFIGURED_EXIT_CODE
+        except Exception as exc:  # noqa: BLE001 - command probe should emit one clear error.
+            print(f"roundtrip-failed backend={args.backend} error={exc}", file=sys.stderr)
+            return 1
+
+        if stateful:
+            state[args.backend] = {"last_success_at": now, "last_nonce": nonce}
+            _save_state(state_path, state)
+        payload: dict[str, Any] = {
+            "status": "roundtrip-ok",
+            "backend": result.backend,
+            "mode": result.mode,
+            "nonce": result.nonce,
+            "count": result.count,
+        }
+        if result.details is not None:
+            payload["details"] = result.details
+        _print_result(payload, as_json=args.json)
+        return 0
+    finally:
+        if token is not None:
+            _SCOPED_ENV.reset(token)
+
+
+def run_in_process(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Execute the round-trip CLI in-process with an isolated env snapshot."""
+    isolated_env = dict(os.environ if env is None else env)
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+        code = main(argv=list(argv), env=isolated_env)
+    return subprocess.CompletedProcess(
+        args=["observability_roundtrip_probe.py", *argv],
+        returncode=code,
+        stdout=stdout_buf.getvalue(),
+        stderr=stderr_buf.getvalue(),
+    )
 
 
 def _run_backend_probe(args: argparse.Namespace, nonce: str) -> ProbeResult:
@@ -153,17 +204,17 @@ def _derive_otlp_signal_url(logs_url: str, suffix: str) -> str:
 
 
 def run_signoz_roundtrip(nonce: str) -> ProbeResult:
-    logs_url = os.getenv(
+    logs_url = _getenv(
         "SIGNOZ_OTLP_LOGS_URL",
         "http://platform-signoz-otel-collector:4318/v1/logs",
     )
-    traces_url = os.getenv("SIGNOZ_OTLP_TRACES_URL") or _derive_otlp_signal_url(
+    traces_url = _getenv("SIGNOZ_OTLP_TRACES_URL") or _derive_otlp_signal_url(
         logs_url, "/v1/traces"
     )
-    metrics_url = os.getenv("SIGNOZ_OTLP_METRICS_URL") or _derive_otlp_signal_url(
+    metrics_url = _getenv("SIGNOZ_OTLP_METRICS_URL") or _derive_otlp_signal_url(
         logs_url, "/v1/metrics"
     )
-    clickhouse_url = os.getenv(
+    clickhouse_url = _getenv(
         "SIGNOZ_CLICKHOUSE_URL",
         "http://platform-clickhouse:8123",
     )
@@ -221,11 +272,11 @@ def run_authentik_binding_probe(
     root = _normalize_url(
         (
             base_url
-            or os.getenv("AUTHENTIK_PROBE_URL")
+            or _getenv("AUTHENTIK_PROBE_URL")
             or "http://platform-authentik-server:9000"
         ).rstrip("/")
     )
-    host = probe_host.strip() or os.getenv("AUTHENTIK_PROBE_HOST", "").strip()
+    host = probe_host.strip() or (_getenv("AUTHENTIK_PROBE_HOST", "") or "").strip()
     if not host:
         host = _default_authentik_probe_host(_deploy_env())
 
@@ -266,7 +317,7 @@ def run_prefect_work_pools_probe(base_url: str = "") -> ProbeResult:
     root = _normalize_url(
         (
             base_url
-            or os.getenv("PREFECT_PROBE_URL")
+            or _getenv("PREFECT_PROBE_URL")
             or "http://platform-prefect-server:4200"
         ).rstrip("/")
     )
@@ -290,18 +341,21 @@ def run_prefect_work_pools_probe(base_url: str = "") -> ProbeResult:
 
 
 def run_openpanel_roundtrip(nonce: str) -> ProbeResult:
-    api_url = os.getenv(
-        "OPENPANEL_ROUNDTRIP_API_URL",
-        "http://platform-openpanel-api:3000",
+    api_url = (
+        _getenv(
+            "OPENPANEL_ROUNDTRIP_API_URL",
+            "http://platform-openpanel-api:3000",
+        )
+        or "http://platform-openpanel-api:3000"
     ).rstrip("/")
-    clickhouse_url = os.getenv(
+    clickhouse_url = _getenv(
         "OPENPANEL_CLICKHOUSE_URL",
         "http://platform-openpanel-ch:8123",
     )
     deploy_env = _deploy_env()
     client_id = _openpanel_client_id(deploy_env)
     headers = {"openpanel-client-id": client_id}
-    client_secret = os.getenv("OPENPANEL_CLIENT_SECRET", "").strip()
+    client_secret = (_getenv("OPENPANEL_CLIENT_SECRET", "") or "").strip()
     if client_secret:
         headers["openpanel-client-secret"] = client_secret
     event_name = OPENPANEL_EVENT_NAME
@@ -337,7 +391,7 @@ def _canary_identity(deploy_env: str) -> ServiceIdentity:
     hands it to the probe runner. A local run has none, so `service.version` is
     `unknown` and `infra.iac.ref` is absent. A malformed ref is a configuration error:
     the round-trip tested nothing, so it exits EX_CONFIG."""
-    iac_ref = (os.getenv("INFRA_IAC_REF") or "").strip().lower()
+    iac_ref = (_getenv("INFRA_IAC_REF") or "").strip().lower()
     try:
         return ServiceIdentity.build(
             SIGNOZ_PROBE_SERVICE_ID,
@@ -461,7 +515,7 @@ def _string_attr(key: str, value: str) -> dict:
 
 
 def _openpanel_client_id(deploy_env: str) -> str:
-    configured = os.getenv("OPENPANEL_CLIENT_ID", "").strip()
+    configured = (_getenv("OPENPANEL_CLIENT_ID", "") or "").strip()
     if configured:
         return configured
     client_id = openpanel_env(deploy_env).get("OPENPANEL_CLIENT_ID", "")
@@ -475,7 +529,8 @@ def _wait_for_counts(
 ) -> dict[str, int]:
     """Wait concurrently within one deadline across one or more ClickHouse queries."""
     deadline = time.monotonic() + float(
-        os.getenv("OBS_ROUNDTRIP_QUERY_WAIT_SECONDS", str(DEFAULT_QUERY_WAIT_SECONDS))
+        _getenv("OBS_ROUNDTRIP_QUERY_WAIT_SECONDS", str(DEFAULT_QUERY_WAIT_SECONDS))
+        or str(DEFAULT_QUERY_WAIT_SECONDS)
     )
     poll_seconds = float(DEFAULT_QUERY_POLL_SECONDS)
     counts = {name: 0 for name, _ in named_queries}
@@ -586,7 +641,7 @@ def _deploy_env() -> str:
     A missing or unknown environment is a configuration error. The round-trip tested
     nothing, so it exits EX_CONFIG and the runner keeps it out of the failing stream."""
     try:
-        return resolve_probe_environment("OBS_ROUNDTRIP_ENV")
+        return resolve_probe_environment("OBS_ROUNDTRIP_ENV", environ=_SCOPED_ENV.get())
     except ValueError as exc:
         raise ProbeConfigError(str(exc)) from exc
 
@@ -608,17 +663,29 @@ def _save_state(path: Path, state: dict) -> None:
     path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
 
 
-def _load_env_file(path: Path) -> None:
+def _load_env_file(
+    path: Path,
+    *,
+    target: MutableMapping[str, str] | None = None,
+    overwrite: bool = False,
+) -> None:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return
+    dest: MutableMapping[str, str] = os.environ if target is None else target
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or "=" not in stripped:
             continue
         key, value = stripped.split("=", 1)
-        os.environ.setdefault(key.strip(), _unquote(value.strip()))
+        clean_key = key.strip()
+        clean_val = _unquote(value.strip())
+        if overwrite:
+            if clean_val:
+                dest[clean_key] = clean_val
+        else:
+            dest.setdefault(clean_key, clean_val)
 
 
 def _unquote(value: str) -> str:

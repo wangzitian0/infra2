@@ -61,7 +61,8 @@ RUN GIT_REPO_URL=https://github.com/wangzitian0/infra2 PYTHONPATH=/app \
 
 RUN mkdir -p /workspace && \
     git config --global --add safe.directory /workspace/infra2 && \
-    git config --global --add safe.directory '*'
+    git config --global --add safe.directory '*' && \
+    git config --global gc.autoDetach false
 
 EXPOSE 8080
 

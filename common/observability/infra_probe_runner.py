@@ -22,6 +22,7 @@ from common.observability.probes import (
     HTTP_PROBE_HEADERS,
     ProbeResult,
     build_probe_alert_payload,
+    collect_host_facts,
     failed_results,
     group_severity,
     is_misconfigured,
@@ -565,6 +566,9 @@ def run_once(
     state["ever_succeeded"] = sorted(ever_succeeded)
     for name in set(never_green) - probed:
         del never_green[name]  # the probe is gone from the specs
+    host_facts = collect_host_facts() if not is_report_only_environment(_deploy_env()) else {}
+    if host_facts:
+        state["host_facts"] = host_facts
     # One line per cycle, on success too. A probe that passes is silent, so a log with
     # no probe lines in it is indistinguishable from a runner that probed nothing —
     # which is exactly how #608 read this container's log on 2026-09-09, while 24
@@ -572,12 +576,20 @@ def run_once(
     if as_json:
         print(json.dumps(json_results, indent=2))
     else:
+        fact_suffix = ""
+        if host_facts:
+            fact_suffix = (
+                f" · host psi60={host_facts.get('cpu_psi_avg60', '-')}"
+                f" psi300={host_facts.get('cpu_psi_avg300', '-')}"
+                f" zombies={host_facts.get('zombie_count', '-')}"
+            )
         print(
             "infra probes: "
             + " · ".join(
                 f"{name} {sum(1 for r in rows if r.get('ok'))}/{len(rows)} ok"
                 for name, rows in json_results.items()
             )
+            + fact_suffix
             + (" — FAILURES" if any_failures else ""),
             flush=True,
         )
@@ -775,6 +787,8 @@ def _post_heartbeat(
     }
     if liveness:
         payload["liveness"] = True
+    if isinstance(state.get("host_facts"), dict) and state["host_facts"]:
+        payload["host_facts"] = state["host_facts"]
     headers = {**HTTP_PROBE_HEADERS, "Content-Type": "application/json"}
     token = os.getenv("INFRA_PROBE_HEARTBEAT_TOKEN", "").strip()
     if token:

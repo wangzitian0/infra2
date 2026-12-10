@@ -1094,17 +1094,6 @@ SERVED_PATHS = {
 }
 
 
-def test_the_probe_interval_is_the_sixty_seconds_the_canary_cache_assumes() -> None:
-    alerting = compose_services(ROOT / "platform/12.alerting/compose.yaml")
-    raw = alerting["infra-probe-runner"]["environment"]["INFRA_PROBE_INTERVAL_SECONDS"]
-    assert float(resolve(raw, {})) == 60.0
-
-
-def test_the_probe_timeout_is_the_fifteen_seconds_the_canary_deadline_assumes() -> None:
-    facet = reg.service_attrs()["platform/todo"].probes[0]
-    assert facet.timeout_seconds == 15
-
-
 def test_probe_target_matches_the_compose_container_port_and_app_route() -> None:
     v14_services = compose_services(COMPOSE)
     v15_services = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")

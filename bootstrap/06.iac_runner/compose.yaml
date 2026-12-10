@@ -63,6 +63,7 @@ services:
       start_period: 10s
 
   iac-runner:
+    init: true
     mem_limit: 3g
     build:
       context: ../..
