@@ -574,6 +574,10 @@ def build_fixed_env_vars(
         "INTERNAL_DOMAIN": domain,
         "CONFIGURATION_SHA256": config_hash,
     }
+    from common.deploy.routing import tier_cpu_shares
+
+    if (shares := tier_cpu_shares(deploy_environment)) is not None:
+        env_vars["TIER_CPU_SHARES"] = str(shares)
     svc_spec = service_spec(service)
     identity = ServiceIdentity.build(
         service,

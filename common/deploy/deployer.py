@@ -293,7 +293,22 @@ class Deployer:
             base["DATA_PATH"] = data_path
         if e.get("ENV_SUFFIX"):
             base["ENV_SUFFIX"] = e.get("ENV_SUFFIX")
+        if cls._compose_reads("${TIER_CPU_SHARES"):
+            from common.deploy.routing import tier_cpu_shares
+
+            shares = tier_cpu_shares(env_name)
+            base["TIER_CPU_SHARES"] = str(shares) if shares is not None else None
         return {k: v for k, v in base.items() if v is not None}
+
+    @classmethod
+    def _compose_reads(cls, text: str) -> bool:
+        """The compose of this stack holds ``text``. Only such a stack gets the variable,
+        so a stack that does not read it keeps its config hash."""
+        if not cls.compose_path:
+            return False
+        from common.core.constants import REPO_ROOT
+
+        return text in (REPO_ROOT / cls.compose_path).read_text(encoding="utf-8")
 
     @classmethod
     def compose_env_overrides(
