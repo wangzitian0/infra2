@@ -566,7 +566,9 @@ def collect_host_facts(proc_root: str | Path = "/proc") -> dict[str, float | int
             if not entry.name.isdigit():
                 continue
             try:
-                stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+                stat_text = (entry / "stat").read_text(
+                    encoding="utf-8", errors="replace"
+                )
             except OSError:
                 continue
             rparen = stat_text.rfind(")")

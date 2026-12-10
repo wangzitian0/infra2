@@ -566,7 +566,9 @@ def run_once(
     state["ever_succeeded"] = sorted(ever_succeeded)
     for name in set(never_green) - probed:
         del never_green[name]  # the probe is gone from the specs
-    host_facts = collect_host_facts() if not is_report_only_environment(_deploy_env()) else {}
+    host_facts = (
+        collect_host_facts() if not is_report_only_environment(_deploy_env()) else {}
+    )
     if host_facts:
         state["host_facts"] = host_facts
     # One line per cycle, on success too. A probe that passes is silent, so a log with

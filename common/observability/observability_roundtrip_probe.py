@@ -91,7 +91,9 @@ def _getenv(key: str, default: str | None = None) -> str | None:
     return os.getenv(key, default)
 
 
-def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | None = None
+) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "backend", choices=("signoz", "openpanel", "authentik", "prefect")
@@ -116,7 +118,10 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
     token = _SCOPED_ENV.set(env) if env is not None else None
     try:
         stateful = args.backend in {"signoz", "openpanel"}
-        state_path = Path(_getenv("OBS_ROUNDTRIP_STATE_FILE", DEFAULT_STATE_FILE) or DEFAULT_STATE_FILE)
+        state_path = Path(
+            _getenv("OBS_ROUNDTRIP_STATE_FILE", DEFAULT_STATE_FILE)
+            or DEFAULT_STATE_FILE
+        )
         now = time.time()
         state = _load_state(state_path) if stateful else {}
 
@@ -130,7 +135,9 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
                     "status": "roundtrip-ok",
                     "backend": args.backend,
                     "mode": "suppressed",
-                    "last_success_at": state.get(args.backend, {}).get("last_success_at"),
+                    "last_success_at": state.get(args.backend, {}).get(
+                        "last_success_at"
+                    ),
                 }
                 _print_result(result, as_json=args.json)
                 return 0
@@ -145,7 +152,9 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
             )
             return MISCONFIGURED_EXIT_CODE
         except Exception as exc:  # noqa: BLE001 - command probe should emit one clear error.
-            print(f"roundtrip-failed backend={args.backend} error={exc}", file=sys.stderr)
+            print(
+                f"roundtrip-failed backend={args.backend} error={exc}", file=sys.stderr
+            )
             return 1
 
         if stateful:

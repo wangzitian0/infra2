@@ -143,7 +143,11 @@ def test_unsealer_returns_true_only_when_unsealed(monkeypatch) -> None:
         def get(self, _url: str):
             return _Resp(self._payload)
 
-    monkeypatch.setattr(mod, "httpx", types.SimpleNamespace(Client=lambda **_k: _Client({"sealed": False})))
+    monkeypatch.setattr(
+        mod,
+        "httpx",
+        types.SimpleNamespace(Client=lambda **_k: _Client({"sealed": False})),
+    )
     assert mod.unseal() is True
 
     def _boom(**_k):
