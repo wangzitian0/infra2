@@ -173,7 +173,11 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
+          from common.observability.page_dedup import (
+              dedup_page,
+              record_unconfirmed_failure,
+              run_url_from_env,
+          )
           from tools.deploy_guard_audit import (
               STATIC_GUARD_KEYS,
               confirmed_finding_pairs,
@@ -184,7 +188,7 @@ jobs:
 
           pairs = confirmed_finding_pairs(os.environ, keys=STATIC_GUARD_KEYS, include_hooks=False)
           if not pairs:
-              print("deploy-guard audit job failed without a confirmed finding -- not paging.")
+              record_unconfirmed_failure(os.environ, job="audit", label="部署守卫审计")
           detail = "\n".join(line for _key, line in pairs)
           outcome = dedup_page(
               os.environ,
@@ -340,7 +344,11 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
+          from common.observability.page_dedup import (
+              dedup_page,
+              record_unconfirmed_failure,
+              run_url_from_env,
+          )
           from tools.deploy_guard_audit import (
               RUNTIME_GUARD_KEYS,
               confirmed_finding_pairs,
@@ -351,7 +359,7 @@ jobs:
 
           pairs = confirmed_finding_pairs(os.environ, keys=RUNTIME_GUARD_KEYS, include_hooks=True)
           if not pairs:
-              print("scheduled app audit job failed without a confirmed finding -- not paging.")
+              record_unconfirmed_failure(os.environ, job="scheduled-app-audit", label="应用运行态与 Canary 定时审计")
           detail = "\n".join(line for _key, line in pairs)
           outcome = dedup_page(
               os.environ,
@@ -998,7 +1006,11 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
+          from common.observability.page_dedup import (
+              dedup_page,
+              record_unconfirmed_failure,
+              run_url_from_env,
+          )
           from tools.out_of_band_watchdog import deliver_out_of_band_alert
           from tools.secrets_reconcile_check import (
               load_report,
@@ -1010,7 +1022,7 @@ jobs:
           report = load_report(os.environ)
           summary = page_worthy_summary(report)
           if not summary:
-              print("secrets reconcile step failed without a confirmed finding -- not paging.")
+              record_unconfirmed_failure(os.environ, job="secrets-reconcile", label="密钥对账与容量")
           outcome = dedup_page(
               os.environ,
               job="secrets-reconcile",
