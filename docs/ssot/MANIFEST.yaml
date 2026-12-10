@@ -48,7 +48,6 @@ entries:
       rules, and operating rules of this repository. AGENTS.md keeps the invariants
       and points here.
     proofs:
-      - common/tests/test_no_new_wheels_lint.py
       - common/tests/test_generated_doc_indexes_are_guarded.py
       - common/tests/test_docs_lint.py
   core.environments:
@@ -269,7 +268,6 @@ entries:
       and non-blocking (badge/trend reporting only).
     proofs:
       - common/tests/test_coverage_regression.py
-      - common/tests/test_coverage_regression_audit_cli.py
       - docs/ssot/coverage-baseline.json
   ops.recovery:
     owner: docs/ssot/ops.recovery.md

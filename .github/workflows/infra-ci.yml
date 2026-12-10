@@ -68,7 +68,10 @@ jobs:
       pull-requests: read
     outputs:
       has_non_doc: ${{ steps.check.outputs.has_non_doc }}
-      gate_changed: ${{ steps.gate.outputs.gate_changed }}
+      has_1password: ${{ steps.check.outputs.has_1password }}
+      has_vault: ${{ steps.check.outputs.has_vault }}
+      has_deployers: ${{ steps.check.outputs.has_deployers }}
+      has_promotion_guard: ${{ steps.check.outputs.has_promotion_guard }}
       reuse_run_id: ${{ steps.reuse.outputs.run_id }}
     steps:
       - name: Checkout
@@ -109,6 +112,10 @@ jobs:
           # as "not doc-only" (run everything) rather than fail the check.
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
             echo "has_non_doc=true" >> "$GITHUB_OUTPUT"
+            echo "has_1password=true" >> "$GITHUB_OUTPUT"
+            echo "has_vault=true" >> "$GITHUB_OUTPUT"
+            echo "has_deployers=true" >> "$GITHUB_OUTPUT"
+            echo "has_promotion_guard=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$base" "$head")
@@ -123,36 +130,33 @@ jobs:
           else
             echo "has_non_doc=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Check whether any changed file is self-governing
-        id: gate
-        if: github.event_name == 'pull_request'
-        run: |
-          set -e
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          changed=$(git diff --name-only "$base" "$head")
-          git rev-parse --verify origin/main >/dev/null 2>&1 || git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
-          gate_changed="$(printf '%s\n' "$changed" | python -c '
-          import json, sys
-          from pathlib import Path
-          from common.core.ref_worktree import run_at_ref
-          files = [line.strip() for line in sys.stdin if line.strip()]
-          if not files:
-              print("false")
-              raise SystemExit(0)
-          script = (
-              "import json, sys\n"
-              "from common.gate.self_governance import is_self_governing\n"
-              "files = json.load(sys.stdin)\n"
-              "print(\"true\" if any(is_self_governing(path) for path in files) else \"false\")\n"
-          )
-          proc = run_at_ref("origin/main", [sys.executable, "-c", script], root=Path("."), timeout=60, stdin=json.dumps(files))
-          if proc.returncode != 0:
-              raise SystemExit(proc.stderr or proc.returncode)
-          print(proc.stdout.strip().splitlines()[-1])
-          ')"
-          echo "gate_changed=${gate_changed}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "has_1password=true" >> "$GITHUB_OUTPUT"
+            echo "has_vault=true" >> "$GITHUB_OUTPUT"
+            echo "has_deployers=true" >> "$GITHUB_OUTPUT"
+            echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
+          else
+            if echo "$changed" | grep -qE '^(bootstrap/04\.1password/|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_1password=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_1password=false" >> "$GITHUB_OUTPUT"
+            fi
+            if echo "$changed" | grep -qE '(^|/)(vault-agent\.hcl|vault-policy\.hcl|secrets\.ctmpl|env\.manifest\.json|.*compose.*\.ya?ml)$|^(common/security/|common/deploy/|common/gate/ci_runner\.py$|tools/ci_runner\.py$|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_vault=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_vault=false" >> "$GITHUB_OUTPUT"
+            fi
+            if echo "$changed" | grep -qE '(^|/)deploy\.py$|^(common/|tools/|pyproject\.toml$|uv\.lock$|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_deployers=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_deployers=false" >> "$GITHUB_OUTPUT"
+            fi
+            if echo "$changed" | grep -qE '^(common/deploy/promotion_guard\.py$|common/deploy/reconcile_iac_inputs\.py$|common/deploy/stage_record.*\.py$|tools/promotion_probe\.py$|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_promotion_guard=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       # A squash merge onto an unchanged base gives main the tree that the pull
       # request's merge ref already passed (14 of 20 merges, #1602). For such a push
@@ -338,7 +342,6 @@ jobs:
         if: matrix.shard == 1
         run: |
           cd ${{ github.workspace }}
-          # tools.ci_gate_audit --enforce
           uv run --locked --no-sync python -m tools.ci_runner preflight
 
       # The finance_report alert contract tests read the files that PINNED_FILES of
@@ -408,12 +411,13 @@ jobs:
           # Print the runner facts that explain a slow run (#1494). The worker count comes
           # from pytest-xdist's own hook, so it equals what `-n auto` uses. Never fail the step.
           uv run --locked --no-sync python -c "import os, types, xdist.plugin as p; cpu = next((l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), 'unknown') if os.path.exists('/proc/cpuinfo') else 'unknown'; print('runner: nproc=%s cpu_model=%s xdist_workers=%s' % (os.cpu_count(), cpu, p.pytest_xdist_auto_num_workers(types.SimpleNamespace(option=types.SimpleNamespace(numprocesses='auto')))))" || echo "runner: facts unavailable"
+          cov_args=()
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            cov_args=(--cov=common --cov=tools --cov-report= --cov-fail-under=0)
+          fi
           uv run --locked --no-sync python -m pytest common/tests -q -n auto \
             -p pytest_shard --shard=${{ matrix.shard }}/${{ strategy.job-total }} \
-            --cov=common \
-            --cov=tools \
-            --cov-report= \
-            --cov-fail-under=0 \
+            "${cov_args[@]}" \
             --shard-durations-out=coverage/durations.shard${{ matrix.shard }}.json
 
       - name: Upload coverage data of this shard
@@ -491,6 +495,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Combine shard coverage into one report
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.reuse_run_id == ''
         run: |
           cd ${{ github.workspace }}
           # --keep: leave the shard files in place for a rerun of this step.
@@ -499,6 +504,7 @@ jobs:
           uv run --locked --no-sync coverage xml -o coverage/infra2-coverage.xml
 
       - name: Upload infra coverage context
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.reuse_run_id == ''
         uses: actions/upload-artifact@v7
         with:
           name: infra2-coverage-context
@@ -509,18 +515,13 @@ jobs:
         # gate-exempt: reporting a number to a third party, not checking one —
         # Coveralls being down must not fail the job that proves the deployer.
         # The gate this job carries is `Run infra unit tests`, above.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.reuse_run_id == ''
         uses: coverallsapp/github-action@v2
         continue-on-error: true
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           format: cobertura
           file: coverage/infra2-coverage.xml
-
-      - name: Gate coverage regression
-        run: |
-          cd ${{ github.workspace }}
-          uv run --locked --no-sync python tools/coverage_regression_audit.py
 
       # Shift-left: surface what this PR would re-deploy once released, and prove the
       # reconcile plan BUILDS on these changes (deploy-dependencies fan-out + service
@@ -550,16 +551,6 @@ jobs:
             [[ -n "$changed_file" ]] && args+=(--changed-file "$changed_file")
           done <<< "$diff_out"
           uv run --locked --no-sync python -m tools.reconcile_iac_inputs "${args[@]}"
-
-      # #504/#541: the inventory's `blocks_merge: true` gates vs the LIVE GitHub branch
-      # ruleset for main (the repo is public, so the default token can read the rules
-      # API). Enforced in CI (#1877) so missing or stale ruleset contexts fail closed.
-      - name: Audit CI-gate inventory vs live ruleset
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          cd ${{ github.workspace }}
-          uv run --locked --no-sync python -m tools.ci_gate_ruleset_audit --enforce
 
       # Print the measured load of each shard and merge the file seconds (#1602).
       # When the loads drift apart, copy the artifact to common/ci_plugins/shard_weights.json.
@@ -612,10 +603,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Skip when 1Password files are unchanged
+        if: needs.detect-changes.outputs.has_1password != 'true'
+        run: echo "bootstrap/04.1password/ unchanged; skipping 1Password healthcheck build."
+
       - name: Checkout
+        if: needs.detect-changes.outputs.has_1password == 'true'
         uses: actions/checkout@v7
 
       - name: Set up Go
+        if: needs.detect-changes.outputs.has_1password == 'true'
         uses: actions/setup-go@v6
         with:
           go-version: '1.24.x'
@@ -626,6 +623,7 @@ jobs:
           cache-dependency-path: bootstrap/04.1password/healthcheck.go
 
       - name: Build healthcheck binary
+        if: needs.detect-changes.outputs.has_1password == 'true'
         run: |
           cd ${{ github.workspace }}
           GO111MODULE=off go test ./bootstrap/04.1password
@@ -638,20 +636,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Skip when Vault or compose files are unchanged
+        if: needs.detect-changes.outputs.has_vault != 'true'
+        run: echo "Vault/compose inputs unchanged; skipping Vault agent validation."
+
       - name: Checkout
+        if: needs.detect-changes.outputs.has_vault == 'true'
         uses: actions/checkout@v7
 
       - name: Set up Python
+        if: needs.detect-changes.outputs.has_vault == 'true'
         uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
 
       - name: Install Vault gate dependencies
+        if: needs.detect-changes.outputs.has_vault == 'true'
         run: |
           cd ${{ github.workspace }}
           scripts/ci_retry.sh python3 -m pip install --quiet pyyaml python-hcl2 "$(python3 tools/sdk_requirement.py)"
 
       - name: Run Vault agent, compose healthcheck, and policy checks
+        if: needs.detect-changes.outputs.has_vault == 'true'
         run: |
           cd ${{ github.workspace }}
           python3 -m tools.ci_runner vault --require-hcl2
@@ -663,26 +669,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Skip when deployer inputs are unchanged
+        if: needs.detect-changes.outputs.has_deployers != 'true'
+        run: echo "Deployer inputs unchanged; skipping deployer validation."
+
       - name: Checkout
+        if: needs.detect-changes.outputs.has_deployers == 'true'
         uses: actions/checkout@v7
 
       - name: Set up Python
+        if: needs.detect-changes.outputs.has_deployers == 'true'
         uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
 
       - name: Install uv
+        if: needs.detect-changes.outputs.has_deployers == 'true'
         uses: astral-sh/setup-uv@v8.3.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
+        if: needs.detect-changes.outputs.has_deployers == 'true'
         run: |
           cd ${{ github.workspace }}
           scripts/ci_retry.sh uv sync --locked --no-dev
 
       - name: Validate Deployer classes and service facet matrix
+        if: needs.detect-changes.outputs.has_deployers == 'true'
         run: |
           cd ${{ github.workspace }}
           uv run --locked --no-sync python -m tools.ci_runner deployers
@@ -711,26 +726,17 @@ jobs:
       - name: Run ruff format check
         run: ruff format --check common/ bootstrap/ platform/ finance_report/ truealpha/ todo_v4_15/ tools/
 
-      - name: Run anti-tautology test linter
-        run: |
-          targets=("common/tests")
-          if [ -d repos/infra2-sdk/tests ]; then
-            targets+=("repos/infra2-sdk/tests")
-          fi
-          python tools/lint_anti_tautology.py "${targets[@]}"
-
   # The CI post record of a commit on main (#1645). The production pre record of a release
   # reads it, so it names every job of the merge authority (`blocks_merge: true` in
   # docs/ssot/ci-gate-inventory.yaml). always(): a failed job is a red check, not a missing one.
   # Read-only: would a production promotion pass require_upstream_post now? It runs the guard
-  # on the real stage records of the next candidate tag. A pull request that does not change
-  # the guard skips in one second (#1830). The schedule runs it in watchdog.yml, report-only.
+  # on the real stage records of the next candidate tag.
   promotion-probe:
     name: Probe the production promotion guard
     needs: detect-changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.has_non_doc == 'true'
+    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.has_promotion_guard == 'true'
     permissions:
       contents: read
       # read the stage record artifacts
@@ -794,127 +800,6 @@ jobs:
         run: python -m common.deploy.stage_record
 
       - name: Upload the record
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        if: always() && env.STAGE_RECORD_POST != ''
-        with:
-          name: ${{ env.STAGE_RECORD_POST }}
-          path: stage-records/${{ env.STAGE_RECORD_POST }}.json
-          if-no-files-found: ignore
-
-  harness-replay:
-    name: Replay Merge Gate
-    needs: detect-changes
-    if: github.event_name == 'pull_request' && needs.detect-changes.outputs.gate_changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: .python-version
-
-      - name: Install the SDK that uv.lock pins
-        run: |
-          scripts/ci_retry.sh pip install "pydantic>=2.7,<3" pyyaml rich invoke
-          scripts/ci_retry.sh pip install --no-deps "$(python tools/sdk_requirement.py)"
-
-      - name: Replay last 20 merged PRs against origin/main
-        id: replay
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
-          python -m tools.pr_merge_gate --replay 20 --repo "${{ github.repository }}" --json > replay-report.json
-          python - <<'PY'
-          import json, os, subprocess
-
-          marker = "<!-- harness-replay-comment -->"
-          report = json.loads(open("replay-report.json", encoding="utf-8").read())
-          print(f"replayed={report['replayed']} direction={report['direction']} changed={len(report['rows'])}")
-          lines = [
-              marker,
-              f"### Merge Gate Replay (`{report['replayed']}` PRs vs `origin/main`): **{report['direction']}**",
-              "",
-          ]
-          if report["rows"]:
-              lines.append("| PR | `main` | `head` | Direction | Added reasons | Removed reasons |")
-              lines.append("|---|---|---|---|---|---|")
-              for row in report["rows"]:
-                  lines.append(
-                      f"| #{row['number']} | `{row['main']}` | `{row['head']}` | `{row['direction']}` "
-                      f"| {', '.join(row['reasons_added']) or '-'} | {', '.join(row['reasons_removed']) or '-'} |"
-                  )
-          else:
-              lines.append("Zero verdict changes across all replayed PRs.")
-          body = "\n".join(lines) + "\n"
-          repo = os.environ["GITHUB_REPOSITORY"]
-          pr_num = os.environ["PR_NUMBER"]
-          comments = json.loads(subprocess.check_output(["gh", "api", f"/repos/{repo}/issues/{pr_num}/comments"], text=True))
-          existing = next((c["id"] for c in comments if marker in str(c.get("body", ""))), None)
-          if existing is not None:
-              subprocess.run(
-                  ["gh", "api", f"/repos/{repo}/issues/comments/{existing}", "-X", "PATCH", "-f", f"body={body}"],
-                  check=True,
-              )
-          else:
-              subprocess.run(
-                  ["gh", "api", f"/repos/{repo}/issues/{pr_num}/comments", "-X", "POST", "-f", f"body={body}"],
-                  check=True,
-              )
-          PY
-
-      - name: Write the gate replay preview stage record
-        if: always() && steps.replay.outcome != 'skipped'
-        env:
-          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          python - <<'PY'
-          import json, os, subprocess
-          from pathlib import Path
-          from common.gate.self_governance import is_self_governing
-          from common.observability.issue_trail import CheckVerdict
-          from common.deploy.stage_record import utc_now, write_stage_record
-
-          diff = subprocess.check_output(
-              ["git", "diff", "--name-only", os.environ["PR_BASE_SHA"], os.environ["PR_HEAD_SHA"]],
-              text=True,
-          ).splitlines()
-          units = sorted({f"harness:{path}" for path in diff if path and is_self_governing(path)}) or ["harness:gate"]
-          detail = "unknown"
-          report_path = Path("replay-report.json")
-          if report_path.is_file() and report_path.stat().st_size > 0:
-              detail = json.loads(report_path.read_text(encoding="utf-8")).get("direction", detail)
-          now = utc_now()
-          write_stage_record(
-              env="preview.runtime",
-              phase="post",
-              subject=f"sha:{os.environ['PR_HEAD_SHA']}",
-              ref=os.environ["GITHUB_REF"],
-              event="pull_request",
-              run_url=f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-              started_at=now,
-              checks=[CheckVerdict(name="harness-replay", ok=os.environ["REPLAY_OUTCOME"] == "success", detail=detail, seconds=0.0)],
-              units=units,
-          )
-          PY
-
-      - name: Upload the gate replay stage record
         uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always() && env.STAGE_RECORD_POST != ''

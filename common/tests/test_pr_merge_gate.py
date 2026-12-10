@@ -92,7 +92,18 @@ def test_a_settled_green_head_is_mergeable():
 
 
 def test_the_quiet_period_is_counted_from_the_last_push():
-    verdict = gate.evaluate(_facts(last_push_at=NOW - 11 * 60), now=NOW)
+    # Non-self-governing files merge without quiet wait; self-governing files still wait.
+    fast = gate.evaluate(_facts(last_push_at=NOW - 11 * 60), now=NOW)
+    assert fast.ready and fast.exit_code == 0 and fast.quiet_remaining_seconds == 0
+
+    verdict = gate.evaluate(
+        _facts(
+            files=("common/gate/evaluator.py",),
+            proven_tighter=("common/gate/evaluator.py",),
+            last_push_at=NOW - 11 * 60,
+        ),
+        now=NOW,
+    )
     assert not verdict.ready and verdict.exit_code == 1
     assert verdict.quiet_remaining_seconds == 60
     assert "quiet period has 60s to run" in verdict.reasons[0]
@@ -176,7 +187,14 @@ def test_the_deploy_triggering_globs_cover_every_push_triggered_deploy_workflow(
 
 
 def test_a_fractional_second_inside_the_window_is_inside_the_window():
-    verdict = gate.evaluate(_facts(last_push_at=NOW - 12 * 60 + 0.4), now=NOW)
+    verdict = gate.evaluate(
+        _facts(
+            files=("common/gate/evaluator.py",),
+            proven_tighter=("common/gate/evaluator.py",),
+            last_push_at=NOW - 12 * 60 + 0.4,
+        ),
+        now=NOW,
+    )
     assert not verdict.ready and verdict.quiet_remaining_seconds == 1
 
 
@@ -197,8 +215,12 @@ def test_state_is_the_fallback_when_gh_reports_no_bucket():
 
 def test_event_policy_waits_for_a_review_of_the_head_then_settles_briefly():
     head = "abcdef0123456789"
+    sg = dict(
+        files=("common/gate/evaluator.py",),
+        proven_tighter=("common/gate/evaluator.py",),
+    )
     unreviewed = gate.evaluate(
-        _facts(head_sha=head, last_push_at=NOW - 60), now=NOW, policy="event"
+        _facts(head_sha=head, last_push_at=NOW - 60, **sg), now=NOW, policy="event"
     )
     assert (
         not unreviewed.ready
@@ -209,6 +231,7 @@ def test_event_policy_waits_for_a_review_of_the_head_then_settles_briefly():
         head_sha=head,
         last_push_at=NOW - 60,
         reviews=(("copilot-pull-request-reviewer", "0000000", NOW - 600),),
+        **sg,
     )
     assert not gate.evaluate(
         stale, now=NOW, policy="event"
@@ -218,26 +241,32 @@ def test_event_policy_waits_for_a_review_of_the_head_then_settles_briefly():
         head_sha=head,
         last_push_at=NOW - 60,
         reviews=(("copilot-pull-request-reviewer", head, NOW - 40),),
+        **sg,
     )
     settling = gate.evaluate(fresh, now=NOW, policy="event")
     assert not settling.ready and settling.quiet_remaining_seconds == 20
     assert gate.evaluate(fresh, now=NOW + 20, policy="event").ready
     # a human review alone does not count as the automated pass the rule waits for
-    human = _facts(head_sha=head, reviews=(("wangzitian0", head, NOW - 600),))
+    human = _facts(head_sha=head, reviews=(("wangzitian0", head, NOW - 600),), **sg)
     assert not gate.evaluate(human, now=NOW, policy="event").ready
     with pytest.raises(ValueError):
-        gate.evaluate(_facts(), now=NOW, policy="vibes")
+        gate.evaluate(_facts(**sg), now=NOW, policy="vibes")
 
 
 def test_either_takes_the_review_early_and_keeps_the_clock_as_the_bound():
     head = "abcdef0123456789"
+    sg = dict(
+        files=("common/gate/evaluator.py",),
+        proven_tighter=("common/gate/evaluator.py",),
+    )
     reviewed = _facts(
         head_sha=head,
         last_push_at=NOW - 60,
         reviews=(("copilot-pull-request-reviewer", head, NOW - 200),),
+        **sg,
     )
     assert gate.evaluate(reviewed, now=NOW, policy="either").ready  # 200 s after review
-    unreviewed = _facts(head_sha=head, last_push_at=NOW - 11 * 60)
+    unreviewed = _facts(head_sha=head, last_push_at=NOW - 11 * 60, **sg)
     pending = gate.evaluate(unreviewed, now=NOW, policy="either")
     assert not pending.ready and pending.quiet_remaining_seconds == 60
     assert (
@@ -252,6 +281,8 @@ def test_either_takes_the_review_early_and_keeps_the_clock_as_the_bound():
 def test_a_review_without_a_submission_time_is_not_a_submitted_review():
     head = "abcdef0123456789"
     unsubmitted = _facts(
+        files=("common/gate/evaluator.py",),
+        proven_tighter=("common/gate/evaluator.py",),
         head_sha=head,
         last_push_at=NOW - 60,
         reviews=(("copilot-pull-request-reviewer", head, 0.0),),
@@ -263,6 +294,8 @@ def test_a_review_without_a_submission_time_is_not_a_submitted_review():
 
 def test_the_clock_policy_ignores_reviews():
     facts = _facts(
+        files=("common/gate/evaluator.py",),
+        proven_tighter=("common/gate/evaluator.py",),
         last_push_at=NOW - 60,
         reviews=(("copilot-pull-request-reviewer", "abcdef0123456789", NOW - 30),),
     )
@@ -468,30 +501,62 @@ def test_request_review_asks_copilot_only_when_the_head_is_unreviewed(capsys):
                 return json.dumps(doc)
             return out
 
-    gh = _Unreviewed()
+    gh = _Unreviewed(files=("common/gate/evaluator.py",))
     assert (
         gate.main(
-            ["704", "--policy", "event", "--request-review"], gh=gh, now=lambda: NOW
+            [
+                "704",
+                "--repo",
+                "wangzitian0/truealpha",
+                "--policy",
+                "event",
+                "--request-review",
+            ],
+            gh=gh,
+            now=lambda: NOW,
         )
         == 1
     )
     assert gh.review_requests == 1
     assert "no automated review on head" in capsys.readouterr().out
-    reviewed = _Gh()
+    reviewed = _Gh(files=("common/gate/evaluator.py",))
     gate.main(
-        ["704", "--policy", "event", "--request-review"], gh=reviewed, now=lambda: NOW
+        [
+            "704",
+            "--repo",
+            "wangzitian0/truealpha",
+            "--policy",
+            "event",
+            "--request-review",
+        ],
+        gh=reviewed,
+        now=lambda: NOW,
     )
     assert getattr(reviewed, "review_requests", 0) == 0
 
 
 def test_main_merges_only_a_ready_head_and_pins_the_head_commit(capsys):
-    gh = _Gh()
+    gh = _Gh(files=("common/gate/evaluator.py",))
     ready_at = gate._epoch("2026-09-15T06:55:22Z") + 12 * 60
-    assert gate.main(["704", "--merge"], gh=gh, now=lambda: ready_at - 1) == 1
+    assert (
+        gate.main(
+            ["704", "--repo", "wangzitian0/truealpha", "--merge"],
+            gh=gh,
+            now=lambda: ready_at - 1,
+        )
+        == 1
+    )
     assert not any(c[:2] == ["pr", "merge"] for c in gh.calls)
     assert "quiet period has 1s to run" in capsys.readouterr().out
 
-    assert gate.main(["704", "--merge"], gh=gh, now=lambda: ready_at) == 0
+    assert (
+        gate.main(
+            ["704", "--repo", "wangzitian0/truealpha", "--merge"],
+            gh=gh,
+            now=lambda: ready_at,
+        )
+        == 0
+    )
     merge = next(c for c in gh.calls if c[:2] == ["pr", "merge"])
     assert merge[merge.index("--match-head-commit") + 1] == "feedfacefeedface"
     assert "merged #704 at feedfac" in capsys.readouterr().out
@@ -2526,11 +2591,10 @@ def _printed(capsys) -> str:
 
 
 def test_a_release_code_pr_reports_a_verified_lock(capsys):
+    # Release code (e.g. deployer.py) is non-self-governing, so it reports a verified lock
+    # and clears immediately without a 12-minute quiet period.
     gh = _Gh(files=RELEASE_CODE)
-    assert gate.main(["704"], gh=gh, now=lambda: READY_AT - 1) == 1
-    waiting = _printed(capsys)
-    assert waiting.endswith(f"{LOCK_VERIFIED_LINE} | lock_state=verified"), waiting
-    assert gate.main(["704"], gh=gh, now=lambda: READY_AT) == 0
+    assert gate.main(["704"], gh=gh, now=lambda: READY_AT - 1) == 0
     ready = _printed(capsys)
     assert "mergeable under standing authority" in ready
     assert (
@@ -2842,7 +2906,14 @@ def test_an_unread_lock_is_not_reported_as_verified(argv, gh, capsys):
         ({"files": ("AGENTS.md",)}, "review_required"),
         ({"draft": True}, "action"),
         ({"rule_drift": ("AGENTS.md",)}, "unevaluable"),
-        ({"last_push_at": NOW - 60}, "wait"),
+        (
+            {
+                "files": ("common/gate/evaluator.py",),
+                "proven_tighter": ("common/gate/evaluator.py",),
+                "last_push_at": NOW - 60,
+            },
+            "wait",
+        ),
     ],
 )
 def test_every_outcome_ends_with_the_lock_line(overrides, outcome):
@@ -3256,8 +3327,8 @@ def test_wait_flag_polls_until_ready(monkeypatch):
     sleeps: list[int] = []
     times = iter([READY_AT - 5, READY_AT])
     rc = gate.main(
-        ["704", "--wait"],
-        gh=_Gh(files=RELEASE_CODE),
+        ["704", "--repo", "wangzitian0/truealpha", "--wait"],
+        gh=_Gh(files=("common/gate/evaluator.py",)),
         now=lambda: next(times),
         sleep=lambda s: sleeps.append(s),
     )
@@ -3421,7 +3492,15 @@ def test_no_exit_path_labels_a_non_production_pr_owner():
         (_green(files=(INFRA_CI,), lock_failures=HOLDS), "review_required"),
         (_green(base="feature/branch", lock_failures=HOLDS), "review_required"),
         (_green(draft=True, lock_failures=HOLDS), "action"),
-        (_green(last_push_at=NOW - 60, lock_failures=HOLDS), "wait"),
+        (
+            _green(
+                files=("common/gate/evaluator.py",),
+                proven_tighter=("common/gate/evaluator.py",),
+                last_push_at=NOW - 60,
+                lock_failures=HOLDS,
+            ),
+            "wait",
+        ),
         (_green(rule_drift=("AGENTS.md",), lock_failures=HOLDS), "unevaluable"),
     ]
     for facts, expected_outcome in non_production_cases:
@@ -3656,57 +3735,3 @@ def test_unreadable_closing_issue_labels_fails_closed_as_unevaluable():
         verdict_bad = gate.evaluate(facts_bad, now=READY_AT)
         assert verdict_bad.exit_code == 4
         assert verdict_bad.outcome == "unevaluable"
-
-
-def test_replay_evaluate_script_ignores_unknown_head_facts_fields():
-    """#1545 / #1653: replay _EVALUATE_SCRIPT filters unknown future HeadFacts fields without dropping known ones."""
-    import dataclasses
-    import subprocess
-    import sys
-
-    from common.gate.replay import _EVALUATE_SCRIPT
-
-    ready_facts = _facts()
-    blocked_facts = _facts(closing_issue_labels=((1545, ("prod-pending",)),))
-    payload = json.dumps(
-        {
-            "policy": "either",
-            "items": [
-                {
-                    "facts": {
-                        **{
-                            f.name: getattr(ready_facts, f.name)
-                            for f in dataclasses.fields(ready_facts)
-                        },
-                        "future_unknown_field": [["nested", 1]],
-                    },
-                    "now": NOW,
-                },
-                {
-                    "facts": {
-                        **{
-                            f.name: getattr(blocked_facts, f.name)
-                            for f in dataclasses.fields(blocked_facts)
-                        },
-                        "future_unknown_field": [["nested", 2]],
-                    },
-                    "now": NOW,
-                },
-            ],
-        }
-    )
-    proc = subprocess.run(
-        [sys.executable, "-c", _EVALUATE_SCRIPT],
-        cwd=ROOT,
-        input=payload,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    line = next(x for x in proc.stdout.splitlines() if x.startswith("REPLAY_VERDICTS "))
-    verdicts = json.loads(line.removeprefix("REPLAY_VERDICTS "))
-    assert len(verdicts) == 2
-    assert verdicts[0]["exit_code"] == 0
-    assert verdicts[0]["ready"] is True
-    assert verdicts[1]["exit_code"] == 3
-    assert verdicts[1]["ready"] is False

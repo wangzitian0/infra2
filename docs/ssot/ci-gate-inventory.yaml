@@ -2,7 +2,7 @@
 # Gate ids carry the `infra_ci.` prefix (structurally disjoint from app's `ci.*`, so the two
 # repos' inventories cannot overlap). `stage` references the infra2-sdk delivery vocabulary;
 # infra2_sdk/data/stages.yaml of the pinned SDK is its only definition; infra2 keeps no copy.
-# Validated by tools/ci_gate_audit.py.
+# Validated by common/tests/test_required_checks_can_report.py and common/tests/test_ci_gate_meta.py.
 #
 # Scope is COMPUTED, not listed: a workflow's jobs must all be registered here exactly when
 # that workflow runs on a pull request (`pull_request` / `pull_request_target`), because that
@@ -148,12 +148,3 @@ gates:
     # defect of the pull request.
     blocks_merge: false
     failure_semantics: The production promotion guard would refuse the next release candidate on the real stage records.
-  - id: infra_ci.harness_replay
-    stage: github_ci.merge_authority
-    task_category: gate_replay
-    workflow: .github/workflows/infra-ci.yml
-    job: harness-replay
-    # Runs only when a PR touches a file of `self_governing_files()`; posts the verdict
-    # diff against origin/main (#1653). Does not block on `looser`, fails only on error.
-    blocks_merge: false
-    failure_semantics: The merge-gate replay over the last 20 merged PRs failed to execute or report.

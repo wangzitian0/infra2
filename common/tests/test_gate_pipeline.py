@@ -207,12 +207,13 @@ def _verification(sha: str = HEAD, tests: str = "- `test_gate_pipeline.py::test_
 
 def _green_facts(**kwargs) -> HeadFacts:
     """An infra2 PR that passes every condition except, maybe, the settle time:
-    each required check green, no protected or deploy path, no review."""
+    uses a proven-tighter self-governing file so Step 6 settling runs."""
     required = sorted(_required_checks()[0])
     assert required, "the inventory read failed: 'all green' would prove nothing"
     defaults = dict(
         head_sha=HEAD,
-        files=("common/observability/probe_specs.py",),
+        files=("common/gate/evaluator.py",),
+        proven_tighter=("common/gate/evaluator.py",),
         checks=tuple((name, "pass") for name in required),
         reviews=(),
         author=USER,
@@ -220,6 +221,19 @@ def _green_facts(**kwargs) -> HeadFacts:
     )
     defaults.update(kwargs)
     return _base_facts(**defaults)
+
+
+def test_non_self_governing_pr_skips_settling_window():
+    verdict = evaluate(
+        _green_facts(files=("common/observability/probe_specs.py",), proven_tighter=()),
+        now=NOW,
+        policy="either",
+    )
+    assert (
+        verdict.ready
+        and verdict.exit_code == 0
+        and verdict.quiet_remaining_seconds == 0
+    )
 
 
 def test_the_settle_after_a_review_is_sixty_seconds():
@@ -387,7 +401,7 @@ class _Gh:
                     "baseRefName": "main",
                     "headRefOid": HEAD,
                     "reviews": [],
-                    "files": [{"path": "src/app.py"}],
+                    "files": [{"path": "common/gate/evaluator.py"}],
                     "changedFiles": 1,
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",

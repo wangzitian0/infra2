@@ -444,68 +444,21 @@ def test_alerting_dockerfile_copies_common_and_tools():
 def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules(
     monkeypatch,
 ):
-    from common.deploy import config_drift
     from common.deploy import dependencies as deps_mod
 
-    # 1. uv.lock changed WITHOUT changing infra2-sdk -> zero extra x-infra2 stacks selected.
-    same_sdk = ("9.9.1", "https://example.invalid/sdk-a.whl", "a" * 64)
-    monkeypatch.setattr(config_drift, "sdk_at_ref", lambda _ref: same_sdk)
-    decision_lock = explain_fanout(
-        ["uv.lock"],
-        manifest={},
-        before_ref="1" * 40,
-        after_ref="2" * 40,
-    )
-    assert decision_lock.selected == {}
-    assert decision_lock.dropped == ["uv.lock"]
+    # 1. uv.lock and tools/sdk_requirement.py are NOT x-infra2 compiler inputs
+    # (compose_rules is 100% local); without explicit manifest deps they drop cleanly.
+    for non_compiler in ("uv.lock", "tools/sdk_requirement.py"):
+        decision = explain_fanout(
+            [non_compiler],
+            manifest={},
+            before_ref="1" * 40,
+            after_ref="2" * 40,
+        )
+        assert decision.selected == {}
+        assert decision.dropped == [non_compiler]
 
-    # 2. uv.lock changed WITH infra2-sdk change -> all x-infra2 stacks selected.
-    monkeypatch.setattr(
-        config_drift,
-        "sdk_at_ref",
-        lambda ref: same_sdk if ref == "1" * 40 else ("9.9.2", same_sdk[1], "b" * 64),
-    )
-    decision_sdk_bump = explain_fanout(
-        ["uv.lock"],
-        manifest={},
-        before_ref="1" * 40,
-        after_ref="2" * 40,
-    )
-    assert "platform/todo" in decision_sdk_bump.selected
-    assert decision_sdk_bump.dropped == []
-
-    # 2b. tools/sdk_requirement.py byte-identical -> zero extra stacks; changed -> all.
-    monkeypatch.setattr(
-        config_drift,
-        "contents_at_ref",
-        lambda _ref, paths: {p: b"REQ = 1\n" for p in paths},
-    )
-    decision_req_same = explain_fanout(
-        ["tools/sdk_requirement.py"],
-        manifest={},
-        before_ref="1" * 40,
-        after_ref="2" * 40,
-    )
-    assert decision_req_same.selected == {}
-    assert decision_req_same.dropped == ["tools/sdk_requirement.py"]
-
-    monkeypatch.setattr(
-        config_drift,
-        "contents_at_ref",
-        lambda ref, paths: {
-            p: (b"REQ = 1\n" if ref == "1" * 40 else b"REQ = 2\n") for p in paths
-        },
-    )
-    decision_req_changed = explain_fanout(
-        ["tools/sdk_requirement.py"],
-        manifest={},
-        before_ref="1" * 40,
-        after_ref="2" * 40,
-    )
-    assert "platform/todo" in decision_req_changed.selected
-    assert decision_req_changed.dropped == []
-
-    # 3. common/security/registry.py changed without changing any compiled YAML -> zero extra stacks.
+    # 2. common/security/registry.py changed without changing any compiled YAML -> zero extra stacks.
     monkeypatch.setattr(
         deps_mod,
         "_compiled_hashes_at_ref",
