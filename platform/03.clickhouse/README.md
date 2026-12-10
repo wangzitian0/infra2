@@ -90,8 +90,8 @@ Services connect via:
 - HTTP port: 8123
 - TCP port: 9000
 - Max connections: 4096
-- Uncompressed cache: 8GB
-- Mark cache: 5GB
+- Uncompressed cache: 1 GiB
+- Mark cache: 1 GiB
 
 ### Cluster (config.xml)
 - Cluster name: `cluster_1S_1R` (1 shard, 1 replica)
@@ -99,7 +99,7 @@ Services connect via:
   - Single-node ZK only; multi-node clusters must override `ZOO_SERVERS` to list all nodes.
 
 ### Users (users.xml)
-- Profile: default (10GB memory limit)
+- Profile: default (1.2 GB per-query / 1.8 GB per-user memory limit; external spill at 600 MB)
 - Network: allow all (`::/0`)
 - Quota: unlimited
 

@@ -43,6 +43,7 @@ def test_signoz_roundtrip_posts_otlp_log_and_queries_nonce(monkeypatch) -> None:
         return 1
 
     monkeypatch.setattr(probe, "_clickhouse_count", fake_count)
+    monkeypatch.setattr(probe, "_clickhouse_error_count", lambda *_a, **_kw: 0)
 
     result = probe.run_signoz_roundtrip("nonce-1")
 
@@ -305,6 +306,7 @@ def _signoz_resource(monkeypatch, *, env: str = "staging", iac_ref: str | None =
         probe, "_post_json", lambda _url, payload, **_kw: posted.append(payload)
     )
     monkeypatch.setattr(probe, "_clickhouse_count", lambda *_args: 1)
+    monkeypatch.setattr(probe, "_clickhouse_error_count", lambda *_args, **_kw: 0)
 
     probe.run_signoz_roundtrip("nonce-1")
 
@@ -577,3 +579,16 @@ def test_run_in_process_isolates_rotated_env_and_avoids_subprocess(
         "http://prefect-v1:4200/api/work_pools/filter",
         "http://prefect-v2:4200/api/work_pools/filter",
     ]
+
+
+def test_signoz_roundtrip_fails_closed_when_code_241_increases(monkeypatch) -> None:
+    monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "staging")
+    monkeypatch.setenv("SIGNOZ_OTLP_LOGS_URL", "http://collector/v1/logs")
+    monkeypatch.setenv("SIGNOZ_CLICKHOUSE_URL", "http://clickhouse:8123")
+    monkeypatch.setattr(probe, "_post_json", lambda *_a, **_kw: {})
+    monkeypatch.setattr(probe, "_clickhouse_count", lambda *_a, **_kw: 1)
+    readings = iter((2, 3))
+    monkeypatch.setattr(probe, "_clickhouse_error_count", lambda *_a, **_kw: next(readings))
+
+    with pytest.raises(RuntimeError, match="Code: 241.*2 -> 3"):
+        probe.run_signoz_roundtrip("nonce-241")

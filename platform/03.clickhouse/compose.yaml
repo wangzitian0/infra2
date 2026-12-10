@@ -77,9 +77,9 @@ services:
       - CLICKHOUSE_DB=signoz
       - CLICKHOUSE_USER=default
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
+      - MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,background_thread:true
     volumes:
       - ${DATA_PATH}/data:/var/lib/clickhouse
-      - ${DATA_PATH}/logs:/var/log/clickhouse-server
       - ${DATA_PATH}/user_scripts:/var/lib/clickhouse/user_scripts:ro
       # Config is rendered into DATA_PATH so it persists across redeploys.
       - ${DATA_PATH}/config.xml:/etc/clickhouse-server/config.xml:ro

@@ -212,25 +212,48 @@ def _derive_otlp_signal_url(logs_url: str, suffix: str) -> str:
     return f"{stripped}{suffix}"
 
 
+SIGNOZ_CODE_241 = 241
+
+
+def _clickhouse_error_count(clickhouse_url: str, *, code: int = SIGNOZ_CODE_241) -> int:
+    body = _clickhouse_query(
+        _normalize_url(clickhouse_url),
+        f"SELECT coalesce(sum(value), 0) FROM system.errors WHERE code = {int(code)}",
+    ).strip()
+    if not body:
+        return 0
+    return int(body.splitlines()[0].strip())
+
+
 def run_signoz_roundtrip(nonce: str) -> ProbeResult:
-    logs_url = _getenv(
-        "SIGNOZ_OTLP_LOGS_URL",
-        "http://platform-signoz-otel-collector:4318/v1/logs",
+    logs_url = _normalize_url(
+        _getenv(
+            "SIGNOZ_OTLP_LOGS_URL",
+            "http://platform-signoz-otel-collector:4318/v1/logs",
+        )
     )
-    traces_url = _getenv("SIGNOZ_OTLP_TRACES_URL") or _derive_otlp_signal_url(
-        logs_url, "/v1/traces"
+    traces_url = _normalize_url(
+        _getenv("SIGNOZ_OTLP_TRACES_URL")
+        or _derive_otlp_signal_url(logs_url, "/v1/traces")
     )
-    metrics_url = _getenv("SIGNOZ_OTLP_METRICS_URL") or _derive_otlp_signal_url(
-        logs_url, "/v1/metrics"
+    metrics_url = _normalize_url(
+        _getenv("SIGNOZ_OTLP_METRICS_URL")
+        or _derive_otlp_signal_url(logs_url, "/v1/metrics")
     )
-    clickhouse_url = _getenv(
-        "SIGNOZ_CLICKHOUSE_URL",
-        "http://platform-clickhouse:8123",
+    clickhouse_url = _normalize_url(
+        _getenv(
+            "SIGNOZ_CLICKHOUSE_URL",
+            "http://platform-clickhouse:8123",
+        )
     )
     deploy_env = _deploy_env()
-    _post_json(logs_url, _signoz_log_payload(nonce, deploy_env), timeout=5.0)
-    _post_json(traces_url, _signoz_trace_payload(nonce, deploy_env), timeout=5.0)
-    _post_json(metrics_url, _signoz_metric_payload(nonce, deploy_env), timeout=5.0)
+    log_payload = _signoz_log_payload(nonce, deploy_env)
+    trace_payload = _signoz_trace_payload(nonce, deploy_env)
+    metric_payload = _signoz_metric_payload(nonce, deploy_env)
+    before_code_241 = _clickhouse_error_count(clickhouse_url, code=SIGNOZ_CODE_241)
+    _post_json(logs_url, log_payload, timeout=5.0)
+    _post_json(traces_url, trace_payload, timeout=5.0)
+    _post_json(metrics_url, metric_payload, timeout=5.0)
 
     log_query = (
         "SELECT count() FROM signoz_logs.distributed_logs_v2 "
@@ -261,6 +284,12 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
         clickhouse_url,
         (("logs", log_query), ("traces", trace_query), ("metrics", metric_query)),
     )
+    after_code_241 = _clickhouse_error_count(clickhouse_url, code=SIGNOZ_CODE_241)
+    if after_code_241 > before_code_241:
+        raise RuntimeError(
+            "clickhouse memory limit errors (Code: 241) increased during roundtrip: "
+            f"{before_code_241} -> {after_code_241}"
+        )
     return ProbeResult(
         backend="signoz",
         nonce=nonce,
