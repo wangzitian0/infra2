@@ -83,7 +83,7 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 
 ### 5.2 资源 tier
 
-- staging 跑最低资源 tier。The `cpu_shares` value of each tier: `common/deploy/routing.py`. Guard for memory limits: `tools/lint_compose_resource_limits.py`.
+- staging 跑最低资源 tier。The `cpu_shares` value of each tier: `common/deploy/routing.py` `CPU_SHARES_BY_TIER`. Every deploy path passes it to compose as `TIER_CPU_SHARES`. Guard for memory limits: `tools/lint_compose_resource_limits.py`.
 - **天花板必须设在观测峰值之上**——限到峰值以下会触发 OOM 重启循环,比不限更糟。
 - **prod ≤ 50% 是封顶**,配 `mem_reservation` 保底;overcommit 允许,只要 reservation 之和 ≤ 整机。其余 tier 不设 reservation。
 - 新增服务的 compose **必须**带 `mem_limit` + `cpu_shares`;禁止无限额服务上 prod。

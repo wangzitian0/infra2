@@ -45,6 +45,23 @@ def to_environment_tier(value: str | EnvironmentTier) -> EnvironmentTier:
     return resolve_tier(value, github_actions=False)
 
 
+#: The CPU weight (``cpu_shares``) of each tier on the shared host (``ops.standards.md`` §5.2).
+#: A compose reads it as ``${TIER_CPU_SHARES}``; every deploy path sets it from this table.
+CPU_SHARES_BY_TIER: dict[EnvironmentTier, int] = {
+    EnvironmentTier.PRODUCTION: 1024,
+    EnvironmentTier.STAGING: 512,
+    EnvironmentTier.PREVIEW: 256,
+}
+
+
+def tier_cpu_shares(env: str | EnvironmentTier) -> int | None:
+    """The CPU weight of ``env``, or ``None`` for a tier that does not run on the host."""
+    try:
+        return CPU_SHARES_BY_TIER.get(to_environment_tier(env))
+    except ValueError:
+        return None
+
+
 _DEFAULT_BASE_DOMAIN = "zitian.party"
 _SLUG_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]*\Z")
 
@@ -153,14 +170,14 @@ def derive_preview_coordinates(
             EnvironmentTier.PREVIEW,
             CANARY_SLOT,
             f"-{CANARY_SLOT}",
-            256,
+            CPU_SHARES_BY_TIER[EnvironmentTier.PREVIEW],
         )
     else:
         canonical_tier = to_environment_tier(tier)
         if canonical_tier is EnvironmentTier.PRODUCTION:
-            deployment_environment, suffix, cpu_shares = "production", "", 1024
+            deployment_environment, suffix = "production", ""
         elif canonical_tier is EnvironmentTier.STAGING:
-            deployment_environment, suffix, cpu_shares = "staging", "-staging", 512
+            deployment_environment, suffix = "staging", "-staging"
         else:
             if is_preview_alias(raw_tier):
                 slot_label = _canonicalize_preview_alias(raw_tier)
@@ -170,11 +187,11 @@ def derive_preview_coordinates(
                 slot_label = f"preview-{slot_str}"
             else:
                 slot_label = "preview"
-            deployment_environment, suffix, cpu_shares = (
-                slot_label,
-                f"-{slot_label}",
-                256,
-            )
+            deployment_environment, suffix = slot_label, f"-{slot_label}"
+        # A local or CI tier does not run on the host; it keeps the Preview weight.
+        cpu_shares = CPU_SHARES_BY_TIER.get(
+            canonical_tier, CPU_SHARES_BY_TIER[EnvironmentTier.PREVIEW]
+        )
 
     db_name = re.sub(r"[^a-z0-9_]", "_", slug.lower()) + "_preview"
     return PreviewStackCoordinates(

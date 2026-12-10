@@ -8,7 +8,7 @@
 | Concern | Owner |
 |---|---|
 | Service topology, network boundary, memory ceiling (`mem_limit`) | `truealpha/truealpha/20.data_engine/compose.yaml` |
-| Deployment inputs, CPU weight (`TIER_CPU_SHARES`), S3 loopback ports (`_MINIO_S3_PORTS`), runtime verification | `truealpha/truealpha/20.data_engine/deploy.py` |
+| Deployment inputs, S3 loopback ports (`_MINIO_S3_PORTS`), runtime verification | `truealpha/truealpha/20.data_engine/deploy.py` |
 | Required Vault fields, boot validation, proof commands | `truealpha/truealpha/20.data_engine/README.md` |
 | PostgreSQL environment endpoint | `truealpha/truealpha/01.postgres/deploy.py` |
 | Scheduled universes and cadence of each environment | `truealpha` repository, `environment_contract.v1.json` |

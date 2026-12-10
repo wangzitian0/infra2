@@ -309,7 +309,6 @@ class DataEngineDeployer(Deployer):
         return {
             "TA_POSTGRES_PORT": cls._POSTGRES_PORTS.get(environment, "0"),
             "TA_MINIO_S3_PORT": cls._MINIO_S3_PORTS.get(environment, "0"),
-            "TIER_CPU_SHARES": "512" if environment == "staging" else "1024",
             # truealpha#854: the moomoo origins soaked on staging and were proven on a
             # manual forced TOPT tick there (2026-09-16 11:08Z, truealpha#874). Production
             # turns them on through this reviewed change (part of CONFIGURATION_SHA256: a

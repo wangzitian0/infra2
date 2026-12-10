@@ -596,6 +596,7 @@ def build_fixed_env_vars(
 
     deployer_cls = load_deployer_class(service)
     if deployer_cls is not None:
+        env_vars.update(deployer_cls.tier_cpu_env(deploy_environment))
         env_vars.update(
             deployer_cls.compose_env_overrides(
                 env=deploy_environment, domain=domain, env_suffix=cfg.env_suffix
