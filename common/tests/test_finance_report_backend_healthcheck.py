@@ -17,8 +17,11 @@ def _assert_health_and_entrypoint(doc: dict) -> None:
     healthcheck = backend.get("healthcheck") or {}
     joined = " ".join(str(part) for part in (healthcheck.get("test") or []))
     assert "http://127.0.0.1:8000/health" in joined
+    assert "--max-time 12" in joined
     assert "/livez" not in joined
     assert healthcheck.get("start_interval") == "5s"
+    assert healthcheck.get("timeout") == "15s"
+    assert healthcheck.get("retries") == 5
     assert backend.get("command") == ["/bin/bash", "/app/scripts/entrypoint.sh"]
 
 
