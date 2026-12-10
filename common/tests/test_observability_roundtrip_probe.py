@@ -588,7 +588,9 @@ def test_signoz_roundtrip_fails_closed_when_code_241_increases(monkeypatch) -> N
     monkeypatch.setattr(probe, "_post_json", lambda *_a, **_kw: {})
     monkeypatch.setattr(probe, "_clickhouse_count", lambda *_a, **_kw: 1)
     readings = iter((2, 3))
-    monkeypatch.setattr(probe, "_clickhouse_error_count", lambda *_a, **_kw: next(readings))
+    monkeypatch.setattr(
+        probe, "_clickhouse_error_count", lambda *_a, **_kw: next(readings)
+    )
 
     with pytest.raises(RuntimeError, match="Code: 241.*2 -> 3"):
         probe.run_signoz_roundtrip("nonce-241")
