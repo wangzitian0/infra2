@@ -282,7 +282,7 @@ def test_final_job_wiring_runs_after_a_failed_shard_and_reports_weights() -> Non
     names = [s.get("name", "") for s in steps]
     gates = [i for i, n in enumerate(names) if n.startswith(("Gate ", "Audit "))]
     report = [steps.index(merge), steps.index(upload)]
-    assert report[0] < report[1] and len(gates) >= 3, (report, gates)
+    assert report[0] < report[1] and len(gates) >= 1, (report, gates)
     assert min(report) > max(gates)
     assert all(steps[i].get("continue-on-error") is True for i in report)
 

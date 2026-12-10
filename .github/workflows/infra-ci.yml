@@ -141,7 +141,7 @@ jobs:
             else
               echo "has_1password=false" >> "$GITHUB_OUTPUT"
             fi
-            if echo "$changed" | grep -qE '(^|/)(vault-agent\.hcl|secrets\.ctmpl|env\.manifest\.json|.*compose.*\.ya?ml)$|^(common/security/|common/deploy/|tools/ci_runner\.py$|\.github/workflows/infra-ci\.yml$)'; then
+            if echo "$changed" | grep -qE '(^|/)(vault-agent\.hcl|vault-policy\.hcl|secrets\.ctmpl|env\.manifest\.json|.*compose.*\.ya?ml)$|^(common/security/|common/deploy/|common/gate/ci_runner\.py$|tools/ci_runner\.py$|\.github/workflows/infra-ci\.yml$)'; then
               echo "has_vault=true" >> "$GITHUB_OUTPUT"
             else
               echo "has_vault=false" >> "$GITHUB_OUTPUT"
@@ -151,7 +151,7 @@ jobs:
             else
               echo "has_deployers=false" >> "$GITHUB_OUTPUT"
             fi
-            if echo "$changed" | grep -qE '^(common/deploy/promotion_guard\.py$|common/deploy/stage_record.*\.py$|tools/promotion_probe\.py$|\.github/workflows/infra-ci\.yml$)'; then
+            if echo "$changed" | grep -qE '^(common/deploy/promotion_guard\.py$|common/deploy/reconcile_iac_inputs\.py$|common/deploy/stage_record.*\.py$|tools/promotion_probe\.py$|\.github/workflows/infra-ci\.yml$)'; then
               echo "has_promotion_guard=true" >> "$GITHUB_OUTPUT"
             else
               echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
