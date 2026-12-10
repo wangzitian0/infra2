@@ -977,6 +977,48 @@ def test_duplicate_state_issues_are_all_closed_on_resolution() -> None:
     assert out.action == RESOLVED and api.open_titles() == []
 
 
+def test_a_cleared_state_issue_keeps_the_findings_that_were_paged() -> None:
+    """A closed page issue is the only record of what was paged (#2367): the clear
+    notice keeps the finding names, the time of the page and the run that paged."""
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["vault:a", "vault:b"])
+    clearing_run = {**SCHEDULED, "GITHUB_RUN_ID": "456"}
+
+    out = run_day(api, ch, 2, keys=[], env=clearing_run)
+
+    assert out.action == RESOLVED and api.issues[101]["state"] == "closed"
+    body = api.issues[101]["body"]
+    assert "gone in https://github.com/wangzitian0/infra2/actions/runs/456" in body
+    assert "first paged 2026-10-05 15:17 (UTC+8)" in body
+    assert "- `vault:a`\n- `vault:b`" in body
+    assert "- Paged by: https://github.com/wangzitian0/infra2/actions/runs/123" in body
+    # The record is text: the body is not state, so a relapse is a new incident.
+    assert pd.is_cleared(body, JOB) and pd.parse_marker(body, JOB) is None
+
+
+def test_a_cleared_state_issue_counts_the_findings_that_were_not_stored(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(pd, "MAX_STORED_KEYS", 2)
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["A", "B", "C"])
+
+    run_day(api, ch, 2, keys=[])
+
+    assert "- `A`\n- `B`\n- ...and 1 more" in api.issues[101]["body"]
+
+
+def test_a_marker_from_before_the_paging_run_was_recorded_still_reads() -> None:
+    """An open state issue written before #2367 has no `run`: it stays state."""
+    old = State(pd.fingerprint(JOB, ["k"]), ("k",), 100, 50, 1)
+    marker = pd.encode_marker(JOB, old, 1)
+
+    assert '"run"' not in marker
+    assert pd.parse_marker(marker, JOB) == old
+    with_run = State(old.fingerprint, old.keys, 100, 50, 1, "https://ci.test/runs/1")
+    assert pd.parse_marker(pd.encode_marker(JOB, with_run, 1), JOB) == with_run
+
+
 def test_state_is_per_job() -> None:
     api, ch = FakeIssues(), Channels()
     run_day(api, ch, 1, keys=["A"])
