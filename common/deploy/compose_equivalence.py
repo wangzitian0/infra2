@@ -23,6 +23,10 @@ Normalizations (the intended differences, from the infra2-sdk#238 design):
 - An ``x-vault`` service: the hand entrypoint ends in ``exec <command>``; the compiled
   one runs ``exec "$@"`` with ``command``. The check proves both run the same process,
   then drops ``entrypoint`` and ``command``.
+- Baseline compiler defaults injected by ``compose_rules._apply_service_defaults``
+  (``init: True``, ``pids_limit`` ``1024``/``2048``,
+  ``oom_score_adj: "${TIER_OOM_SCORE_ADJ:-0}"``) are dropped when absent in the hand
+  base service; mismatches when present are still reported.
 - Labels compare as a sorted list. A list-form ``environment`` compares as a mapping.
 """
 
@@ -245,6 +249,22 @@ def equivalence_problems(
                 spec["labels"] = _labels(spec["labels"])
             if "environment" in spec:
                 spec["environment"] = _environment(spec["environment"])
+    for name, compiled_spec in pair.compiled["services"].items():
+        hand_spec = pair.base["services"].get(name)
+        if not isinstance(compiled_spec, dict) or not isinstance(hand_spec, dict):
+            continue
+        if "init" not in hand_spec and compiled_spec.get("init") is True:
+            compiled_spec.pop("init", None)
+        if "pids_limit" not in hand_spec and compiled_spec.get("pids_limit") in (
+            1024,
+            2048,
+        ):
+            compiled_spec.pop("pids_limit", None)
+        if (
+            "oom_score_adj" not in hand_spec
+            and compiled_spec.get("oom_score_adj") == "${TIER_OOM_SCORE_ADJ:-0}"
+        ):
+            compiled_spec.pop("oom_score_adj", None)
     _diff(pair.compiled, pair.base, "", pair.problems)
     return pair.problems
 

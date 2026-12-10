@@ -62,6 +62,42 @@ def tier_cpu_shares(env: str | EnvironmentTier) -> int | None:
         return None
 
 
+OOM_SCORE_ADJ_BY_TIER: dict[EnvironmentTier, int] = {
+    EnvironmentTier.PRODUCTION: 0,
+    EnvironmentTier.STAGING: 500,
+    EnvironmentTier.PREVIEW: 800,
+}
+
+#: Staging CPU core caps per compose path; ``0`` leaves all other stacks/tiers uncapped.
+STAGING_CPU_LIMIT_BY_COMPOSE_PATH: dict[str, str] = {
+    "platform/03.s3/compose.yaml": "1.0",
+    "truealpha/truealpha/01.postgres/compose.yaml": "2.0",
+    "finance_report/finance_report/01.postgres/compose.yaml": "2.0",
+    "truealpha/truealpha/20.data_engine/compose.yaml": "1.5",
+    "platform/23.prefect/compose.yaml": "1.5",
+}
+
+
+def tier_oom_score_adj(env: str | EnvironmentTier) -> int | None:
+    """The kernel ``oom_score_adj`` of ``env``, or ``None`` for unknown tiers."""
+    try:
+        return OOM_SCORE_ADJ_BY_TIER.get(to_environment_tier(env))
+    except ValueError:
+        return None
+
+
+def tier_cpu_limit(env: str | EnvironmentTier, compose_path: str | None) -> str | None:
+    """The Compose ``cpus`` limit for ``(env, compose_path)``; ``"0"`` leaves CPU uncapped."""
+    try:
+        tier = to_environment_tier(env)
+    except ValueError:
+        return None
+    if tier is EnvironmentTier.STAGING and compose_path:
+        normalized = str(compose_path).strip().lstrip("./").replace("\\", "/")
+        return STAGING_CPU_LIMIT_BY_COMPOSE_PATH.get(normalized, "0")
+    return "0"
+
+
 _DEFAULT_BASE_DOMAIN = "zitian.party"
 _SLUG_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]*\Z")
 

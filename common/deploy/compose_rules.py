@@ -275,7 +275,8 @@ def _vault_sidecar(
         "environment": environment,
         "healthcheck": {
             "test": ["CMD-SHELL", _dollar(_SIDECAR_HEALTHCHECK)],
-            "interval": "30s",
+            "interval": "120s",
+            "start_interval": "2s",
             "timeout": "5s",
             "retries": 12,
             "start_period": "10s",
@@ -656,7 +657,17 @@ def _add_healthy_dependency(spec: dict[str, Any], dep_name: str) -> None:
         depends[dep_name] = {"condition": "service_healthy"}
 
 
-def _apply_service_defaults(spec: dict[str, Any]) -> None:
+_HIGH_THREAD_KEYWORDS = (
+    "postgres",
+    "clickhouse",
+    "authentik",
+    "dagster",
+    "data-engine",
+    "data_engine",
+)
+
+
+def _apply_service_defaults(spec: dict[str, Any], svc_name: str = "") -> None:
     spec.setdefault("restart", "always")
     spec.setdefault(
         "logging",
@@ -664,6 +675,14 @@ def _apply_service_defaults(spec: dict[str, Any]) -> None:
     )
     if "network_mode" not in spec:
         spec.setdefault("networks", [_NETWORK])
+    if spec.get("pid") != "host":
+        spec.setdefault("init", True)
+    hint = (
+        f"{svc_name} {spec.get('image', '')} {spec.get('container_name', '')}".lower()
+    )
+    default_pids = 2048 if any(k in hint for k in _HIGH_THREAD_KEYWORDS) else 1024
+    spec.setdefault("pids_limit", default_pids)
+    spec.setdefault("oom_score_adj", "${TIER_OOM_SCORE_ADJ:-0}")
 
 
 def _compile_mapping(
@@ -786,8 +805,8 @@ def _compile_mapping(
                 f"service name {_PREVIEW_REDIS!r} is reserved in preview"
             )
         out_services[_PREVIEW_REDIS] = _preview_redis(redis_container)
-    for spec in out_services.values():
-        _apply_service_defaults(spec)
+    for svc_name, spec in out_services.items():
+        _apply_service_defaults(spec, svc_name)
     doc["services"] = out_services
     if mode == "preview" and wants_db:
         db_volumes = doc.setdefault("volumes", {})

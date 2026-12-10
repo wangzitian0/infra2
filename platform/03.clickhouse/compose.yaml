@@ -64,6 +64,7 @@ services:
     # OOM killer. This is the container backstop; sized larger than op-ch because
     # signoz ingestion is the heavier consumer.
     init: true
+    pids_limit: 2048
     mem_limit: 3584m
     # Compete below production workloads under shared-host CPU contention.
     cpu_shares: 512

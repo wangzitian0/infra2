@@ -19,6 +19,7 @@ services:
     restart: always
     mem_limit: 2g
     mem_reservation: 256m
+    cpus: ${TIER_CPU_LIMIT:-0}
     environment:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_HEALTH_ENDPOINT_ENABLE: "true"

@@ -298,17 +298,32 @@ class Deployer:
 
     @classmethod
     def tier_cpu_env(cls, env_name: str) -> dict[str, str]:
-        """``TIER_CPU_SHARES`` of ``env_name`` when the compose of this stack reads it.
-        A stack that does not read it gets nothing, so its config hash stays."""
-        from common.deploy.routing import tier_cpu_shares
-
-        shares = tier_cpu_shares(env_name)
-        if not cls.compose_path or shares is None:
-            return {}
+        """Tier isolation env vars read by this stack's compose or ``x-infra2`` defaults.
+        A stack that does not read a var gets nothing, so its config hash stays."""
         from common.core.constants import REPO_ROOT
+        from common.deploy.compose_compile import has_x_infra2
+        from common.deploy.routing import (
+            tier_cpu_limit,
+            tier_cpu_shares,
+            tier_oom_score_adj,
+        )
 
+        if not cls.compose_path:
+            return {}
         text = (REPO_ROOT / cls.compose_path).read_text(encoding="utf-8")
-        return {"TIER_CPU_SHARES": str(shares)} if "${TIER_CPU_SHARES" in text else {}
+        result: dict[str, str] = {}
+        shares = tier_cpu_shares(env_name)
+        if shares is not None and "${TIER_CPU_SHARES" in text:
+            result["TIER_CPU_SHARES"] = str(shares)
+        oom_adj = tier_oom_score_adj(env_name)
+        if oom_adj is not None and (
+            "${TIER_OOM_SCORE_ADJ" in text or has_x_infra2(text)
+        ):
+            result["TIER_OOM_SCORE_ADJ"] = str(oom_adj)
+        cpu_limit = tier_cpu_limit(env_name, cls.compose_path)
+        if cpu_limit is not None and "${TIER_CPU_LIMIT" in text:
+            result["TIER_CPU_LIMIT"] = cpu_limit
+        return result
 
     @classmethod
     def compose_env_overrides(

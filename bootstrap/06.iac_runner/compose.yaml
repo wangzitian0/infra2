@@ -57,13 +57,15 @@ services:
             wget -q -T 3 --header="X-Vault-Token: $$(cat /vault/.token)" "$$VAULT_ADDR/v1/auth/token/lookup-self" -O /dev/null || exit 1
             touch /tmp/.vault_hc
           fi
-      interval: 30s
+      interval: 120s
+      start_interval: 2s
       timeout: 5s
       retries: 3
       start_period: 10s
 
   iac-runner:
     init: true
+    pids_limit: 1024
     mem_limit: 3g
     build:
       context: ../..
