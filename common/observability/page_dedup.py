@@ -633,18 +633,26 @@ def _change_comment(decision: Decision, identity: Identity, run_url: str) -> str
 def _cleared_record(state: State | None) -> list[str]:
     """What a cleared state issue keeps of its last page (#2367): the finding names
     (never readings), when that set was first paged and the run that paged it. The
-    closed issue is the only record of the page once the run log is gone."""
+    closed issue is the only record of the page once the run log is gone.
+
+    It is text only and never stops the clear: a time that cannot be shown is left
+    out, and the list has the bound of the open body (``MAX_STORED_KEYS``)."""
     if state is None:
         return []
-    paged = datetime.fromtimestamp(state.since, tz=DISPLAY_TIMEZONE)
+    try:
+        paged = datetime.fromtimestamp(state.since, tz=DISPLAY_TIMEZONE)
+        when = f"this set was first paged {paged:%Y-%m-%d %H:%M} (UTC+8)"
+    except (OverflowError, OSError, ValueError):
+        when = "the time of the page is not readable"
+    shown = state.keys[:MAX_STORED_KEYS]
+    more = max(state.total, len(state.keys)) - len(shown)
     lines = [
         "",
-        "Findings that were paged (names only, never readings), first paged "
-        f"{paged:%Y-%m-%d %H:%M} (UTC+8):",
-        *(f"- `{key}`" for key in state.keys),
+        f"Findings of the last page (names only, never readings); {when}:",
+        *(f"- `{key}`" for key in shown),
     ]
-    if state.total > len(state.keys):
-        lines.append(f"- ...and {state.total - len(state.keys)} more")
+    if more > 0:
+        lines.append(f"- ...and {more} more")
     return [*lines, "", f"- Paged by: {state.run or '(not recorded)'}"]
 
 

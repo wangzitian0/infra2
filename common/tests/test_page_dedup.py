@@ -1008,6 +1008,21 @@ def test_a_cleared_state_issue_counts_the_findings_that_were_not_stored(
     assert "- `A`\n- `B`\n- ...and 1 more" in api.issues[101]["body"]
 
 
+def test_a_marker_with_an_unreadable_time_still_clears() -> None:
+    """The kept record is text only: a hand-edited `since` never stops the clear."""
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["A"])
+    state = pd.parse_marker(api.issues[101]["body"], JOB)
+    odd = State(state.fingerprint, state.keys, 10**18, state.incident_since, 1)
+    api.issues[101]["body"] = pd.encode_marker(JOB, odd, 1)
+
+    out = run_day(api, ch, 2, keys=[])
+
+    assert (out.action, out.exit_code) == (RESOLVED, 0)
+    assert api.issues[101]["state"] == "closed"
+    assert "- `A`" in api.issues[101]["body"]
+
+
 def test_a_marker_from_before_the_paging_run_was_recorded_still_reads() -> None:
     """An open state issue written before #2367 has no `run`: it stays state."""
     old = State(pd.fingerprint(JOB, ["k"]), ("k",), 100, 50, 1)
