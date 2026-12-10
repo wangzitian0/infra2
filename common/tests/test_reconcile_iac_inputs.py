@@ -123,6 +123,20 @@ def test_plan_ignores_app_fixed_deploy_without_version_ref() -> None:
     assert plan.services == []
 
 
+def test_plan_surfaces_manual_bootstrap_services_without_silent_drop() -> None:
+    plan = build_plan(
+        [
+            "bootstrap/05.vault/unsealer.py",
+            "bootstrap/06.iac_runner/webhook_server.py",
+        ]
+    )
+
+    assert plan.manual_bootstrap_services == ["bootstrap/vault"]
+    assert plan.to_dict()["manual_bootstrap_services"] == ["bootstrap/vault"]
+    assert "bootstrap/iac-runner" not in plan.manual_bootstrap_services
+    assert plan.services == []
+
+
 def test_plan_selects_app_when_repos_yaml_or_app_dir_changes() -> None:
     plan = build_plan(["finance_report/finance_report/10.app/compose.yaml"])
 

@@ -183,6 +183,7 @@ class ReconcilePlan:
     not_yet_in_production: list[str] = field(default_factory=list)
     app_release_tags: dict[str, str] = field(default_factory=dict)
     canary_version_ref: str = ""
+    manual_bootstrap_services: list[str] = field(default_factory=list)
 
     @property
     def services(self) -> list[str]:
@@ -199,6 +200,7 @@ class ReconcilePlan:
             "prod_services": self.prod_services,
             "not_yet_in_production": self.not_yet_in_production,
             "app_release_tags": dict(self.app_release_tags),
+            "manual_bootstrap_services": self.manual_bootstrap_services,
         }
 
 
@@ -1960,7 +1962,18 @@ def build_plan(
         if repos_selected and HARNESS_REPOS_PATH in dropped:
             dropped.remove(HARNESS_REPOS_PATH)
 
+    manual_bootstrap_services: list[str] = []
     for service, reason in sorted(decision.selected.items()):
+        if service.startswith("bootstrap/"):
+            if service == "bootstrap/iac-runner":
+                ignored[service] = "managed by Wave 0 iac-runner bootstrap"
+            else:
+                manual_bootstrap_services.append(service)
+                ignored[service] = (
+                    "manual L1 bootstrap service (not automated by Wave 0 or deploy_v2; "
+                    "requires explicit owner-approved deploy)"
+                )
+            continue
         try:
             spec = service_spec(service)
         except ValueError:
@@ -2012,6 +2025,7 @@ def build_plan(
             )
             else ""
         ),
+        manual_bootstrap_services=sorted(manual_bootstrap_services),
     )
 
 
@@ -2907,6 +2921,12 @@ def plan_train(
         after=args.after,
         app_release_tags=tag_overrides,
     )
+    if plan.manual_bootstrap_services:
+        print(
+            "::warning::Unautomated L1 bootstrap service(s) changed: "
+            + ", ".join(plan.manual_bootstrap_services)
+            + " — requires explicit owner-approved bootstrap deploy."
+        )
     commands = build_deploy_commands(
         plan, iac_ref=args.after, domain=args.domain, timeout=args.timeout
     )
