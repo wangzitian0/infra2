@@ -693,7 +693,9 @@ def test_failures_older_than_the_window_do_not_fail_the_pillar() -> None:
 def test_last_failure_is_compared_with_the_window(
     fail_age: int, expected_ok: bool
 ) -> None:
-    report = _monitoring_report(_signal(fail_age=fail_age, ok_age=30))
+    report = _monitoring_report(
+        _signal(fail_age=fail_age, ok_age=30), environment="production"
+    )
 
     assert report.monitoring.ok is expected_ok
     assert report.all_ok is expected_ok
@@ -815,9 +817,19 @@ def test_the_failure_window_follows_max_age_seconds() -> None:
     """One window scopes traces, logs and the ledger failure time."""
     signal = _signal(fail_age=5000, ok_age=60)
 
-    assert _monitoring_report(signal).monitoring.ok is True
-    assert _monitoring_report(signal, max_age_seconds=7200).monitoring.ok is False
-    assert _monitoring_report(signal, max_age_seconds=4999).monitoring.ok is True
+    assert _monitoring_report(signal, environment="production").monitoring.ok is True
+    assert (
+        _monitoring_report(
+            signal, environment="production", max_age_seconds=7200
+        ).monitoring.ok
+        is False
+    )
+    assert (
+        _monitoring_report(
+            signal, environment="production", max_age_seconds=4999
+        ).monitoring.ok
+        is True
+    )
 
 
 def test_the_pillar_reads_the_fields_the_writer_writes() -> None:
@@ -838,8 +850,52 @@ def test_the_pillar_reads_the_fields_the_writer_writes() -> None:
     recent_restart = entry_after_restart_at(WINDOW // 2)
 
     assert old_restart["fail"] == recent_restart["fail"] == 1
-    assert _monitoring_report(old_restart).monitoring.ok is True
-    assert _monitoring_report(recent_restart).monitoring.ok is False
+    assert (
+        _monitoring_report(old_restart, environment="production").monitoring.ok is True
+    )
+    assert (
+        _monitoring_report(recent_restart, environment="production").monitoring.ok
+        is False
+    )
+    assert (
+        _monitoring_report(recent_restart, environment="staging").monitoring.ok is True
+    )
+
+
+def test_staging_steady_recovery_requires_clean_soak_and_fresh_ok_and_never_relaxes_prod() -> (
+    None
+):
+    from common.observability.canary_verify import (
+        STAGING_RECOVERY_MAX_OK_AGE_SECONDS,
+        STAGING_RECOVERY_SOAK_SECONDS,
+    )
+
+    assert STAGING_RECOVERY_SOAK_SECONDS == 300
+    assert STAGING_RECOVERY_MAX_OK_AGE_SECONDS == 180
+
+    # 300s clean soak with fresh ok <= 180s recovers on Staging, never on Production.
+    recovered = _signal(ok=371, fail=16, fail_age=330, ok_age=30)
+    st_report = _monitoring_report(recovered, environment="staging")
+    assert st_report.monitoring.ok is True
+    assert "recovered after 300s clean probes" in st_report.monitoring.summary
+    assert (
+        st_report.monitoring.details["ledger_check"]["recovered_steady_state"] is True
+    )
+    assert (
+        _monitoring_report(recovered, environment="production").monitoring.ok is False
+    )
+
+    # Flapping / recent failure (< 300s clean soak) stays red on Staging.
+    flapping = _signal(ok=371, fail=16, fail_age=329, ok_age=30)
+    assert _monitoring_report(flapping, environment="staging").monitoring.ok is False
+
+    # Dead probe runner (ok_age > 180s) stays red even when clean soak >= 300s.
+    stale_ok = _signal(ok=371, fail=16, fail_age=600, ok_age=181)
+    assert _monitoring_report(stale_ok, environment="staging").monitoring.ok is False
+
+    # Active outage (last_ok <= last_fail) stays red.
+    active = _signal(ok=371, fail=16, fail_age=200, ok_age=250)
+    assert _monitoring_report(active, environment="staging").monitoring.ok is False
 
 
 # --- SDK version resolved from the release ref's Canary image pin (#1289, #247) -----

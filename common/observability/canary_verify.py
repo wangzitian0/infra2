@@ -64,6 +64,10 @@ CLOCK_SKEW_TOLERANCE_SECONDS = 60
 # Startup grace after container State.StartedAt to absorb deploy restart probe ticks (#1720, #2306;
 # v3.2.131 Staging probe: 70s x-vault + alembic boot + 60s probe interval + 15s probe timeout = 145s).
 RESTART_GRACE_SECONDS = 150
+# Staging-only clean steady-state soak to clear transient bystander probe ticks (#3347 / #2328-train):
+# 5 consecutive clean 60s probe rounds after lastFailAt with fresh probe runner telemetry (<= 180s).
+STAGING_RECOVERY_SOAK_SECONDS = 300
+STAGING_RECOVERY_MAX_OK_AGE_SECONDS = 180
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -931,15 +935,19 @@ def _evaluate_ledger_signal(
     container_started_at: int | None = None,
     *,
     ledger_day: object = None,
+    allow_steady_recovery: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Fail-closed judgement of one ledger signal (#1223, #1720).
 
     The signal passes when it has at least one ok run and either:
     1. it has no failed run,
-    2. the last failed run is older than the window and the last ok run is inside it, or
+    2. the last failed run is older than the window and the last ok run is inside it,
     3. the last failed run occurred at or before the active container's startup grace
        (`container_started_at + RESTART_GRACE_SECONDS`) and a subsequent ok run is inside
-       the window (`lastOkAt > lastFailAt`).
+       the window (`lastOkAt > lastFailAt`), or
+    4. when ``allow_steady_recovery`` is enabled (Staging only), subsequent clean probes
+       have run without interruption for at least ``STAGING_RECOVERY_SOAK_SECONDS`` and
+       the latest ok probe is at most ``STAGING_RECOVERY_MAX_OK_AGE_SECONDS`` old.
 
     `lastFailAt` and `lastOkAt` are the epoch seconds that the probe runner writes
     (`common.observability.local_ledger`). A signal with failures and a missing or
@@ -996,6 +1004,23 @@ def _evaluate_ledger_signal(
             and ok_in_window
         )
         if not is_restart_failure:
+            clean_soak_seconds = last_ok - last_fail
+            steady_recovered = (
+                allow_steady_recovery
+                and last_ok > last_fail
+                and clean_soak_seconds >= STAGING_RECOVERY_SOAK_SECONDS
+                and -CLOCK_SKEW_TOLERANCE_SECONDS
+                <= ok_age
+                <= STAGING_RECOVERY_MAX_OK_AGE_SECONDS
+            )
+            if steady_recovered:
+                details["recovered_steady_state"] = True
+                details["clean_soak_seconds"] = clean_soak_seconds
+                return (
+                    True,
+                    f"{counts} ({ages}; recovered after {clean_soak_seconds}s clean probes)",
+                    details,
+                )
             return (
                 False,
                 f"{counts}: a run failed within the last {window_seconds}s ({ages})",
@@ -1619,6 +1644,7 @@ def verify_canary(
         window_seconds=max_age_seconds,
         container_started_at=container_started_at,
         ledger_day=ledger_data.get("day", ""),
+        allow_steady_recovery=environment == "staging",
     )
     monitoring_ok = ledger_ok and gating_ok and health_ok and metrics_ok
 
