@@ -126,6 +126,7 @@ def test_finance_report_worker_probe_and_iac_runner_init() -> None:
     )
     assert "/proc/1/cmdline" not in worker_hc
     assert "/proc/[0-9]*/cmdline" in worker_hc
+    assert '"$$f"' in worker_hc
     assert compiled_fr["services"]["prefect-worker"]["init"] is True
 
     iac_doc = yaml.safe_load(
