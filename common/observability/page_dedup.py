@@ -894,7 +894,7 @@ def resolve_page_state(
     api: StateApi | None = None,
 ) -> Outcome:
     """Resolve paged state for a proven clean run."""
-    return dedup_page(
+    outcome = dedup_page(
         env,
         job=job,
         findings=(),
@@ -910,6 +910,115 @@ def resolve_page_state(
         now=now,
         api=api,
     )
+    _close_unconfirmed_record(env, job=job, run_url=run_url, mode=mode, api=api)
+    return outcome
+
+
+# --- a failed run that confirmed nothing (#2367) -------------------------------------------
+
+UNCONFIRMED_TITLE_PREFIX = "ops-checks failed without a finding: "
+
+
+def unconfirmed_title(job: str) -> str:
+    return f"{UNCONFIRMED_TITLE_PREFIX}{job}"
+
+
+def _unconfirmed_records(api: StateApi, job: str, env: Mapping[str, str]) -> list[int]:
+    """The open record issues of the job that the Actions bot or the owner opened."""
+    title, trusted = unconfirmed_title(job), trusted_authors(env)
+    return sorted(
+        issue["number"]
+        for issue in api.open_issues()
+        if issue.get("title") == title
+        and str(issue.get("author", "")).lower() in trusted
+    )
+
+
+def _close_unconfirmed_record(
+    env: Mapping[str, str],
+    *,
+    job: str,
+    run_url: str | None,
+    mode: str | None,
+    api: StateApi | None,
+) -> None:
+    """A clean run ends the unknown: close the job's record of failed runs. Never
+    raises: a record that stays open is closed by the next clean run."""
+    if env.get(DRY_RUN_ENV) == "1":
+        return
+    if (_dedup_run_mode(env) if mode is None else mode) != FULL:
+        return
+    run_url = run_url_from_env(env) if run_url is None else run_url
+    try:
+        api = api or _api_from_env(env)
+        if api is None:
+            return
+        for number in _unconfirmed_records(api, job, env):
+            api.comment(number, f"The job ran clean in {run_url}.")
+            api.close(number)
+            print(f"page dedup [{job}]: closed the record of failed runs #{number}")
+    except Exception as exc:  # noqa: BLE001 - never fail a clean run for a record.
+        print(
+            f"::warning::page dedup [{job}]: the record of failed runs was not "
+            f"closed ({type(exc).__name__}: {exc})"
+        )
+
+
+def record_unconfirmed_failure(
+    env: Mapping[str, str],
+    *,
+    job: str,
+    label: str = "",
+    run_url: str | None = None,
+    mode: str | None = None,
+    now: float | None = None,
+    api: StateApi | None = None,
+) -> bool:
+    """Record a run that failed and confirmed no finding (#2367).
+
+    Such a run did not finish its check, so the state of what the check guards is
+    unknown. It does not page yet: one open issue per job gets one line per run, and
+    #2367 reads those lines before such a run pages. The next clean run closes the
+    issue (``resolve_page_state``). Only a scheduled run or a run on main is recorded
+    (the runs that write page state). It never raises and never touches the page
+    state. Returns whether the run is on record."""
+    what = (
+        f"page dedup [{job}]: the job failed without a confirmed finding -- not paging"
+    )
+    if env.get(DRY_RUN_ENV) == "1":
+        print(f"{what}; dry run, not recorded")
+        return False
+    run_mode = _dedup_run_mode(env) if mode is None else mode
+    if run_mode != FULL:
+        print(f"{what}; not recorded ({run_mode} run)")
+        return False
+    now = time.time() if now is None else now
+    run_url = run_url_from_env(env) if run_url is None else run_url
+    line = f"- {datetime.fromtimestamp(now, tz=DISPLAY_TIMEZONE):%Y-%m-%d %H:%M} (UTC+8): {run_url}"
+    try:
+        api = api or _api_from_env(env)
+        if api is None:
+            raise RuntimeError("no GITHUB_TOKEN or GITHUB_REPOSITORY")
+        numbers = _unconfirmed_records(api, job, env)
+        if numbers:
+            api.comment(numbers[0], line)
+        else:
+            body = "\n".join(
+                [
+                    f"`{label or job}` (`{job}`) failed without a confirmed finding. "
+                    "The check did not finish, so the state of what it guards is "
+                    "unknown. This issue is a record, not a page (#2367).",
+                    "",
+                    "Each such run is one line, here and in the comments:",
+                    line,
+                ]
+            )
+            numbers = [api.create(unconfirmed_title(job), body, ISSUE_LABELS)]
+    except Exception as exc:  # noqa: BLE001 - a record must never fail the alert step.
+        print(f"::warning::{what}; not recorded ({type(exc).__name__}: {exc})")
+        return False
+    print(f"{what}; recorded on #{numbers[0]}")
+    return True
 
 
 _STAGE_PHASES = ("pre", "operation", "post")
@@ -1294,6 +1403,7 @@ __all__ = [
     "main",
     "make_identity",
     "parse_marker",
+    "record_unconfirmed_failure",
     "resolve_page_state",
     "resolve_stage_failure_alert",
     "run_url_from_env",

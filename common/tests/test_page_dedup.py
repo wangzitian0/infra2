@@ -1034,6 +1034,149 @@ def test_a_marker_from_before_the_paging_run_was_recorded_still_reads() -> None:
     assert pd.parse_marker(pd.encode_marker(JOB, with_run, 1), JOB) == with_run
 
 
+# --- a failed run that confirmed nothing (#2367) --------------------------------------------
+
+RECORD_TITLE = f"ops-checks failed without a finding: {JOB}"
+
+
+def _record_run(api, n: int, *, env=SCHEDULED) -> bool:
+    return pd.record_unconfirmed_failure(
+        env,
+        job=JOB,
+        label=LABEL,
+        run_url=f"https://github.com/wangzitian0/infra2/actions/runs/{n}",
+        now=day(n),
+        api=api,
+    )
+
+
+def test_a_failed_run_without_a_finding_is_on_one_open_issue_per_job() -> None:
+    """#2367: the check did not finish. Each such run is one line; nothing pages."""
+    api = FakeIssues()
+
+    assert _record_run(api, 1) is True
+    assert _record_run(api, 2) is True
+
+    assert api.open_titles() == [RECORD_TITLE]
+    issue = api.issues[101]
+    assert (
+        "2026-10-05 15:17 (UTC+8): https://github.com/wangzitian0/infra2/actions/runs/1"
+        in issue["body"]
+    )
+    assert LABEL in issue["body"]
+    assert issue["comments"] == [
+        "- 2026-10-06 15:17 (UTC+8): https://github.com/wangzitian0/infra2/actions/runs/2"
+    ]
+
+
+def test_a_record_never_touches_the_page_state() -> None:
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["A"])
+    paged = dict(api.issues[101])
+
+    assert _record_run(api, 2) is True
+
+    assert api.issues[101] == paged
+    assert sorted(api.open_titles()) == sorted([pd.state_title(JOB), RECORD_TITLE])
+    # the record is not page state: the next run still reads the paged set
+    assert run_day(api, ch, 3, keys=["A"]).action == REPORT
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        BRANCH_DISPATCH,
+        {**SCHEDULED, "GITHUB_EVENT_NAME": "pull_request"},
+        {**SCHEDULED, pd.DRY_RUN_ENV: "1"},
+    ],
+    ids=["branch-dispatch", "pull-request", "dry-run"],
+)
+def test_only_a_scheduled_or_main_run_is_recorded(env) -> None:
+    api = FakeIssues()
+
+    assert _record_run(api, 1, env=env) is False
+    assert api.writes == []
+
+
+def test_a_record_ignores_an_issue_that_the_bot_did_not_open() -> None:
+    api = FakeIssues()
+    api.issues[7] = {
+        "title": RECORD_TITLE,
+        "body": "",
+        "labels": [],
+        "state": "open",
+        "author": "someone-else",
+        "comments": [],
+    }
+
+    assert _record_run(api, 1) is True
+
+    assert api.issues[7]["comments"] == []
+    assert api.open_titles().count(RECORD_TITLE) == 2
+
+
+def _clean_run(api, ch, n: int, *, env=SCHEDULED):
+    return pd.resolve_page_state(
+        env,
+        job=JOB,
+        label=LABEL,
+        deliver_page=ch.page,
+        run_url=f"https://github.com/wangzitian0/infra2/actions/runs/{n}",
+        now=day(n),
+        api=api,
+    )
+
+
+def test_a_clean_run_closes_the_record_of_failed_runs() -> None:
+    """The unknown ends with a clean run: no open issue says the job is still red."""
+    api, ch = FakeIssues(), Channels()
+    _record_run(api, 1)
+
+    out = _clean_run(api, ch, 2)
+
+    assert out.exit_code == 0 and ch.pages == []
+    assert api.open_titles() == []
+    assert api.issues[101]["comments"] == [
+        "The job ran clean in https://github.com/wangzitian0/infra2/actions/runs/2."
+    ]
+    # a later failed run without a finding opens a new record
+    _record_run(api, 3)
+    assert api.open_titles() == [RECORD_TITLE] and 102 in api.issues
+
+
+def test_a_drill_never_closes_the_record() -> None:
+    api, ch = FakeIssues(), Channels()
+    _record_run(api, 1)
+
+    _clean_run(api, ch, 2, env=BRANCH_DISPATCH)
+
+    assert api.open_titles() == [RECORD_TITLE]
+
+
+def test_a_record_that_cannot_be_closed_never_fails_the_clean_run(capsys) -> None:
+    api, ch = FakeIssues(), Channels()
+    _record_run(api, 1)
+    api.fail_ops = {"close"}
+
+    out = _clean_run(api, ch, 2)
+
+    assert out.exit_code == 0
+    assert "::warning::" in capsys.readouterr().out
+    assert api.open_titles() == [RECORD_TITLE]
+
+
+@pytest.mark.parametrize("failing", ["listing", "write"])
+def test_a_record_that_cannot_be_written_never_raises(failing, capsys) -> None:
+    api = FakeIssues()
+    if failing == "listing":
+        api.listing_error = ListingFailed("HTTP 502")
+    else:
+        api.write_error = RuntimeError("HTTP 500")
+
+    assert _record_run(api, 1) is False
+    assert "::warning::" in capsys.readouterr().out
+
+
 def test_state_is_per_job() -> None:
     api, ch = FakeIssues(), Channels()
     run_day(api, ch, 1, keys=["A"])
