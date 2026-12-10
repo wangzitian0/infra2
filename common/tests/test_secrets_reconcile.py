@@ -560,3 +560,83 @@ def test_over_privileged_pages_and_reads_as_its_own_finding() -> None:
     }
     summary = secrets_reconcile_check.page_worthy_summary(report)
     assert "finance_report/app staging: over_privileged=['S3_SECRET_KEY']" in summary
+
+
+def test_reconcile_stores_intersects_environments_with_service_environments(
+    tmp_path, monkeypatch
+) -> None:
+    manifest = {"contract_version": 2, "source": "t", "fields": []}
+    (tmp_path / "m.json").write_text(json.dumps(manifest), encoding="utf-8")
+    prod_only = Service(
+        str(tmp_path), "bootstrap", "iac_runner", (str(tmp_path / "m.json"),), environments=("production",)
+    )
+    staging_only = Service(
+        str(tmp_path), "platform", "alerting", (str(tmp_path / "m.json"),), environments=("staging",)
+    )
+    both = Service(
+        str(tmp_path), "finance_report", "app", (str(tmp_path / "m.json"),), environments=("production", "staging")
+    )
+    monkeypatch.setattr(secrets_reconcile, "resolver_for", _resolver_for_root(tmp_path))
+
+    rows = secrets_reconcile.reconcile_stores(
+        services=(prod_only, staging_only, both),
+        environments=("staging",),
+        store=MemoryBackend(),
+        human=MemoryBackend(),
+    )
+
+    assert [(r["service"], r["env"]) for r in rows] == [
+        ("platform/alerting", "staging"),
+        ("finance_report/app", "staging"),
+    ]
+
+
+def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
+    monkeypatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_runner(args, **_kwargs):
+        calls.append(list(args))
+        cmd = args[-1]
+        if "iac-runner-staging" in cmd:
+            assert "--env staging --no-capacity" in cmd
+            assert "svcs = tuple(s for s in SERVICES" in cmd
+            payload = {
+                "ok": True,
+                "stores": [{"service": "todo_v4_15/app", "env": "staging", "ok": True}],
+                "capacity": None,
+                "rendered": "stg ok",
+            }
+        else:
+            assert "docker exec iac-runner " in cmd
+            assert "--env production" in cmd
+            payload = {
+                "ok": False,
+                "stores": [
+                    {
+                        "service": "platform/redis",
+                        "env": "production",
+                        "missing": ["REDIS_PASSWORD"],
+                        "empty": [],
+                        "unclassified": [],
+                        "stale": [],
+                        "ok": False,
+                    }
+                ],
+                "capacity": {"ok": True, "items": []},
+                "rendered": "prod fail",
+            }
+        return types.SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    report = secrets_reconcile_check.run({"VPS_HOST": "vps"}, runner=fake_runner)
+
+    assert len(calls) == 2
+    assert report["ok"] is False
+    assert [(r["service"], r["env"]) for r in report["stores"]] == [
+        ("platform/redis", "production"),
+        ("todo_v4_15/app", "staging"),
+    ]
+    assert "- platform/redis production: missing=['REDIS_PASSWORD']" in (
+        secrets_reconcile_check.page_worthy_summary(report)
+    )

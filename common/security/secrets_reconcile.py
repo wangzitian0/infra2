@@ -90,7 +90,12 @@ def reconcile_stores(
     for service in services:
         if service.preview:
             continue
-        for env in environments or service.environments:
+        target_envs = (
+            tuple(e for e in service.environments if e in environments)
+            if environments is not None
+            else service.environments
+        )
+        for env in target_envs:
             resolver = resolver_for(service, env, store=store, human=human)
             note = ""
             held: Mapping[str, str] = {}
@@ -266,8 +271,16 @@ def render(
     return "\n".join(lines)
 
 
-def build_report(*, with_capacity: bool = True) -> dict[str, object]:
-    rows = reconcile_stores()
+def build_report(
+    *,
+    with_capacity: bool = True,
+    environments: tuple[str, ...] | None = None,
+) -> dict[str, object]:
+    rows = (
+        reconcile_stores()
+        if environments is None
+        else reconcile_stores(environments=environments)
+    )
     capacity: CapacityReport | None = None
     capacity_error: str | None = None
     trend: dict[str, object] | None = None
@@ -296,8 +309,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-capacity", action="store_true", help="skip the quota readings"
     )
+    parser.add_argument(
+        "--env",
+        action="append",
+        dest="environments",
+        help="restrict reconcile to one environment (repeatable)",
+    )
     args = parser.parse_args(argv)
-    report = build_report(with_capacity=not args.no_capacity)
+    envs = tuple(args.environments) if args.environments else None
+    report = build_report(with_capacity=not args.no_capacity, environments=envs)
     print(json.dumps(report, indent=1) if args.json else report["rendered"])
     return 0 if report["ok"] else 1
 
