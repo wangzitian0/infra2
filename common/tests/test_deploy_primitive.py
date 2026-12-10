@@ -1313,6 +1313,10 @@ def test_deploy_proceeds_when_secret_provisioning_has_no_vault_access(monkeypatc
             raise VaultSecrets.VaultAuthError("VAULT_ROOT_TOKEN not set")
 
         @classmethod
+        def tier_cpu_env(cls, env_name):
+            return {}
+
+        @classmethod
         def compose_env_overrides(cls, *, env, domain, env_suffix):
             return {}
 

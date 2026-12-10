@@ -188,7 +188,10 @@ def derive_preview_coordinates(
             else:
                 slot_label = "preview"
             deployment_environment, suffix = slot_label, f"-{slot_label}"
-        cpu_shares = CPU_SHARES_BY_TIER[canonical_tier]
+        # A local or CI tier does not run on the host; it keeps the Preview weight.
+        cpu_shares = CPU_SHARES_BY_TIER.get(
+            canonical_tier, CPU_SHARES_BY_TIER[EnvironmentTier.PREVIEW]
+        )
 
     db_name = re.sub(r"[^a-z0-9_]", "_", slug.lower()) + "_preview"
     return PreviewStackCoordinates(
