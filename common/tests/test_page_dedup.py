@@ -17,6 +17,7 @@ making a state-read failure suppress the page, each turn these tests red.
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from common.observability.issue_trail import ListingFailed
+from common.observability.issue_trail import GitHubIssues, ListingFailed
 
 from common.observability import page_dedup as pd
 from common.observability.page_dedup import (
@@ -101,12 +102,13 @@ class FakeIssues:
         self.calls.append(("list",))
         if self.listing_error is not None:
             raise self.listing_error
+        # As the real client: the body and the author come only when asked for.
+        extra = ("body", "author") if with_body else ()
         return [
             {
                 "number": number,
                 "title": issue["title"],
-                "body": issue["body"],
-                "author": issue["author"],
+                **{name: issue[name] for name in extra},
             }
             for number, issue in sorted(self.issues.items())
             if issue["state"] == "open"
@@ -1142,6 +1144,37 @@ def test_a_clean_run_closes_the_record_of_failed_runs() -> None:
     # a later failed run without a finding opens a new record
     _record_run(api, 3)
     assert api.open_titles() == [RECORD_TITLE] and 102 in api.issues
+
+
+def test_the_record_finds_its_issue_through_the_real_client() -> None:
+    """The real listing gives the author only together with the body. A record that
+    does not ask for it opens a new issue in each run, and no clean run closes one."""
+    listed = [{"number": 7, "title": RECORD_TITLE, "body": "", "user": {"login": BOT}}]
+    sent = []
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def opener(request, timeout):
+        if request.get_method() == "GET":
+            return Reply(json.dumps(listed).encode())
+        sent.append((request.get_method(), request.full_url.rsplit("/infra2", 1)[1]))
+        return Reply(b"{}")
+
+    api = GitHubIssues("wangzitian0/infra2", "token-for-tests", opener=opener)
+
+    assert _record_run(api, 1) is True
+    _clean_run(api, Channels(), 2)
+
+    assert sent == [
+        ("POST", "/issues/7/comments"),
+        ("POST", "/issues/7/comments"),
+        ("PATCH", "/issues/7"),
+    ]
 
 
 def test_a_drill_never_closes_the_record() -> None:

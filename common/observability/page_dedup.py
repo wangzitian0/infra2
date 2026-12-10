@@ -924,11 +924,12 @@ def unconfirmed_title(job: str) -> str:
 
 
 def _unconfirmed_records(api: StateApi, job: str, env: Mapping[str, str]) -> list[int]:
-    """The open record issues of the job that the Actions bot or the owner opened."""
+    """The open record issues of the job that the Actions bot or the owner opened.
+    The listing gives the author only together with the body."""
     title, trusted = unconfirmed_title(job), trusted_authors(env)
     return sorted(
         issue["number"]
-        for issue in api.open_issues()
+        for issue in api.open_issues(with_body=True)
         if issue.get("title") == title
         and str(issue.get("author", "")).lower() in trusted
     )
