@@ -485,3 +485,28 @@ def test_canary_lines_combines_app_path_row_and_legacy_slot(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="two Canaries of one SDK line"):
         canary_lines(tmp_path)
+
+
+def test_sdk_pin_prior_proofs_detects_older_passing_proof_behind_red_check() -> None:
+    records = [
+        _record("tag:v3", {"platform/todo:canary_verify#4.15.5": False}),
+        _record("tag:v2", {"platform/todo:staging_gate#4.15.5": True}),
+    ]
+    # sdk_pin_verdicts stays strict; sdk_pin_prior_proofs reports the older proof.
+    assert lines_mod.sdk_pin_verdicts(["4.15.5"], records, LINES)["4.15.5"][0] is False
+    found = lines_mod.sdk_pin_prior_proofs(
+        ["4.15.5", "4.15.4", "4.15.6", "4.14.4", "4.12.0"],
+        records,
+        LINES,
+    )
+    assert found["4.15.5"] == (
+        True,
+        "Canary line 4.15 previously proved 4.15.5 in tag:v2",
+    )
+    assert found["4.15.4"] == (
+        True,
+        "Canary line 4.15 previously proved 4.15.5 in tag:v2",
+    )
+    assert found["4.15.6"][0] is False and "older than 4.15.6" in found["4.15.6"][1]
+    assert found["4.14.4"][0] is False and "no Staging record" in found["4.14.4"][1]
+    assert found["4.12.0"][0] is False and "no Canary serves" in found["4.12.0"][1]

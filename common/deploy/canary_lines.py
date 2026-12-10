@@ -400,16 +400,21 @@ class NoReleaseTagError(RuntimeError):
     """The checkout holds no infra2 release tag, so the proof scan can read no record."""
 
 
-def read_sdk_pin_verdicts(
+def _read_sdk_pin_analysis(
     versions: Iterable[str],
+    evaluator: Callable[
+        [Iterable[str], Iterable[Mapping], Iterable[CanaryLine]],
+        dict[str, tuple[bool, str]],
+    ],
     *,
+    caller: str,
     repo: str = "",
     token: str = "",
     opener: Callable | None = None,
     lines: Iterable[CanaryLine] | None = None,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, tuple[bool, str]]:
-    """``sdk_pin_verdicts`` over the Staging records of the GitHub repository ``repo``."""
+    """Run ``evaluator`` over Staging records of GitHub repository ``repo``."""
     from common.deploy.stage_record_reader import canary_proof_records, open_url
 
     resolved_repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
@@ -417,7 +422,7 @@ def read_sdk_pin_verdicts(
         token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN", "")
     )
     if not (resolved_repo and resolved_token):
-        raise ValueError("read_sdk_pin_verdicts requires repo and token")
+        raise ValueError(f"{caller} requires repo and token")
 
     def records() -> Iterable[Mapping]:
         # Read only when a pin needs the scan. A checkout with no release tag (a shallow
@@ -432,10 +437,114 @@ def read_sdk_pin_verdicts(
             resolved_repo, resolved_token, tags, opener or open_url
         )
 
-    return sdk_pin_verdicts(
+    return evaluator(
         versions,
         records(),
         canary_lines(repo_root) if lines is None else lines,
+    )
+
+
+def read_sdk_pin_verdicts(
+    versions: Iterable[str],
+    *,
+    repo: str = "",
+    token: str = "",
+    opener: Callable | None = None,
+    lines: Iterable[CanaryLine] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, tuple[bool, str]]:
+    """``sdk_pin_verdicts`` over the Staging records of the GitHub repository ``repo``."""
+    return _read_sdk_pin_analysis(
+        versions,
+        sdk_pin_verdicts,
+        caller="read_sdk_pin_verdicts",
+        repo=repo,
+        token=token,
+        opener=opener,
+        lines=lines,
+        repo_root=repo_root,
+    )
+
+
+def sdk_pin_prior_proofs(
+    versions: Iterable[str],
+    records: Iterable[Mapping],
+    lines: Iterable[CanaryLine],
+) -> dict[str, tuple[bool, str]]:
+    """Return whether each SDK version previously passed ``staging_gate`` on its line.
+
+    Unlike ``sdk_pin_verdicts``, newer red checks do not mask an older green proof: this
+    answers whether a pin was previously proved before a red Canary check revoked it.
+    """
+    supported = {item.line for item in lines}
+    wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
+    open_pins = {v for v, line in wanted.items() if line in supported}
+    verdicts: dict[str, tuple[bool, str]] = {}
+    best_proof: dict[str, tuple[str, str]] = {}
+    for record in records if open_pins else ():
+        subject = str(record.get("subject") or "?")
+        for line, checks in record_line_checks(record).items():
+            pins = [v for v in open_pins if wanted[v] == line]
+            if not pins:
+                continue
+            gated_ok = [
+                ver for check, ver, ok in checks if check == "staging_gate" and ok
+            ]
+            if not gated_ok:
+                continue
+            proved = max(gated_ok, key=version_key)
+            if line not in best_proof or version_key(proved) > version_key(
+                best_proof[line][0]
+            ):
+                best_proof[line] = (
+                    proved,
+                    f"Canary line {line} previously proved {proved} in {subject}",
+                )
+            for pin in list(pins):
+                if version_key(proved) >= version_key(pin):
+                    verdicts[pin] = (True, best_proof[line][1])
+                    open_pins.discard(pin)
+        if not open_pins:
+            break
+    for version, line in wanted.items():
+        if line not in supported:
+            verdicts[version] = (
+                False,
+                f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",
+            )
+        elif version in open_pins:
+            if line in best_proof:
+                verdicts[version] = (
+                    False,
+                    f"{best_proof[line][1]}, older than {version}",
+                )
+            else:
+                verdicts[version] = (
+                    False,
+                    f"no Staging record holds a passing staging_gate of Canary line {line}",
+                )
+    return {version: verdicts[version] for version in wanted}
+
+
+def read_sdk_pin_prior_proofs(
+    versions: Iterable[str],
+    *,
+    repo: str = "",
+    token: str = "",
+    opener: Callable | None = None,
+    lines: Iterable[CanaryLine] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, tuple[bool, str]]:
+    """``sdk_pin_prior_proofs`` over the Staging records of GitHub repository ``repo``."""
+    return _read_sdk_pin_analysis(
+        versions,
+        sdk_pin_prior_proofs,
+        caller="read_sdk_pin_prior_proofs",
+        repo=repo,
+        token=token,
+        opener=opener,
+        lines=lines,
+        repo_root=repo_root,
     )
 
 

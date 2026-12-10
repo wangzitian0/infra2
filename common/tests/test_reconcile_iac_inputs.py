@@ -7227,3 +7227,214 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
             reconcile.hook_prover("platform/redis", target_env=target_env)
             == "todo_v4_15/app"
         )
+
+
+def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staging run_pre defers a red Canary revocation only when prior proof exists and after serves >= sdk_ver."""
+    _write_slot_manifest(tmp_path)
+    (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "harness" / "repos.yaml").write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    path: repos/finance_report\n"
+        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    release_tag: v0.3.29\n"
+        "    sdk_lock: apps/backend/uv.lock\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(reconcile, "validate_iac_ref_form", lambda *_a, **_kw: None)
+    monkeypatch.setattr(reconcile, "assert_after_on_main", lambda *_a, **_kw: None)
+    monkeypatch.setattr(reconcile, "check_public_edge", lambda *_a, **_kw: "ok")
+    monkeypatch.setattr(
+        reconcile, "assert_app_version_ref_matches_train", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        reconcile, "assert_app_version_ref_on_main", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda *_a, **_kw: {"finance_report/app": "v0.3.29"},
+    )
+    monkeypatch.setattr(
+        reconcile, "locked_sdk_version_for_app_ref", lambda *_a, **_kw: "4.14.4"
+    )
+    monkeypatch.setattr(reconcile, "in_app_sdk_range", lambda _v: True)
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_kw: canary_lines()
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "read_sdk_pin_verdicts",
+        lambda versions, **_kw: {
+            v: (
+                False,
+                "a Staging record of Canary line 4.14 (tag:v3.2.134) has red checks canary_verify#4.14.4; "
+                "that record is newer than the proof of 4.14.4 in tag:v3.2.133",
+            )
+            for v in versions
+        },
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "read_sdk_pin_prior_proofs",
+        lambda versions, **_kw: {v: (False, "no Staging record") for v in versions},
+    )
+
+    stage = reconcile.StageRun(
+        env="staging.release_validation", subject="tag:v3.2.136", dry_run=False
+    )
+    args = argparse.Namespace(
+        after="v3.2.136",
+        before="",
+        changed_file="harness/repos.yaml",
+        changed_files=[],
+        app_release_tag=["finance_report/app=v0.3.30"],
+        domain="zitian.party",
+        dry_run=False,
+        output_json="",
+    )
+    plan_obj = build_plan([])
+    monkeypatch.setattr(
+        reconcile,
+        "plan_train",
+        lambda *_a, **_kw: reconcile.TrainPlan(
+            plan=plan_obj,
+            commands=[
+                reconcile.DeployCommand("finance_report/app", "staging", ["true"])
+            ],
+            applied=[
+                reconcile.DeployCommand("finance_report/app", "staging", ["true"])
+            ],
+            slots="smoke,staging_gate",
+            before="v3.2.135",
+        ),
+    )
+
+    # Without prior proof, run_pre still fails closed.
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    with pytest.raises(SystemExit, match="has red checks"):
+        reconcile.run_pre(
+            args, tmp_path, stage, promote_prod=False, target_env="staging"
+        )
+
+    # With prior proof on 4.14.4, Staging run_pre defers to Wave 1 re-proof.
+    monkeypatch.setattr(
+        reconcile,
+        "read_sdk_pin_prior_proofs",
+        lambda versions, **_kw: {
+            v: (True, "previously proved in tag:v3.2.133") for v in versions
+        },
+    )
+    reconcile.run_pre(args, tmp_path, stage, promote_prod=False, target_env="staging")
+    assert any(
+        rec.checks and any(c.name == "canary_reproof" and c.ok for c in rec.checks)
+        for rec in stage.records
+        if rec.phase == "pre"
+    )
+
+
+def test_staging_run_operation_two_wave_barrier_aborts_before_wave2_apps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wave 1 (platform + Canary + canary_verify) must pass before Wave 2 non-Canary Apps deploy."""
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_kw: {"errors": []})
+    monkeypatch.setattr(
+        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_kw: "4.15.11"
+    )
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_kw: canary_lines()
+    )
+    monkeypatch.setattr(reconcile, "check_public_ingress", lambda *_a, **_kw: "ok")
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda *_a, **_kw: {
+            "finance_report/app": "v0.3.30",
+            "todo_v4_15/app": "v4.15.11",
+        },
+    )
+
+    events: list[str] = []
+
+    def fake_deploy(cmds):
+        svcs = [c.service for c in cmds]
+        events.append("deploy:" + ",".join(svcs))
+        return [
+            {
+                "service": c.service,
+                "type": c.deploy_type,
+                "returncode": 0,
+                "stdout": "{}",
+            }
+            for c in cmds
+        ]
+
+    def fake_hooks(_plan, cmds, *, slot, services=None, **_kw):
+        target = sorted(services) if services is not None else [c.service for c in cmds]
+        events.append(f"hooks:{slot}:{','.join(target)}")
+        return [
+            {"service": n, "slot": slot, "status": "pass", "summary": "ok"}
+            for n in target
+        ]
+
+    canary_ok = False
+
+    def fake_gate(*, line, **_kw):
+        events.append(f"canary_verify:{line.line}")
+        return (canary_ok, "ok" if canary_ok else "red ledger")
+
+    monkeypatch.setattr(reconcile, "run_deploy_commands", fake_deploy)
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", fake_hooks)
+    monkeypatch.setattr(reconcile, "run_canary_reality_gate", fake_gate)
+
+    wave1_platform = reconcile.DeployCommand("platform/todo", "staging", ["true"])
+    wave1_canary = reconcile.DeployCommand("todo_v4_15/app", "staging", ["true"])
+    wave2_fr = reconcile.DeployCommand("finance_report/app", "staging", ["true"])
+    train = reconcile.TrainPlan(
+        plan=build_plan([]),
+        commands=[wave1_platform, wave1_canary, wave2_fr],
+        applied=[wave1_platform, wave1_canary, wave2_fr],
+        slots="smoke,staging_gate",
+        before="v3.2.135",
+    )
+    args = argparse.Namespace(
+        after="v3.2.136", domain="zitian.party", dry_run=False, output_json=""
+    )
+
+    # Wave 1 canary_verify fails -> Wave 2 NEVER deploys.
+    stage_fail = reconcile.StageRun(
+        env="staging.release_validation",
+        subject="tag:v3.2.136",
+        dry_run=False,
+        units=[],
+    )
+    op_fail = reconcile.run_operation(
+        args, ROOT, stage_fail, train, promote_prod=False, target_env="staging"
+    )
+    assert op_fail.ok is False
+    assert all("finance_report/app" not in ev for ev in events), events
+    assert any(ev.startswith("canary_verify:") for ev in events)
+
+    # Wave 1 canary_verify passes -> Wave 1 deploy & verify finishes BEFORE Wave 2 deploys.
+    events.clear()
+    canary_ok = True
+    stage_ok = reconcile.StageRun(
+        env="staging.release_validation",
+        subject="tag:v3.2.136",
+        dry_run=False,
+        units=[],
+    )
+    op_ok = reconcile.run_operation(
+        args, ROOT, stage_ok, train, promote_prod=False, target_env="staging"
+    )
+    assert op_ok.ok is True
+    w1_deploy_idx = events.index("deploy:platform/todo,todo_v4_15/app")
+    cv_indices = [i for i, ev in enumerate(events) if ev.startswith("canary_verify:")]
+    w2_deploy_idx = events.index("deploy:finance_report/app")
+    assert w1_deploy_idx < min(cv_indices) <= max(cv_indices) < w2_deploy_idx, events

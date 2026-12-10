@@ -92,6 +92,8 @@ from common.deploy.canary_lines import (
     CANARY_SLOT_SERVICE,
     CanaryLine,
     canary_lines,
+    line_of,
+    read_sdk_pin_prior_proofs,
     read_sdk_pin_verdicts,
 )
 from common.deploy.canary_pin import APP_SDK_RANGE, in_app_sdk_range
@@ -826,6 +828,65 @@ def assert_app_sdk_versions_verified(
         )
         for svc, tag in unique
     }
+
+
+def _staging_defer_red_canary_reproof(
+    pins: Sequence[tuple[str, str]],
+    exc: UnverifiedSdkError,
+    *,
+    after: str,
+    repo_root: Path = REPO_ROOT,
+) -> str:
+    """Defer a Staging red-Canary revocation to Wave 1 re-proof when prior proof exists.
+
+    Production never calls this helper. Never-proved SDK versions, out-of-range pins,
+    and pins newer than the release's Canary line still raise ``exc`` in ``run_pre``.
+    """
+    if "has red checks" not in str(exc):
+        raise exc
+    canary_svcs = _canary_app_services(repo_root)
+    non_canary = [
+        (svc, tag) for svc, tag in dict.fromkeys(pins) if svc not in canary_svcs
+    ]
+    if not non_canary:
+        raise exc
+    try:
+        lines_at_after = deployed_canary_lines(after, repo_root)
+    except (ValueError, OSError, subprocess.SubprocessError) as line_exc:
+        raise exc from line_exc
+    served_by_line = {item.line: item for item in lines_at_after}
+    locked: dict[tuple[str, str], str] = {}
+    for svc, tag in non_canary:
+        sdk_ver = locked_sdk_version_for_app_ref(svc, tag, repo_root=repo_root)
+        if not in_app_sdk_range(sdk_ver):
+            raise exc
+        line_key = line_of(sdk_ver)
+        served = served_by_line.get(line_key)
+        if served is None or version_key(sdk_ver) > version_key(served.version):
+            raise exc
+        locked[(svc, tag)] = sdk_ver
+
+    versions = list(dict.fromkeys(locked.values()))
+    repo = default_github_repository()
+    verdicts = read_sdk_pin_verdicts(versions, repo=repo, repo_root=repo_root)
+    revoked_versions: list[str] = []
+    for sdk_ver in versions:
+        ok, reason = verdicts.get(sdk_ver, (False, "no verdict"))
+        if ok:
+            continue
+        if "has red checks" not in reason:
+            raise exc
+        revoked_versions.append(sdk_ver)
+    if not revoked_versions:
+        raise exc
+    prior = read_sdk_pin_prior_proofs(revoked_versions, repo=repo, repo_root=repo_root)
+    for sdk_ver in revoked_versions:
+        prior_ok, _ = prior.get(sdk_ver, (False, "no prior proof"))
+        if not prior_ok:
+            raise exc
+    return "deferred red Canary revocation to Wave 1 re-proof for SDK " + ", ".join(
+        revoked_versions
+    )
 
 
 #: Deepens the depth-1 hook checkout to the full history of a release tag. The checkout holds
@@ -2984,6 +3045,7 @@ def run_pre(
             target_env=target_env,
         )
         stage.units = plan_units(train.plan)
+        deferred_reproof_detail = ""
         if train.applied and not args.dry_run:
             with timed_check(checks, "app_pins"):
                 pins: list[tuple[str, str]] = []
@@ -3015,8 +3077,19 @@ def run_pre(
                     # One scan of the stage records for all App pins of this run.
                     try:
                         assert_app_sdk_versions_verified(pins, repo_root=repo_root)
+                    except UnverifiedSdkError as exc:
+                        try:
+                            deferred_reproof_detail = _staging_defer_red_canary_reproof(
+                                pins, exc, after=args.after, repo_root=repo_root
+                            )
+                        except (ValueError, RuntimeError) as defer_exc:
+                            raise SystemExit(f"::error::{defer_exc}") from defer_exc
                     except (ValueError, RuntimeError) as exc:
                         raise SystemExit(f"::error::{exc}") from exc
+        if deferred_reproof_detail:
+            checks.append(
+                CheckVerdict("canary_reproof", True, deferred_reproof_detail[:300])
+            )
         if promote_prod and not args.dry_run:
             with timed_check(checks, "upstream_post"):
                 require_upstream_post(
@@ -3688,6 +3761,161 @@ def record_deferred_production_marker(args: argparse.Namespace, repo_root: Path)
     return 0 if ok else 1
 
 
+def _wave2_app_services(repo_root: Path = REPO_ROOT) -> frozenset[str]:
+    """Non-Canary App services and their registry companions (deployed after Canary proof)."""
+    canary_svcs = _canary_app_services(repo_root)
+    wave2: set[str] = set()
+    for app_svc in APP_SOURCES:
+        if app_svc in canary_svcs:
+            continue
+        wave2.add(app_svc)
+        try:
+            wave2.update(service_spec(app_svc).companions)
+        except Exception:  # noqa: BLE001 - unmodeled service defaults to single unit
+            pass
+    return frozenset(wave2)
+
+
+def _partition_staging_wave_commands(
+    commands: Sequence[DeployCommand], repo_root: Path = REPO_ROOT
+) -> tuple[list[DeployCommand], list[DeployCommand]]:
+    """Split Staging deploy commands into Wave 1 (platform + Canary) and Wave 2 (non-Canary Apps)."""
+    wave2_services = _wave2_app_services(repo_root)
+    wave1: list[DeployCommand] = []
+    wave2: list[DeployCommand] = []
+    for cmd in commands:
+        names = [s.strip() for s in cmd.service.split(",") if s.strip()]
+        if names and all(svc in wave2_services for svc in names):
+            wave2.append(cmd)
+        else:
+            wave1.append(cmd)
+    return wave1, wave2
+
+
+def _skipped_services_for_commands(
+    commands: Sequence[DeployCommand],
+    *,
+    outcomes: Mapping[str, str],
+    train: TrainPlan,
+    after: str,
+    repo_root: Path,
+    promote_prod: bool,
+) -> tuple[set[str], set[str], set[str]]:
+    all_svcs = applied_services(commands)
+    if promote_prod:
+        return all_svcs, set(), all_svcs
+    skipped = {
+        svc
+        for svc in all_svcs
+        if _service_hash_skip_allowed(
+            svc,
+            outcomes=outcomes,
+            train=train,
+            after=after,
+            repo_root=repo_root,
+        )
+    }
+    return all_svcs, skipped, all_svcs - skipped
+
+
+def _run_operation_slots(
+    train: TrainPlan,
+    commands: Sequence[DeployCommand],
+    *,
+    skipped_services: set[str],
+    active_services: set[str],
+    force_explicit_services: bool = False,
+    repo_root: Path,
+    after: str,
+    target_env: str,
+    domain: str,
+    operation_slots: str,
+    canary_deployed: bool,
+) -> list[dict[str, object]]:
+    if not (commands and operation_slots):
+        return []
+    canary_kw = {"canary_deployed": False} if not canary_deployed else {}
+    if not skipped_services and not force_explicit_services:
+        return run_post_deploy_app_hooks(
+            train.plan,
+            commands,
+            repo_root=repo_root,
+            after=after,
+            target_env=target_env,
+            domain=domain,
+            slot=operation_slots,
+            **canary_kw,
+        )
+    if not active_services:
+        return []
+    return run_post_deploy_app_hooks(
+        train.plan,
+        commands,
+        services=active_services,
+        repo_root=repo_root,
+        after=after,
+        target_env=target_env,
+        domain=domain,
+        slot=operation_slots,
+        **canary_kw,
+    )
+
+
+def _run_canary_verify_lines(
+    *,
+    args: argparse.Namespace,
+    repo_root: Path,
+    promote_prod: bool,
+    target_env: str,
+    all_op_applied: set[str],
+    deploy_outcomes: Mapping[str, str],
+    hook_results: list[dict[str, object]],
+    green_results: list[dict[str, object]],
+    canary_verify_checks: list[CheckVerdict],
+) -> bool:
+    """Run ``canary_verify`` for active Canary lines and return True when all pass."""
+    all_ok = True
+    # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
+    for line in deployed_canary_lines(args.after, repo_root):
+        if promote_prod and not _canary_line_in_production(line):
+            continue
+        line_deployed = promote_prod or (
+            line.service in all_op_applied
+            and deploy_outcomes.get(line.service) != "skipped"
+        )
+        cv_began = time.monotonic()
+        cv_ok, cv_detail = run_canary_reality_gate(
+            target_env=target_env,
+            after=args.after,
+            repo_root=repo_root,
+            line=line,
+            check_git_sha=line_deployed,
+        )
+        cv_duration = round(time.monotonic() - cv_began, 3)
+        canary_verify_checks.append(
+            CheckVerdict(
+                line.check("canary_verify"),
+                cv_ok,
+                cv_detail[:300],
+                seconds=cv_duration,
+            )
+        )
+        all_ok = all_ok and cv_ok
+        canary_result: dict[str, object] = {
+            "service": line.service,
+            "slot": "canary_verify",
+            "line": line.version,
+            "environment": "production" if promote_prod else "staging",
+            "version_ref": args.after,
+            "status": "pass" if cv_ok else "fail",
+            "ok": cv_ok,
+            "duration_seconds": cv_duration,
+            "summary": cv_detail,
+        }
+        (green_results if cv_ok else hook_results).append(canary_result)
+    return all_ok
+
+
 def run_operation(
     args: argparse.Namespace,
     repo_root: Path,
@@ -3778,113 +4006,183 @@ def run_operation(
             )
             _write_payload(args, op_pre_payload, stage)
             raise
-    if train.applied:
-        results = run_deploy_commands(train.applied)
-    deploy_outcomes = deploy_outcomes_from_results(results)
-    deploy_failed = any(result.get("returncode") != 0 for result in results)
-    all_op_applied = applied_services(train.applied)
-    skipped_op_services = (
-        {
-            svc
-            for svc in all_op_applied
-            if _service_hash_skip_allowed(
-                svc,
-                outcomes=deploy_outcomes,
-                train=train,
-                after=args.after,
-                repo_root=repo_root,
-            )
-        }
-        if not promote_prod
-        else set()
+    wave1_cmds, wave2_cmds = (
+        _partition_staging_wave_commands(train.applied, repo_root)
+        if not promote_prod and not args.dry_run
+        else (list(train.applied), [])
     )
-    active_op_services = all_op_applied - skipped_op_services
+    two_wave_staging = bool(not promote_prod and not args.dry_run and wave2_cmds)
+    canary_verify_checks: list[CheckVerdict] = []
+    green_results: list[dict[str, object]] = []
     canary_services = {
         CANARY_SLOT_SERVICE,
         *_canary_app_services(repo_root),
     }
-    canary_deployed = promote_prod or (
-        CANARY_SLOT_SERVICE in all_op_applied
-        and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
-    )
-    canary_kw = {"canary_deployed": False} if not canary_deployed else {}
     hooks_started = utc_now()
-    if train.applied and not args.dry_run and not deploy_failed and operation_slots:
-        if not skipped_op_services:
-            hook_results = run_post_deploy_app_hooks(
-                train.plan,
-                train.applied,
-                repo_root=repo_root,
-                after=args.after,
-                target_env=target_env,
-                domain=args.domain,
-                slot=operation_slots,
-                **canary_kw,
-            )
-        elif active_op_services:
-            hook_results = run_post_deploy_app_hooks(
-                train.plan,
-                train.applied,
-                services=active_op_services,
-                repo_root=repo_root,
-                after=args.after,
-                target_env=target_env,
-                domain=args.domain,
-                slot=operation_slots,
-                **canary_kw,
-            )
-    hooks_failed = any(item.get("status") != "pass" for item in hook_results)
-    canary_verify_checks: list[CheckVerdict] = []
-    green_results: list[dict[str, object]] = []
-    run_staging_canary = not promote_prod
-    if (
-        (train.applied or run_staging_canary)
-        and not args.dry_run
-        and not deploy_failed
-        and not hooks_failed
-        and (
-            run_staging_canary
-            or any(svc in active_op_services for svc in canary_services)
+    if two_wave_staging:
+        # Wave 1 deploys platform + Canary and verifies Canary before Wave 2 Apps deploy.
+        if wave1_cmds:
+            results = run_deploy_commands(wave1_cmds)
+        deploy_outcomes = deploy_outcomes_from_results(results)
+        deploy_failed = any(result.get("returncode") != 0 for result in results)
+        w1_applied, w1_skipped, w1_active = _skipped_services_for_commands(
+            wave1_cmds,
+            outcomes=deploy_outcomes,
+            train=train,
+            after=args.after,
+            repo_root=repo_root,
+            promote_prod=False,
         )
-    ):
-        # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
-        for line in deployed_canary_lines(args.after, repo_root):
-            if promote_prod and not _canary_line_in_production(line):
-                continue
-            line_deployed = promote_prod or (
-                line.service in all_op_applied
-                and deploy_outcomes.get(line.service) != "skipped"
-            )
-            cv_began = time.monotonic()
-            cv_ok, cv_detail = run_canary_reality_gate(
-                target_env=target_env,
-                after=args.after,
-                repo_root=repo_root,
-                line=line,
-                check_git_sha=line_deployed,
-            )
-            cv_duration = round(time.monotonic() - cv_began, 3)
-            canary_verify_checks.append(
-                CheckVerdict(
-                    line.check("canary_verify"),
-                    cv_ok,
-                    cv_detail[:300],
-                    seconds=cv_duration,
+        canary_deployed = (
+            CANARY_SLOT_SERVICE in w1_applied
+            and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+        )
+        if wave1_cmds and not deploy_failed and operation_slots:
+            hook_results.extend(
+                _run_operation_slots(
+                    train,
+                    wave1_cmds,
+                    skipped_services=w1_skipped,
+                    active_services=w1_active,
+                    force_explicit_services=True,
+                    repo_root=repo_root,
+                    after=args.after,
+                    target_env=target_env,
+                    domain=args.domain,
+                    operation_slots=operation_slots,
+                    canary_deployed=canary_deployed,
                 )
             )
-            hooks_failed = hooks_failed or not cv_ok
-            canary_result: dict[str, object] = {
-                "service": line.service,
-                "slot": "canary_verify",
-                "line": line.version,
-                "environment": "production" if promote_prod else "staging",
-                "version_ref": args.after,
-                "status": "pass" if cv_ok else "fail",
-                "ok": cv_ok,
-                "duration_seconds": cv_duration,
-                "summary": cv_detail,
-            }
-            (green_results if cv_ok else hook_results).append(canary_result)
+        hooks_failed = any(item.get("status") != "pass" for item in hook_results)
+        if not deploy_failed and not hooks_failed:
+            cv_all_ok = _run_canary_verify_lines(
+                args=args,
+                repo_root=repo_root,
+                promote_prod=False,
+                target_env=target_env,
+                all_op_applied=w1_applied,
+                deploy_outcomes=deploy_outcomes,
+                hook_results=hook_results,
+                green_results=green_results,
+                canary_verify_checks=canary_verify_checks,
+            )
+            hooks_failed = hooks_failed or not cv_all_ok
+        # Hard barrier: Wave 2 Apps never deploy unless Wave 1 deploy, smoke, and canary_verify pass.
+        if not deploy_failed and not hooks_failed:
+            results.extend(run_deploy_commands(wave2_cmds))
+            deploy_outcomes = deploy_outcomes_from_results(results)
+            deploy_failed = any(result.get("returncode") != 0 for result in results)
+            all_op_applied, skipped_op_services, active_op_services = (
+                _skipped_services_for_commands(
+                    train.applied,
+                    outcomes=deploy_outcomes,
+                    train=train,
+                    after=args.after,
+                    repo_root=repo_root,
+                    promote_prod=False,
+                )
+            )
+            if not deploy_failed and operation_slots:
+                if wave1_cmds:
+                    w2_applied, w2_skipped, w2_active = _skipped_services_for_commands(
+                        wave2_cmds,
+                        outcomes=deploy_outcomes,
+                        train=train,
+                        after=args.after,
+                        repo_root=repo_root,
+                        promote_prod=False,
+                    )
+                    del w2_applied
+                    hook_results.extend(
+                        _run_operation_slots(
+                            train,
+                            wave2_cmds,
+                            skipped_services=w2_skipped,
+                            active_services=w2_active,
+                            force_explicit_services=True,
+                            repo_root=repo_root,
+                            after=args.after,
+                            target_env=target_env,
+                            domain=args.domain,
+                            operation_slots=operation_slots,
+                            canary_deployed=canary_deployed,
+                        )
+                    )
+                else:
+                    # Single-wave App-only update (no Wave 1 deploy): preserve unified smoke hook pass.
+                    hook_results.extend(
+                        _run_operation_slots(
+                            train,
+                            train.applied,
+                            skipped_services=skipped_op_services,
+                            active_services=active_op_services,
+                            repo_root=repo_root,
+                            after=args.after,
+                            target_env=target_env,
+                            domain=args.domain,
+                            operation_slots=operation_slots,
+                            canary_deployed=canary_deployed,
+                        )
+                    )
+                hooks_failed = any(
+                    item.get("status") != "pass" for item in hook_results
+                )
+    else:
+        if train.applied:
+            results = run_deploy_commands(train.applied)
+        deploy_outcomes = deploy_outcomes_from_results(results)
+        deploy_failed = any(result.get("returncode") != 0 for result in results)
+        all_op_applied, skipped_op_services, active_op_services = (
+            _skipped_services_for_commands(
+                train.applied,
+                outcomes=deploy_outcomes,
+                train=train,
+                after=args.after,
+                repo_root=repo_root,
+                promote_prod=promote_prod,
+            )
+        )
+        canary_deployed = promote_prod or (
+            CANARY_SLOT_SERVICE in all_op_applied
+            and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
+        )
+        if train.applied and not args.dry_run and not deploy_failed and operation_slots:
+            hook_results = _run_operation_slots(
+                train,
+                train.applied,
+                skipped_services=skipped_op_services,
+                active_services=active_op_services,
+                repo_root=repo_root,
+                after=args.after,
+                target_env=target_env,
+                domain=args.domain,
+                operation_slots=operation_slots,
+                canary_deployed=canary_deployed,
+            )
+        hooks_failed = any(item.get("status") != "pass" for item in hook_results)
+        run_staging_canary = not promote_prod
+        if (
+            (train.applied or run_staging_canary)
+            and not args.dry_run
+            and not deploy_failed
+            and not hooks_failed
+            and (
+                run_staging_canary
+                or any(svc in active_op_services for svc in canary_services)
+            )
+        ):
+            cv_all_ok = _run_canary_verify_lines(
+                args=args,
+                repo_root=repo_root,
+                promote_prod=promote_prod,
+                target_env=target_env,
+                all_op_applied=all_op_applied,
+                deploy_outcomes=deploy_outcomes,
+                hook_results=hook_results,
+                green_results=green_results,
+                canary_verify_checks=canary_verify_checks,
+            )
+            hooks_failed = hooks_failed or not cv_all_ok
     # The result of each deploy on the public path, through Cloudflare: the Canary health
     # answers 200 and its summary needs a login. Red keeps the production marker (#2194).
     if train.applied and not args.dry_run and not deploy_failed and not hooks_failed:
