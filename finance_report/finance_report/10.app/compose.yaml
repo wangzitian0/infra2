@@ -69,41 +69,14 @@ services:
     depends_on:
       vault-agent:
         condition: service_healthy
-    # x-vault waits for /secrets/.env, exports it, then runs this command. Migrations
-    # run before uvicorn starts (fail fast).
+    # x-vault waits for /secrets/.env, exports it, then runs this command. entrypoint.sh
+    # acquires the Postgres advisory lock, runs migrations, and invokes SDK serve().
     x-vault: {}
     x-preview:
       database_url: postgresql+asyncpg
     command:
-      - sh
-      - -c
-      - |
-        # Ensure we're in the app directory and set PYTHONPATH for alembic
-        cd /app
-        export PYTHONPATH=/app
-
-        # Run database migrations with retry logic
-        # Retries handle cases where PostgreSQL might not be fully ready
-        # Total retry time (~50s) fits within the bounded cold-start health budget.
-        echo "🔍 [CHECKPOINT-2] Starting database migrations..."
-        max_retries=10
-        retry_interval=5
-        attempt=1
-
-        until alembic upgrade head; do
-          if [ "$$attempt" -ge "$$max_retries" ]; then
-            echo "❌ [CHECKPOINT-2] CRITICAL: Migrations failed after $$attempt attempts"
-            echo "  Possible causes: DB not reachable, migration syntax error, connection string wrong"
-            exit 1
-          fi
-          echo "  ⚠️  Migration attempt $$attempt/$$max_retries failed. Retrying in $$retry_interval seconds..."
-          attempt=$$((attempt + 1))
-          sleep $$retry_interval
-        done
-
-        echo "✅ [CHECKPOINT-2] Migrations completed successfully"
-        echo "🔍 [CHECKPOINT-3] Starting uvicorn application server on port 8000..."
-        exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120
+      - /bin/bash
+      - /app/scripts/entrypoint.sh
     environment:
       DEBUG: ${DEBUG:-false}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
@@ -127,8 +100,8 @@ services:
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-finance-report-backend}
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
     healthcheck:
-      # Probe ASGI process liveness (/livez), not 8-dependency /health, so external latency cannot trigger Traefik 503 (#2054).
-      test: [ "CMD", "curl", "-f", "http://127.0.0.1:8000/livez" ]
+      # Probe /health (SDK v4.15.10+ always returns HTTP 200 for liveness with status=healthy|degraded).
+      test: [ "CMD", "curl", "-f", "http://127.0.0.1:8000/health" ]
       # Keep the fixed stack aligned with preview. A live staging cold start on
       # 2026-08-18 needed 177s before the first successful /health response.
       start_period: 450s
