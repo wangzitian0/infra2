@@ -654,3 +654,72 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
         releases=lambda *_a, **_k: [],
         env=env,
     )
+
+
+def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
+    tmp_path,
+) -> None:
+    """When HEAD flips not_yet_in_production=False for first launch, served_ref=True skips prod probe."""
+    repo = tmp_path / "repo"
+    (repo / "harness").mkdir(parents=True)
+    (repo / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\n"
+        "apps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (repo / "harness" / "repos.yaml").write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    role: cross-repository-contract\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.13\n",
+        encoding="utf-8",
+    )
+    deploy_py = repo / "todo_v4_15" / "todo_v4_15" / "10.app" / "deploy.py"
+    deploy_py.parent.mkdir(parents=True)
+    deploy_py.write_text(
+        "from common.deploy.deployer import Deployer\n"
+        "class TodoV415Deployer(Deployer):\n"
+        "    not_yet_in_production = True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "served: staging only")
+    _git(repo, "tag", "v4.10.4")
+
+    # Simulate candidate release flipping not_yet_in_production = False on HEAD.
+    deploy_py.write_text(
+        "from common.deploy.deployer import Deployer\n"
+        "class TodoV415Deployer(Deployer):\n"
+        "    not_yet_in_production = False\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "candidate: graduate to prod")
+    _git(repo, "tag", "v4.10.5")
+
+    probed_urls: list[str] = []
+
+    def fake_get(url: str, _timeout: float) -> tuple[int, str]:
+        probed_urls.append(url)
+        return 404, "{}"
+
+    guard.check_prod_canary_health(
+        served_ref="v4.10.4", repo_root=repo, http_get=fake_get
+    )
+    assert probed_urls == []
+
+    with pytest.raises(SystemExit, match="HTTP 404"):
+        guard.check_prod_canary_health(
+            served_ref="v4.10.5", repo_root=repo, http_get=fake_get
+        )
+    assert probed_urls == ["https://todo-v4-15.zitian.party/api/health"]

@@ -314,15 +314,23 @@ jobs:
           # bootstrap/06.iac_runner/**, scripts/deploy_iac_runner_bootstrap.sh, uv.lock, tools/sdk_requirement.py
           if [[ "$dry_run" != "true" ]]; then
             bootstrap_changed="false"
+            manual_bootstrap=""
             while IFS= read -r file; do
               [[ -z "$file" ]] && continue
               case "$file" in
                 bootstrap/06.iac_runner/*|scripts/deploy_iac_runner_bootstrap.sh|uv.lock|tools/sdk_requirement*.py)
                   bootstrap_changed="true"
-                  break
+                  ;;
+                bootstrap/[0-9]*/*)
+                  svc_dir="${file#bootstrap/}"
+                  svc_dir="${svc_dir%%/*}"
+                  manual_bootstrap="${manual_bootstrap} bootstrap/${svc_dir#*.}"
                   ;;
               esac
             done <<< "$changed_files"
+            if [[ -n "$manual_bootstrap" ]]; then
+              echo "::warning::Unautomated shared L1 bootstrap component(s) changed:${manual_bootstrap} — requires explicit owner-approved bootstrap deploy (never auto-deployed during staging)."
+            fi
 
             runner_target_env="staging"
             if [[ "$promote_prod" == "true" ]]; then

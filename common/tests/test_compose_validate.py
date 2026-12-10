@@ -74,11 +74,11 @@ def test_validate_reports_failed_files_and_uses_the_ci_env():
     # platform/02.redis moved to x-infra2 (#1822); it validates a compiled work copy.
     bad = "platform/03.clickhouse/compose.yaml"
 
-    def fake_run(cmd, *, env, stdout):
-        assert stdout is subprocess.DEVNULL
+    def fake_run(cmd, *, env, capture_output, text):
+        assert capture_output is True and text is True
         seen.append((list(cmd), env))
         rc = 1 if cmd[cmd.index("-f") + 1] == bad else 0
-        return subprocess.CompletedProcess(cmd, rc)
+        return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="")
 
     failed = validate(
         [bad, TODO, "platform/01.postgres/compose.yaml"],
@@ -163,13 +163,13 @@ def test_validate_runs_preview_mode_for_x_infra2_preview_stacks():
     seen: list[tuple[list[str], str]] = []
     todo_v4_15 = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
 
-    def fake_run(cmd, *, env, stdout):
-        assert stdout is subprocess.DEVNULL
+    def fake_run(cmd, *, env, capture_output, text):
+        assert capture_output is True and text is True
         assert {k: env[k] for k in CI_COMPOSE_ENV} == CI_COMPOSE_ENV
         compiled_text = Path(cmd[cmd.index("-f") + 1]).read_text(encoding="utf-8")
         assert "x-infra2" not in yaml.safe_load(compiled_text)
         seen.append((list(cmd), compiled_text))
-        return subprocess.CompletedProcess(cmd, 0)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     assert validate([todo_v4_15], run=fake_run) == []
     assert len(seen) == 2
@@ -204,3 +204,83 @@ def test_validate_fails_when_preview_mode_compile_fails(tmp_path, capsys):
     assert validate([bad], run=fake_run) == [str(bad)]
     assert len(seen) == 1
     assert "x-infra2 compile failed" in capsys.readouterr().err
+
+
+def test_validate_isolates_ambient_environ(monkeypatch):
+    monkeypatch.setenv("AMBIENT_HOST_SECRET", "should-not-leak")
+    monkeypatch.setenv("APP_HOST", "ambient-override.invalid")
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_run(cmd, *, env, **_kw):
+        seen_envs.append(env)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert validate([TODO], run=fake_run) == []
+    assert len(seen_envs) == 1
+    assert "AMBIENT_HOST_SECRET" not in seen_envs[0]
+    assert seen_envs[0]["APP_HOST"] == CI_COMPOSE_ENV["APP_HOST"]
+
+
+def test_validate_fails_on_unset_variable_warning(capsys):
+    def fake_run(cmd, **_kw):
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout="services: {}\n",
+            stderr='level=warning msg="The \\"APP_HOST\\" variable is not set. Defaulting to a blank string."',
+        )
+
+    assert validate([TODO], run=fake_run) == [TODO]
+    assert "variable is not set" in capsys.readouterr().err
+
+
+def test_validate_runs_sh_n_on_rendered_shell_scripts(capsys):
+    broken_rendered = yaml.safe_dump(
+        {
+            "services": {
+                "app": {
+                    "healthcheck": {
+                        "test": [
+                            "CMD-SHELL",
+                            "for f in /a /b; do if then touch /tmp/x; fi",
+                        ]
+                    },
+                    "command": ["sh", "-c", "echo ok && exit 0"],
+                }
+            }
+        }
+    )
+
+    def broken_run(cmd, **_kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout=broken_rendered, stderr="")
+
+    assert validate([TODO], run=broken_run) == [TODO]
+    assert "sh -n" in capsys.readouterr().err
+
+    valid_rendered = yaml.safe_dump(
+        {
+            "services": {
+                "app": {
+                    "healthcheck": {
+                        "test": [
+                            "CMD-SHELL",
+                            'for f in /a /b; do if [ ! -f "$f" ]; then exit 1; fi; done',
+                        ]
+                    },
+                    "entrypoint": ["/bin/sh", "-ec", "echo hello"],
+                }
+            }
+        }
+    )
+
+    def valid_run(cmd, **_kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout=valid_rendered, stderr="")
+
+    assert validate([TODO], run=valid_run) == []
+
+
+@pytest.mark.parametrize(
+    "key", ["APP_HOST", "FREE_PATH", "INFRA_SERVICE_ID", "TA_MINIO_S3_PORT"]
+)
+def test_ci_compose_env_includes_previously_unset_compose_vars(key):
+    assert CI_COMPOSE_ENV[key]

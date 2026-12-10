@@ -6,6 +6,7 @@ import http.client
 import json
 import re
 import subprocess
+import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -360,6 +361,8 @@ def served_release(url: str, fetcher: Fetcher) -> tuple[str, str]:
     answer. `unknown`: an answer without a usable release."""
     try:
         body = fetcher(url, HEALTH_TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as exc:
+        return "unreachable", f"HTTPError({exc.code})"
     except (OSError, http.client.HTTPException) as exc:
         return "unreachable", type(exc).__name__
     except (ValueError, RecursionError) as exc:  # the body is not usable JSON

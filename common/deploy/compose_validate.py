@@ -60,6 +60,10 @@ CI_COMPOSE_ENV: dict[str, str] = {
     "TODO_POSTGRES_PASSWORD": "dummy-todo-postgres-password",
     "S3_ACCESS_KEY": "dummy-storage-access-key",
     "S3_SECRET_KEY": "dummy-storage-secret-key",
+    "APP_HOST": "app.example.test",
+    "FREE_PATH": "/api/v1/free-sub",
+    "INFRA_SERVICE_ID": "ci/service",
+    "TA_MINIO_S3_PORT": "19000",
 }
 
 
@@ -120,21 +124,107 @@ def _compose_has_preview_overlay(compose_path: str | Path) -> bool:
     return has_preview_overlay(disk.read_text(encoding="utf-8"))
 
 
+_UNSET_VAR_MARKER = "variable is not set"
+_SHELL_NAMES = frozenset({"sh", "bash"})
+
+
+def _hermetic_compose_env() -> dict[str, str]:
+    """Return isolated environment for ``docker compose config`` (no ambient secrets)."""
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "DOCKER_CONFIG")
+        if key in os.environ
+    }
+    env.update(CI_COMPOSE_ENV)
+    return env
+
+
+def _shell_flag_arg(arg: object) -> tuple[str, bool]:
+    text = str(arg)
+    if text == "-c":
+        return "sh", True
+    if text.startswith("-") and "c" in text[1:]:
+        return "sh", True
+    return "", False
+
+
+def _extract_rendered_shell_scripts(rendered_yaml: str) -> list[tuple[str, str, str]]:
+    """Extract ``(service, shell_bin, script)`` from rendered ``docker compose config`` YAML."""
+    if not rendered_yaml.strip():
+        return []
+    doc = safe_load_text(yaml, rendered_yaml)
+    if not isinstance(doc, dict):
+        return []
+    services = doc.get("services")
+    if not isinstance(services, dict):
+        return []
+    extracted: list[tuple[str, str, str]] = []
+    for svc_name, cfg in services.items():
+        if not isinstance(cfg, dict):
+            continue
+        healthcheck = cfg.get("healthcheck")
+        if isinstance(healthcheck, dict):
+            test = healthcheck.get("test")
+            if isinstance(test, list) and len(test) >= 2 and test[0] == "CMD-SHELL":
+                extracted.append((str(svc_name), "sh", str(test[1])))
+            elif isinstance(test, str) and test.strip():
+                extracted.append((str(svc_name), "sh", test))
+        for field in ("entrypoint", "command"):
+            val = cfg.get(field)
+            if isinstance(val, list) and len(val) >= 3:
+                exe = Path(str(val[0])).name
+                _, has_c = _shell_flag_arg(val[1])
+                if exe in _SHELL_NAMES and has_c:
+                    extracted.append((str(svc_name), exe, str(val[2])))
+    return extracted
+
+
+def _check_rendered_shell_syntax(
+    compose_path: str | Path,
+    rendered_yaml: str,
+    *,
+    shell_run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[str]:
+    """Run ``sh -n`` / ``bash -n`` on rendered shell scripts; return error messages."""
+    try:
+        scripts = _extract_rendered_shell_scripts(rendered_yaml)
+    except yaml.YAMLError as exc:
+        return [f"rendered YAML parse failed: {exc}"]
+    errors: list[str] = []
+    for svc_name, shell_bin, script in scripts:
+        # ``docker compose config`` preserves Compose's ``$$`` escaping in YAML output so the
+        # rendered config remains re-entrant; container runtime un-escapes ``$$`` -> ``$`` before ``sh``.
+        runtime_script = script.replace("$$", "$")
+        proc = shell_run(
+            [shell_bin, "-n"],
+            input=runtime_script,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or "").strip() or f"exit {proc.returncode}"
+            errors.append(
+                f"{compose_path} service {svc_name!r} ({shell_bin} -n): {detail}"
+            )
+    return errors
+
+
 def validate(
     paths: Sequence[str | Path],
     *,
     compose_cmd: Sequence[str] = COMPOSE_CMD,
     run: Callable[..., subprocess.CompletedProcess] | None = None,
+    shell_run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[str]:
     """Run ``docker compose config`` for each file and return the files that fail.
 
-    The environment is the process environment with ``CI_COMPOSE_ENV`` on top. Each
-    file prints one ``Validating:`` line; ``docker compose`` stdout is discarded.
-    ``x-infra2`` files with a preview overlay are validated in both ``deploy`` and
-    ``preview`` modes.
+    Uses a hermetic environment (``PATH``/``HOME``/``DOCKER_CONFIG`` + ``CI_COMPOSE_ENV``),
+    rejects compose stderr ``variable is not set`` warnings, and runs ``sh -n`` over every
+    rendered ``CMD-SHELL`` healthcheck and ``sh -c``/``bash -c`` command.
     """
     run = run or subprocess.run
-    env = {**os.environ, **CI_COMPOSE_ENV}
+    env = _hermetic_compose_env()
     failed: list[str] = []
     with tempfile.TemporaryDirectory(prefix="compose-validate-") as work:
         for compose_path in paths:
@@ -155,7 +245,28 @@ def validate(
                     if path_str not in failed:
                         failed.append(path_str)
                     continue
-                if run(cmd, env=env, stdout=subprocess.DEVNULL).returncode != 0:
+                proc = run(cmd, env=env, capture_output=True, text=True)
+                stderr_text = proc.stderr or ""
+                stdout_text = proc.stdout or ""
+                if proc.returncode != 0:
+                    if stderr_text.strip():
+                        print(stderr_text.rstrip(), file=sys.stderr)
+                    if path_str not in failed:
+                        failed.append(path_str)
+                    continue
+                if _UNSET_VAR_MARKER in stderr_text:
+                    print(
+                        f"ERROR: {compose_path}: compose stderr reported unset variable:\n{stderr_text.rstrip()}",
+                        file=sys.stderr,
+                    )
+                    if path_str not in failed:
+                        failed.append(path_str)
+                    continue
+                if shell_errors := _check_rendered_shell_syntax(
+                    compose_path, stdout_text, shell_run=shell_run
+                ):
+                    for err in shell_errors:
+                        print(f"ERROR: {err}", file=sys.stderr)
                     if path_str not in failed:
                         failed.append(path_str)
     return failed

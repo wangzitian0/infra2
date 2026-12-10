@@ -498,7 +498,7 @@ RELEASE_CASES = [  # (what the fetcher returns or raises, (release, note))
     ({"version": "v1\x1b[31m"}, ("unknown", "unprintable version")),
     (json.JSONDecodeError("bad", "<html>", 0), ("unknown", "JSONDecodeError")),
     (urllib.error.URLError("refused"), ("unreachable", "URLError")),
-    (HTTP_503, ("unreachable", "HTTPError")),
+    (HTTP_503, ("unreachable", "HTTPError(503)")),
     (TimeoutError("timed out"), ("unreachable", "TimeoutError")),
     (http.client.IncompleteRead(b"{"), ("unreachable", "IncompleteRead")),
 ]
