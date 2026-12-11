@@ -700,3 +700,21 @@ def test_convention_defaults_shrink_todo_binding_to_custom_and_overrides() -> No
         v3_copy, effective_binding(todo.id, minimal, manifest=v3_copy)
     )
     assert joined == manifest
+
+
+def test_v3_manifest_accepts_optional_preview_exclude() -> None:
+    """Version 3 application entries accept optional bool ``preview_exclude`` without changing v2 to_dict."""
+    raw = json.loads(_SDK_MANIFEST)
+    for idx, entry in enumerate(raw["fields"]):
+        entry["preview_exclude"] = idx == 0
+
+    binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
+    joined = parse_env_manifest_dict(raw, binding=binding)
+    expected = parse_env_manifest_dict(json.loads(_SDK_MANIFEST), binding=binding)
+    assert joined == expected
+    assert joined.to_dict() == expected.to_dict()
+
+    bad = json.loads(_SDK_MANIFEST)
+    bad["fields"][0]["preview_exclude"] = "yes"
+    with pytest.raises(ValueError, match="'preview_exclude' must be a bool"):
+        parse_env_manifest_dict(bad, binding=binding)
