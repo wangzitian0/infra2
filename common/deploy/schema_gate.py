@@ -1,7 +1,6 @@
-"""Pre-deploy schema gate: runs ``python -m infra2_sdk.delivery check-schema`` (or
-``infra2_sdk.storage check-schema`` on v4.10-v4.14) inside the app's own published image,
-against the target env's live database (#698, #1824, SSOT ``ops.standards.md`` Rule 7 /
-Infra-022 TODOWRITE:20).
+"""Pre-deploy schema gate: runs ``python -m infra2_sdk.delivery check-schema`` inside
+the app's own published image, against the target env's live database (#698, #1824,
+SSOT ``ops.standards.md`` Rule 7 / Infra-022 TODOWRITE:20).
 
 Why this needs SSH to the VPS rather than running in-process: the check imports the
 app's own SQLAlchemy metadata (``src.database:Base.metadata``). A real answer requires
@@ -37,7 +36,7 @@ also use) and:
    argument list on the VPS.
 
 The image owns the check code: infra2 sends only metadata names. An image whose
-infra2-sdk lacks ``runtime.schema_check`` cannot evaluate. ``_LAUNCHER`` then exits
+infra2-sdk lacks ``infra2_sdk.delivery`` cannot evaluate. ``_LAUNCHER`` then exits
 ``EXIT_NOT_EVALUATED`` and the gate blocks.
 
 Fail-closed: exit 0 with a ``ROLLBACK_CLASS`` line is the only pass. Exit 1 (blocked),
@@ -110,212 +109,110 @@ _SCHEMA_CHECK_SPECS: dict[str, SchemaCheckSpec] = {
 }
 
 # Runs in the target image as ``python3 -c _LAUNCHER <spec options>``. It reads the
-# database URL from stdin and calls ``infra2_sdk.storage.check_schema_cli`` (v4.14.2+),
-# ``infra2_sdk.storage`` (`runpy` / `main`, v4.10+), or ``infra2_sdk.runtime.schema_check``
-# (v4.9.x, matching APP_SDK_RANGE) with ``--db-url`` and ``--json``.
+# database URL from stdin and invokes ``python -m infra2_sdk.delivery check-schema``
+# with ``--db-url`` and ``--json``.
 _LAUNCHER = f"""\
 import contextlib
-import importlib
+import importlib.util
 import io
 import json
+import runpy
 import sys
-_use_storage = False
 try:
-    from infra2_sdk import storage
-    _use_storage = True
-except ImportError:
-    storage = None
+    _spec = importlib.util.find_spec("infra2_sdk.delivery")
 except Exception as exc:
     print(
-        "NOT EVALUATED - deploy blocked: infra2_sdk.storage "
+        "NOT EVALUATED - deploy blocked: infra2_sdk.delivery "
         "does not import: " + repr(exc),
         file=sys.stderr,
     )
     sys.exit({EXIT_NOT_EVALUATED})
-schema_check = None
-if not _use_storage:
-    try:
-        from infra2_sdk.runtime import schema_check
-    except ImportError as exc:
-        print(
-            "NOT EVALUATED - deploy blocked: the image has neither "
-            "infra2_sdk.storage nor infra2_sdk.runtime.schema_check: " + repr(exc),
-            file=sys.stderr,
-        )
-        sys.exit({EXIT_NOT_EVALUATED})
-    except Exception as exc:
-        print(
-            "NOT EVALUATED - deploy blocked: infra2_sdk.runtime.schema_check "
-            "does not import: " + repr(exc),
-            file=sys.stderr,
-        )
-        sys.exit({EXIT_NOT_EVALUATED})
-db_url = sys.stdin.readline().strip()
-
-def _strip_flag(args, flag):
-    out, i = [], 0
-    while i < len(args):
-        if args[i] == flag:
-            i += 2
-        elif args[i].startswith(flag + "="):
-            i += 1
-        else:
-            out.append(args[i])
-            i += 1
-    return out
-
-
-try:
-    if _use_storage:
-        rest = []
-        imports = []
-        argv = sys.argv[1:]
-        idx = 0
-        while idx < len(argv):
-            arg = argv[idx]
-            if arg == "--import":
-                if idx + 1 >= len(argv):
-                    raise ValueError("--import requires a module name")
-                imports.append(argv[idx + 1])
-                idx += 2
-            elif arg.startswith("--import="):
-                imports.append(arg.split("=", 1)[1])
-                idx += 1
-            else:
-                rest.append(arg)
-                idx += 1
-        for mod in imports:
-            try:
-                importlib.import_module(mod)
-            except Exception as exc:
-                print(
-                    f"NOT EVALUATED - deploy blocked: failed to import {{mod}}: " + repr(exc),
-                    file=sys.stderr,
-                )
-                sys.exit({EXIT_NOT_EVALUATED})
-        entry = getattr(storage, "check_schema_cli", None) or getattr(storage, "main", None)
-
-        def _invoke_storage(call_args):
-            out_buf = io.StringIO()
-            err_buf = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-                    if callable(entry):
-                        try:
-                            rc = entry(call_args)
-                        except SystemExit as exc:
-                            rc = (
-                                int(exc.code)
-                                if isinstance(exc.code, int)
-                                else (1 if exc.code else 0)
-                            )
-                    else:
-                        import importlib.util
-                        import runpy
-
-                        old_argv = sys.argv
-                        target_mod = "infra2_sdk.storage"
-                        if (
-                            getattr(getattr(storage, "__spec__", None), "submodule_search_locations", None) is None
-                            and importlib.util.find_spec("infra2_sdk.delivery") is not None
-                        ):
-                            target_mod = "infra2_sdk.delivery"
-                        sys.argv = [target_mod, *call_args]
-                        sys.modules.pop(target_mod, None)
-                        try:
-                            try:
-                                runpy.run_module(
-                                    target_mod,
-                                    run_name="__main__",
-                                    alter_sys=True,
-                                )
-                                rc = 0
-                            except SystemExit as exc:
-                                rc = (
-                                    int(exc.code)
-                                    if isinstance(exc.code, int)
-                                    else (1 if exc.code else 0)
-                                )
-                        finally:
-                            sys.argv = old_argv
-            except BaseException:
-                if out_buf.getvalue():
-                    sys.stdout.write(out_buf.getvalue())
-                if err_buf.getvalue():
-                    sys.stderr.write(err_buf.getvalue())
-                raise
-            return rc, out_buf.getvalue(), err_buf.getvalue()
-
-        call_args = ["check-schema", *rest, "--db-url", db_url, "--json"]
-        code, raw_out, raw_err = _invoke_storage(call_args)
-        if (
-            code != 0
-            and "--timeout" in rest
-            and "unrecognized arguments" in raw_err
-            and "--timeout" in raw_err
-        ):
-            call_args = [
-                "check-schema",
-                *_strip_flag(rest, "--timeout"),
-                "--db-url",
-                db_url,
-                "--json",
-            ]
-            code, raw_out, raw_err = _invoke_storage(call_args)
-        if raw_err:
-            sys.stderr.write(raw_err)
-        stripped = raw_out.strip()
-        payload = None
-        if stripped.startswith("{{"):
-            try:
-                parsed = json.loads(stripped)
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, dict) and "rollback_class" in parsed:
-                payload = parsed
-        if payload is not None:
-            label = payload.get("label") or ""
-            prefix = f"[{{label}}] " if label else ""
-            print(
-                f"{{prefix}}ROLLBACK_CLASS: {{payload['rollback_class']}} "
-                f"pending={{payload.get('migrations_pending')}}"
-            )
-            if code != 0:
-                details = {{
-                    k: payload[k]
-                    for k in (
-                        "dropped_tables",
-                        "dropped_columns",
-                        "enum_discrepancies",
-                        "precondition_failures",
-                        "new_tables",
-                        "additive_columns",
-                    )
-                    if payload.get(k)
-                }}
-                print(
-                    "SCHEMA_DIFF: " + json.dumps(details, sort_keys=True),
-                    file=sys.stderr,
-                )
-        elif raw_out:
-            sys.stdout.write(raw_out)
-    else:
-        code = schema_check.main(
-            [
-                *_strip_flag(_strip_flag(sys.argv[1:], "--timeout"), "--alembic-config"),
-                "--db-url",
-                db_url,
-            ]
-        )
-except SystemExit:
-    raise
-except Exception as exc:
-    _ep = "storage.check_schema_cli" if _use_storage else "schema_check.main"
+if _spec is None:
     print(
-        f"NOT EVALUATED - deploy blocked: {{_ep}} raised " + repr(exc),
+        "NOT EVALUATED - deploy blocked: the image has no "
+        "infra2_sdk.delivery",
         file=sys.stderr,
     )
     sys.exit({EXIT_NOT_EVALUATED})
+db_url = sys.stdin.readline().strip()
+call_args = ["check-schema", *sys.argv[1:], "--db-url", db_url, "--json"]
+out_buf = io.StringIO()
+err_buf = io.StringIO()
+old_argv = sys.argv
+try:
+    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        sys.argv = ["infra2_sdk.delivery", *call_args]
+        sys.modules.pop("infra2_sdk.delivery", None)
+        try:
+            runpy.run_module(
+                "infra2_sdk.delivery",
+                run_name="__main__",
+                alter_sys=True,
+            )
+            code = 0
+        except SystemExit as exc:
+            code = (
+                int(exc.code)
+                if isinstance(exc.code, int)
+                else (1 if exc.code else 0)
+            )
+except SystemExit:
+    if out_buf.getvalue():
+        sys.stdout.write(out_buf.getvalue())
+    if err_buf.getvalue():
+        sys.stderr.write(err_buf.getvalue())
+    raise
+except Exception as exc:
+    if out_buf.getvalue():
+        sys.stdout.write(out_buf.getvalue())
+    if err_buf.getvalue():
+        sys.stderr.write(err_buf.getvalue())
+    print(
+        "NOT EVALUATED - deploy blocked: infra2_sdk.delivery raised " + repr(exc),
+        file=sys.stderr,
+    )
+    sys.exit({EXIT_NOT_EVALUATED})
+finally:
+    sys.argv = old_argv
+raw_out = out_buf.getvalue()
+raw_err = err_buf.getvalue()
+if raw_err:
+    sys.stderr.write(raw_err)
+stripped = raw_out.strip()
+payload = None
+if stripped.startswith("{{"):
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict) and "rollback_class" in parsed:
+        payload = parsed
+if payload is not None:
+    label = payload.get("label") or ""
+    prefix = f"[{{label}}] " if label else ""
+    print(
+        f"{{prefix}}ROLLBACK_CLASS: {{payload['rollback_class']}} "
+        f"pending={{payload.get('migrations_pending')}}"
+    )
+    if code != 0:
+        details = {{
+            k: payload[k]
+            for k in (
+                "dropped_tables",
+                "dropped_columns",
+                "enum_discrepancies",
+                "precondition_failures",
+                "new_tables",
+                "additive_columns",
+            )
+            if payload.get(k)
+        }}
+        print(
+            "SCHEMA_DIFF: " + json.dumps(details, sort_keys=True),
+            file=sys.stderr,
+        )
+elif raw_out:
+    sys.stdout.write(raw_out)
 sys.exit(code)
 """
 
@@ -380,6 +277,10 @@ def _ssh_args(host: str) -> list[str]:
         "BatchMode=yes",
         "-o",
         "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
         "-o",
         "ControlMaster=auto",
         "-o",
@@ -564,6 +465,29 @@ def _sanitize_db_url(text: str) -> str:
     return _DB_PASSWORD_RE.sub(r"://\1:******@", text)
 
 
+def _sanitize_tail(raw: str | bytes | None, *, limit: int = 400) -> str:
+    """Decode and sanitize the trailing ``limit`` chars of captured output."""
+    if not raw:
+        return ""
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    sanitized = _sanitize_db_url(text).strip()
+    return sanitized[-limit:] if sanitized else ""
+
+
+def _format_timeout_detail(exc: BaseException) -> str:
+    """Return bounded, sanitized stdout/stderr tails for ``TimeoutExpired``."""
+    if not isinstance(exc, subprocess.TimeoutExpired):
+        return ""
+    parts: list[str] = []
+    out_tail = _sanitize_tail(exc.stdout)
+    err_tail = _sanitize_tail(exc.stderr)
+    if out_tail:
+        parts.append(f"stdout={out_tail}")
+    if err_tail:
+        parts.append(f"stderr={err_tail}")
+    return f" [{'; '.join(parts)}]" if parts else ""
+
+
 def _pull_image(host: str, image: str, *, runner, timeout: float) -> None:
     """Pull ``image`` on the host, so that the check timeout holds only the check."""
     try:
@@ -574,12 +498,14 @@ def _pull_image(host: str, image: str, *, runner, timeout: float) -> None:
             timeout=timeout,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
+        detail = _format_timeout_detail(exc)
         raise SchemaGateError(
             f"pre-deploy schema gate: the pull of {image} on {host} "
-            f"did not finish ({type(exc).__name__}) within {timeout:g}s"
+            f"did not finish ({type(exc).__name__}) within {timeout:g}s{detail}"
         ) from None
     if result.returncode != 0:
-        detail = _sanitize_db_url((result.stderr or "").strip()[-500:])
+        pull_output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+        detail = _sanitize_tail(pull_output, limit=500)
         raise SchemaGateError(
             f"pre-deploy schema gate: the pull of {image} on {host} failed "
             f"(exit {result.returncode}): {detail}"
@@ -597,6 +523,10 @@ def _run_remote_check(
     timeout: float,
 ) -> subprocess.CompletedProcess:
     docker_argv = [
+        "timeout",
+        "-k",
+        "10",
+        str(max(int(timeout), 1)),
         "docker",
         "run",
         "--rm",
@@ -622,10 +552,10 @@ def _run_remote_check(
             timeout=timeout,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
-        # The exception text can carry the command; identify the failure type only.
+        detail = _format_timeout_detail(exc)
         raise SchemaGateError(
             f"pre-deploy schema gate: the check of {service} in {image} on {host} "
-            f"did not finish ({type(exc).__name__})"
+            f"did not finish ({type(exc).__name__}){detail}"
         ) from None
 
 

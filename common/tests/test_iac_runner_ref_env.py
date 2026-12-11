@@ -186,3 +186,69 @@ def test_invoke_task_runs_with_the_ref_env_interpreter(
     )
     assert seen[0][0] == "/ref-envs/abc/bin/python"
     assert seen[0][-1] == "redis.sync"
+
+
+def _git(*args: str, cwd: Path) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_update_repo_skips_fetch_when_exact_sha_is_already_local(
+    runner, monkeypatch, tmp_path
+) -> None:
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git("init", "-q", "-b", "main", cwd=origin)
+    _git("config", "user.email", "test@example.com", cwd=origin)
+    _git("config", "user.name", "test", cwd=origin)
+    (origin / "f.txt").write_text("v1\n")
+    _git("add", "-A", cwd=origin)
+    _git("commit", "-qm", "v1", cwd=origin)
+    sha1 = _git("rev-parse", "HEAD", cwd=origin)
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _git(
+        "clone",
+        "--no-recurse-submodules",
+        str(origin),
+        str(workspace / "infra2"),
+        cwd=workspace,
+    )
+
+    (origin / "f.txt").write_text("v2\n")
+    _git("commit", "-qam", "v2", cwd=origin)
+    sha2 = _git("rev-parse", "HEAD", cwd=origin)
+
+    monkeypatch.setattr(runner, "WORKSPACE", workspace)
+    monkeypatch.setattr(runner, "WORKSPACE_LOCK_FILE", workspace / "workspace.lock")
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+
+    git_calls: list[list[str]] = []
+    real_run_git = runner.run_git_command
+
+    def spy_run_git(args, repo_path, description, **kwargs):
+        git_calls.append(list(args))
+        return real_run_git(args, repo_path, description, **kwargs)
+
+    monkeypatch.setattr(runner, "run_git_command", spy_run_git)
+
+    # sha1 is already in the local clone -> fetch is skipped.
+    assert runner.update_repo(sha1) is True
+    assert not any(call[0] == "fetch" for call in git_calls)
+
+    # sha2 is not yet in the local clone -> fetch runs and resolves it.
+    git_calls.clear()
+    assert runner.update_repo(sha2) is True
+    assert any(call[0] == "fetch" for call in git_calls)
+    assert _git("rev-parse", "HEAD", cwd=workspace / "infra2") == sha2
+
+    # A branch ref ("main") still fetches even though local HEAD exists.
+    git_calls.clear()
+    assert runner.update_repo("main") is True
+    assert any(call[0] == "fetch" for call in git_calls)
