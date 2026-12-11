@@ -671,3 +671,69 @@ def test_truealpha_collect_rehearsal_evidence_switches_on_regclass() -> None:
     }
     assert any("FROM mart.topt_capture_status" in s for s in seen_legacy)
     assert any("FROM mart.topt_gppe_results" in s for s in seen_legacy)
+
+
+def test_main_writes_atomic_status_file_on_pass(tmp_path: Path) -> None:
+    import common.backup.restore_rehearsal_cli as rrr
+
+    status_file = tmp_path / "restore-rehearsal-latest.json"
+    with (
+        patch.object(rrr, "run_rehearsal", return_value={"status": "PASS"}),
+        patch.object(
+            sys,
+            "argv",
+            [
+                "run_restore_rehearsal",
+                "--service-id",
+                "all",
+                "--status-file",
+                str(status_file),
+            ],
+        ),
+    ):
+        rc = rrr.main()
+
+    assert rc == 0
+    assert (status_file.stat().st_mode & 0o777) == 0o644
+    data = json.loads(status_file.read_text(encoding="utf-8"))
+    assert data["ok"] is True
+    assert data["environment"] == "production"
+    assert data["passed_services"] == ["finance_report/postgres", "truealpha/postgres"]
+    assert data["failed_services"] == []
+    assert isinstance(data["checked_at_epoch"], int)
+    assert isinstance(data["infra2_sha"], str)
+
+
+def test_main_writes_failed_status_file_when_one_service_fails(tmp_path: Path) -> None:
+    import common.backup.restore_rehearsal_cli as rrr
+
+    status_file = tmp_path / "restore-rehearsal-latest.json"
+
+    def fake_rehearsal(**kwargs):
+        return {
+            "status": (
+                "FAIL" if kwargs["service_id"] == "finance_report/postgres" else "PASS"
+            )
+        }
+
+    with (
+        patch.object(rrr, "run_rehearsal", side_effect=fake_rehearsal),
+        patch.object(
+            sys,
+            "argv",
+            [
+                "run_restore_rehearsal",
+                "--service-id",
+                "all",
+                "--status-file",
+                str(status_file),
+            ],
+        ),
+    ):
+        rc = rrr.main()
+
+    assert rc == 1
+    data = json.loads(status_file.read_text(encoding="utf-8"))
+    assert data["ok"] is False
+    assert data["failed_services"] == ["finance_report/postgres"]
+    assert data["passed_services"] == ["truealpha/postgres"]

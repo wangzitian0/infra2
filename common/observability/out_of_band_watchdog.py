@@ -146,6 +146,8 @@ BACKUP_CHECKS = (
     ("infra2-backup-staging", "staging"),
 )
 RESTORE_REHEARSAL_CHECK = "infra2-restore-rehearsal"
+#: Structured atomic status JSON written by `restore_rehearsal_cli.py` (#2250).
+RESTORE_REHEARSAL_STATUS_PATH = "/data/backups/infra2/restore-rehearsal-latest.json"
 #: Where the rehearsal cron appends its output (crontab in ops.recovery.md SOP-006A).
 RESTORE_REHEARSAL_LOG = "/var/log/infra2-backup-restore-rehearsal.log"
 #: The crontab that holds that cron (root's). Read only while the log is missing
@@ -681,11 +683,36 @@ def run_backup_checks(
                     units=(f"check:raised:{type(exc).__name__}",),
                 )
             )
-    # The rehearsal runs 45 minutes after the weekly backup, so the backup RPO is
-    # also the bound on how old the last proven restore may be.
+    # Prefer structured atomic status JSON (#2250); fall back to log + crontab
+    # when running against legacy hosts or mock stand-ins without the JSON file.
+    status_path = shlex.quote(RESTORE_REHEARSAL_STATUS_PATH)
     log = shlex.quote(RESTORE_REHEARSAL_LOG)
     crontab = shlex.quote(RESTORE_REHEARSAL_CRONTAB)
     try:
+        status_completed = run(f"cat {status_path}")
+        if status_completed[0] == SSH_TRANSPORT_FAILURE:
+            results.append(
+                CheckResult(
+                    RESTORE_REHEARSAL_CHECK,
+                    False,
+                    f"could not reach the host to read {RESTORE_REHEARSAL_STATUS_PATH}: "
+                    f"{_last_line(status_completed[2])}",
+                    "restore-rehearsal",
+                )
+            )
+            return results
+        if status_completed[0] == 0:
+            results.append(
+                _restore_rehearsal_status_result(
+                    status_completed,
+                    now_ts=now_ts,
+                    max_age_hours=INVENTORY_DEFAULTS["rpo_hours"],
+                    future_tolerance_hours=FUTURE_TOLERANCE_HOURS,
+                    expected_services=ALL_SERVICES,
+                    pass_summary_prefix=PASS_SUMMARY_PREFIX,
+                )
+            )
+            return results
         completed = run(f"date -r {log} +%s && tail -n 5 {log}")
         schedule = None
         if completed[0] not in (0, SSH_TRANSPORT_FAILURE):
@@ -787,6 +814,90 @@ def _last_line(output: str) -> str:
     # ssh prepends "Warning: Permanently added <host ip> ..." to the command's stderr.
     lines = [line for line in output.strip().splitlines() if line.strip()]
     return _one_line(lines[-1]) if lines else ""
+
+
+def _restore_rehearsal_status_result(
+    completed: tuple[int, str, str],
+    *,
+    now_ts: int,
+    max_age_hours: int,
+    future_tolerance_hours: int,
+    expected_services: tuple[str, ...],
+    pass_summary_prefix: str,
+) -> CheckResult:
+    """Validate structured JSON output from ``restore_rehearsal_cli.py`` (#2250)."""
+    _, stdout, _ = completed
+    try:
+        data = json.loads(stdout)
+    except ValueError as exc:
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status JSON at {RESTORE_REHEARSAL_STATUS_PATH} is invalid: {exc}",
+            "restore-rehearsal",
+        )
+    if not isinstance(data, dict):
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status JSON at {RESTORE_REHEARSAL_STATUS_PATH} is not an object",
+            "restore-rehearsal",
+        )
+    if data.get("environment") not in (None, "production"):
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status records environment {data.get('environment')!r}, expected 'production'",
+            "restore-rehearsal",
+        )
+    checked_epoch = data.get("checked_at_epoch")
+    if not isinstance(checked_epoch, (int, float)) or isinstance(checked_epoch, bool):
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status missing checked_at_epoch in {RESTORE_REHEARSAL_STATUS_PATH}",
+            "restore-rehearsal",
+        )
+    age_hours = (now_ts - float(checked_epoch)) / 3600
+    if age_hours < -future_tolerance_hours:
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status timestamp is {-age_hours:.1f}h in the future (clock skew?)",
+            "restore-rehearsal",
+        )
+    if age_hours > max_age_hours:
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"last rehearsal wrote status {age_hours:.1f}h ago (bound {max_age_hours}h)",
+            "restore-rehearsal",
+        )
+    passed = [str(s) for s in (data.get("passed_services") or [])]
+    failed = [str(s) for s in (data.get("failed_services") or [])]
+    missing = [svc for svc in expected_services if svc not in passed]
+    if data.get("ok") is not True or failed or missing:
+        problems = []
+        if failed:
+            problems.append(f"failed={','.join(failed)}")
+        if missing:
+            problems.append(f"missing={','.join(missing)}")
+        if not problems:
+            problems.append("ok!=true")
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"last rehearsal status did not pass every service ({'; '.join(problems)})",
+            "restore-rehearsal",
+        )
+    sha = str(data.get("infra2_sha") or "").strip()
+    sha_note = f" @ {sha}" if sha else ""
+    return CheckResult(
+        RESTORE_REHEARSAL_CHECK,
+        True,
+        f"{pass_summary_prefix}{', '.join(expected_services)} ({age_hours:.1f}h ago{sha_note})",
+        "restore-rehearsal",
+    )
 
 
 def _restore_rehearsal_result(
