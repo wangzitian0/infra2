@@ -19,11 +19,12 @@ from typing import Any
 from common.core._sdk_wire import sdk_version_from_lock_text
 from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
 from common.deploy.canary_lines import (
+    APP_SDK_RANGE,
     CANARY_SLOT_SERVICE,
     canary_lines,
+    in_app_sdk_range,
     read_sdk_pin_verdicts,
 )
-from common.deploy.canary_pin import APP_SDK_RANGE, in_app_sdk_range
 from common.deploy.dependencies import matches_service_dependencies
 from common.deploy.stage_record import CI_ENV
 from common.deploy.stage_record_reader import (

@@ -30,30 +30,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common.deploy import canary_pin
-from common.deploy.canary_pin import (
-    CANARY_SLOTS_REL,
-    REPO_ROOT,
-    CanaryPinError,
-    CanarySlot,
-    slots_from_yaml_text,
-)
-
-#: The service key of the slots of today. #2239 slice 5 gives line 4.15 its own App row.
-CANARY_SLOT_SERVICE = "platform/todo"
-#: Hook checks that belong to a Canary line. A proof needs ``staging_gate``.
-LINE_CHECKS = frozenset({"smoke", "staging_gate", "prod_gate", "canary_verify"})
-_LINE_CHECK = re.compile(
-    r"(?P<service>[a-z0-9_/-]+):(?P<check>[a-z_]+)#(?P<version>\d+\.\d+\.\d+)\Z"
-)
+# Lower bound: the oldest SDK an app runs in staging or production (4.9.0).
+# Upper bound: the next major after 4.x.
+APP_SDK_RANGE: tuple[str, str] = ("4.9.0", "5.0.0")
 _VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
-#: Records written before #2239 slice 4 name no line in a check. Their ``sdk:`` unit names
-#: the one line that their Canary checks proved. #2239 slice 5 deletes this reading.
-_UNLINED_CANARY_CHECKS = {
-    "canary_verify": "canary_verify",
-    f"{CANARY_SLOT_SERVICE}:staging_gate": "staging_gate",
-    f"{CANARY_SLOT_SERVICE}:canary_verify": "canary_verify",
-}
 
 
 def version_key(version: str) -> tuple[int, int, int]:
@@ -68,6 +48,41 @@ def line_of(version: str) -> str:
     """The SDK line ``X.Y`` of release ``X.Y.Z``."""
     major, minor, _ = version_key(version)
     return f"{major}.{minor}"
+
+
+def in_app_sdk_range(version: str) -> bool:
+    """True when ``version`` is inside ``APP_SDK_RANGE``."""
+    low, high = APP_SDK_RANGE
+    try:
+        value = version_key(version)
+    except ValueError:
+        return False
+    return version_key(low) <= value < version_key(high)
+
+
+from common.deploy import canary_pin  # noqa: E402
+from common.deploy.canary_pin import (  # noqa: E402
+    CANARY_SLOTS_REL,
+    REPO_ROOT,
+    CanaryPinError,
+    CanarySlot,
+    slots_from_yaml_text,
+)
+
+#: The service key of the slots of today. #2239 slice 5 gives line 4.15 its own App row.
+CANARY_SLOT_SERVICE = "platform/todo"
+#: Hook checks that belong to a Canary line. A proof needs ``staging_gate``.
+LINE_CHECKS = frozenset({"smoke", "staging_gate", "prod_gate", "canary_verify"})
+_LINE_CHECK = re.compile(
+    r"(?P<service>[a-z0-9_/-]+):(?P<check>[a-z_]+)#(?P<version>\d+\.\d+\.\d+)\Z"
+)
+#: Records written before #2239 slice 4 name no line in a check. Their ``sdk:`` unit names
+#: the one line that their Canary checks proved. #2239 slice 5 deletes this reading.
+_UNLINED_CANARY_CHECKS = {
+    "canary_verify": "canary_verify",
+    f"{CANARY_SLOT_SERVICE}:staging_gate": "staging_gate",
+    f"{CANARY_SLOT_SERVICE}:canary_verify": "canary_verify",
+}
 
 
 @dataclass(frozen=True)

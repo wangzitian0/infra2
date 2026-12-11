@@ -847,3 +847,72 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
         repo_root=tmp_path, latest_sdk="v4.15.11", verified_versions={"4.15.11"}
     )
     assert sdk_res["needs_canary_bump"] is False
+
+
+def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Canary App release_line sync holds tags newer than infra2 uv.lock until uv.lock advances (Refs #2239)."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    path: repos/infra2-sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/wangzitian0/infra2-sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.14\n",
+        encoding="utf-8",
+    )
+    lock_file = tmp_path / "uv.lock"
+    lock_file.write_text(
+        'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "4.15.15"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        pin_sync_bot, "APP_SOURCES", {"todo_v4_15/app": "wangzitian0/infra2-sdk"}
+    )
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
+    remote_tags = {"tag": "v4.15.16"}
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda *_a, **_k: (
+            "sha-main",
+            {"v4.15.14": "sha-14", remote_tags["tag"]: "sha-latest"},
+        ),
+    )
+
+    held = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path, services=("todo_v4_15/app",)
+    )
+    assert held["updates"] == {}
+    assert held["apps"]["todo_v4_15/app"]["needs_update"] is False
+    assert "uv.lock infra2-sdk 4.15.15" in str(
+        held["apps"]["todo_v4_15/app"]["sdk_held_reason"]
+    )
+    assert "::warning::" in capsys.readouterr().err
+
+    remote_tags["tag"] = "v4.15.15"
+    matched = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path, services=("todo_v4_15/app",)
+    )
+    assert matched["updates"] == {"todo_v4_15/app": "v4.15.15"}
+    assert matched["apps"]["todo_v4_15/app"]["sdk_held_reason"] == ""

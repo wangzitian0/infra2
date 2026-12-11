@@ -1031,6 +1031,7 @@ _STAGE_HOOK_SLOTS = frozenset(
         "preview_gate",
         "scheduled_audit",
         "canary_verify",
+        "public_ingress",
     }
 )
 _STAGE_ALERT_STATE_BY_JOB = {
@@ -1082,6 +1083,7 @@ def hook_findings_from_stage_records(
     """Return ``(red_hook_pairs, green_hook_keys)`` extracted from ``StageRecord`` checks (#2193)."""
     red_by_key: dict[str, str] = {}
     green_keys: set[str] = set()
+    legacy_ingress_service: str | None = None
     for rec in records:
         norm_env = "production" if rec.env.startswith("prod.") else "staging"
         default_vref = (
@@ -1092,8 +1094,18 @@ def hook_findings_from_stage_records(
         for chk in rec.checks:
             if chk.skipped:
                 continue
-            if chk.name in ("canary_verify", "public_ingress"):
+            if chk.name == "canary_verify":
                 svc, slot = "platform/todo", chk.name
+                vref, clean_detail = default_vref, chk.detail.strip()
+            elif chk.name == "public_ingress":
+                if legacy_ingress_service is None:
+                    from common.deploy.canary_lines import canary_lines
+
+                    try:
+                        legacy_ingress_service = canary_lines()[0].service
+                    except (FileNotFoundError, ValueError):
+                        legacy_ingress_service = "platform/todo"
+                svc, slot = legacy_ingress_service, chk.name
                 vref, clean_detail = default_vref, chk.detail.strip()
             elif ":" in chk.name:
                 svc, raw_slot = chk.name.split(":", 1)

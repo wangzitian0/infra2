@@ -89,14 +89,15 @@ from common.deploy.stage_record import (
     write_stage_record,
 )
 from common.deploy.canary_lines import (
+    APP_SDK_RANGE,
     CANARY_SLOT_SERVICE,
     CanaryLine,
     canary_lines,
+    in_app_sdk_range,
     line_of,
     read_sdk_pin_prior_proofs,
     read_sdk_pin_verdicts,
 )
-from common.deploy.canary_pin import APP_SDK_RANGE, in_app_sdk_range
 from common.deploy.stage_record_reader import read_record
 from common.deploy.yaml_text import safe_load_text
 from common.deploy.release_markers import (
@@ -763,7 +764,7 @@ def assert_app_sdk_version_verified(
         low, high = APP_SDK_RANGE
         raise UnverifiedSdkError(
             f"{service}@{app_tag} pins infra2-sdk {sdk_ver}, outside the accepted app "
-            f"range [{low}, {high}) of common/deploy/canary_pin.py"
+            f"range [{low}, {high}) of common/deploy/canary_lines.py"
         )
     found = (
         dict(verdicts)
@@ -1876,7 +1877,7 @@ def _latest_canary_release_tag(
     before: str | None,
     after: str | None,
 ) -> str:
-    """Return the latest release tag in ``(before, after]`` that triggered ``platform/todo``."""
+    """Return the latest release tag in ``(before, after]`` that triggered a Canary service."""
     after_ref = str(after or "").strip()
     if (
         not after_ref
@@ -1889,22 +1890,26 @@ def _latest_canary_release_tag(
         tags = releases_between(before, after_ref, repo_root)
         if len(tags) <= 1:
             return after_ref
+        canary_services = {CANARY_SLOT_SERVICE} | _canary_app_services(repo_root)
         for tag in reversed(tags):
             prev = plan_base(
                 tag, "", promote_prod=False, repo_root=repo_root, previous_tag=True
             )
             tag_files = changed_files_from_git(repo_root, prev or None, tag)
+            selected = explain_fanout(
+                tag_files,
+                before_ref=prev or None,
+                after_ref=tag,
+                repo_root=repo_root,
+            ).selected
             if (
-                "platform/todo"
-                in explain_fanout(
-                    tag_files,
-                    before_ref=prev or None,
-                    after_ref=tag,
-                    repo_root=repo_root,
-                ).selected
+                any(svc in selected for svc in canary_services)
                 or MANIFEST_PATH in tag_files
                 or any(path in SOURCE_HASH_FORMULA_PATHS for path in tag_files)
-                or matches_service_dependencies("platform/todo", tag_files)
+                or any(
+                    matches_service_dependencies(svc, tag_files)
+                    for svc in canary_services
+                )
             ):
                 return tag
     except (subprocess.CalledProcessError, OSError, ValueError):
@@ -4218,15 +4223,6 @@ def run_operation(
         except SystemExit as exc:
             ingress_detail, ingress_ok = str(exc), False
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
-        canary_verify_checks.append(
-            CheckVerdict(
-                "public_ingress",
-                ingress_ok,
-                ingress_detail[:300],
-                seconds=ingress_seconds,
-            )
-        )
-        hooks_failed = not ingress_ok
         # As a hook result, the alert names it, and a green run clears its page key.
         ingress_env = "production" if promote_prod else "staging"
         try:
@@ -4241,6 +4237,15 @@ def run_operation(
             ingress_service = sso_lines[0].service if sso_lines else CANARY_SLOT_SERVICE
         except ValueError:
             ingress_service = CANARY_SLOT_SERVICE
+        canary_verify_checks.append(
+            CheckVerdict(
+                f"{ingress_service}:public_ingress",
+                ingress_ok,
+                ingress_detail[:300],
+                seconds=ingress_seconds,
+            )
+        )
+        hooks_failed = not ingress_ok
         (green_results if ingress_ok else hook_results).append(
             {
                 "service": ingress_service,

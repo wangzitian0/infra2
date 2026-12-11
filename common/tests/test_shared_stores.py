@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from common.deploy import shared_stores
+from common.tests.conftest import load_repo_module
 
-
+ROOT = Path(__file__).resolve().parents[2]
 VALID_PW = "AbCdEfGhIjKlMnOpQrStUvWx01234567"
 
 
@@ -238,3 +241,97 @@ def test_ensure_shared_s3_bucket_creates_scoped_creds_and_persists_to_vault(
     )
     assert ok_prod is True
     assert seen_root_envs == ["production"]
+
+
+class _FakeSshHost:
+    def __init__(self, ok: bool = True, stderr: str = "") -> None:
+        self.commands: list[str] = []
+        self.stdin: list[str] = []
+        self._ok, self._stderr = ok, stderr
+
+    def run(
+        self,
+        command: str,
+        in_stream=None,
+        hide: bool = True,
+        warn: bool = True,
+        **kwargs,
+    ):
+        self.commands.append(command)
+        self.stdin.append(in_stream.read() if in_stream is not None else "")
+        return SimpleNamespace(
+            ok=self._ok, failed=not self._ok, stdout="", stderr=self._stderr
+        )
+
+
+def test_todo_v4_15_policy_never_reads_superuser_secrets() -> None:
+    """Canary App policy must not read Postgres, MinIO/S3 root, or alerting secrets."""
+    policy = (ROOT / "todo_v4_15/todo_v4_15/10.app/vault-policy.hcl").read_text(
+        encoding="utf-8"
+    )
+    paths = set(re.findall(r'path "([^"]+)"', policy))
+    assert "secret/data/todo_v4_15/{{env}}/app" in paths
+    assert "secret/data/platform/{{env}}/redis" in paths
+    for forbidden in ("postgres", "minio", "s3", "alerting"):
+        assert not any(forbidden in path for path in paths), (forbidden, paths)
+
+
+def test_ensure_shared_postgres_runs_sql_over_stdin_so_password_never_hits_argv() -> (
+    None
+):
+    """Shared Postgres provisioning pipes SQL over stdin so passwords never appear in argv."""
+    host = _FakeSshHost()
+    ok = shared_stores.ensure_shared_postgres(
+        host,
+        env="staging",
+        pairs=[("todo_v4_15_app", "todo_v4_15")],
+        password=VALID_PW,
+        label="todo_v4_15/app",
+        env_dict={
+            "ENV": "staging",
+            "ENV_SUFFIX": "-staging",
+            "VPS_HOST": "vps.example",
+        },
+    )
+    assert ok is True
+    (command,) = host.commands
+    assert command.startswith("ssh root@vps.example ")
+    assert "docker exec -i platform-postgres-staging psql -U postgres" in command
+    assert "ON_ERROR_STOP=1" in command
+    assert VALID_PW not in command
+    assert VALID_PW in host.stdin[0]
+    assert host.stdin[0] == shared_stores.shared_postgres_sql(
+        [("todo_v4_15_app", "todo_v4_15")], VALID_PW
+    )
+
+
+def test_ensure_shared_stores_fails_closed_when_postgres_password_missing_in_vault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deployer._ensure_shared_stores fails closed without running SSH when Vault lacks Postgres password."""
+    deploy_mod = load_repo_module(
+        ROOT / "todo_v4_15/todo_v4_15/10.app/deploy.py",
+        "todo_v4_15_app_deploy_shared_stores",
+    )
+    deployer = deploy_mod.AppDeployer
+    monkeypatch.setattr(
+        deployer,
+        "_env_for",
+        classmethod(
+            lambda cls, _env=None: {
+                "ENV": "staging",
+                "ENV_SUFFIX": "-staging",
+                "VPS_HOST": "vps.example",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        deployer,
+        "secrets_backend",
+        classmethod(lambda cls, env=None: _FakeVaultStore({})),
+    )
+    host = _FakeSshHost()
+    ok, changed = deployer._ensure_shared_stores(host, "staging")
+    assert ok is False
+    assert changed == ()
+    assert host.commands == []

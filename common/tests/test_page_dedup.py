@@ -2030,3 +2030,64 @@ def test_hook_duration_report_steps_page_report_and_resolve(step_env, capsys) ->
 
     assert _execute("hook-duration-report", resolve) == 0
     assert api.open_titles() == []
+
+
+def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prefixed `<svc>:public_ingress` and legacy unprefixed `public_ingress` share one page key."""
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+    from common.deploy.canary_lines import CanaryLine
+    from common.observability import page_dedup
+
+    monkeypatch.setattr(
+        "common.deploy.canary_lines.canary_lines",
+        lambda *_a, **_k: (
+            CanaryLine(
+                line="4.15",
+                version="4.15.15",
+                service="todo_v4_15/app",
+                instance="todo_v4_15",
+                container_prefix="todo_v4_15-app",
+                signal="todo-v4-15-app-http",
+                is_app_path=True,
+            ),
+        ),
+    )
+
+    legacy_red = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.0",
+        ref="refs/tags/v4.10.0",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/1",
+        started_at="2026-12-10T00:00:00Z",
+        finished_at="2026-12-10T00:01:00Z",
+        checks=(CheckVerdict("public_ingress", False, "502 Bad Gateway"),),
+    )
+    red, green = page_dedup.hook_findings_from_stage_records([legacy_red])
+    expected_key = (
+        f"{page_dedup.APP_HOOK_KEY_PREFIX}todo_v4_15/app:public_ingress:staging"
+    )
+    assert red == [
+        (expected_key, "- todo_v4_15/app [public_ingress @ v4.10.0]: 502 Bad Gateway")
+    ]
+    assert green == []
+
+    prefixed_green = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.1",
+        ref="refs/tags/v4.10.1",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/2",
+        started_at="2026-12-10T00:02:00Z",
+        finished_at="2026-12-10T00:03:00Z",
+        checks=(CheckVerdict("todo_v4_15/app:public_ingress", True, "200 OK"),),
+    )
+    red_after, green_after = page_dedup.hook_findings_from_stage_records(
+        [prefixed_green]
+    )
+    assert red_after == []
+    assert green_after == [expected_key]

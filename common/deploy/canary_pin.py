@@ -24,10 +24,6 @@ CANARY_SLOTS_REL = "platform/30.todo/slots.yaml"
 CANARY_IMAGE_REPOSITORY = "ghcr.io/wangzitian0/infra2-canary-todo"
 CANARY_SERVICE = "todo"
 
-# Lower bound: the oldest SDK an app runs in staging or production (4.9.0).
-# Upper bound: the next major after 4.x.
-APP_SDK_RANGE: tuple[str, str] = ("4.9.0", "5.0.0")
-
 _PIN_RE = re.compile(
     rf"^{re.escape(CANARY_IMAGE_REPOSITORY)}:v(?P<version>\d+\.\d+\.\d+)"
     r"@(?P<digest>sha256:[0-9a-f]{64})$"
@@ -659,11 +655,8 @@ def _version_tuple(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def in_app_sdk_range(version: str) -> bool:
-    """True when ``version`` is inside ``APP_SDK_RANGE``."""
-    low, high = APP_SDK_RANGE
-    try:
-        value = _version_tuple(version)
-    except ValueError:
-        return False
-    return _version_tuple(low) <= value < _version_tuple(high)
+# Temporary re-export for test_canary_pin.py until PR 1A-2 deletes canary_pin.py.
+from common.deploy.canary_lines import (  # noqa: E402, F401
+    APP_SDK_RANGE,
+    in_app_sdk_range,
+)

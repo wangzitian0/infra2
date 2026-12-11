@@ -6554,6 +6554,67 @@ def test_cumulative_promotion_pins_canary_version_ref_to_latest_canary_release(
     }
 
 
+def test_latest_canary_release_tag_matches_canary_app_services(tmp_path) -> None:
+    """_latest_canary_release_tag recognizes App-path Canary services from harness/apps.yaml."""
+    repo = tmp_path / "repo"
+    (repo / "harness").mkdir(parents=True)
+    (repo / "docs/ssot").mkdir(parents=True)
+    (repo / "todo_v4_15/todo_v4_15/10.app").mkdir(parents=True)
+    (repo / "harness/apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (repo / "harness/repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.15\n",
+        encoding="utf-8",
+    )
+    (repo / "docs/ssot/deploy-dependencies.yaml").write_text(
+        (ROOT / "docs/ssot/deploy-dependencies.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (repo / "todo_v4_15/todo_v4_15/10.app/compose.yaml").write_text("services: {}\n")
+    (repo / "docs/README.md").write_text("v1\n")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-q", "-m", "v4.0.0")
+    git("tag", "v4.0.0")
+
+    (repo / "todo_v4_15/todo_v4_15/10.app/compose.yaml").write_text(
+        "services:\n  app:\n    image: x\n"
+    )
+    git("commit", "-qam", "v4.0.1")
+    git("tag", "v4.0.1")
+
+    (repo / "docs/README.md").write_text("v2\n")
+    git("commit", "-qam", "v4.0.2")
+    git("tag", "v4.0.2")
+
+    assert (
+        reconcile._latest_canary_release_tag(repo, before="v4.0.0", after="v4.0.2")
+        == "v4.0.1"
+    )
+
+
 def test_promote_prod_defers_production_marker_until_after_observability(
     monkeypatch, tmp_path
 ) -> None:
