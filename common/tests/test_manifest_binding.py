@@ -79,8 +79,7 @@ def _version_3(copy: dict[str, object]) -> dict[str, object]:
         "contract_version": 3,
         "source": copy["source"],
         "fields": [
-            {key: entry[key] for key in APPLICATION_KEYS if key in entry}
-            for entry in copy["fields"]
+            {key: entry[key] for key in APPLICATION_KEYS} for entry in copy["fields"]
         ],
     }
 
@@ -89,9 +88,9 @@ def _copy(service) -> dict[str, object]:
     return json.loads((REPO_ROOT / service.manifests[0]).read_text(encoding="utf-8"))
 
 
-def test_the_two_key_sets_are_the_17_fields_of_an_entry() -> None:
+def test_the_two_key_sets_are_the_16_fields_of_an_entry() -> None:
     assert len(PROJECTED) >= 3
-    assert len(APPLICATION_KEYS) == 9
+    assert len(APPLICATION_KEYS) == 8
     assert BINDING_KEYS == (
         "aliases",
         "injected",
@@ -151,10 +150,7 @@ def test_a_manifest_that_the_sdk_writes_joins_with_the_binding() -> None:
     raw = json.loads(_SDK_MANIFEST)
     assert is_application_manifest(_SDK_MANIFEST)
     assert sorted(raw) == ["contract_version", "fields", "source"]
-    assert all(
-        set(entry) <= set(APPLICATION_KEYS) and "field" in entry and "env" in entry
-        for entry in raw["fields"]
-    )
+    assert all(sorted(entry) == sorted(APPLICATION_KEYS) for entry in raw["fields"])
 
     binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
     joined = parse_env_manifest_dict(raw, binding=binding)
@@ -706,17 +702,19 @@ def test_convention_defaults_shrink_todo_binding_to_custom_and_overrides() -> No
     assert joined == manifest
 
 
-def test_v3_manifest_accepts_preview_exclude_from_sdk_4_15_15() -> None:
-    """infra2-sdk v4.15.15+ exports preview_exclude in version 3 application entries."""
+def test_v3_manifest_accepts_optional_preview_exclude() -> None:
+    """Version 3 application entries accept optional bool ``preview_exclude`` without changing v2 to_dict."""
     raw = json.loads(_SDK_MANIFEST)
     for idx, entry in enumerate(raw["fields"]):
         entry["preview_exclude"] = idx == 0
 
     binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
     joined = parse_env_manifest_dict(raw, binding=binding)
-    by_env = {fld.env: fld for fld in joined.fields}
-    assert by_env["DATABASE_URL"].preview_exclude is True
-    assert by_env["LOG_LEVEL"].preview_exclude is False
-    dumped = {entry["env"]: entry for entry in joined.to_dict()["fields"]}
-    assert dumped["DATABASE_URL"]["preview_exclude"] is True
-    assert "preview_exclude" not in dumped["LOG_LEVEL"]
+    expected = parse_env_manifest_dict(json.loads(_SDK_MANIFEST), binding=binding)
+    assert joined == expected
+    assert joined.to_dict() == expected.to_dict()
+
+    bad = json.loads(_SDK_MANIFEST)
+    bad["fields"][0]["preview_exclude"] = "yes"
+    with pytest.raises(ValueError, match="'preview_exclude' must be a bool"):
+        parse_env_manifest_dict(bad, binding=binding)
