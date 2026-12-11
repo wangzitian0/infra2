@@ -1241,3 +1241,28 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
     assert "ghcr.io/wangzitian0/newapp-backend:abc1234" in docker_argv
     assert "--ignore-table" in docker_argv
     assert "public.alembic_version" in docker_argv
+
+    # Non-404 fetch error must fail closed even when source_sha contains "404".
+    sha_with_404 = "a404b" + "0" * 35
+
+    def _fetch_503(url: str) -> bytes:
+        raise SystemExit(f"fetching {url} failed: HTTP Error 503: Service Unavailable")
+
+    with pytest.raises(sg.SchemaGateError, match="failed to fetch"):
+        sg.resolve_schema_check_spec(
+            "newapp/app",
+            source_sha=sha_with_404,
+            manifest_fetcher=_fetch_503,
+        )
+
+    def _fetch_404(url: str) -> bytes:
+        raise SystemExit(f"fetching {url} failed: HTTP Error 404: Not Found")
+
+    assert (
+        sg.resolve_schema_check_spec(
+            "finance_report/app",
+            source_sha=sha_with_404,
+            manifest_fetcher=_fetch_404,
+        )
+        == sg._SCHEMA_CHECK_SPECS["finance_report/app"]
+    )

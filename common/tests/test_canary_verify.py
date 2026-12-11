@@ -2658,13 +2658,13 @@ def test_canary_verify_openpanel_disabled_returns_ok_and_preserves_enabled_check
     assert disabled_report.ok is True
     assert disabled_report.summary == "OpenPanel disabled (empty client_id)"
 
-    # When a real client_id is configured, missing HTML markers still fail closed.
+    # When a real client_id is configured, openpanel_disabled=true fails closed.
     enabled_fail = _evaluate_openpanel_pillar(
         sections={
             "OPENPANEL": json.dumps(
                 {
-                    "openpanel_disabled": False,
-                    "html_ok": True,
+                    "openpanel_disabled": True,
+                    "html_ok": False,
                     "has_client_id": False,
                     "has_op1": False,
                     "has_set_global": False,

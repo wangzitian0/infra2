@@ -1126,9 +1126,10 @@ def _evaluate_openpanel_pillar(
             details=details,
         )
     if (
-        data.get("openpanel_disabled") is True
-        or (client_id == "" and not data.get("has_client_id"))
-    ) and not data.get("error"):
+        not client_id
+        and (data.get("openpanel_disabled") is True or not data.get("has_client_id"))
+        and not data.get("error")
+    ):
         return PillarResult(
             ok=True,
             summary="OpenPanel disabled (empty client_id)",

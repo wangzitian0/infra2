@@ -4702,6 +4702,8 @@ def main(argv: list[str] | None = None) -> int:
         help="optional persistent directory for --run-scheduled-audit hook artifacts",
     )
     args = parser.parse_args(argv)
+    if args.target_env == "preview" and not args.run_hook_slot:
+        raise SystemExit("::error::--env preview requires --run-hook-slot")
     promote_prod = bool(args.promote_prod or args.target_env in ("prod", "production"))
     target_env = "prod" if promote_prod else "staging"
 

@@ -7717,3 +7717,6 @@ def test_run_hook_slot_preview_gate_sets_environment_preview(
     )
     assert rc == 0
     assert seen_env == ["preview"]
+
+    with pytest.raises(SystemExit, match="--env preview requires --run-hook-slot"):
+        reconcile.main(["--env", "preview", "--dry-run"])

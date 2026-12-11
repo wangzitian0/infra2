@@ -332,7 +332,9 @@ def resolve_schema_check_spec(
             try:
                 body = fetch(url)
             except SystemExit as exc:
-                if "404" not in str(exc):
+                msg = str(exc)
+                _, _, err_tail = msg.partition(" failed: ")
+                if not re.search(r"\bHTTP(?:\s+Error)?\s+404\b", err_tail or msg):
                     raise SchemaGateError(
                         f"{service}: failed to fetch {hooks_path} at {source_sha}: {exc}"
                     ) from None
