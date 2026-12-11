@@ -624,3 +624,47 @@ def test_sdk_pin_verdicts_major_line_v4_monotonic_downward_proof() -> None:
     assert mixed["4.15.15"][0] is True
     assert mixed["4.15.16"][0] is True
     assert mixed["4.16.0"][0] is False
+
+
+def test_app_patch_pin_passes_when_canary_proved_patch_and_uv_lock_stays_on_line_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invariant 4: an App pinning 4.99.2 passes when Canary proved 4.99.2 while uv.lock is 4.99.0."""
+    from common.deploy import app_pin_check, reconcile_iac_inputs
+
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_99", "4.99")), encoding="utf-8"
+    )
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_99", "4.99.2")), encoding="utf-8"
+    )
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "4.99.0"\n',
+        encoding="utf-8",
+    )
+
+    lines = canary_lines(tmp_path)
+    records = [_record("tag:v9", {"todo_v4_99/app:staging_gate#4.99.2": True})]
+    verdicts = sdk_pin_verdicts(["4.99.2", "4.100.0"], records, lines)
+    assert verdicts["4.99.2"] == (True, "Canary line 4.99 proved 4.99.2 in tag:v9")
+    assert verdicts["4.100.0"][0] is False
+
+    monkeypatch.setattr(
+        reconcile_iac_inputs,
+        "locked_sdk_version_for_app_ref",
+        lambda *_a, **_kw: "4.99.2",
+    )
+    monkeypatch.setattr(
+        reconcile_iac_inputs,
+        "read_sdk_pin_verdicts",
+        lambda versions, **_kw: sdk_pin_verdicts(versions, records, lines),
+    )
+    refusals, unread = app_pin_check.check_pins(
+        {"finance_report/app": "v0.9.1"},
+        root=tmp_path,
+        on_main=lambda *_a, **_kw: None,
+    )
+    assert refusals == []
+    assert unread == []

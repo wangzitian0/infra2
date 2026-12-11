@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from common.deploy.reconcile_iac_inputs import (
     SERVICE_TO_APP_REPO_ID,
     UnverifiedSdkError,
     assert_app_sdk_version_verified,
+    default_github_repository,
     load_app_release_tags,
 )
 from common.deploy.release_markers import (
@@ -35,6 +37,9 @@ from common.deploy.release_markers import (
     newest_release_tag,
     version_key,
 )
+from common.deploy.stage_record_reader import read_record
+
+PREVIEW_STAGE_ENV = "preview.runtime"
 
 
 _TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_][\w-]*:", re.MULTILINE)
@@ -410,6 +415,68 @@ def _open_or_update_pr(
     }
 
 
+def check_app_preview_verified(
+    service: str,
+    target_tag: str,
+    target_sha: str,
+    *,
+    verdicts: Mapping[str, tuple[bool, str]] | None = None,
+) -> tuple[bool, str]:
+    """Check that ``target_sha`` has a passing ``preview.runtime`` StageRecord (#2321 Slice 6)."""
+    sha_label = target_sha[:12] if target_sha else "<unknown>"
+    if verdicts is not None:
+        entry = verdicts.get(target_sha) or verdicts.get(service)
+        if entry is None:
+            return (
+                False,
+                f"{service}={target_tag} ({sha_label}) has no preview.runtime verdict; holding",
+            )
+        ok, reason = entry
+        if not ok:
+            return (
+                False,
+                f"{service}={target_tag} ({sha_label}) failed preview.runtime check: {reason}",
+            )
+        return True, reason
+
+    if not target_sha:
+        return (
+            False,
+            f"{service}={target_tag} has no commit SHA for preview.runtime verification; holding",
+        )
+    repo = default_github_repository()
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if not token:
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) preview.runtime record is unreadable: "
+            "GITHUB_TOKEN is not set; holding",
+        )
+    try:
+        reading = read_record(
+            repo,
+            token,
+            env=PREVIEW_STAGE_ENV,
+            subject=f"sha:{target_sha}",
+            phase="post",
+            event="workflow_dispatch",
+            on_main=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed by holding on unreadable record
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) preview.runtime record unreadable "
+            f"({type(exc).__name__}: {exc}); holding",
+        )
+    if not reading.ok:
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) preview.runtime check failed: "
+            f"{reading.detail}; holding",
+        )
+    return True, reading.detail
+
+
 def sync_app_releases(
     repo_root: Path = REPO_ROOT,
     *,
@@ -421,6 +488,7 @@ def sync_app_releases(
     domain: str = "zitian.party",
     manifest_fetcher: Callable[[str], bytes] | None = None,
     sdk_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
+    preview_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict[str, object]:
     """Pull-based App version sync against remote App repositories (#1416, #1554)."""
@@ -478,6 +546,7 @@ def sync_app_releases(
         drifted = bool(target_tag and target_tag != pinned_tag)
         reverted_held_reason = ""
         sdk_held_reason = ""
+        preview_held_reason = ""
         needs_sdk_lock_bump = False
         if drifted and target_tag in reverted_tags.get(service, set()):
             reverted_held_reason = (
@@ -494,7 +563,7 @@ def sync_app_releases(
                 )
                 needs_sdk_lock_bump = bool(
                     locked_sdk
-                    and version_key(target_tag) > version_key(f"v{locked_sdk}")
+                    and version_key(target_tag)[:2] > version_key(f"v{locked_sdk}")[:2]
                 )
             if (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(
@@ -561,6 +630,17 @@ def sync_app_releases(
                     sdk_held_reason = str(exc)
                     sys.stderr.write(f"::warning::{sdk_held_reason}\n")
                     drifted = False
+            if drifted and not dry_run and not release_line:
+                preview_ok, preview_reason = check_app_preview_verified(
+                    service,
+                    target_tag,
+                    target_sha,
+                    verdicts=preview_verdicts_override,
+                )
+                if not preview_ok:
+                    preview_held_reason = preview_reason
+                    sys.stderr.write(f"::warning::{preview_held_reason}\n")
+                    drifted = False
         if drifted:
             updates[service] = target_tag
             if target_sha:
@@ -580,6 +660,7 @@ def sync_app_releases(
             "reverted_held_reason": reverted_held_reason,
             "sdk_held_reason": sdk_held_reason,
             "needs_sdk_lock_bump": needs_sdk_lock_bump,
+            "preview_held_reason": preview_held_reason,
             "needs_update": drifted,
         }
 

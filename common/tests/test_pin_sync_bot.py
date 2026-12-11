@@ -36,13 +36,17 @@ def _record_manifest_writes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, o
 def _stub_guards(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stub remote GitHub compare and SDK verification unless the test exercises them."""
+    """Stub remote GitHub compare, SDK, and preview verification unless exercised."""
     monkeypatch.setattr(
         pin_sync_bot, "assert_app_version_ref_on_main", lambda *_a, **_kw: None
     )
     if "sdk" not in request.node.name.lower():
         monkeypatch.setattr(
             pin_sync_bot, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
+        )
+    if "preview" not in request.node.name.lower():
+        monkeypatch.setattr(
+            pin_sync_bot, "check_app_preview_verified", lambda *_a, **_kw: (True, "ok")
         )
 
 
@@ -617,8 +621,8 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Canary App sync atomically bumps pyproject.toml, uv.lock, repos.yaml, and manifests (#2397, #2394)."""
-    locked_ver = "4.99.1"
+    """Canary App sync atomically bumps pyproject.toml, uv.lock, repos.yaml, and manifests on minor/major jump (#2397, #2394)."""
+    locked_ver = "4.99.0"
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
@@ -649,7 +653,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     wheel_base = "https://github.com/wangzitian0/infra2-sdk/releases/download/"
     wheel_name_prefix = "infra2" + "_sdk-"
     old_wheel_suffix = f"v{locked_ver}/{wheel_name_prefix}{locked_ver}-py3-none-any.whl"
-    new_wheel_suffix = f"v4.99.2/{wheel_name_prefix}4.99.2-py3-none-any.whl"
+    new_wheel_suffix = f"v4.100.0/{wheel_name_prefix}4.100.0-py3-none-any.whl"
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
         "[project]\ndependencies = [\n"
@@ -671,7 +675,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         "_query_remote_app_refs",
         lambda *_a, **_k: (
             "sha-main",
-            {"v4.99.0": "sha-0", "v4.99.2": "sha-latest"},
+            {"v4.99.0": "sha-0", "v4.100.0": "sha-latest"},
         ),
     )
     monkeypatch.setattr(
@@ -688,7 +692,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     dry = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path, services=("todo_v4_99/app",), dry_run=True
     )
-    assert dry["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert dry["updates"] == {"todo_v4_99/app": "v4.100.0"}
     assert dry["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
 
     calls: list[list[str]] = []
@@ -741,12 +745,12 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         create_pr=True,
         runner=_ok_runner,
     )
-    assert bumped["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert bumped["updates"] == {"todo_v4_99/app": "v4.100.0"}
     assert bumped["pr_created"] is True
     assert bumped["pr_number"] == 2406
     assert new_wheel_suffix in pyproject.read_text(encoding="utf-8")
-    assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
-    expected_pkg = "infra2-sdk" + "==4.99.2"
+    assert "release_tag: v4.100.0" in repos_path.read_text(encoding="utf-8")
+    expected_pkg = "infra2-sdk" + "==4.100.0"
     assert ["uv", "lock", "--upgrade-package", expected_pkg] in calls
     added = [argv for argv in calls if argv[:2] == ["git", "add"]]
     assert added == [
@@ -759,6 +763,101 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
             "todo_v4_99/todo_v4_99/10.app/env.manifest.json",
         ]
     ]
+
+
+def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invariant 4: Canary patch bumps leave infra2 uv.lock/pyproject.toml untouched; minor bumps trigger needs_sdk_lock_bump."""
+    locked_ver = "4.99.0"
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_99\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4\n",
+        encoding="utf-8",
+    )
+    repos_path = harness / "repos.yaml"
+    repos_path.write_text(
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    path: repos/infra2-sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/wangzitian0/infra2-sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_99/app:\n"
+        "        release_tag: v4.99.0\n",
+        encoding="utf-8",
+    )
+    wheel_base = "https://github.com/wangzitian0/infra2-sdk/releases/download/"
+    wheel_name_prefix = "infra2" + "_sdk-"
+    pyproject_text = (
+        "[project]\ndependencies = [\n"
+        f'  "infra2-sdk @ {wheel_base}v{locked_ver}/{wheel_name_prefix}{locked_ver}-py3-none-any.whl",\n'
+        "]\n"
+    )
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(pyproject_text, encoding="utf-8")
+    lock_text = (
+        f'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "{locked_ver}"\n'
+    )
+    lock_file = tmp_path / "uv.lock"
+    lock_file.write_text(lock_text, encoding="utf-8")
+
+    monkeypatch.setattr(
+        pin_sync_bot, "APP_SOURCES", {"todo_v4_99/app": "wangzitian0/infra2-sdk"}
+    )
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
+    remote_tags = {"v4.99.0": "sha-4990", "v4.99.2": "sha-4992"}
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda *_a, **_k: ("sha-main", remote_tags),
+    )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "write_app_manifest_copies",
+        lambda *_a, **_kw: [],
+    )
+    uv_calls: list[list[str]] = []
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        if argv[:2] == ["uv", "lock"]:
+            uv_calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    res = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path,
+        services=("todo_v4_99/app",),
+        apply_repos_yaml=True,
+        runner=_runner,
+    )
+    assert res["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert res["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is False
+    assert uv_calls == []
+    assert pyproject.read_text(encoding="utf-8") == pyproject_text
+    assert lock_file.read_text(encoding="utf-8") == lock_text
+    assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
+
+    # A minor jump (4.100.0 vs uv.lock 4.99.0) triggers needs_sdk_lock_bump.
+    remote_tags["v4.100.0"] = "sha-41000"
+    res_minor = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path,
+        services=("todo_v4_99/app",),
+        dry_run=True,
+    )
+    assert res_minor["updates"] == {"todo_v4_99/app": "v4.100.0"}
+    assert res_minor["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
 
 
 def test_open_or_update_pr_skips_force_push_when_tree_sha_matches(
@@ -807,3 +906,187 @@ def test_open_or_update_pr_skips_force_push_when_tree_sha_matches(
     assert not any(argv[:2] == ["git", "push"] for argv in calls)
     assert not any(argv[:3] == ["gh", "pr", "edit"] for argv in calls)
     assert ["git", "reset", "--hard", "orig123"] in calls
+
+
+def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#2321 Slice 6: non-canary Apps require a green preview.runtime record; Canary Apps do not."""
+    from common.tests.test_stage_records import FakeGitHub, _record
+
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: finance_report\n"
+        "    repository: finance-report\n"
+        "    path: .\n"
+        "    stores: {postgres: own, redis: own}\n"
+        "    images: [finance_report-backend]\n"
+        "  - id: todo_v4_99\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.99\n",
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.46\n"
+        "  - id: infra2-sdk\n"
+        "    role: cross-repository-contract\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_99/app:\n"
+        "        release_tag: v4.99.0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "4.99.0"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "APP_SOURCES",
+        {
+            "finance_report/app": "wangzitian0/finance_report",
+            "todo_v4_99/app": "wangzitian0/infra2-sdk",
+        },
+    )
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda repo_url, **_kw: (
+            (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
+            if "finance_report" in repo_url
+            else ("c" * 40, {"v4.99.0": "2" * 40, "v4.99.2": "c" * 40})
+        ),
+    )
+
+    # 1. Missing token -> unreadable -> non-canary held, canary still advances.
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    unreadable_tok = pin_sync_bot.sync_app_releases(tmp_path)
+    assert unreadable_tok["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert unreadable_tok["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is False
+    assert "GITHUB_TOKEN" in str(
+        unreadable_tok["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    assert "::warning::" in capsys.readouterr().err
+
+    # 2. FakeGitHub missing record -> held.
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    gh = FakeGitHub()
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "read_record",
+        lambda *a, **kw: __import__(
+            "common.deploy.stage_record_reader", fromlist=["read_record"]
+        ).read_record(*a, opener=gh, **kw),
+    )
+    missing_res = pin_sync_bot.sync_app_releases(
+        tmp_path, services=("finance_report/app",)
+    )
+    assert missing_res["updates"] == {}
+    assert "no artifact of that name" in str(
+        missing_res["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    assert "::warning::" in capsys.readouterr().err
+
+    # 3. FakeGitHub red preview_gate -> held.
+    red_rec = _record(
+        env="preview.runtime", phase="post", subject=f"sha:{SHA}", run=901
+    )
+    red_rec["ref"] = "refs/heads/main"
+    red_rec["event"] = "dispatch"
+    red_rec["units"] = [f"app:finance_report@{SHA}", "sdk:4.99.0"]
+    red_rec["checks"] = [
+        {"name": "deploy", "ok": True},
+        {"name": "preview_gate", "ok": False},
+        {"name": "teardown", "ok": True},
+    ]
+    gh.add(
+        red_rec,
+        run=901,
+        path=".github/workflows/deploy.yml",
+        event="workflow_dispatch",
+        head_branch="main",
+        head_sha="b" * 40,
+    )
+    red_res = pin_sync_bot.sync_app_releases(tmp_path, services=("finance_report/app",))
+    assert red_res["updates"] == {}
+    assert "failed check preview_gate" in str(
+        red_res["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    assert "::warning::" in capsys.readouterr().err
+
+    # 4. FakeGitHub unreadable (exception raised) -> held, never crashes.
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "read_record",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("api 503")),
+    )
+    err_res = pin_sync_bot.sync_app_releases(tmp_path, services=("finance_report/app",))
+    assert err_res["updates"] == {}
+    assert "api 503" in str(
+        err_res["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    assert "::warning::" in capsys.readouterr().err
+
+    # 5. FakeGitHub passing preview.runtime -> advances cleanly.
+    gh_ok = FakeGitHub()
+    ok_rec = _record(env="preview.runtime", phase="post", subject=f"sha:{SHA}", run=902)
+    ok_rec["ref"] = "refs/heads/main"
+    ok_rec["event"] = "dispatch"
+    ok_rec["units"] = [f"app:finance_report@{SHA}", "sdk:4.99.0"]
+    ok_rec["checks"] = [
+        {"name": "deploy", "ok": True},
+        {"name": "preview_gate", "ok": True},
+        {"name": "teardown", "ok": True},
+    ]
+    gh_ok.add(
+        ok_rec,
+        run=902,
+        path=".github/workflows/deploy.yml",
+        event="workflow_dispatch",
+        head_branch="main",
+        head_sha="b" * 40,
+    )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "read_record",
+        lambda *a, **kw: __import__(
+            "common.deploy.stage_record_reader", fromlist=["read_record"]
+        ).read_record(*a, opener=gh_ok, **kw),
+    )
+    pass_res = pin_sync_bot.sync_app_releases(
+        tmp_path, services=("finance_report/app",)
+    )
+    assert pass_res["updates"] == {"finance_report/app": "v0.2.47"}
+    assert pass_res["apps"]["finance_report/app"]["preview_held_reason"] == ""
+
+    # 6. preview_verdicts_override also drives pass and hold cleanly.
+    override_held = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        services=("finance_report/app",),
+        preview_verdicts_override={SHA: (False, "preview gate red")},
+    )
+    assert override_held["updates"] == {}
+    assert "preview gate red" in str(
+        override_held["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    override_ok = pin_sync_bot.sync_app_releases(
+        tmp_path,
+        services=("finance_report/app",),
+        preview_verdicts_override={SHA: (True, "passed")},
+    )
+    assert override_ok["updates"] == {"finance_report/app": "v0.2.47"}
+    assert override_ok["apps"]["finance_report/app"]["preview_held_reason"] == ""
