@@ -31,15 +31,19 @@ WORKDIR /app
 # ref, so it imports the SDK that the ref locks, not the SDK below (#1822).
 RUN pip install --no-cache-dir "uv==0.9.18" && uv --version
 
-# Build context = repo root, so the image can read uv.lock, the only infra2-sdk pin, and
-# tools/sdk_requirement.py, which turns it into a requirement whose sha256 pip verifies (#1115).
-# The release-asset CDN can answer with status 618, which pip reads as the wheel: make at
-# most 3 attempts, as scripts/ci_retry.sh does (#2166).
+# Install base PyPI dependencies before copying uv.lock so lockfile bumps reuse the
+# third-party layer cache on the VPS (#967).
 COPY bootstrap/06.iac_runner/requirements.txt .
+RUN uv pip install --system --no-cache -r requirements.txt
+
+# Build context = repo root, so the image can read uv.lock, the only infra2-sdk pin, and
+# tools/sdk_requirement.py, which turns it into a requirement whose sha256 uv verifies (#1115).
+# The release-asset CDN can answer with status 618, which uv reads as the wheel: make at
+# most 3 attempts, as scripts/ci_retry.sh does (#2166).
 COPY uv.lock tools/sdk_requirement.py /tmp/sdk/
 RUN sdk="$(python /tmp/sdk/sdk_requirement.py /tmp/sdk/uv.lock)" \
     && for attempt in 1 2 3; do \
-        pip install --no-cache-dir -r requirements.txt "$sdk" && exit 0; \
+        uv pip install --system --no-cache -r requirements.txt "$sdk" && exit 0; \
         [ "$attempt" = 3 ] || sleep $((attempt * 5)); \
     done; exit 1
 

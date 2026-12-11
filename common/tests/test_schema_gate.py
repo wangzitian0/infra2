@@ -84,6 +84,16 @@ def test_ssh_args_omits_key_and_port_flags_when_absent(monkeypatch):
     assert args[-1] == "root@1.2.3.4"  # default user
 
 
+def test_ssh_args_sets_keepalive_options(monkeypatch):
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_KEY_PATH", raising=False)
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_PORT", raising=False)
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_USER", raising=False)
+    args = sg._ssh_args("1.2.3.4")
+    pairs = list(zip(args, args[1:]))
+    assert ("-o", "ServerAliveInterval=15") in pairs
+    assert ("-o", "ServerAliveCountMax=3") in pairs
+
+
 def test_ssh_host_prefers_watchdog_host_over_vps_host(monkeypatch):
     monkeypatch.setenv("INFRA2_WATCHDOG_SSH_HOST", "watchdog.example")
     monkeypatch.setenv("VPS_HOST", "vps.example")
@@ -230,6 +240,10 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
     assert docker_call["args"][0] == "ssh"
     assert docker_call["args"][-2] == "root@1.2.3.4"
     assert shlex.split(docker_call["args"][-1]) == [
+        "timeout",
+        "-k",
+        "10",
+        "5",
         "docker",
         "run",
         "--rm",
@@ -370,11 +384,13 @@ def test_run_schema_gate_stops_with_no_verdict_and_no_check_when_the_pull_fails(
     def timed_out(args, **kwargs):
         if "docker exec" in args[-1]:
             return _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n')
-        raise subprocess.TimeoutExpired(cmd=args, timeout=kwargs["timeout"])
+        raise subprocess.TimeoutExpired(
+            cmd=args, timeout=kwargs["timeout"], stderr=b"pulling layer sha256:abc"
+        )
 
     with pytest.raises(
         sg.SchemaGateError,
-        match="pull of .* did not finish \\(TimeoutExpired\\) within 7s",
+        match="pull of .* did not finish \\(TimeoutExpired\\) within 7s.*pulling layer",
     ) as exc_info:
         sg.run_schema_gate(**_gate_kwargs(runner=timed_out, timeout=5, pull_timeout=7))
     assert exc_info.value.verdict == sg.VERDICT_NO_VERDICT
@@ -616,6 +632,37 @@ def test_run_schema_gate_timeout_blocks_without_echoing_the_command():
     assert exc_info.value.verdict == sg.VERDICT_NO_VERDICT
 
 
+def test_run_schema_gate_timeout_includes_sanitized_bounded_output():
+    """TimeoutExpired carries decoded, sanitized, <=400-char stdout/stderr tails."""
+    secret = "super_secret_timeout_pw"
+    long_prefix = "x" * 600
+    err_bytes = (
+        f"{long_prefix} connecting postgresql://u:{secret}@db:5432/app hung".encode(
+            "utf-8"
+        )
+    )
+
+    def runner(args, **kwargs):
+        if "docker exec" in args[-1]:
+            return _ok(stdout='DATABASE_URL="postgresql://u:p@h/db"\n')
+        if "docker pull" in args[-1]:
+            return _ok()
+        raise subprocess.TimeoutExpired(
+            cmd=args,
+            timeout=5,
+            output=b"waiting on engine",
+            stderr=err_bytes,
+        )
+
+    with pytest.raises(sg.SchemaGateError, match="the check of") as exc_info:
+        sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
+    msg = str(exc_info.value)
+    assert secret not in msg
+    assert "postgresql://u:******@db:5432/app hung" in msg
+    assert "stdout=waiting on engine" in msg
+    assert "x" * 450 not in msg
+
+
 def test_run_schema_gate_oserror_blocks_without_echoing_the_command():
     """An OSError (no ssh binary, a broken pipe) can carry the command; never echo it."""
     marker = "launcher-command-marker"
@@ -694,23 +741,23 @@ def _run_launcher(cwd: Path, argv: list[str], stdin: str, pythonpath: Path | Non
 
 def _stub_sdk(
     root: Path,
-    storage_source: str | None = None,
+    delivery_source: str | None = None,
 ) -> Path:
     sdk_dir = root / "stub" / "infra2_sdk"
     sdk_dir.mkdir(parents=True)
     (sdk_dir / "__init__.py").write_text("")
-    if storage_source is not None:
-        (sdk_dir / "storage.py").write_text(storage_source)
+    if delivery_source is not None:
+        (sdk_dir / "delivery.py").write_text(delivery_source)
     return root / "stub"
 
 
 def test_launcher_maps_an_image_without_schema_check_to_not_evaluated(tmp_path):
-    """An image without infra2_sdk.storage exits EXIT_NOT_EVALUATED."""
-    stub = _stub_sdk(tmp_path, storage_source=None)
+    """An image without infra2_sdk.delivery exits EXIT_NOT_EVALUATED."""
+    stub = _stub_sdk(tmp_path, delivery_source=None)
     result = _run_launcher(tmp_path, ["--metadata", "m:x"], "postgresql://h/db\n", stub)
     assert result.returncode == sg.EXIT_NOT_EVALUATED == 3
     assert "NOT EVALUATED" in result.stderr
-    assert "infra2_sdk.storage" in result.stderr
+    assert "infra2_sdk.delivery" in result.stderr
     assert result.stdout == ""
 
 
@@ -734,10 +781,12 @@ def test_launcher_maps_an_image_without_infra2_sdk_to_not_evaluated(tmp_path):
 
 
 def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
-    (tmp_path / "x_mod.py").write_text("VALUE = 1\n")
     stub = _stub_sdk(
         tmp_path,
-        "import json\ndef check_schema_cli(argv):\n    print(json.dumps({'argv': argv}))\n    return 7\n",
+        "import json, sys\n"
+        "if __name__ == '__main__':\n"
+        "    print(json.dumps({'argv': sys.argv[1:]}))\n"
+        "    raise SystemExit(7)\n",
     )
     spec_argv = [
         "--metadata",
@@ -756,6 +805,8 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
         "check-schema",
         "--metadata",
         "m:x",
+        "--import",
+        "x_mod",
         "--label",
         "finance_report/app",
         "--db-url",
@@ -768,7 +819,7 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
     "source",
     [
         "raise AttributeError('broken module attribute')\n",
-        "def check_schema_cli(argv:\n",  # SyntaxError at import
+        "def _main(argv:\n",  # SyntaxError at import
     ],
     ids=["attribute-error", "syntax-error"],
 )
@@ -777,155 +828,29 @@ def test_launcher_maps_a_broken_sdk_import_to_not_evaluated(tmp_path, source):
     result = _run_launcher(tmp_path, ["--metadata", "m:x"], "postgresql://h/db\n", stub)
     assert result.returncode == sg.EXIT_NOT_EVALUATED, result.stderr
     assert "NOT EVALUATED" in result.stderr
-    assert "does not import" in result.stderr
+    assert "infra2_sdk.delivery" in result.stderr
 
 
 def test_launcher_maps_an_exception_in_main_to_not_evaluated(tmp_path):
     stub = _stub_sdk(
         tmp_path,
-        "def check_schema_cli(argv):\n    raise RuntimeError('crash inside main')\n",
+        "if __name__ == '__main__':\n    raise RuntimeError('crash inside main')\n",
     )
     result = _run_launcher(tmp_path, ["--metadata", "m:x"], "postgresql://h/db\n", stub)
     assert result.returncode == sg.EXIT_NOT_EVALUATED, result.stderr
-    assert "storage.check_schema_cli raised RuntimeError" in result.stderr
+    assert "infra2_sdk.delivery raised RuntimeError" in result.stderr
 
 
 @pytest.mark.parametrize("code", [0, 1, 3])
 def test_launcher_keeps_the_return_code_of_main(tmp_path, code):
-    """A real verdict of check_schema_cli, including BLOCKED (1), is never rewritten."""
-    stub = _stub_sdk(tmp_path, f"def check_schema_cli(argv):\n    return {code}\n")
+    """A real verdict of infra2_sdk.delivery, including BLOCKED (1), is never rewritten."""
+    stub = _stub_sdk(tmp_path, f"raise SystemExit({code})\n")
     result = _run_launcher(tmp_path, ["--metadata", "m:x"], "postgresql://h/db\n", stub)
     assert result.returncode == code, result.stderr
     assert "NOT EVALUATED" not in result.stderr
 
 
-def test_launcher_prefers_storage_check_schema_on_v410_sdk(tmp_path):
-    """_LAUNCHER imports --import modules first and invokes check_schema_cli without --import flags."""
-    (tmp_path / "x_mod.py").write_text("import sys\nsys._order = ['x']\n")
-    (tmp_path / "y_mod.py").write_text("import sys\nsys._order.append('y')\n")
-    stub = _stub_sdk(
-        tmp_path,
-        storage_source=(
-            "import json, sys\n"
-            "def check_schema_cli(argv):\n"
-            "    print(json.dumps({'argv': argv, 'order': sys._order}))\n"
-            "    return 0\n"
-        ),
-    )
-    spec_argv = [
-        "--metadata",
-        "src.database:Base.metadata",
-        "--import",
-        "x_mod",
-        "--import",
-        "y_mod",
-        "--label",
-        "finance_report/app",
-    ]
-    url = "postgresql+asyncpg://u:p@h:5432/db"
-    result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
-    assert result.returncode == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["order"] == ["x", "y"]
-    assert payload["argv"] == [
-        "check-schema",
-        "--metadata",
-        "src.database:Base.metadata",
-        "--label",
-        "finance_report/app",
-        "--db-url",
-        url,
-        "--json",
-    ]
-
-
-def test_launcher_falls_back_to_storage_runpy_and_runtime_schema_check(tmp_path):
-    """Older images (4.10..4.14.1 storage package CLI and 4.9 runtime.schema_check) still evaluate."""
-    pkg = tmp_path / "runpy_stub" / "infra2_sdk" / "storage"
-    pkg.mkdir(parents=True)
-    (tmp_path / "runpy_stub" / "infra2_sdk" / "__init__.py").write_text("")
-    (pkg / "__init__.py").write_text("")
-    (pkg / "__main__.py").write_text(
-        "import json, sys\nprint(json.dumps({'rollback_class': 'A', 'migrations_pending': False, 'label': 'finance_report/app', 'argv': sys.argv[1:]}))\n"
-    )
-    res_pkg = _run_launcher(
-        tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app"],
-        "postgresql://h/db\n",
-        tmp_path / "runpy_stub",
-    )
-    assert res_pkg.returncode == 0, res_pkg.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in res_pkg.stdout
-
-    rt = tmp_path / "rt_stub" / "infra2_sdk" / "runtime"
-    rt.mkdir(parents=True)
-    (tmp_path / "rt_stub" / "infra2_sdk" / "__init__.py").write_text("")
-    (rt / "__init__.py").write_text("")
-    (rt / "schema_check.py").write_text(
-        "def main(argv):\n    assert '--timeout' not in argv\n    print('ROLLBACK_CLASS: A')\n    return 0\n"
-    )
-    res_rt = _run_launcher(
-        tmp_path,
-        ["--metadata", "m:x", "--timeout", "30"],
-        "postgresql://h/db\n",
-        tmp_path / "rt_stub",
-    )
-    assert res_rt.returncode == 0, res_rt.stderr
-    assert "ROLLBACK_CLASS: A" in res_rt.stdout
-
-
-def test_launcher_dispatches_to_delivery_module_on_sdk_4_15(tmp_path):
-    """SDK 4.15+ moves check-schema CLI from storage.py into infra2_sdk.delivery."""
-    stub = tmp_path / "v415_stub" / "infra2_sdk"
-    stub.mkdir(parents=True)
-    (stub / "__init__.py").write_text("")
-    (stub / "storage.py").write_text("")
-    (stub / "delivery.py").write_text(
-        "import json, sys\n"
-        "if __name__ == '__main__':\n"
-        "    print(json.dumps({'rollback_class': 'A', 'migrations_pending': False, 'label': 'finance_report/app', 'argv': sys.argv[1:]}))\n"
-    )
-    res = _run_launcher(
-        tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app"],
-        "postgresql://h/db\n",
-        tmp_path / "v415_stub",
-    )
-    assert res.returncode == 0, res.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in res.stdout
-
-
-def test_launcher_retries_without_timeout_on_pre_4143_argparse_cli(tmp_path):
-    """Older SDK storage CLIs reject --timeout; _LAUNCHER retries without it."""
-    stub = _stub_sdk(
-        tmp_path,
-        storage_source=(
-            "import argparse, json\n"
-            "def check_schema_cli(argv):\n"
-            "    p = argparse.ArgumentParser()\n"
-            "    sub = p.add_subparsers(dest='cmd', required=True)\n"
-            "    cs = sub.add_parser('check-schema')\n"
-            "    cs.add_argument('--metadata')\n"
-            "    cs.add_argument('--label')\n"
-            "    cs.add_argument('--db-url')\n"
-            "    cs.add_argument('--json', action='store_true')\n"
-            "    args = p.parse_args(argv)\n"
-            "    print(json.dumps({'rollback_class': 'A', 'migrations_pending': False, 'label': args.label}))\n"
-            "    return 0\n"
-        ),
-    )
-    res = _run_launcher(
-        tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app", "--timeout", "30"],
-        "postgresql://h/db\n",
-        stub,
-    )
-    assert res.returncode == 0, res.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in res.stdout
-    assert "unrecognized arguments" not in res.stderr
-
-
-def test_launcher_storage_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
+def test_launcher_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
     """On blocked exit, _LAUNCHER prints ROLLBACK_CLASS to stdout and SCHEMA_DIFF JSON to stderr."""
     payload = {
         "label": "finance_report/app",
@@ -938,8 +863,8 @@ def test_launcher_storage_emits_rollback_class_and_diff_details_on_blocked(tmp_p
     }
     stub = _stub_sdk(
         tmp_path,
-        storage_source=(
-            f"import json\ndef main(argv):\n    print(json.dumps({payload!r}))\n    return 1\n"
+        delivery_source=(
+            f"import json\nprint(json.dumps({payload!r}))\nraise SystemExit(1)\n"
         ),
     )
     result = _run_launcher(
@@ -954,7 +879,7 @@ def test_launcher_storage_emits_rollback_class_and_diff_details_on_blocked(tmp_p
     assert "legacy_tbl" in result.stderr
 
 
-def test_launcher_storage_omits_diff_details_on_ok(tmp_path):
+def test_launcher_omits_diff_details_on_ok(tmp_path):
     """On exit 0 pass, _LAUNCHER prints ROLLBACK_CLASS and emits no SCHEMA_DIFF on stderr."""
     payload = {
         "label": "finance_report/app",
@@ -967,8 +892,8 @@ def test_launcher_storage_omits_diff_details_on_ok(tmp_path):
     }
     stub = _stub_sdk(
         tmp_path,
-        storage_source=(
-            f"import json\ndef main(argv):\n    print(json.dumps({payload!r}))\n    return 0\n"
+        delivery_source=(
+            f"import json\nprint(json.dumps({payload!r}))\nraise SystemExit(0)\n"
         ),
     )
     result = _run_launcher(
@@ -982,15 +907,14 @@ def test_launcher_storage_omits_diff_details_on_ok(tmp_path):
     assert "SCHEMA_DIFF:" not in result.stderr
 
 
-def test_launcher_runpy_alter_sys_resolves_pydantic_forward_refs_in_storage_module(
+def test_launcher_runpy_alter_sys_resolves_pydantic_forward_refs_in_delivery_module(
     tmp_path,
 ):
-    """Running storage via runpy with alter_sys=True binds sys.modules['__main__'] so postponed annotations resolve."""
-    storage_source = """\
+    """Running delivery via runpy with alter_sys=True binds sys.modules['__main__'] so postponed annotations resolve."""
+    delivery_source = """\
 from __future__ import annotations
 
 import json
-import sys
 from pydantic import BaseModel
 
 
@@ -1002,12 +926,11 @@ class _Parent(BaseModel):
     children: tuple[_Child, ...] = ()
 
 
-def check_schema_cli(_argv=None) -> int:
+if __name__ == "__main__":
     _Parent(children=(_Child(name="ok"),))
     print(json.dumps({"label": "finance_report/app", "rollback_class": "A", "migrations_pending": False}))
-    return 0
 """
-    stub = _stub_sdk(tmp_path, storage_source=storage_source)
+    stub = _stub_sdk(tmp_path, delivery_source=delivery_source)
     result = _run_launcher(
         tmp_path,
         ["--metadata", "m:x", "--label", "finance_report/app"],
@@ -1018,8 +941,8 @@ def check_schema_cli(_argv=None) -> int:
     assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in result.stdout
 
 
-def test_launcher_imports_modules_against_real_storage_cli(tmp_path):
-    """Real installed infra2_sdk.storage CLI accepts remaining args after _LAUNCHER imports --import modules."""
+def test_launcher_accepts_import_modules_against_real_delivery_cli(tmp_path):
+    """Real installed infra2_sdk.delivery CLI accepts --import and fails closed on empty DATABASE_URL."""
     (tmp_path / "mod_a.py").write_text("VALUE = 1\n")
     result = subprocess.run(
         [
@@ -1046,7 +969,7 @@ def test_launcher_imports_modules_against_real_storage_cli(tmp_path):
     assert "DATABASE_URL is required" in result.stderr
 
 
-def test_launcher_fails_closed_when_storage_import_module_fails(tmp_path):
+def test_launcher_fails_closed_when_import_module_fails(tmp_path):
     """Failing to import an --import module exits EXIT_NOT_EVALUATED with a clear message."""
     result = subprocess.run(
         [
@@ -1069,10 +992,10 @@ def test_launcher_fails_closed_when_storage_import_module_fails(tmp_path):
         timeout=60,
     )
     assert result.returncode == sg.EXIT_NOT_EVALUATED, result.stderr
-    assert "failed to import nonexistent_schema_mod" in result.stderr
+    assert "nonexistent_schema_mod" in result.stderr
 
 
-def test_run_schema_gate_parses_labeled_storage_cli_rollback_class():
+def test_run_schema_gate_parses_labeled_delivery_cli_rollback_class():
     """Prefixed `[label] ROLLBACK_CLASS: <cls> pending=...` output parses cleanly on pass and block."""
     pass_runner = FakeRunner(
         [
@@ -1093,17 +1016,6 @@ def test_run_schema_gate_parses_labeled_storage_cli_rollback_class():
     with pytest.raises(sg.SchemaGateError) as exc_info:
         sg.run_schema_gate(**_gate_kwargs(runner=block_runner, timeout=5))
     assert "(ROLLBACK_CLASS: C)" in str(exc_info.value)
-
-
-def test_launcher_maps_storage_main_exception_to_not_evaluated(tmp_path):
-    """An uncaught exception in storage.check_schema_cli maps to EXIT_NOT_EVALUATED."""
-    stub = _stub_sdk(
-        tmp_path,
-        storage_source="def check_schema_cli(argv):\n    raise RuntimeError('storage boom')\n",
-    )
-    result = _run_launcher(tmp_path, ["--metadata", "m:x"], "postgresql://h/db\n", stub)
-    assert result.returncode == sg.EXIT_NOT_EVALUATED, result.stderr
-    assert "storage.check_schema_cli raised RuntimeError" in result.stderr
 
 
 def test_launcher_with_the_installed_sdk_and_no_url_is_not_evaluated(tmp_path):

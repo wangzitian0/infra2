@@ -557,7 +557,23 @@ def update_repo(ref: str | None = None) -> bool:
         if not run_git_command(["clean", "-fd"], repo_path, "clean"):
             return False
 
-        if not run_git_command(
+        skip_fetch = False
+        if EXACT_COMMIT_RE.fullmatch(target_ref):
+            probe = subprocess.run(
+                ["git", "rev-parse", "-q", "--verify", f"{target_ref}^{{commit}}"],
+                cwd=repo_path,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if probe.returncode == 0:
+                skip_fetch = True
+                logger.info(
+                    "Commit %s already present locally; skipping git fetch",
+                    target_ref,
+                )
+
+        if not skip_fetch and not run_git_command(
             # `--no-recurse-submodules`: this workspace is infra2's OWN tree — every deploy
             # runs `invoke <service>.sync` from it and nothing here reads repos/truealpha or
             # repos/finance_report. Git's on-demand recursion still tries them whenever a

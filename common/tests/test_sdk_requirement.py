@@ -165,7 +165,7 @@ _IMAGE_ASSIGN_RE = re.compile(
     r' /tmp/sdk/uv\.lock\)"$'
 )
 _IMAGE_RETRY_RE = re.compile(
-    r" && for attempt in 1 2 3; do pip install (?P<args>[^;]+) && exit 0;"
+    r" && for attempt in 1 2 3; do (?:uv )?pip install (?P<args>[^;]+) && exit 0;"
     r' \[ "\$attempt" = 3 \] \|\| sleep \$\(\(attempt \* 5\)\); done; exit 1'
 )
 

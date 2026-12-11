@@ -541,7 +541,7 @@ def test_the_bootstrap_script_builds_then_waits_then_recreates() -> None:
     build_line, build = _only(commands, r"docker compose (.+) build </dev/null")
     wait_line, _ = _only(commands, r"wait_for_runner_idle")
     recreate_line, recreate = _only(
-        commands, r"docker compose (.+) up -d --build --force-recreate"
+        commands, r"docker compose (.+) up -d --force-recreate"
     )
 
     # The checkout pins the helper to the deploy SHA before the script sources it.

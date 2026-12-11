@@ -603,13 +603,13 @@ docker compose \
 # the build, so a deploy that starts during a slow build also delays the recreate.
 wait_for_runner_idle
 
-echo "Rebuilding and recreating IaC Runner compose project $project"
+echo "Recreating IaC Runner compose project $project"
 docker compose \
   -p "$project" \
   --env-file "$env_file" \
   -f "$compose_file" \
   -f "$traefik_override" \
-  up -d --build --force-recreate
+  up -d --force-recreate
 
 for _attempt in $(seq 1 30); do
   health="$(
