@@ -2,7 +2,7 @@
 
 Proves the SSOT core.environments §4.7 predicates over the existing Infra-009 axes:
 the five axes, sub_domain pinning for staging/prod, preview multi-instance addressing
-(reusing preview_alias), and the prod_only rules.
+(reusing preview_alias), and the env_shared rules.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 
 REPORT = SERVICES["finance_report/app"]
-# Synthetic specs to exercise the prod_only / backing branches that the
+# Synthetic specs to exercise the env_shared / backing branches that the
 # seed registry does not yet contain (those services join when the front door unifies).
-SIGNOZ = ServiceSpec("platform/signoz", "signoz", web_facing=True, prod_only=True)
+SIGNOZ = ServiceSpec("platform/signoz", "signoz", web_facing=True, env_shared=True)
 REPORT_PG = ServiceSpec("finance_report/postgres", "report-pg", web_facing=False)
 
 
@@ -147,10 +147,10 @@ def test_app_service_declares_image_artifact_dependencies():
     )
 
 
-# --- prod_only (validate_deploy_target directly) ---------------------------
+# --- env_shared (validate_deploy_target directly) ---------------------------
 
 
-def test_prod_only_rejects_non_prod():
+def test_env_shared_rejects_non_prod():
     validate_deploy_target(
         DeployTarget("platform/signoz", "prod", "signoz", SHA_A, SHA_B), SIGNOZ
     )
@@ -162,7 +162,7 @@ def test_prod_only_rejects_non_prod():
 
 
 def test_no_preview_instance_error_not_masked_by_missing_alias():
-    # A prod_only service has no preview slot at all. sub_domain_for must
+    # A env_shared service has no preview slot at all. sub_domain_for must
     # report THAT (the real, unfixable reason) rather than failing first on a missing
     # alias_kind — which a caller could never satisfy anyway.
     with pytest.raises(ValueError, match="no preview instances"):
@@ -297,7 +297,7 @@ def test_to_dict():
 
 def test_platform_specs_are_derived_from_service_registry():
     # Infra-013: every non-bespoke service is DERIVED from its deploy.py
-    # (service_registry), never hand-copied. prod_only must equal the Deployer's
+    # (service_registry), never hand-copied. env_shared must equal the Deployer's
     # declared value. Bespoke SERVICES entries (finance_report/app; truealpha/app since
     # #500) win over their service_registry Deployer registration — see
     # deploy_contract._iac_pinned_specs' "the app's bespoke spec wins" comment. A bespoke
@@ -315,7 +315,7 @@ def test_platform_specs_are_derived_from_service_registry():
             continue
         spec = service_spec(sid)
         assert spec.iac_pinned is True
-        assert spec.prod_only == meta.prod_only  # derived, not a parallel hand-list
+        assert spec.env_shared == meta.env_shared  # derived, not a parallel hand-list
 
 
 def test_truealpha_app_carries_the_data_engine_as_its_companion():

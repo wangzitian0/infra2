@@ -169,7 +169,7 @@ class Deployer:
     # (signoz, clickhouse, openpanel) have no prod-correctness blast radius and all
     # environments ship their data to the single prod instance, so a staging copy
     # is pure cost — sync() skips these on non-production envs.
-    prod_only: bool = False
+    env_shared: bool = False
 
     # Domain configuration (optional)
     subdomain: str = None  # e.g., "sso" for sso.{INTERNAL_DOMAIN}
@@ -1154,7 +1154,7 @@ class Deployer:
         Called only after a sync that redeployed this service and proved it in service:
         a recreated Redis starts with an empty Lua script cache, and OpenPanel's
         api/worker (EVALSHA only) and the Authentik worker stay broken until restarted.
-        The names come from the registry for this environment (`prod_only` dependents
+        The names come from the registry for this environment (`env_shared` dependents
         only in production), over the same ssh channel as the in-service check.
 
         A dependent that is not running has no stale connection to shed and is left

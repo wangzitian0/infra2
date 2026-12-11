@@ -31,7 +31,7 @@ class OpenPanelDeployer(Deployer):
         ),
     )
     # Analytics — single prod instance (model B), no staging copy.
-    prod_only = True
+    env_shared = True
     uid = "1000"
     gid = "1000"
     # The embedded op-ch ClickHouse (compose service op-ch) runs as uid 101 and owns its
@@ -64,7 +64,7 @@ class OpenPanelDeployer(Deployer):
     service_name = "op-dashboard"
 
     # Infra probes (#541): rendered into INFRA_PROBE_SPECS by platform/alerting.
-    # OpenPanel is prod_only (single shared analytics instance), so targets
+    # OpenPanel is env_shared (single shared analytics instance), so targets
     # carry NO ${ENV_SUFFIX} — probe the prod instance from all envs (a
     # suffixed host never exists; see the same rule on platform/signoz).
     #

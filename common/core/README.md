@@ -29,7 +29,7 @@
 from common.core.registry import service_attrs
 
 for service_id, meta in service_attrs().items():  # one ServiceMeta per deploy.py
-    print(service_id, meta.subdomain, meta.prod_only)
+    print(service_id, meta.subdomain, meta.env_shared)
 ```
 
 ### Working with the Deployment Environment

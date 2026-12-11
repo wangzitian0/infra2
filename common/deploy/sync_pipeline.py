@@ -291,7 +291,7 @@ class SyncPipeline:
         e = deployer.env()
         self.ctx.env = e
 
-        if deployer.prod_only and e.get("ENV") != "production":
+        if deployer.env_shared and e.get("ENV") != "production":
             log.log_info(
                 f"{deployer.service} is prod-only; skipping {e.get('ENV')} sync"
             )

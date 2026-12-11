@@ -82,17 +82,17 @@ def test_scope_name_overrides_are_still_needed() -> None:
 
 @pytest.mark.parametrize("key", sorted(contract.SERVICES))
 def test_app_spec_rollout_state_comes_from_the_deployer(key, monkeypatch) -> None:
-    """The app specs do not hand-copy prod_only / not_yet_in_production: flipping the
+    """The app specs do not hand-copy env_shared / not_yet_in_production: flipping the
     Deployer's attribute must flip what service_spec() reports."""
     real = registry.service_attrs()
     flipped = replace(
         real[key],
-        prod_only=not real[key].prod_only,
+        env_shared=not real[key].env_shared,
         not_yet_in_production=not real[key].not_yet_in_production,
     )
     monkeypatch.setattr(registry, "service_attrs", lambda: {**real, key: flipped})
     spec = contract.service_spec(key)
-    assert spec.prod_only == flipped.prod_only
+    assert spec.env_shared == flipped.env_shared
     assert spec.not_yet_in_production == flipped.not_yet_in_production
 
 

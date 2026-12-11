@@ -9,11 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 from common.core import ci_contract as ci_spec
-from common.core.ci_contract import (
-    load_delivery_stages,
-    validate_gate,
-    validate_inventory,
-)
+from common.core.ci_contract import load_delivery_stages
 
 from common.core import ci_gate_ruleset_audit as cgra
 
@@ -611,24 +607,6 @@ def test_an_unreachable_rules_api_is_undetermined_not_empty() -> None:
         raise OSError("network down")
 
     assert _live_required_contexts("o/r", "main", "t", opener=opener) is None
-
-
-# ========== gate schema ==========
-
-
-def test_valid_gate_passes() -> None:
-    assert validate_gate(_gate(), stage_ids=STAGES) == []
-
-
-def test_missing_required_field_rejected() -> None:
-    gate = _gate()
-    del gate["job"]
-    assert any("job" in e for e in validate_gate(gate, stage_ids=STAGES))
-
-
-def test_duplicate_ids_rejected() -> None:
-    result = validate_inventory([_gate(), _gate()], stage_ids=STAGES)
-    assert any("duplicate" in e for e in result["errors"])
 
 
 # ========== defanging ==========

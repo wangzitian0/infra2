@@ -516,7 +516,7 @@ def test_in_band_probe_compose_uses_internal_network_targets() -> None:
         "http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/"
         in probe_block
     )
-    # signoz is prod_only (single shared instance — see platform/11.signoz/deploy.py),
+    # signoz is env_shared (single shared instance — see platform/11.signoz/deploy.py),
     # probed WITHOUT ${ENV_SUFFIX} from every env. A -staging suffix would target a
     # phantom host and fire a permanent false-positive alert.
     # ClickHouse is no longer probed by a read-only /ping (it stays green on an
@@ -556,7 +556,7 @@ def test_public_route_probes_derive_from_facets_and_registered_signals() -> None
     assert prod_names, "production must render public-route probes"
     for name in prod_names | staging_names:
         assert name in registered, f"unregistered public-route probe: {name}"
-    # prod_only services (signoz) render for production only — the staging host
+    # env_shared services (signoz) render for production only — the staging host
     # never exists (the false-positive class the old literal documented)
     for route_name in (
         "signoz-public-route",

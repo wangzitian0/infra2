@@ -81,7 +81,7 @@ class ServiceMeta:
     service_id: str  # e.g. "platform/signoz"
     layer: str  # "platform" | "finance_report"
     service: str  # the `service` attribute, e.g. "signoz"
-    prod_only: bool  # True -> not deployed to non-production envs
+    env_shared: bool  # True -> not deployed to non-production envs
     subdomain: str | None  # public subdomain, e.g. "sso"; None = no public route
     service_port: int | None  # container port for routing
     service_name: str | None  # compose service name (multi-service composes)
@@ -190,7 +190,7 @@ def _cached_meta_from_deploy_file(
         service_id=service_id,
         layer=layer,
         service=_class_attr(tree, "service") or service_name_dir,
-        prod_only=bool(_class_attr(tree, "prod_only") or False),
+        env_shared=bool(_class_attr(tree, "env_shared") or False),
         subdomain=_class_attr(tree, "subdomain"),
         domain=_class_attr(tree, "domain"),
         service_port=_class_attr(tree, "service_port"),
@@ -309,7 +309,7 @@ def restart_after_containers(
     """service_id -> container names to restart after ``dependency`` was redeployed in
     ``env`` (#726), resolved from each dependent's own compose for ``env_suffix``.
 
-    Only dependents that deploy to ``env`` are listed: a ``prod_only`` dependent has
+    Only dependents that deploy to ``env`` are listed: a ``env_shared`` dependent has
     no instance off production (OpenPanel runs once, against the production Redis).
     """
     attrs = service_attrs()
@@ -317,7 +317,7 @@ def restart_after_containers(
     result: dict[str, tuple[str, ...]] = {}
     for service_id in sorted(attrs):
         meta = attrs[service_id]
-        if meta.prod_only and not is_prod:
+        if meta.env_shared and not is_prod:
             continue
         facets = [f for f in meta.restart_after if f.dependency == dependency]
         if not facets:
@@ -363,7 +363,7 @@ def all_services() -> list[str]:
 
 def shared_services() -> set[str]:
     """Service_ids that run as a single shared (prod) instance for all envs."""
-    return {m.service_id for m in service_attrs().values() if m.prod_only}
+    return {m.service_id for m in service_attrs().values() if m.env_shared}
 
 
 def subdomains() -> dict[str, str]:
@@ -531,7 +531,7 @@ def resolve_container_host(host: str) -> ServiceMeta | None:
     Tries an exact base match first, then the longest registry base that is a ``-``-delimited
     prefix — so multi-container sub-services (``platform-signoz-otel-collector``,
     ``platform-openpanel-api``, ``platform-authentik-server``) resolve to their PARENT service's
-    deploy facts, which they share (same compose, same env, same ``prod_only``). The ``-``
+    deploy facts, which they share (same compose, same env, same ``env_shared``). The ``-``
     boundary prevents ``platform-redis`` from spuriously matching ``platform-redisX``. Returns
     None for hosts outside the platform/finance_report registry scan (e.g. bootstrap dokploy /
     vault) so callers can knowingly skip them rather than mis-resolve.

@@ -115,7 +115,7 @@ def test_app_upstream_manifests_derives_from_service_registry() -> None:
         service_id="alpha_lab/app",
         layer="alpha_lab",
         service="app",
-        prod_only=False,
+        env_shared=False,
         subdomain=None,
         service_port=3000,
         service_name="web",

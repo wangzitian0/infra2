@@ -86,7 +86,7 @@ this after a skipped sync. It prints
 | Environment | Restarted |
 |-------------|-----------|
 | production | `platform-authentik-worker`, `platform-openpanel-api`, `platform-openpanel-worker` |
-| staging | `platform-authentik-worker-staging` (OpenPanel is `prod_only`) |
+| staging | `platform-authentik-worker-staging` (OpenPanel is `env_shared`) |
 
 If that restart fails, the sync fails and prints the `docker restart` command to
 run by hand. A retry would skip the unchanged Redis and never restart them.

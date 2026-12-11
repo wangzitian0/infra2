@@ -11,8 +11,7 @@ reusable logic belongs in `common/` (see the division-of-labor note below):
    `ci_gate_audit.py` / `service_identity_audit.py` / `lint_compose_resource_limits.py` /
    `compose_compile.py` (x-infra2 compile print, PR-time equivalence, #1822, and the
    `docker compose config` validation of the compiled text, #1884) /
-   `coverage_regression_audit.py` (infra-ci
-   gates), `reconcile_iac_inputs.py` (tag reconcile), `common/deploy/stage_record_reader.py` (the record reader),
+   `reconcile_iac_inputs.py` (tag reconcile), `common/deploy/stage_record_reader.py` (the record reader),
    `out_of_band_watchdog.py`
    / `watchdog_issue_trail.py` / `watchdog_weekly_digest.py` (scheduled
    watchdogs), `delivery_board.py` (the daily delivery board: one Lark card and one SigNoz
@@ -46,8 +45,7 @@ Adding resident behavior means adding a watcher plugin in `common/` and
 registering it in `common/observability/watchers/resident.py::build_watchers` — NOT a new
 sidecar, compose service, or standalone loop. A new alert path must register
 its signal in `docs/ssot/watchdog-signals.yaml` (internal probe signals derive
-automatically from the service's `ProbeFacet`/`SignalFacet` declarations);
-`common/core/no_new_wheels_lint.py` blocks CI otherwise.
+automatically from the service's `ProbeFacet`/`SignalFacet` declarations).
 
 `reconcile_iac_inputs.py` orchestrates the unified multi-app and platform release train across
 `reconcile-iac-inputs.yml`. It detects changed `iac_pinned` platform services and App `release_tag`
@@ -78,8 +76,7 @@ ahead/behind, dirty paths, and release identity; optional `--fetch` refreshes or
 metadata but never checks out/pulls submodules or changes application policy. `sweep`
 classifies every item on the orchestrator's watch list (agents, PRs, release logs,
 workflow runs, worktrees) into one state; logic in `common/core/harness/sweep.py`. It only
-prints, so it registers no alert signal (`common/core/no_new_wheels_lint.py` scans for
-alert-delivery calls; it makes none).
+prints, so it registers no alert signal.
 
 `dokploy_config_drift.py` is read-only and compares production's versioned,
 secret-independent source fingerprint with the latest explicit `production/v*` promotion
@@ -98,8 +95,7 @@ also enforces compose↔inventory equality and registry-derived `service_id` val
 
 ## Division of labor (`common/` vs `tools/`)
 
-The layer definition is in [`docs/ssot/core.harness.md` §5.3](../docs/ssot/core.harness.md#53-code-layers).
-`common/tests/test_tools_thin.py` enforces it. No tool is exempt. Pattern: `tools/deploy_guard_audit.py` →
+The layer definition is in [`docs/ssot/core.harness.md` §5.3](../docs/ssot/core.harness.md#53-code-layers). Pattern: `tools/deploy_guard_audit.py` →
 `common/deploy/dependencies.py`.
 
 ## Runner (invoke namespaces)

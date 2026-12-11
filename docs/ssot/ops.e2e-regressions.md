@@ -1,7 +1,7 @@
 # E2E 回归测试 SSOT
 
 > **SSOT Key**: `ops.e2e`
-> **Scope**: tests that run against a live environment. Unit test coverage: [ops.test_coverage.md](./ops.test_coverage.md).
+> **Scope**: tests that run against a live environment.
 
 ## 1. 真理来源 (The Source)
 

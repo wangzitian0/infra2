@@ -31,7 +31,7 @@ SUFFIXABLE = (
     "portal",
     "alerting",
 )
-# prod_only services (signoz, clickhouse, openpanel) run as a single shared
+# env_shared services (signoz, clickhouse, openpanel) run as a single shared
 # instance for all envs — no suffix is correct, so they are NOT in SUFFIXABLE.
 
 # `platform-<svc>` used as a host where the service name is NOT immediately
@@ -93,13 +93,13 @@ def test_internal_service_host_refs_carry_env_suffix() -> None:
     assert not violations, (
         "Internal service host reference(s) missing ${ENV_SUFFIX} — staging would "
         "talk to the PRODUCTION instance (env-isolation leak). Add ${ENV_SUFFIX} "
-        "to the host, or, for a prod_only shared service, this lint should not "
+        "to the host, or, for a env_shared shared service, this lint should not "
         "match it:\n" + "\n".join(violations)
     )
 
 
 def test_lint_detects_missing_suffix_and_allows_correct() -> None:
-    """Self-check: the lint flags a bare host ref and passes a suffixed/prod_only
+    """Self-check: the lint flags a bare host ref and passes a suffixed/env_shared
     one — so the test above isn't a vacuous pass."""
     # the exact #161 bug (staging would hit prod Authentik):
     assert _HOST_REF.search("http://platform-authentik-server:9000/auth")
@@ -117,7 +117,7 @@ def test_lint_detects_missing_suffix_and_allows_correct() -> None:
     assert not _HOST_REF.search(
         "container_name: platform-postgres-vault-agent${ENV_SUFFIX}"
     )
-    # prod_only shared services (no suffix is correct) must NOT match:
+    # env_shared shared services (no suffix is correct) must NOT match:
     assert not _HOST_REF.search("http://platform-signoz:8080/api/v1/health")
     assert not _HOST_REF.search("http://platform-clickhouse:8123/ping")
 

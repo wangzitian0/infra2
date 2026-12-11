@@ -94,7 +94,7 @@ def load_backup_inventory(
     seen: dict[str, str] = {}
     for owner_id in sorted(attrs):
         meta = attrs[owner_id]
-        if environment is not None and environment != "production" and meta.prod_only:
+        if environment is not None and environment != "production" and meta.env_shared:
             continue
         for facet in meta.backups:
             service_id = facet.service_id or owner_id

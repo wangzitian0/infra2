@@ -2005,7 +2005,7 @@ def build_plan(
         if spec.not_yet_in_production:
             staging_services.append(service)
             not_yet_in_production.append(service)
-        elif spec.prod_only:
+        elif spec.env_shared:
             prod_services.append(service)
         else:
             staging_services.append(service)
@@ -2162,7 +2162,7 @@ def build_deploy_commands(
                 spec = service_spec(companion)
                 if deploy_type == "prod" and spec.not_yet_in_production:
                     continue
-                if deploy_type == "staging" and spec.prod_only:
+                if deploy_type == "staging" and spec.env_shared:
                     continue
                 commands.append(
                     _single_service_deploy_command(

@@ -27,7 +27,7 @@ class ClickHouseDeployer(Deployer):
         ),
     )
     # Backs SigNoz (observability) — single prod instance, no staging copy.
-    prod_only = True
+    env_shared = True
     uid = "101"
     gid = "101"
 

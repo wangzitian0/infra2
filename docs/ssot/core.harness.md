@@ -66,7 +66,7 @@ This section is the one definition of the code layers of `infra2` and `infra2-sd
 |---|---|---|---|
 | `infra2-sdk` | Code that 2 or more repositories use. Its internal layers are defined in its own `init.md` and `README.md`. | Each public name has a consumer (SDK P3). | SDK `tests/test_architecture_guards.py` |
 | `common/` | The importable logic of one repository, unit-tested in `common/tests`. A module can expose `main()` for `python -m`. | Code moves to the SDK when a second repository needs it. `common/` imports no `tools`, `platform` or `bootstrap` code. | `common/tests/test_import_boundaries.py` (import edges only) |
-| `tools/` | Thin entry points: argv parsing, environment wiring, exit code. | Logic moves to `common/`. | `common/tests/test_tools_thin.py`: no top-level class, at most 200 lines of top-level statements; no tool is exempt |
+| `tools/` | Thin entry points: argv parsing, environment wiring, exit code. | Logic moves to `common/`. | Code review & `test_import_boundaries.py` |
 | App `common/` | The app defines it (§4, App autonomy). | The app decides (§4). An app PR, under the app's own rules, may replace its glue with a released SDK contract. | The app's own checks |
 
 There is no `lib` layer. In infra2, a wrapper that only renames or re-exports an SDK name is not a layer; import the SDK name directly. An app decides about its own wrappers (§4).

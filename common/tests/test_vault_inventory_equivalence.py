@@ -122,7 +122,7 @@ def _derived_service(source: str) -> VaultService:
         service_id="platform/example",
         layer="platform",
         service=reg._class_attr(tree, "service") or "example",
-        prod_only=False,
+        env_shared=False,
         subdomain=None,
         service_port=None,
         service_name=None,

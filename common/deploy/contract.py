@@ -75,7 +75,7 @@ class ServiceSpec:
         web_facing: Publishes a Traefik route at ``{sub_domain}.{domain}``. Backing
             services (postgres/redis/…) are ``False``: ``sub_domain`` still derives
             ENV_SUFFIX/DATA_PATH but is not routed.
-        prod_only: Only deployable to ``prod`` (e.g. clickhouse/signoz/openpanel).
+        env_shared: Only deployable to ``prod`` (e.g. clickhouse/signoz/openpanel).
         not_yet_in_production: This service has no production deployment yet —
             its rollout is deliberately staging-scoped (#500/#542). Derived from
             the Deployer's literal ``not_yet_in_production`` attr; consumed by
@@ -108,7 +108,7 @@ class ServiceSpec:
     key: str
     base_subdomain: str
     web_facing: bool
-    prod_only: bool = False
+    env_shared: bool = False
     not_yet_in_production: bool = False
     iac_pinned: bool = False
     image_repositories: tuple[str, ...] = ()
@@ -154,7 +154,7 @@ def worker_telemetry_env(
 
 # The App services ``<id>/app`` use fixed-compose deploy_v2 + ephemeral preview slots.
 # EVERY OTHER service is ``iac_pinned`` and routes to the
-# iac_runner /deploy webhook — and its facts (subdomain, prod_only) are DERIVED from its
+# iac_runner /deploy webhook — and its facts (subdomain, env_shared) are DERIVED from its
 # deploy.py Deployer class via common.core.registry, the single source of truth
 # (Infra-013: never hand-copy service facts into a parallel list).
 _WORKER_COMPONENT = "prefect-worker"
@@ -214,7 +214,7 @@ _APP_COMPANION_KEYS: frozenset[str] = frozenset(
 def _iac_pinned_specs() -> dict[str, ServiceSpec]:
     """Every non-app service, derived from the IaC Deployer classes (service_registry).
 
-    These route to the iac_runner webhook; their subdomain / prod_only come straight from
+    These route to the iac_runner webhook; their subdomain / env_shared come straight from
     the deploy.py the iac_runner already syncs, so deploy_v2 can never drift from the deploy
     fan-out (no per-service hand-registration — all platform + app-backing services at once).
     App companions (e.g. ``truealpha/data_engine``) inherit ``artifact_source="app"``.
@@ -231,7 +231,7 @@ def _iac_pinned_specs() -> dict[str, ServiceSpec]:
             key=sid,
             base_subdomain=meta.subdomain or meta.service,
             web_facing=meta.subdomain is not None,
-            prod_only=meta.prod_only,
+            env_shared=meta.env_shared,
             not_yet_in_production=meta.not_yet_in_production,
             iac_pinned=True,
             image_repositories=commit_image_repositories(sid),
@@ -242,7 +242,7 @@ def _iac_pinned_specs() -> dict[str, ServiceSpec]:
 
 
 def _with_deployer_rollout_state(spec: ServiceSpec) -> ServiceSpec:
-    """An app spec with ``prod_only`` / ``not_yet_in_production`` read from its Deployer.
+    """An app spec with ``env_shared`` / ``not_yet_in_production`` read from its Deployer.
 
     The bespoke app rows hand-write only what the Deployer does not declare (images,
     preview support, companions). Their rollout state is the Deployer's, so a
@@ -255,7 +255,7 @@ def _with_deployer_rollout_state(spec: ServiceSpec) -> ServiceSpec:
         return spec
     return replace(
         spec,
-        prod_only=meta.prod_only,
+        env_shared=meta.env_shared,
         not_yet_in_production=meta.not_yet_in_production,
         health_path=meta.health_path or spec.health_path,
     )
@@ -295,8 +295,8 @@ def sub_domain_for(
         # Surface the structural reason first: a prod-only service has no
         # preview slot at all, so report that rather than masking it behind a missing
         # alias_kind (which a caller cannot satisfy anyway).
-        if spec.prod_only:
-            raise ValueError(f"{spec.key} has no preview instances (prod_only)")
+        if spec.env_shared:
+            raise ValueError(f"{spec.key} has no preview instances (env_shared)")
         if alias_kind is None:
             raise ValueError("preview requires an alias_kind (branch)")
         return (
@@ -377,12 +377,12 @@ def validate_deploy_target(target: DeployTarget, spec: ServiceSpec) -> None:
     cfg = env_config(target.env)  # also validates env is known
 
     # prod-only services only reach prod.
-    if spec.prod_only and target.env != "prod":
+    if spec.env_shared and target.env != "prod":
         raise ValueError(f"{spec.key} is prod-only; cannot deploy to {target.env}")
 
     if cfg.dynamic:  # preview
-        if spec.prod_only:
-            raise ValueError(f"{spec.key} has no preview instances (prod_only)")
+        if spec.env_shared:
+            raise ValueError(f"{spec.key} has no preview instances (env_shared)")
         # sub_domain must be base + a valid preview alias suffix, and must not collide
         # with a real env's domain.
         if not _is_valid_preview_sub_domain(spec, target.sub_domain):

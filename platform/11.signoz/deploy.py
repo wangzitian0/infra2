@@ -33,7 +33,7 @@ class SigNozDeployer(Deployer):
         ),
     )
     # Observability — single prod instance; all envs ship here. No staging copy.
-    prod_only = True
+    env_shared = True
 
     # Routing is Dokploy-managed (Infra-014 follow-up): the base deployer flow
     # registers the SigNoz Web UI domain (signoz.<domain> → signoz:8080) from these
@@ -43,7 +43,7 @@ class SigNozDeployer(Deployer):
     # common/tests/test_domain_routing_policy.py.
     subdomain = "signoz"
 
-    # Public route probed from inside (#543, #209 reversed). prod_only: the
+    # Public route probed from inside (#543, #209 reversed). env_shared: the
     # renderer emits this for production only (staging host never exists).
     public_routes = (
         PublicRouteFacet(
@@ -68,11 +68,11 @@ class SigNozDeployer(Deployer):
     otel_ingest_service_name = "otel-collector"
 
     # Infra probes (#541): rendered into INFRA_PROBE_SPECS by platform/alerting.
-    # SigNoz is prod_only (single shared instance; every env ships its data to
-    # prod — `prod_only = True` above), so targets carry NO ${ENV_SUFFIX}: probe
+    # SigNoz is env_shared (single shared instance; every env ships its data to
+    # prod — `env_shared = True` above), so targets carry NO ${ENV_SUFFIX}: probe
     # the prod instance from ALL envs. Adding a -staging suffix would target a
     # host that never exists -> a permanent false-positive alert. The renderer's
-    # tests enforce this from the registry's prod_only fact.
+    # tests enforce this from the registry's env_shared fact.
     probes = (
         ProbeFacet(
             name="signoz-internal-http",
