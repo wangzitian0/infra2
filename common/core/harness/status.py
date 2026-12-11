@@ -21,7 +21,7 @@ from common.core.constants import (
     PROD_PROMPT_AGE_HOURS,
     PROD_PROMPT_PRS,
     PROD_PROMPT_VERIFIED_TAGS,
-    _load_service_to_submodule_path,
+    _load_app_repo_id_to_service,
     load_app_sdk_locks,
 )
 from common.core.harness.prod_queue import ProductionQueue, render_queue_lines
@@ -29,7 +29,6 @@ from common.core.harness.manifest import (
     HEALTH_ENVIRONMENTS,
     RELEASE_TAG_RE,
     _git,
-    _parent_pin,
     _value,
     load_manifest,
 )
@@ -181,11 +180,9 @@ def repository_status(
     repository: dict[str, Any],
     *,
     fetch: bool = False,
-    submodules_expected: bool = True,
     runner: Runner = subprocess.run,
 ) -> RepositoryStatus:
-    relative = str(repository["path"])
-    checkout = (root / relative).resolve()
+    relative = str(repository.get("path") or "")
     role = repository.get("role")
     contract = str(
         repository.get("contract")
@@ -197,43 +194,22 @@ def repository_status(
         "release_identity": str(repository["release_identity"]),
         "contract": contract,
     }
-    uninit_submodule_ok = (
-        repository.get("checkout") == "submodule" and not submodules_expected
-    )
+    if repository.get("checkout") == "remote":
+        return RepositoryStatus(**common, initialized=False)
+    checkout = (root / relative).resolve()
     if not checkout.is_dir():
-        if uninit_submodule_ok:
-            return RepositoryStatus(
-                **common,
-                initialized=False,
-                parent_pin=_parent_pin(root, relative, runner=runner),
-            )
         return RepositoryStatus(**common, initialized=False, error="checkout missing")
     inside = _value(checkout, "rev-parse", "--is-inside-work-tree", runner=runner)
     if inside != "true":
-        if uninit_submodule_ok:
-            return RepositoryStatus(
-                **common,
-                initialized=False,
-                parent_pin=_parent_pin(root, relative, runner=runner),
-            )
         return RepositoryStatus(
             **common, initialized=False, error="not an initialized git checkout"
         )
     top_level = _value(checkout, "rev-parse", "--show-toplevel", runner=runner)
     if not top_level or Path(top_level).resolve() != checkout:
-        if uninit_submodule_ok:
-            return RepositoryStatus(
-                **common,
-                initialized=False,
-                parent_pin=_parent_pin(root, relative, runner=runner),
-            )
         return RepositoryStatus(
             **common,
             initialized=False,
-            error=(
-                f"path is not a repository root (Git top-level: {top_level or 'unknown'}); "
-                "initialize this checkout with git submodule update --init if it is a submodule"
-            ),
+            error=f"path is not a repository root (Git top-level: {top_level or 'unknown'})",
         )
 
     errors: list[str] = []
@@ -288,11 +264,6 @@ def repository_status(
         errors.append("checkout release identity is unresolved")
     parent_pin = None
     pin_matches = None
-    if repository.get("checkout") == "submodule":
-        parent_pin = _parent_pin(root, relative, runner=runner)
-        pin_matches = bool(parent_pin and head and parent_pin == head.lower())
-        if parent_pin is None:
-            errors.append("parent submodule pin is unresolved")
 
     return RepositoryStatus(
         **common,
@@ -316,7 +287,6 @@ def workspace_status(
     manifest: dict[str, Any],
     *,
     fetch: bool = False,
-    submodules_expected: bool = True,
     runner: Runner = subprocess.run,
 ) -> WorkspaceStatus:
     repositories = manifest.get("repositories")
@@ -328,7 +298,6 @@ def workspace_status(
                 root,
                 repository,
                 fetch=fetch,
-                submodules_expected=submodules_expected,
                 runner=runner,
             )
             for repository in repositories
@@ -495,8 +464,11 @@ def _contract_lock(
                     for repo in repositories
                     if isinstance(repo, dict)
                     and (
-                        repo.get("path") == repository_path
-                        or (repo_id is not None and repo.get("id") == repo_id)
+                        (repo_id is not None and repo.get("id") == repo_id)
+                        or (
+                            bool(repository_path)
+                            and repo.get("path") == repository_path
+                        )
                     )
                 ),
                 None,
@@ -588,7 +560,12 @@ def _compute_train_gate(
     oldest_hours = 0.0
     for item in items:
         prod_ref = (item.served or {}).get("production")
-        checkout = root if item.path == "." else root / item.path
+        if item.path == ".":
+            checkout = root
+        elif item.path:
+            checkout = root / item.path
+        else:
+            continue
         metrics = _unpromoted_metrics(
             checkout, prod_ref, item.remote_ref, observed_dt, runner=runner
         )
@@ -644,15 +621,15 @@ def _valid_release_tag(candidate: Any) -> str:
 
 def _read_locked_sdk_at_tag(
     root: Path,
-    checkout: Path,
+    checkout: Path | None,
     rel_path: str,
     tag: str,
     *,
     source: Any = "",
     runner: Runner = subprocess.run,
 ) -> str | None:
-    """Read `infra2-sdk` version from `<tag>:<rel_path>` via local git show, then GitHub API."""
-    if (checkout / ".git").exists():
+    """Read `infra2-sdk` version from `<tag>:<rel_path>` via local git show (if present), then GitHub API."""
+    if checkout is not None and (checkout / ".git").exists():
         try:
             shown = runner(
                 ["git", "-C", str(checkout), "show", f"{tag}:{rel_path}"],
@@ -732,31 +709,36 @@ def _read_sdk_locks(
         if ver:
             locks["infra2"] = ver
 
-    yaml_by_path: dict[str, dict[str, Any]] = {}
+    yaml_by_id: dict[str, dict[str, Any]] = {}
     if repos_yaml.is_file():
         try:
             loaded = load_manifest(repos_yaml)
             for raw in loaded.get("repositories") or ():
-                if isinstance(raw, dict) and raw.get("path"):
-                    yaml_by_path[str(raw["path"])] = raw
+                if isinstance(raw, dict) and raw.get("id"):
+                    yaml_by_id[str(raw["id"])] = raw
         except Exception:  # noqa: BLE001 - manifest errors handled elsewhere
             pass
-    manifest_by_path: dict[str, Mapping[str, Any]] = {
-        str(entry["path"]): entry
+    manifest_by_id: dict[str, Mapping[str, Any]] = {
+        str(entry["id"]): entry
         for entry in ((manifest or {}).get("repositories") or ())
-        if isinstance(entry, Mapping) and entry.get("path")
+        if isinstance(entry, Mapping) and entry.get("id")
     }
-    item_by_path: dict[str, RepositoryStatus] = {item.path: item for item in items}
+    item_by_id: dict[str, RepositoryStatus] = {
+        item.repository_id: item for item in items
+    }
 
-    submodules = _load_service_to_submodule_path(repos_yaml)
+    service_to_repo_id = {
+        svc: repo_id
+        for repo_id, svc in _load_app_repo_id_to_service(repos_yaml).items()
+    }
     for service, rel_path in load_app_sdk_locks(repos_yaml).items():
-        sub_path = submodules.get(service)
-        if not sub_path:
+        repo_id = service_to_repo_id.get(service)
+        if not repo_id:
             continue
-        item = item_by_path.get(sub_path)
+        item = item_by_id.get(repo_id)
         served = (item.served or {}) if item else {}
-        manifest_entry = manifest_by_path.get(sub_path) or {}
-        yaml_entry = yaml_by_path.get(sub_path) or {}
+        manifest_entry = manifest_by_id.get(repo_id) or {}
+        yaml_entry = yaml_by_id.get(repo_id) or {}
         target_tag = (
             _valid_release_tag(served.get("staging"))
             or _valid_release_tag(served.get("production"))
@@ -765,7 +747,10 @@ def _read_sdk_locks(
             or _valid_release_tag(yaml_entry.get("release_tag"))
         )
         source = manifest_entry.get("source") or yaml_entry.get("source") or ""
-        checkout = root / sub_path
+        sub_path = str(
+            manifest_entry.get("path") or yaml_entry.get("path") or ""
+        ).strip()
+        checkout = (root / sub_path) if sub_path else None
         resolved: str | None = None
         if target_tag:
             resolved = _read_locked_sdk_at_tag(
@@ -776,7 +761,7 @@ def _read_sdk_locks(
                 source=source,
                 runner=runner,
             )
-        if resolved is None:
+        if resolved is None and checkout is not None:
             lock_path = checkout / rel_path
             if not lock_path.is_file():
                 continue
@@ -784,6 +769,8 @@ def _read_sdk_locks(
                 resolved = reader(lock_path).strip()
             except Exception:  # noqa: BLE001 - report malformed lock cleanly without crashing status
                 resolved = "unknown"
+        if resolved is None:
+            continue
         ver = _normalize_sdk_version(resolved)
         if ver:
             locks[service] = ver

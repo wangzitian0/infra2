@@ -60,10 +60,6 @@ _DEFAULT_APP_REPO_ID_TO_SERVICE: dict[str, str] = {
     "finance-report": "finance_report/app",
     "truealpha": "truealpha/app",
 }
-_DEFAULT_SERVICE_TO_SUBMODULE_PATH: dict[str, str] = {
-    "finance_report/app": "repos/finance_report",
-    "truealpha/app": "repos/truealpha",
-}
 _DEFAULT_APP_SDK_LOCKS: dict[str, str] = {
     "finance_report/app": "apps/backend/uv.lock",
     "truealpha/app": "uv.lock",
@@ -273,52 +269,6 @@ def _load_app_repo_id_to_service(
     return out if out else dict(_DEFAULT_APP_REPO_ID_TO_SERVICE)
 
 
-def _load_service_to_submodule_path(
-    repos_yaml: Path = HARNESS_REPOS_YAML,
-) -> dict[str, str]:
-    """Derive ``{service_id: submodule_path}`` from ``harness/repos.yaml`` external-application entries."""
-    data = _load_repos_yaml_data(repos_yaml)
-    if data is None:
-        return dict(_DEFAULT_SERVICE_TO_SUBMODULE_PATH)
-
-    out: dict[str, str] = {}
-    repositories = data.get("repositories")
-    if isinstance(repositories, list):
-        for entry in repositories:
-            if not isinstance(entry, Mapping):
-                continue
-            raw_path = str(entry.get("path") or "").strip()
-            app_releases = entry.get("app_releases")
-            if raw_path and isinstance(app_releases, Mapping):
-                for svc_key in app_releases:
-                    svc = str(svc_key).strip()
-                    if svc:
-                        out[svc if "/" in svc else f"{svc}/app"] = raw_path
-            if (
-                entry.get("role") != "external-application"
-                and "release_tag" not in entry
-            ):
-                continue
-            raw_id = str(entry.get("id") or "").strip()
-            app_name = Path(raw_path).name if raw_path else raw_id.replace("-", "_")
-            sub_path = raw_path or (f"repos/{app_name}" if app_name else "")
-            if app_name and sub_path:
-                out[f"{app_name}/app"] = sub_path
-
-    repos_map = data.get("repos")
-    if isinstance(repos_map, Mapping):
-        for raw_key, entry in repos_map.items():
-            if not isinstance(entry, Mapping):
-                continue
-            app_name = str(raw_key).strip().replace("-", "_")
-            raw_path = str(entry.get("path") or f"repos/{app_name}").strip()
-            if app_name and raw_path:
-                key = app_name if "/" in app_name else f"{app_name}/app"
-                out[key] = raw_path
-
-    return out if out else dict(_DEFAULT_SERVICE_TO_SUBMODULE_PATH)
-
-
 def load_app_sdk_locks(
     repos_yaml: Path = HARNESS_REPOS_YAML,
 ) -> dict[str, str]:
@@ -352,7 +302,6 @@ def load_app_sdk_locks(
 APP_SDK_LOCKS: dict[str, str] = load_app_sdk_locks()
 APP_SOURCES: dict[str, str] = _load_app_sources_from_repos_yaml()
 APP_REPO_ID_TO_SERVICE: dict[str, str] = _load_app_repo_id_to_service()
-SERVICE_TO_SUBMODULE_PATH: dict[str, str] = _load_service_to_submodule_path()
 PROJECT_REPOS: dict[str, str] = {
     service.split("/", 1)[0]: repo for service, repo in APP_SOURCES.items()
 }
@@ -408,7 +357,6 @@ __all__ = [
     "PRODUCTION",
     "PROJECT_REPOS",
     "REPO_ROOT",
-    "SERVICE_TO_SUBMODULE_PATH",
     "STAGING",
     "STATEFUL_DEPLOY_ENVIRONMENTS",
 ]

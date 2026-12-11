@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
 
 import pytest
 import yaml
@@ -39,8 +38,7 @@ def _valid_manifest() -> dict:
             },
             {
                 "id": "app",
-                "path": "repos/app",
-                "checkout": "submodule",
+                "checkout": "remote",
                 "role": "external-application",
                 "governance": "autonomous",
                 "source": "https://example.test/app",
@@ -55,25 +53,22 @@ def _valid_manifest() -> dict:
 def _workspace(tmp_path: Path) -> dict:
     (tmp_path / "preference.md").write_text("preference", encoding="utf-8")
     (tmp_path / "AGENTS.md").write_text("authority", encoding="utf-8")
-    app = tmp_path / "repos" / "app"
-    app.mkdir(parents=True)
-    (app / ".git").write_text("gitdir: fixture", encoding="utf-8")
-    (app / "AGENTS.md").write_text("authority", encoding="utf-8")
     return _valid_manifest()
 
 
 def test_committed_inventory_is_valid_and_apps_are_autonomous() -> None:
     manifest = load_manifest(ROOT / "harness" / "repos.yaml")
-    # submodules_expected=False: this test must be portable across a machine with
-    # submodules initialized (a developer's checkout) and one without (CI, and any
-    # fresh non-recursive clone) — same call the harness-check CI job makes. The
-    # declarative correctness of harness/repos.yaml doesn't depend on which one
-    # happens to be running the test (#506).
-    result = validate_manifest(ROOT, manifest, submodules_expected=False)
+    result = validate_manifest(ROOT, manifest)
 
     assert result.ok, result.to_dict()
+    assert not result.warnings, result.to_dict()
     assert result.repository_count == 4
     assert manifest["workspace"]["focus"] == ["infra2", "infra2-sdk"]
+    assert all(
+        repo["checkout"] == "remote" and "path" not in repo
+        for repo in manifest["repositories"]
+        if repo["id"] != "infra2"
+    )
     apps = [
         repo
         for repo in manifest["repositories"]
@@ -82,114 +77,53 @@ def test_committed_inventory_is_valid_and_apps_are_autonomous() -> None:
     assert {repo["id"] for repo in apps} == {"finance-report", "truealpha"}
     assert {repo["governance"] for repo in apps} == {"autonomous"}
 
-    # infra2-sdk carries its own Repo-layer AGENTS.md at the pinned commit. A
-    # rules_layer: none declaration would contradict the checkout, and the
-    # A-layer discovery matrix in dev_env fails on that contradiction.
+    # infra2-sdk carries its own Repo-layer AGENTS.md. A rules_layer: none
+    # declaration would contradict it, and the A-layer discovery matrix in
+    # dev_env fails on that contradiction.
     sdk = next(repo for repo in manifest["repositories"] if repo["id"] == "infra2-sdk")
     assert "rules_layer" not in sdk
 
 
-def test_missing_checkout_is_error_by_default(tmp_path: Path) -> None:
-    """Non-optional (the default) means an uninitialized checkout is a real gap,
-    not a warning nobody reads — #506."""
+def test_submodule_checkout_is_rejected(tmp_path: Path) -> None:
     manifest = _workspace(tmp_path)
-    app = tmp_path / "repos" / "app"
-    (app / "AGENTS.md").unlink()
-    (app / ".git").unlink()
-    app.rmdir()
+    manifest["repositories"][1]["checkout"] = "submodule"
 
     result = validate_manifest(tmp_path, manifest)
 
     assert not result.ok
-    assert [error.code for error in result.errors] == ["checkout-missing"]
+    assert [error.code for error in result.errors] == ["checkout"]
 
 
-def test_missing_checkout_is_warning_when_declared_optional(tmp_path: Path) -> None:
+def test_missing_root_checkout_directory_fails(tmp_path: Path) -> None:
     manifest = _workspace(tmp_path)
-    manifest["repositories"][1]["optional"] = True
-    app = tmp_path / "repos" / "app"
-    (app / "AGENTS.md").unlink()
-    (app / ".git").unlink()
-    app.rmdir()
+    missing_root = tmp_path / "missing-root"
 
-    result = validate_manifest(tmp_path, manifest)
-
-    assert result.ok
-    assert [warning.code for warning in result.warnings] == ["checkout-missing"]
-
-
-def test_empty_submodule_directory_is_uninitialized_error_by_default(
-    tmp_path: Path,
-) -> None:
-    manifest = _workspace(tmp_path)
-    app = tmp_path / "repos" / "app"
-    (app / "AGENTS.md").unlink()
-    (app / ".git").unlink()
-
-    result = validate_manifest(tmp_path, manifest)
+    result = validate_manifest(missing_root, manifest)
 
     assert not result.ok
-    assert [error.code for error in result.errors] == ["checkout-uninitialized"]
+    assert {error.code for error in result.errors} >= {
+        "preference-path",
+        "checkout-missing",
+    }
 
 
-def test_empty_submodule_directory_is_warning_when_declared_optional(
-    tmp_path: Path,
-) -> None:
+def test_remote_checkout_validates_without_path_or_local_dir(tmp_path: Path) -> None:
     manifest = _workspace(tmp_path)
-    manifest["repositories"][1]["optional"] = True
-    app = tmp_path / "repos" / "app"
-    (app / "AGENTS.md").unlink()
-    (app / ".git").unlink()
 
     result = validate_manifest(tmp_path, manifest)
 
-    assert result.ok
-    assert [warning.code for warning in result.warnings] == ["checkout-uninitialized"]
-
-
-def test_submodules_expected_false_downgrades_to_warning_even_when_not_optional(
-    tmp_path: Path,
-) -> None:
-    """CI never runs `submodules: true` — every submodule path is absent by
-    design there, not drift. submodules_expected=False must not error on that,
-    even for a non-optional repo (#506)."""
-    manifest = _workspace(tmp_path)
-    app = tmp_path / "repos" / "app"
-    (app / "AGENTS.md").unlink()
-    (app / ".git").unlink()
-    app.rmdir()
-
-    result = validate_manifest(tmp_path, manifest, submodules_expected=False)
-
-    assert result.ok
-    assert [warning.code for warning in result.warnings] == ["checkout-missing"]
-
-
-def test_submodules_expected_false_does_not_affect_the_root_checkout(
-    tmp_path: Path,
-) -> None:
-    """The flag is scoped to `checkout: submodule` — a genuinely broken root
-    checkout (this repo itself) must still error."""
-    manifest = _workspace(tmp_path)
-    (tmp_path / "AGENTS.md").unlink()
-
-    result = validate_manifest(tmp_path, manifest, submodules_expected=False)
-
-    assert not result.ok
-    assert any(error.code == "authority-path" for error in result.errors)
+    assert result.ok, result.to_dict()
+    assert not result.warnings
 
 
 def test_missing_checkout_does_not_skip_authority_schema(tmp_path: Path) -> None:
     manifest = _workspace(tmp_path)
     app = manifest["repositories"][1]
-    app["path"] = "repos/missing"
     app["authority"] = []
-    app["optional"] = True
 
     result = validate_manifest(tmp_path, manifest)
 
     assert {error.code for error in result.errors} >= {"authority"}
-    assert {warning.code for warning in result.warnings} == {"checkout-missing"}
 
 
 def test_duplicate_and_escaping_paths_fail(tmp_path: Path) -> None:
@@ -203,7 +137,7 @@ def test_duplicate_and_escaping_paths_fail(tmp_path: Path) -> None:
     assert not result.ok
     assert {error.code for error in result.errors} >= {
         "duplicate-id",
-        "repository-path",
+        "root-checkout",
     }
 
 
@@ -216,15 +150,26 @@ def test_checkout_kind_must_match_path(tmp_path: Path) -> None:
 
     assert {error.code for error in result.errors} >= {
         "root-checkout",
-        "submodule-checkout",
+        "remote-checkout",
     }
+
+
+def test_remote_checkout_rejects_escaping_path(tmp_path: Path) -> None:
+    manifest = _workspace(tmp_path)
+    manifest["repositories"][1]["path"] = "../outside"
+
+    result = validate_manifest(tmp_path, manifest)
+
+    assert not result.ok
+    assert [error.code for error in result.errors] == ["repository-path"]
 
 
 def test_workspace_requires_id_one_root_and_unique_focus(tmp_path: Path) -> None:
     manifest = _workspace(tmp_path)
     manifest["workspace"]["id"] = ""
     manifest["workspace"]["focus"].append("infra2")
-    manifest["repositories"][0]["checkout"] = "submodule"
+    manifest["repositories"][0]["checkout"] = "remote"
+    manifest["repositories"][0].pop("path", None)
 
     result = validate_manifest(tmp_path, manifest)
 
@@ -377,42 +322,6 @@ def test_contract_tiering_schema_validation(tmp_path: Path) -> None:
     assert not any(error.code == "contract" for error in result.errors)
 
 
-def test_submodule_pin_drift_distinguishes_pinned_vs_snapshot(tmp_path: Path) -> None:
-    manifest = _workspace(tmp_path)
-    parent_pin_sha = "1" * 40
-    head_sha = "2" * 40
-
-    def runner(argv, **_kwargs):
-        args = argv[3:]
-        if args == ["ls-tree", "HEAD", "--", "repos/app"]:
-            return subprocess.CompletedProcess(
-                argv, 0, f"160000 commit {parent_pin_sha}\trepos/app\n", ""
-            )
-        if args == ["rev-parse", "HEAD^{commit}"]:
-            return subprocess.CompletedProcess(argv, 0, f"{head_sha}\n", "")
-        raise AssertionError(f"unexpected git call: {argv}")
-
-    # Case 1: contract == "pinned" with drift -> error with code="pin-drift", ok is False
-    manifest["repositories"][1]["contract"] = "pinned"
-    pinned_result = validate_manifest(tmp_path, manifest, runner=runner)
-    assert not pinned_result.ok
-    drift_errors = [e for e in pinned_result.errors if e.code == "pin-drift"]
-    assert len(drift_errors) == 1
-    assert "pinned submodule has drifted" in drift_errors[0].message
-    assert f"checkout={head_sha[:12]}" in drift_errors[0].message
-    assert f"parent={parent_pin_sha[:12]}" in drift_errors[0].message
-
-    # Case 2: contract == "snapshot" with drift -> warning with code="pin-drift", ok is True
-    manifest["repositories"][1]["contract"] = "snapshot"
-    snapshot_result = validate_manifest(tmp_path, manifest, runner=runner)
-    assert snapshot_result.ok is True
-    drift_warnings = [w for w in snapshot_result.warnings if w.code == "pin-drift"]
-    assert len(drift_warnings) == 1
-    assert "snapshot submodule has advanced" in drift_warnings[0].message
-    assert f"checkout={head_sha[:12]}" in drift_warnings[0].message
-    assert f"parent={parent_pin_sha[:12]}" in drift_warnings[0].message
-
-
 def test_committed_inventory_specifies_contract_tiering() -> None:
     manifest = load_manifest(ROOT / "harness" / "repos.yaml")
     expected = {
@@ -541,7 +450,7 @@ def test_external_application_registry_and_health_route_binding(monkeypatch) -> 
     drifted = yaml.safe_load(yaml.safe_dump(manifest))
     fin = next(r for r in drifted["repositories"] if r["id"] == "finance-report")
     fin["health"]["production"] = "https://wrong.example.test/api/health"
-    res_drift = validate_manifest(ROOT, drifted, submodules_expected=False)
+    res_drift = validate_manifest(ROOT, drifted)
     assert [e.code for e in res_drift.errors] == ["health-registry-drift"]
 
     # 2. Unregistered external-application -> app-registry
@@ -549,8 +458,7 @@ def test_external_application_registry_and_health_route_binding(monkeypatch) -> 
     unreg["repositories"].append(
         {
             "id": "ghost-app",
-            "path": "repos/ghost-app",
-            "checkout": "submodule",
+            "checkout": "remote",
             "role": "external-application",
             "governance": "autonomous",
             "contract": "snapshot",
@@ -558,8 +466,7 @@ def test_external_application_registry_and_health_route_binding(monkeypatch) -> 
             "release_identity": "image",
             "release_tag": "v0.1.0",
             "authority": ["AGENTS.md"],
-            "optional": True,
         }
     )
-    res_unreg = validate_manifest(ROOT, unreg, submodules_expected=False)
+    res_unreg = validate_manifest(ROOT, unreg)
     assert [e.code for e in res_unreg.errors] == ["app-registry"]

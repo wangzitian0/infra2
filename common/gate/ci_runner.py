@@ -353,7 +353,7 @@ def run_deployers(verbose: bool = False) -> int:
     print("▶ Validating Deployer classes and service facets...")
     start_time = time.monotonic()
 
-    # 1. Discover all deploy.py files excluding third-party submodules
+    # 1. Discover all deploy.py files
     deploy_files: list[Path] = []
     for path in ROOT.glob("**/deploy.py"):
         path_str = str(path)
@@ -597,7 +597,6 @@ def run_harness(verbose: bool = False) -> int:
                 "-m",
                 "tools.harness",
                 "check",
-                "--no-submodules-expected",
             ]
         )
         total_time = time.monotonic() - start_time

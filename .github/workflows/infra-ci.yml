@@ -280,13 +280,10 @@ jobs:
           scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
-      # Read-only: validates harness/repos.yaml against the actual checked-out
-      # repositories (roles, governance, authority files). --no-submodules-expected
-      # because this workflow never runs `submodules: true` (deliberately, to keep
-      # the big app submodules out of infra CI's fetch) — every submodule checkout
-      # is expected-absent here, not a real gap (#506).
+      # Read-only: validates harness/repos.yaml (roles, governance, release tags,
+      # health routes).
       - name: Run harness check
-        run: python3 -m tools.harness check --no-submodules-expected
+        run: python3 -m tools.harness check
 
       # The `pre` phase of a Staging train refuses an App pin that is off the App main, or
       # that locks an infra2-sdk version with no Canary pass in Staging. This step runs the

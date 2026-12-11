@@ -17,12 +17,6 @@ Two mechanisms produced them, and both recur:
 
 Neither is a judgement call, which is exactly why leaving them to review was
 the wrong place for them.
-
-Submodules are skipped, by the paths ``.gitmodules`` registers rather than by
-directory name: they are separate repositories with their own CI, and
-AGENTS.md is explicit that harness policy is not distributed into them. Name
-matching would also exclude this repository's own top-level ``truealpha/``
-and ``finance_report/``, which merely share a basename with two of them.
 """
 
 from __future__ import annotations
@@ -42,9 +36,7 @@ def ignored_paths(candidates: set[str]) -> set[str]:
     and still be absent from the repository: generated documentation is built
     by a tool and gitignored rather than committed. ``os.path.exists`` then
     answers differently depending on whether the generator has run, so the
-    check would pass locally and fail on a clean checkout -- the same
-    depends-on-checkout-shape mistake as treating an unpopulated submodule as
-    a dead link.
+    check would pass locally and fail on a clean checkout.
 
     Measured, not hypothesised: the sibling ``finance_report`` repository
     links at ``docs/reference/db-schema.md`` from 13 places. That file is
@@ -75,33 +67,6 @@ def ignored_paths(candidates: set[str]) -> set[str]:
     return {line.strip() for line in proc.stdout.splitlines() if line.strip()}
 
 
-def submodule_paths() -> set[str]:
-    """Paths registered in .gitmodules, as repo-relative POSIX strings.
-
-    A link INTO a submodule is legitimate -- a page pointing at
-    ``repos/infra2-sdk/README.md`` is exactly the kind of cross-reference
-    AGENTS.md's entry map is built from -- but it cannot be verified here.
-    CI checks out without ``--recursive``, so those directories are empty,
-    and a checker that treated an empty submodule as a dead link would fail
-    on every correct link into one. Registration is the right signal: the
-    path is declared by this repository, and its contents are the other
-    repository's CI to verify.
-    """
-    paths: set[str] = set()
-    gitmodules = os.path.join(REPO_ROOT, ".gitmodules")
-    if not os.path.exists(gitmodules):
-        return paths
-    for line in open(gitmodules, encoding="utf-8"):
-        line = line.strip()
-        if line.startswith("path"):
-            _, _, value = line.partition("=")
-            if value.strip():
-                paths.add(value.strip().rstrip("/"))
-    return paths
-
-
-SUBMODULES = None  # populated in main()
-
 # Skipped by NAME at any depth: build and tooling noise that is never
 # documentation.
 SKIP_NAMES = {
@@ -114,15 +79,7 @@ SKIP_NAMES = {
     ".omo",
 }
 
-# Skipped by repo-relative PATH. Name matching was wrong here and Copilot
-# caught it: this repository has a top-level `truealpha/` and
-# `finance_report/` that are ordinary tracked directories with their own
-# Markdown, distinct from the `repos/truealpha` and `repos/finance_report`
-# submodules that merely share a basename. Skipping by name silently
-# excluded 12 real documents from checking.
-#
-# The submodule paths themselves come from .gitmodules rather than being
-# listed here, so this set stays empty unless something genuinely needs a
+# Skipped by repo-relative PATH, empty unless something genuinely needs a
 # path-scoped exclusion.
 SKIP_PATHS: set[str] = set()
 
@@ -151,13 +108,12 @@ CODE_SPAN_RE = re.compile(r"`+[^`\n]*`+")
 KNOWN_UNRESOLVED: dict[tuple[str, str], str] = {}
 
 
-def iter_markdown_files(submodules: set[str]):
-    skip_paths = SKIP_PATHS | submodules
+def iter_markdown_files():
     for root, dirs, files in os.walk(REPO_ROOT):
         rel_root = os.path.relpath(root, REPO_ROOT).replace(os.sep, "/")
         prefix = "" if rel_root == "." else rel_root + "/"
         dirs[:] = [
-            d for d in dirs if d not in SKIP_NAMES and (prefix + d) not in skip_paths
+            d for d in dirs if d not in SKIP_NAMES and (prefix + d) not in SKIP_PATHS
         ]
         for name in files:
             if name.endswith(".md"):
@@ -165,12 +121,10 @@ def iter_markdown_files(submodules: set[str]):
 
 
 def main() -> int:
-    global SUBMODULES
-    SUBMODULES = submodule_paths()
     dead: list[tuple[str, str, str, str]] = []
     exempt: list[tuple[str, str]] = []
 
-    for path in iter_markdown_files(SUBMODULES):
+    for path in iter_markdown_files():
         rel_file = os.path.relpath(path, REPO_ROOT)
         try:
             text = open(path, encoding="utf-8").read()
@@ -192,10 +146,6 @@ def main() -> int:
             if os.path.exists(resolved):
                 continue
             rel_target = os.path.relpath(resolved, REPO_ROOT).replace(os.sep, "/")
-            if any(
-                rel_target == sm or rel_target.startswith(sm + "/") for sm in SUBMODULES
-            ):
-                continue  # inside a submodule: unverifiable without a recursive checkout
             if (rel_file, target) in KNOWN_UNRESOLVED:
                 exempt.append((rel_file, target))
                 continue

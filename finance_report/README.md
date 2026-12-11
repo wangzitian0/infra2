@@ -1,7 +1,7 @@
 # Finance Report Deployment
 
 > **Purpose**: Deploy Finance Report application with dedicated database and cache instances.
-> **Boundary**: This directory contains only the IaC orchestration coordinates, Dokploy Compose specifications, and deployment tasks for Finance Report. The application source code, business logic, domain models, and developer guides reside in the autonomous repository `repos/finance_report`.
+> **Boundary**: This directory contains only the IaC orchestration coordinates, Dokploy Compose specifications, and deployment tasks for Finance Report. The application source code, business logic, domain models, and developer guides reside in the autonomous repository [wangzitian0/finance_report](https://github.com/wangzitian0/finance_report).
 
 ## Architecture
 
