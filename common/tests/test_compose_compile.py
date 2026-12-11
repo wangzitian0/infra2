@@ -45,6 +45,7 @@ X_INFRA2_FILES = {
     "platform/03.s3/compose.yaml",
     "platform/10.authentik/compose.yaml",
     "platform/12.alerting/compose.yaml",
+    "platform/24.openpanel/compose.yaml",
 }
 
 
@@ -716,8 +717,8 @@ def test_check_reports_a_plain_file_that_the_compile_changes(monkeypatch) -> Non
     monkeypatch.setattr(eq, "compile_stack", lambda text, **k: text + "\n")
     report = eq.check("HEAD")
     plain = [p for p in report.problems if not p.startswith(tuple(X_INFRA2_FILES))]
-    # 10 plain files remain after deleting compose-simple.yaml (#2361).
-    assert len(plain) == report.files - len(X_INFRA2_FILES) >= 10
+    # 9 plain files remain after platform/24.openpanel moved to x-infra2 (#2390).
+    assert len(plain) == report.files - len(X_INFRA2_FILES) >= 9
     assert all("a plain file changed in the compile" in p for p in plain)
 
 
