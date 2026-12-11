@@ -2030,3 +2030,83 @@ def test_hook_duration_report_steps_page_report_and_resolve(step_env, capsys) ->
 
     assert _execute("hook-duration-report", resolve) == 0
     assert api.open_titles() == []
+
+
+def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prefixed `<svc>:public_ingress` and legacy unprefixed `public_ingress` share one page key."""
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+    from common.observability import page_dedup
+
+    monkeypatch.setattr(
+        page_dedup,
+        "_legacy_public_ingress_service",
+        lambda *_a, **_k: "todo_v4_15/app",
+    )
+
+    legacy_red = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.0",
+        ref="refs/tags/v4.10.0",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/1",
+        started_at="2026-12-10T00:00:00Z",
+        finished_at="2026-12-10T00:01:00Z",
+        checks=(CheckVerdict("public_ingress", False, "502 Bad Gateway"),),
+    )
+    red, green = page_dedup.hook_findings_from_stage_records([legacy_red])
+    expected_key = (
+        f"{page_dedup.APP_HOOK_KEY_PREFIX}todo_v4_15/app:public_ingress:staging"
+    )
+    assert red == [
+        (expected_key, "- todo_v4_15/app [public_ingress @ v4.10.0]: 502 Bad Gateway")
+    ]
+    assert green == []
+
+    prefixed_green = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.1",
+        ref="refs/tags/v4.10.1",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/2",
+        started_at="2026-12-10T00:02:00Z",
+        finished_at="2026-12-10T00:03:00Z",
+        checks=(CheckVerdict("todo_v4_15/app:public_ingress", True, "200 OK"),),
+    )
+    red_after, green_after = page_dedup.hook_findings_from_stage_records(
+        [prefixed_green]
+    )
+    assert red_after == []
+    assert green_after == [expected_key]
+
+
+def test_legacy_public_ingress_service_resolves_newest_canary_without_deploy_import(
+    tmp_path: Path,
+) -> None:
+    """Resolve newest Canary service from harness/apps.yaml + repos.yaml + slots.yaml."""
+    from common.observability import page_dedup
+
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "platform/todo"
+
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n  - id: todo_v4_15\n    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "harness" / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "platform" / "30.todo").mkdir(parents=True)
+    (tmp_path / "platform" / "30.todo" / "slots.yaml").write_text(
+        "slots:\n  - slot: v4-14\n    version: 4.14.4\n",
+        encoding="utf-8",
+    )
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_15/app"

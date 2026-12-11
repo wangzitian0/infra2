@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from common.core._sdk_wire import read_locked_sdk_version
 from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
@@ -431,14 +432,25 @@ def sync_app_releases(
             sys.stderr.write(f"::warning::{reverted_held_reason}\n")
             drifted = False
         if drifted:
-            if (apply_repos_yaml or create_pr) and not dry_run:
+            if not dry_run and release_line:
+                lock_path = Path(repo_root) / "uv.lock"
+                if lock_path.is_file():
+                    locked_sdk = read_locked_sdk_version(lock_path)
+                    if version_key(target_tag) > version_key(f"v{locked_sdk}"):
+                        sdk_held_reason = (
+                            f"{service}={target_tag} is newer than uv.lock "
+                            f"infra2-sdk {locked_sdk}; holding until uv.lock advances"
+                        )
+                        sys.stderr.write(f"::warning::{sdk_held_reason}\n")
+                        drifted = False
+            if drifted and (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(
                     target_tag,
                     "staging",
                     service=service,
                     repo=repo_url,
                 )
-            if not dry_run and not release_line:
+            if drifted and not dry_run and not release_line:
                 try:
                     assert_app_sdk_version_verified(
                         service,

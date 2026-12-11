@@ -510,3 +510,19 @@ def test_sdk_pin_prior_proofs_detects_older_passing_proof_behind_red_check() -> 
     assert found["4.15.6"][0] is False and "older than 4.15.6" in found["4.15.6"][1]
     assert found["4.14.4"][0] is False and "no Staging record" in found["4.14.4"][1]
     assert found["4.12.0"][0] is False and "no Canary serves" in found["4.12.0"][1]
+
+
+@pytest.mark.parametrize(
+    ("version", "inside"),
+    [
+        ("4.8.9", False),
+        ("4.9.0", True),
+        ("4.10.0", True),
+        ("4.15.15", True),
+        ("5.0.0", False),
+        ("not-a-version", False),
+    ],
+)
+def test_app_sdk_range_in_canary_lines(version: str, inside: bool) -> None:
+    assert lines_mod.APP_SDK_RANGE == ("4.9.0", "5.0.0")
+    assert lines_mod.in_app_sdk_range(version) is inside

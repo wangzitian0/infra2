@@ -10,7 +10,7 @@
 | Release train: triggers, jobs and guards | `.github/workflows/reconcile-iac-inputs.yml`, `common/deploy/reconcile_iac_inputs.py`, `common/deploy/promotion_guard.py` |
 | Release train and production promotion steps | skills `release-train` and `deploy-evidence` (`.agents/skills/`) |
 | Live train, slot and version state | `python -m tools.harness status --fetch --online` |
-| App contract, hook env, hook schema and SDK range | `common/deploy/app_contract.py` (`HOOK_RUNNER_SECRET_NAMES`, `ACCEPTED_HOOK_SCHEMA_VERSIONS`), `APP_SDK_RANGE` in `common/deploy/canary_pin.py`, `tools/app_pin_check.py` |
+| App contract, hook env, hook schema and SDK range | `common/deploy/app_contract.py` (`HOOK_RUNNER_SECRET_NAMES`, `ACCEPTED_HOOK_SCHEMA_VERSIONS`), `APP_SDK_RANGE` in `common/deploy/canary_lines.py`, `tools/app_pin_check.py` |
 | Stage records, card and reminder | `common/deploy/stage_record.py`, `python -m common.deploy.stage_record_reader --help`, `common/alerting/stage_card.py`, `tools/promotion_reminder.py` |
 | Config identity (`CONFIGURATION_SHA256`, `IAC_SOURCE_CONFIG_HASH`, `IAC_DEPLOY_REF`) | `common/deploy/sync_pipeline.py` writes the keys; `compute_local_config_hash` in `common/deploy/deployer.py` and `common/deploy/config_hash.py` compute the hashes |
 | Alert and dashboard apply | [ops.observability.md](./ops.observability.md), `.github/workflows/apply-observability.yml` |
