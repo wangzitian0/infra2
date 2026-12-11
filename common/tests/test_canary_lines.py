@@ -51,7 +51,12 @@ def test_canary_lines_reads_each_app_canary_of_the_checkout_newest_line_first() 
     assert len({line.line for line in lines}) == len(lines)
     for line in lines:
         assert line.is_app_path is True
-        assert line.line == line_of(line.version)
+        expected_line = (
+            lines_mod.major_of(line.version)
+            if lines_mod._is_major_line(line.line)
+            else line_of(line.version)
+        )
+        assert line.line == expected_line
         assert (
             line.check("staging_gate") == f"{line.service}:staging_gate#{line.version}"
         )
@@ -529,3 +534,93 @@ def test_sdk_pin_prior_proofs_detects_older_passing_proof_behind_red_check() -> 
 def test_app_sdk_range_in_canary_lines(version: str, inside: bool) -> None:
     assert lines_mod.APP_SDK_RANGE == ("4.9.0", "5.0.0")
     assert lines_mod.in_app_sdk_range(version) is inside
+
+
+def test_canary_lines_supports_major_line_v4(tmp_path: Path) -> None:
+    """#2394: release_line: v4 accepts any 4.Y.Z tag without requiring a new stack."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4\n",
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.16.0\n",
+        encoding="utf-8",
+    )
+    lines = canary_lines(tmp_path)
+    assert len(lines) == 1
+    assert lines[0].line == "4"
+    assert lines[0].version == "4.16.0"
+    assert lines[0].service == "todo_v4_15/app"
+
+
+def test_sdk_pin_verdicts_major_line_v4_monotonic_downward_proof() -> None:
+    """#2394: major release_line v4 proves any 4.x pin in APP_SDK_RANGE <= proved P."""
+    v4_canary = CanaryLine(
+        "4",
+        "4.16.0",
+        "todo_v4_15/app",
+        "todo_v4_15",
+        "todo_v4_15-app",
+        "todo-v4-15-app-http",
+        is_app_path=True,
+    )
+    slot_414 = CanaryLine(
+        "4.14", "4.14.4", "platform/todo", "v4-14", "platform-todo-v4-14", "s"
+    )
+    records = [
+        _record(
+            "tag:v10",
+            {
+                "todo_v4_15/app:staging_gate#4.16.0": True,
+                # Legacy 4.14 slot failure must never revoke v4 Canary coverage.
+                "platform/todo:staging_gate#4.14.4": False,
+            },
+        ),
+    ]
+    found = sdk_pin_verdicts(
+        ["4.8.9", "4.9.0", "4.14.4", "4.15.15", "4.16.0", "4.16.1", "5.0.0"],
+        records,
+        (v4_canary, slot_414),
+    )
+    assert found["4.8.9"][0] is False
+    assert found["4.9.0"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+    assert found["4.14.4"][0] is False and "line 4.14" in found["4.14.4"][1]
+    assert found["4.15.15"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+    assert found["4.16.0"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+    assert found["4.16.1"][0] is False and "older than 4.16.1" in found["4.16.1"][1]
+    assert found["5.0.0"][0] is False
+
+    # Without legacy 4.14 slot, major line v4 covers 4.14.4 too, and ignores retired platform/todo failures.
+    found_no_slot = sdk_pin_verdicts(["4.14.4", "4.15.15"], records, (v4_canary,))
+    assert found_no_slot["4.14.4"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+    assert found_no_slot["4.15.15"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+
+    # A red v4 Canary at 4.16.0 does not block older proved 4.15.16.
+    mixed_records = [
+        _record("tag:v11", {"todo_v4_15/app:staging_gate#4.16.0": False}),
+        _record("tag:v10", {"todo_v4_15/app:staging_gate#4.15.16": True}),
+    ]
+    mixed = sdk_pin_verdicts(
+        ["4.15.15", "4.15.16", "4.16.0"], mixed_records, (v4_canary,)
+    )
+    assert mixed["4.15.15"][0] is True
+    assert mixed["4.15.16"][0] is True
+    assert mixed["4.16.0"][0] is False

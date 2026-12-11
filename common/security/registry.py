@@ -168,6 +168,8 @@ SERVICES: tuple[Service, ...] = (
             "DATABASE_URL",
             "MIGRATIONS_DATABASE_URL",
             "PREVIEW_DATABASE_URL",
+            "TA_EMAIL",
+            "TA_MEMBER_EMAIL",
             "TA_PASSWORD",
         ),
     ),

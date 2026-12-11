@@ -521,7 +521,10 @@ def test_show_stage_card_receives_reports_feishu_env() -> None:
         assert effective_env.get(key) == f"${{{{ secrets.{key} }}}}"
 
 
-_EXPECTED_SYNC_TOKEN_EXPR = "${{ secrets.INFRA2_RELEASE_BOT_TOKEN || github.token }}"
+_EXPECTED_CHECKOUT_TOKEN_EXPR = (
+    "${{ secrets.INFRA2_RELEASE_BOT_TOKEN || github.token }}"
+)
+_EXPECTED_SYNC_PR_TOKEN_EXPR = "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
 
 
 def _sync_token_violations(workflow: dict) -> list[str]:
@@ -529,7 +532,7 @@ def _sync_token_violations(workflow: dict) -> list[str]:
     found: list[str] = []
     sync_job = workflow["jobs"]["sync-inputs"]
     checkout = next(s for s in sync_job["steps"] if s.get("name") == "Checkout")
-    if (checkout.get("with") or {}).get("token") != _EXPECTED_SYNC_TOKEN_EXPR:
+    if (checkout.get("with") or {}).get("token") != _EXPECTED_CHECKOUT_TOKEN_EXPR:
         found.append(
             "sync-inputs Checkout token must select INFRA2_RELEASE_BOT_TOKEN on sync runs"
         )
@@ -539,11 +542,17 @@ def _sync_token_violations(workflow: dict) -> list[str]:
         for s in sync_job["steps"]
         if s.get("name") == "Sync App releases and SDK pins"
     )
-    if (sync_step.get("env") or {}).get("SYNC_PR_TOKEN") != _EXPECTED_SYNC_TOKEN_EXPR:
+    if (sync_step.get("env") or {}).get(
+        "SYNC_PR_TOKEN"
+    ) != _EXPECTED_SYNC_PR_TOKEN_EXPR:
         found.append(
             "Sync App releases and SDK pins env SYNC_PR_TOKEN must select INFRA2_RELEASE_BOT_TOKEN"
         )
     run_script = str(sync_step.get("run") or "")
+    if '[[ -n "$SYNC_PR_TOKEN" ]]' not in run_script:
+        found.append(
+            "Sync App releases and SDK pins must fail closed when INFRA2_RELEASE_BOT_TOKEN is empty"
+        )
     expected_call = (
         'GITHUB_TOKEN="$SYNC_PR_TOKEN" '
         'GH_TOKEN="$SYNC_PR_TOKEN" '

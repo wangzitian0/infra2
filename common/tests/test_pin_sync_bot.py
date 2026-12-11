@@ -612,12 +612,12 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
     assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
 
 
-def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
+def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Canary App release_line sync holds tags newer than infra2 uv.lock until uv.lock advances (Refs #2239)."""
+    """Canary App sync atomically bumps pyproject.toml, uv.lock, repos.yaml, and manifests (#2397, #2394)."""
     locked_ver = "4.99.1"
     harness = tmp_path / "harness"
     harness.mkdir()
@@ -628,10 +628,11 @@ def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.99\n",
+        "    release_line: v4\n",
         encoding="utf-8",
     )
-    (harness / "repos.yaml").write_text(
+    repos_path = harness / "repos.yaml"
+    repos_path.write_text(
         "repositories:\n"
         "  - id: infra2-sdk\n"
         "    path: repos/infra2-sdk\n"
@@ -645,6 +646,13 @@ def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
         "        release_tag: v4.99.0\n",
         encoding="utf-8",
     )
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[project]\ndependencies = [\n"
+        '  "infra2-sdk @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.99.1/infra2_sdk-4.99.1-py3-none-any.whl",\n'
+        "]\n",
+        encoding="utf-8",
+    )
     lock_file = tmp_path / "uv.lock"
     lock_file.write_text(
         f'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "{locked_ver}"\n',
@@ -654,28 +662,147 @@ def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
         pin_sync_bot, "APP_SOURCES", {"todo_v4_99/app": "wangzitian0/infra2-sdk"}
     )
     monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
-    remote_tags = {"tag": "v4.99.2"}
     monkeypatch.setattr(
         pin_sync_bot,
         "_query_remote_app_refs",
         lambda *_a, **_k: (
             "sha-main",
-            {"v4.99.0": "sha-0", remote_tags["tag"]: "sha-latest"},
+            {"v4.99.0": "sha-0", "v4.99.2": "sha-latest"},
         ),
     )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "assert_app_version_ref_on_main",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "write_app_manifest_copies",
+        lambda *_a, **_kw: ["todo_v4_99/todo_v4_99/10.app/env.manifest.json"],
+    )
+
+    dry = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path, services=("todo_v4_99/app",), dry_run=True
+    )
+    assert dry["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert dry["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
+
+    calls: list[list[str]] = []
+
+    def _failing_runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        calls.append(argv)
+        if argv[:2] == ["uv", "lock"]:
+            raise subprocess.CalledProcessError(1, argv, stderr="wheel missing")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     held = pin_sync_bot.sync_app_releases(
-        repo_root=tmp_path, services=("todo_v4_99/app",)
+        repo_root=tmp_path,
+        services=("todo_v4_99/app",),
+        apply_repos_yaml=True,
+        runner=_failing_runner,
     )
     assert held["updates"] == {}
     assert held["apps"]["todo_v4_99/app"]["needs_update"] is False
-    held_reason = str(held["apps"]["todo_v4_99/app"]["sdk_held_reason"])
-    assert "uv.lock" in held_reason and locked_ver in held_reason
+    assert "uv lock failed" in str(held["apps"]["todo_v4_99/app"]["sdk_held_reason"])
+    assert "v4.99.1/infra2_sdk-4.99.1-py3-none-any.whl" in pyproject.read_text(
+        encoding="utf-8"
+    )
     assert "::warning::" in capsys.readouterr().err
 
-    remote_tags["tag"] = f"v{locked_ver}"
-    matched = pin_sync_bot.sync_app_releases(
-        repo_root=tmp_path, services=("todo_v4_99/app",)
+    calls.clear()
+
+    def _ok_runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        calls.append(argv)
+        if argv == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="orig123\n", stderr="")
+        if argv == ["git", "rev-parse", "HEAD^{tree}"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="tree_new\n", stderr="")
+        if argv[:2] == ["git", "fetch"]:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="no branch")
+        if argv[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+        if argv[:3] == ["gh", "pr", "create"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                stdout="https://github.com/wangzitian0/infra2/pull/2406\n",
+                stderr="",
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    bumped = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path,
+        services=("todo_v4_99/app",),
+        apply_repos_yaml=True,
+        create_pr=True,
+        runner=_ok_runner,
     )
-    assert matched["updates"] == {"todo_v4_99/app": f"v{locked_ver}"}
-    assert matched["apps"]["todo_v4_99/app"]["sdk_held_reason"] == ""
+    assert bumped["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert bumped["pr_created"] is True
+    assert bumped["pr_number"] == 2406
+    assert "v4.99.2/infra2_sdk-4.99.2-py3-none-any.whl" in pyproject.read_text(
+        encoding="utf-8"
+    )
+    assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
+    assert ["uv", "lock", "--upgrade-package", "infra2-sdk==4.99.2"] in calls
+    added = [argv for argv in calls if argv[:2] == ["git", "add"]]
+    assert added == [
+        [
+            "git",
+            "add",
+            "pyproject.toml",
+            "uv.lock",
+            "harness/repos.yaml",
+            "todo_v4_99/todo_v4_99/10.app/env.manifest.json",
+        ]
+    ]
+
+
+def test_open_or_update_pr_skips_force_push_when_tree_sha_matches(
+    tmp_path: Path,
+) -> None:
+    """Identical tree SHA on origin/<pr_branch> avoids clobbering green CI checks."""
+    calls: list[list[str]] = []
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        calls.append(argv)
+        if argv == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="orig123\n", stderr="")
+        if argv in (
+            ["git", "rev-parse", "HEAD^{tree}"],
+            ["git", "rev-parse", "origin/chore/canary-sdk-pin^{tree}"],
+        ):
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="same_tree_sha\n", stderr=""
+            )
+        if argv[:3] == ["gh", "pr", "list"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                stdout=json.dumps(
+                    [{"number": 2400, "url": "https://github.com/w/i/pull/2400"}]
+                ),
+                stderr="",
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    res = pin_sync_bot._open_or_update_pr(
+        tmp_path,
+        pr_branch="chore/canary-sdk-pin",
+        commit_msg="chore: pin",
+        pr_body="body",
+        paths_to_add=["uv.lock"],
+        runner=_runner,
+    )
+    assert res == {
+        "pr_created": False,
+        "pr_updated": False,
+        "pr_url": "https://github.com/w/i/pull/2400",
+        "pr_number": 2400,
+    }
+    assert not any(argv[:2] == ["git", "push"] for argv in calls)
+    assert not any(argv[:3] == ["gh", "pr", "edit"] for argv in calls)
+    assert ["git", "reset", "--hard", "orig123"] in calls

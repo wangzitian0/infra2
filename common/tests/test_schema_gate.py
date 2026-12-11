@@ -1131,3 +1131,113 @@ def test_infra2_keeps_no_copy_of_the_schema_check():
     gate_source = (root / "common" / "deploy" / "schema_gate.py").read_text()
     assert "def check_enums" not in gate_source
     assert "pre_deploy_schema_check" not in gate_source
+
+
+def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> None:
+    """#2394: runtime-hooks.manifest.json schema_check overrides/enables schema gate with ignore_tables."""
+    manifest_bytes = json.dumps(
+        {
+            "schema_version": 3,
+            "service": "newapp/app",
+            "checks": [],
+            "schema_check": {
+                "image_repository": "ghcr.io/wangzitian0/newapp-backend",
+                "metadata": "app.db:Base.metadata",
+                "imports": ["app.models"],
+                "alembic_config": "alembic.ini",
+                "ignore_tables": ["public.alembic_version", "public.tmp_cache"],
+            },
+        }
+    ).encode("utf-8")
+
+    spec = sg.resolve_schema_check_spec(
+        "newapp/app",
+        source_sha="a" * 40,
+        manifest_fetcher=lambda _url: manifest_bytes,
+    )
+    assert spec == sg.SchemaCheckSpec(
+        image_repository="ghcr.io/wangzitian0/newapp-backend",
+        metadata="app.db:Base.metadata",
+        imports=("app.models",),
+        alembic_config="alembic.ini",
+        ignore_tables=("public.alembic_version", "public.tmp_cache"),
+    )
+    assert sg.gate_applies(
+        "newapp/app", source_sha="a" * 40, manifest_fetcher=lambda _url: manifest_bytes
+    )
+    assert sg.schema_check_argv("newapp/app", spec) == [
+        "--metadata",
+        "app.db:Base.metadata",
+        "--import",
+        "app.models",
+        "--alembic-config",
+        "alembic.ini",
+        "--ignore-table",
+        "public.alembic_version",
+        "--ignore-table",
+        "public.tmp_cache",
+        "--label",
+        "newapp/app",
+        "--timeout",
+        "30",
+    ]
+
+    # Legacy fallback when runtime-hooks.manifest.json omits schema_check
+    no_block_bytes = json.dumps(
+        {"schema_version": 3, "service": "finance_report/app", "checks": []}
+    ).encode("utf-8")
+    fallback = sg.resolve_schema_check_spec(
+        "finance_report/app",
+        source_sha="a" * 40,
+        manifest_fetcher=lambda _url: no_block_bytes,
+    )
+    assert fallback == sg._SCHEMA_CHECK_SPECS["finance_report/app"]
+    assert (
+        sg.gate_applies(
+            "truealpha/app",
+            source_sha="a" * 40,
+            manifest_fetcher=lambda _url: no_block_bytes,
+        )
+        is False
+    )
+
+    # Malformed schema_check fails closed
+    bad_bytes = json.dumps(
+        {
+            "schema_version": 3,
+            "service": "newapp/app",
+            "checks": [],
+            "schema_check": {"metadata": "app.db:Base.metadata"},
+        }
+    ).encode("utf-8")
+    with pytest.raises(sg.SchemaGateError, match="image_repository"):
+        sg.resolve_schema_check_spec(
+            "newapp/app",
+            source_sha="a" * 40,
+            manifest_fetcher=lambda _url: bad_bytes,
+        )
+
+    # End-to-end run_schema_gate with self-declared schema_check passes --ignore-table
+    runner = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
+            _ok(stdout="ROLLBACK_CLASS: A\n"),
+        ]
+    )
+    res = sg.run_schema_gate(
+        "newapp/app",
+        compose_path="finance_report/finance_report/10.app/compose.yaml",
+        env_suffix="-staging",
+        image_ref="abc1234",
+        host="1.2.3.4",
+        runner=runner,
+        timeout=5,
+        source_sha="a" * 40,
+        manifest_fetcher=lambda _url: manifest_bytes,
+    )
+    assert res == "A"
+    docker_argv = shlex.split(runner.calls[2]["args"][-1])
+    assert "ghcr.io/wangzitian0/newapp-backend:abc1234" in docker_argv
+    assert "--ignore-table" in docker_argv
+    assert "public.alembic_version" in docker_argv

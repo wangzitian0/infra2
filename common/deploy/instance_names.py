@@ -39,7 +39,7 @@ ENV_MANIFEST = "env.manifest.json"
 
 _ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
-_RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+_RELEASE_LINE = re.compile(r"v(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?\Z")
 _TASK_PREFIX = re.compile(r"[a-z][a-z0-9-]*-\Z")
 # The canonical aliases of common.deploy.env_config.preview_alias().
 _ALIAS = re.compile(r"branch-[a-z0-9_-]+\Z")
@@ -250,7 +250,7 @@ def validate_rows(
                 )
         if row.release_line is not None and not _RELEASE_LINE.match(row.release_line):
             problems.append(
-                f"{where}: the release line {row.release_line!r} is not vX.Y"
+                f"{where}: the release line {row.release_line!r} is not vX or vX.Y"
             )
         if not row.images:
             problems.append(f"{where}: the row has no image")

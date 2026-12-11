@@ -185,3 +185,13 @@ def test_large_simultaneous_stdout_and_stderr_do_not_deadlock(
         assert res.status == "fail"
         assert res.exit_code == 2
         assert res.checks[0].detail == "ERROR final stderr diagnostic"
+
+
+def test_excluded_override_handles_explicit_tuple_cells() -> None:
+    """Explicit CheckRow.cells tuples have no .remove dict and return None (#2394)."""
+    from types import SimpleNamespace
+
+    from common.deploy.stage_hooks import _excluded_override
+
+    check = SimpleNamespace(off=None, cells=("staging.post",))
+    assert _excluded_override(check, "preview.post") is None

@@ -242,6 +242,7 @@ def _gate(service: str, sha: str, image: str, domain: str) -> tuple[int, str, fl
         [
             sys.executable, "-m", "tools.reconcile_iac_inputs",
             "--run-hook-slot", "preview_gate",
+            "--env", "preview",
             "--domain", domain,
             "--hook-service", service,
             "--hook-source-sha", sha,

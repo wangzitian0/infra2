@@ -2625,3 +2625,56 @@ def test_resolve_locked_sdk_version_production_skips_unreleased_app_line(
         canary_verify._resolve_locked_sdk_version(environment="production") == "4.14.4"
     )
     assert seen == ["production"]
+
+
+def test_canary_verify_openpanel_disabled_returns_ok_and_preserves_enabled_checks() -> (
+    None
+):
+    """#2394: empty OPENPANEL_CLIENT_ID / openpanel_disabled=true passes cleanly."""
+    from common.observability.canary_verify import (
+        _evaluate_openpanel_pillar,
+        _openpanel_probe_command,
+    )
+    from common.observability.openpanel import openpanel_env
+
+    assert openpanel_env("staging", app="todo_v4_15")["OPENPANEL_CLIENT_ID"] == ""
+    assert openpanel_env("staging", app="platform/todo")["OPENPANEL_CLIENT_ID"] == ""
+
+    cmd = _openpanel_probe_command(
+        "todo_v4_15-app-staging",
+        environment="production",
+        service_name="todo-v4-15-app",
+    )
+    assert "openpanel_disabled" in cmd
+
+    disabled_report = _evaluate_openpanel_pillar(
+        sections={
+            "OPENPANEL": json.dumps({"openpanel_disabled": True, "error": ""})
+            + "\nCH_EVENT_COUNT=0\n"
+        },
+        environment="staging",
+        client_id="",
+    )
+    assert disabled_report.ok is True
+    assert disabled_report.summary == "OpenPanel disabled (empty client_id)"
+
+    # When a real client_id is configured, missing HTML markers still fail closed.
+    enabled_fail = _evaluate_openpanel_pillar(
+        sections={
+            "OPENPANEL": json.dumps(
+                {
+                    "openpanel_disabled": False,
+                    "html_ok": True,
+                    "has_client_id": False,
+                    "has_op1": False,
+                    "has_set_global": False,
+                    "error": "",
+                }
+            )
+            + "\nCH_EVENT_COUNT=0\n"
+        },
+        environment="staging",
+        client_id="real-client-id",
+    )
+    assert enabled_fail.ok is False
+    assert "OPENPANEL_CLIENT_ID missing" in enabled_fail.summary

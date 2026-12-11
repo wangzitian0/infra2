@@ -28,6 +28,11 @@ def test_checked_in_alert_rules_and_openpanel_analytics_parse_and_render() -> No
     assert ALERT_RULES_FILES
     definitions = load_alert_definitions()
     assert definitions
+    names = {d.alert_name for d in definitions}
+    assert {
+        "FinanceReportLlmCallFailed",
+        "FinanceReportLowConfidenceSpike",
+    } <= names
     payloads = render_alert_payloads()
     assert len(payloads) == len(definitions)
     spec = load_openpanel_analytics()

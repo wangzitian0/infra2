@@ -1067,3 +1067,56 @@ def test_canary_app_hook_context_manifest_path_and_sdk_requirement(
         service_id="todo_v4_15/app",
     )
     assert ambient["INFRA_SERVICE_ID"] == "todo_v4_15/app"
+
+
+def test_unmet_uses_one_way_required_supply_implication_and_keeps_other_attrs_strict() -> (
+    None
+):
+    """#2394: App required=True is satisfied by supplied/injected/required infra2 fields."""
+    base_attrs = {
+        "env": "X_VAR",
+        "source": "decision",
+        "scope": "runtime",
+        "provided_by": "",
+        "composed_from": "",
+        "store_key": "",
+        "empty_ok": False,
+        "required": False,
+        "group": "",
+        "injected": False,
+        "aliases": (),
+    }
+
+    # App requires X_VAR (`required=True`); infra2 supplies it via non-code source (`decision`) -> ok
+    release_req_decision = {"X_VAR": {**base_attrs, "required": True}}
+    infra_decision = {"X_VAR": {**base_attrs, "required": False}}
+    assert app_contract.unmet(release_req_decision, [infra_decision]) == []
+
+    # App has required=False; infra2 has required=True -> ok
+    assert app_contract.unmet(infra_decision, [release_req_decision]) == []
+
+    # App requires code var (`source="code", required=True`); infra2 marks `injected=True` -> ok
+    release_code_req = {
+        "X_VAR": {**base_attrs, "source": "code", "required": True, "injected": True}
+    }
+    infra_code_injected = {
+        "X_VAR": {**base_attrs, "source": "code", "required": False, "injected": True}
+    }
+    assert app_contract.unmet(release_code_req, [infra_code_injected]) == []
+
+    # App requires code var (`required=True, injected=False`), infra2 has neither required/injected nor non-code source -> Gap
+    release_unsupplied = {
+        "X_VAR": {**base_attrs, "source": "code", "required": True, "injected": False}
+    }
+    infra_unsupplied = {
+        "X_VAR": {**base_attrs, "source": "code", "required": False, "injected": False}
+    }
+    gaps = app_contract.unmet(release_unsupplied, [infra_unsupplied])
+    assert len(gaps) == 1
+    assert "required: release True, infra2 False" in gaps[0].detail
+
+    # Other attributes like empty_ok remain strict.
+    infra_empty_ok = {"X_VAR": {**base_attrs, "empty_ok": True}}
+    strict_gaps = app_contract.unmet(release_req_decision, [infra_empty_ok])
+    assert len(strict_gaps) == 1
+    assert "empty_ok: release False, infra2 True" in strict_gaps[0].detail

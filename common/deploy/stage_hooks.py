@@ -390,6 +390,8 @@ def _resolve_cell_id(
 def _excluded_override(check: CheckRow, cell_id: str) -> Any:
     if check.off is not None:
         return check.off
+    if isinstance(check.cells, tuple):
+        return None
     return check.cells.remove.get(cell_id)
 
 
