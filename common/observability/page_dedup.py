@@ -28,6 +28,7 @@ from common.core._sdk_wire import (
     StageRecord,
     canonical_json_bytes,
 )
+from common.core.constants import REPO_ROOT, parse_repos_yaml_release_tags
 from common.observability.estate_scheduler_liveness import BOUND_CAP_ENV
 from common.observability.issue_trail import GitHubIssues, issue_trail_mode, scrub
 
@@ -1077,6 +1078,54 @@ def _split_version_tag_prefix(detail: str) -> tuple[str, str]:
     return "", text
 
 
+def _legacy_public_ingress_service(repo_root: Path = REPO_ROOT) -> str:
+    """Resolve the newest Canary service for legacy unprefixed ``public_ingress`` checks."""
+    import yaml
+
+    def _ver_key(raw: str) -> tuple[int, int, int] | None:
+        cleaned = raw.strip().removeprefix("v")
+        parts = cleaned.split(".")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (int(parts[0]), int(parts[1]), int(parts[2]))
+        return None
+
+    candidates: list[tuple[tuple[int, int, int], str]] = []
+    apps_file = repo_root / "harness" / "apps.yaml"
+    repos_file = repo_root / "harness" / "repos.yaml"
+    if apps_file.is_file() and repos_file.is_file():
+        try:
+            apps_doc = yaml.safe_load(apps_file.read_text(encoding="utf-8")) or {}
+            repos_doc = yaml.safe_load(repos_file.read_text(encoding="utf-8")) or {}
+            tags = parse_repos_yaml_release_tags(repos_doc)
+            for row in apps_doc.get("apps") or ():
+                if not isinstance(row, Mapping) or row.get("release_line") is None:
+                    continue
+                app_id = str(row.get("id") or "").strip()
+                if not app_id:
+                    continue
+                svc = f"{app_id}/app"
+                if (ver := _ver_key(tags.get(svc, ""))) is not None:
+                    candidates.append((ver, svc))
+        except (OSError, yaml.YAMLError):
+            pass
+
+    slots_file = repo_root / "platform" / "30.todo" / "slots.yaml"
+    if slots_file.is_file():
+        try:
+            slots_doc = yaml.safe_load(slots_file.read_text(encoding="utf-8")) or {}
+            for slot in slots_doc.get("slots") or ():
+                if isinstance(slot, Mapping):
+                    if (ver := _ver_key(str(slot.get("version") or ""))) is not None:
+                        candidates.append((ver, "platform/todo"))
+        except (OSError, yaml.YAMLError):
+            pass
+
+    if not candidates:
+        return "platform/todo"
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def hook_findings_from_stage_records(
     records: Sequence[StageRecord],
 ) -> tuple[list[tuple[str, str]], list[str]]:
@@ -1099,12 +1148,7 @@ def hook_findings_from_stage_records(
                 vref, clean_detail = default_vref, chk.detail.strip()
             elif chk.name == "public_ingress":
                 if legacy_ingress_service is None:
-                    from common.deploy.canary_lines import canary_lines
-
-                    try:
-                        legacy_ingress_service = canary_lines()[0].service
-                    except (FileNotFoundError, ValueError):
-                        legacy_ingress_service = "platform/todo"
+                    legacy_ingress_service = _legacy_public_ingress_service()
                 svc, slot = legacy_ingress_service, chk.name
                 vref, clean_detail = default_vref, chk.detail.strip()
             elif ":" in chk.name:

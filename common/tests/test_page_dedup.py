@@ -2037,22 +2037,12 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
 ) -> None:
     """Prefixed `<svc>:public_ingress` and legacy unprefixed `public_ingress` share one page key."""
     from common.core._sdk_wire import CheckVerdict, StageRecord
-    from common.deploy.canary_lines import CanaryLine
     from common.observability import page_dedup
 
     monkeypatch.setattr(
-        "common.deploy.canary_lines.canary_lines",
-        lambda *_a, **_k: (
-            CanaryLine(
-                line="4.15",
-                version="4.15.15",
-                service="todo_v4_15/app",
-                instance="todo_v4_15",
-                container_prefix="todo_v4_15-app",
-                signal="todo-v4-15-app-http",
-                is_app_path=True,
-            ),
-        ),
+        page_dedup,
+        "_legacy_public_ingress_service",
+        lambda *_a, **_k: "todo_v4_15/app",
     )
 
     legacy_red = StageRecord(
@@ -2091,3 +2081,32 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
     )
     assert red_after == []
     assert green_after == [expected_key]
+
+
+def test_legacy_public_ingress_service_resolves_newest_canary_without_deploy_import(
+    tmp_path: Path,
+) -> None:
+    """Resolve newest Canary service from harness/apps.yaml + repos.yaml + slots.yaml."""
+    from common.observability import page_dedup
+
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "platform/todo"
+
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n  - id: todo_v4_15\n    release_line: v4.15\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "harness" / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "platform" / "30.todo").mkdir(parents=True)
+    (tmp_path / "platform" / "30.todo" / "slots.yaml").write_text(
+        "slots:\n  - slot: v4-14\n    version: 4.14.4\n",
+        encoding="utf-8",
+    )
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_15/app"

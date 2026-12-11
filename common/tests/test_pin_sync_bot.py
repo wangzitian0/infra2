@@ -855,16 +855,17 @@ def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Canary App release_line sync holds tags newer than infra2 uv.lock until uv.lock advances (Refs #2239)."""
+    locked_ver = "4.99.1"
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_15\n"
+        "  - id: todo_v4_99\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.15\n",
+        "    release_line: v4.99\n",
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
@@ -877,42 +878,41 @@ def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(
         "    source: https://github.com/wangzitian0/infra2-sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_15/app:\n"
-        "        release_tag: v4.15.14\n",
+        "      todo_v4_99/app:\n"
+        "        release_tag: v4.99.0\n",
         encoding="utf-8",
     )
     lock_file = tmp_path / "uv.lock"
     lock_file.write_text(
-        'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "4.15.15"\n',
+        f'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "{locked_ver}"\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        pin_sync_bot, "APP_SOURCES", {"todo_v4_15/app": "wangzitian0/infra2-sdk"}
+        pin_sync_bot, "APP_SOURCES", {"todo_v4_99/app": "wangzitian0/infra2-sdk"}
     )
     monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
-    remote_tags = {"tag": "v4.15.16"}
+    remote_tags = {"tag": "v4.99.2"}
     monkeypatch.setattr(
         pin_sync_bot,
         "_query_remote_app_refs",
         lambda *_a, **_k: (
             "sha-main",
-            {"v4.15.14": "sha-14", remote_tags["tag"]: "sha-latest"},
+            {"v4.99.0": "sha-0", remote_tags["tag"]: "sha-latest"},
         ),
     )
 
     held = pin_sync_bot.sync_app_releases(
-        repo_root=tmp_path, services=("todo_v4_15/app",)
+        repo_root=tmp_path, services=("todo_v4_99/app",)
     )
     assert held["updates"] == {}
-    assert held["apps"]["todo_v4_15/app"]["needs_update"] is False
-    assert "uv.lock infra2-sdk 4.15.15" in str(
-        held["apps"]["todo_v4_15/app"]["sdk_held_reason"]
-    )
+    assert held["apps"]["todo_v4_99/app"]["needs_update"] is False
+    held_reason = str(held["apps"]["todo_v4_99/app"]["sdk_held_reason"])
+    assert "uv.lock" in held_reason and locked_ver in held_reason
     assert "::warning::" in capsys.readouterr().err
 
-    remote_tags["tag"] = "v4.15.15"
+    remote_tags["tag"] = f"v{locked_ver}"
     matched = pin_sync_bot.sync_app_releases(
-        repo_root=tmp_path, services=("todo_v4_15/app",)
+        repo_root=tmp_path, services=("todo_v4_99/app",)
     )
-    assert matched["updates"] == {"todo_v4_15/app": "v4.15.15"}
-    assert matched["apps"]["todo_v4_15/app"]["sdk_held_reason"] == ""
+    assert matched["updates"] == {"todo_v4_99/app": f"v{locked_ver}"}
+    assert matched["apps"]["todo_v4_99/app"]["sdk_held_reason"] == ""
