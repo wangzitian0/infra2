@@ -143,6 +143,15 @@ def _staging_operation_holds_host(job: Mapping[str, Any]) -> bool:
     if not _production_operation_active(job):
         return False
     steps = job.get("steps") or ()
+    # Non-deploy `run_hook_slot` / `dry_run` jobs skip PEER_WAIT_STEP_NAME; they do not hold
+    # the host deploy lock even while `Operation phase` runs (#2305 false-block fix).
+    for step in steps:
+        if (
+            isinstance(step, Mapping)
+            and step.get("name") == PEER_WAIT_STEP_NAME
+            and str(step.get("conclusion") or "").lower() == "skipped"
+        ):
+            return False
     return any(
         isinstance(step, Mapping)
         and (
@@ -233,6 +242,46 @@ def has_active_production_operation(
 ) -> tuple[list[int], str]:
     """Return active production run IDs executing `operation` (not merely waiting on approval)."""
     return find_active_train_operations(root, target_env="production", runner=runner)
+
+
+def active_host_train_runs_via_api(
+    repo: str,
+    token: str,
+    opener: Any,
+    *,
+    get_json_fn: Callable[..., dict[str, Any]],
+    user_agent: str,
+) -> list[int]:
+    """Return active Staging/Prod train operation run IDs holding the shared VPS host."""
+    data = get_json_fn(
+        f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?status=in_progress&per_page=20",
+        token,
+        opener,
+        user_agent,
+    )
+    active: list[int] = []
+    for raw in data.get("workflow_runs") or ():
+        title = str(raw.get("display_title") or "")
+        is_prod = PROD_TITLE.search(title) is not None
+        is_staging = STAGING_ANY_TITLE.search(title) is not None
+        if not (is_prod or is_staging):
+            continue
+        run_id = int(raw["id"])
+        jobs = (
+            get_json_fn(
+                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=30",
+                token,
+                opener,
+                user_agent,
+            ).get("jobs")
+            or ()
+        )
+        predicate = (
+            _production_operation_active if is_prod else _staging_operation_holds_host
+        )
+        if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
+            active.append(run_id)
+    return active
 
 
 def wait_for_peer_train_operation(
@@ -397,6 +446,7 @@ __all__ = [
     "STAGING_TAG_TITLE",
     "ProductionQueue",
     "ProductionRun",
+    "active_host_train_runs_via_api",
     "find_active_train_operations",
     "has_active_production_operation",
     "main",

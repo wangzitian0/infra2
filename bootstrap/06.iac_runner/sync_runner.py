@@ -204,9 +204,7 @@ def diagnose_failure(stderr: str, stdout: str = "") -> dict[str, str]:
             "next_action": "Check the IaC Runner Vault policy and target env secret path.",
         }
 
-    if "Service Account" in combined or (
-        "1Password" in combined and "sync failed" in combined
-    ):
+    if "Service Account" in combined or "1Password to Vault sync failed" in combined:
         return {
             "error_kind": "onepassword_auth_failed",
             "summary": _first_matching_line(
@@ -942,6 +940,20 @@ def run_invoke_task(
         }
 
 
+def _resolve_spec_timeout(sync_spec: dict[str, Any]) -> int:
+    """Honor sync_spec['timeout'] up to 3600s so outer budgets are not killed at 900s."""
+    raw = sync_spec.get("timeout")
+    if isinstance(raw, bool) or raw is None:
+        return DEPLOY_TIMEOUT
+    try:
+        requested = int(raw)
+    except (TypeError, ValueError):
+        return DEPLOY_TIMEOUT
+    if requested <= 0:
+        return DEPLOY_TIMEOUT
+    return min(3600, max(DEPLOY_TIMEOUT, requested + 120))
+
+
 def run_sync_pipeline_spec(
     sync_spec: dict[str, Any],
     repo_path: Path,
@@ -985,6 +997,7 @@ def run_sync_pipeline_spec(
     existing_pp = env_vars.get("PYTHONPATH", "").strip()
     env_vars["PYTHONPATH"] = f"{repo_root}:{existing_pp}" if existing_pp else repo_root
     env_vars.setdefault("COLUMNS", "200")
+    effective_timeout = _resolve_spec_timeout(sync_spec)
     try:
         result = subprocess.run(
             [
@@ -999,7 +1012,7 @@ def run_sync_pipeline_spec(
             capture_output=True,
             text=True,
             env=env_vars,
-            timeout=DEPLOY_TIMEOUT,
+            timeout=effective_timeout,
         )
         return {
             "task": f"sync_pipeline:{sync_spec.get('mode', 'fixed')}:{sync_spec.get('action', 'up')}",
@@ -1012,7 +1025,7 @@ def run_sync_pipeline_spec(
             "task": f"sync_pipeline:{sync_spec.get('mode', 'fixed')}:{sync_spec.get('action', 'up')}",
             "success": False,
             "stdout": "",
-            "stderr": f"Timeout after {DEPLOY_TIMEOUT}s",
+            "stderr": f"Timeout after {effective_timeout}s",
         }
 
 
