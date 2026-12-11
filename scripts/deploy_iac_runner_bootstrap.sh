@@ -217,7 +217,8 @@ def get_env_value(env_text, key):
     return None
 
 
-def provision_staging_vault(prod_details):
+def staging_vault_env(prod_details):
+    """VAULT_ADDR and a root-token env for the staging runner's Vault setup."""
     item = json.loads(
         subprocess.check_output(
             ["op", "item", "get", "bootstrap/vault/Root Token", "--vault=Infra2", "--format=json"],
@@ -263,6 +264,15 @@ def provision_staging_vault(prod_details):
             env=vault_env,
             check=True,
         )
+    return vault_addr, vault_env
+
+
+def write_staging_runner_policy(vault_env):
+    """Write the staging runner policy and AppRole role; idempotent, on every update.
+
+    Writing it only on the first provisioning left a policy edit without effect: #2416
+    added todo_v4_16 here, and the existing runner read todo_v4_16/staging/app with HTTP 403.
+    """
     policy = """path "auth/token/renew-self" { capabilities = ["update"] }
 path "auth/token/lookup-self" { capabilities = ["read"] }
 path "secret/data/bootstrap/staging/iac_runner" { capabilities = ["read", "list"] }
@@ -300,6 +310,11 @@ path "secret/metadata/todo_v4_16/staging/*" { capabilities = ["read", "list"] }
         env=vault_env,
         check=True,
     )
+    return role
+
+
+def issue_staging_approle(vault_env, role):
+    """A new AppRole role_id and secret_id for a staging runner that has none."""
     role_id = json.loads(
         subprocess.check_output(
             ["vault", "read", "-format=json", f"auth/approle/role/{role}/role-id"],
@@ -314,7 +329,7 @@ path "secret/metadata/todo_v4_16/staging/*" { capabilities = ["read", "list"] }
             text=True,
         )
     )["data"]["secret_id"]
-    return vault_addr, role_id, secret_id
+    return role_id, secret_id
 
 
 api_base, projects = select_api_base()
@@ -398,16 +413,18 @@ details = request(
 )
 resolved_app_name = details.get("appName") or resolved_app_name
 current_env = details.get("env") or ""
-if target_env == "staging" and (
-    not get_env_value(current_env, "VAULT_ROLE_ID")
-    or not get_env_value(current_env, "VAULT_SECRET_ID")
-):
-    vault_addr, role_id, secret_id = provision_staging_vault(prod_details or details)
-    current_env = set_env_value(current_env, "VAULT_ADDR", vault_addr)
-    current_env = set_env_value(current_env, "VAULT_ROLE_ID", role_id)
-    current_env = set_env_value(current_env, "VAULT_SECRET_ID", secret_id)
-    if not get_env_value(current_env, "INTERNAL_DOMAIN") and internal_domain:
-        current_env = set_env_value(current_env, "INTERNAL_DOMAIN", internal_domain)
+if target_env == "staging":
+    vault_addr, vault_env = staging_vault_env(prod_details or details)
+    role = write_staging_runner_policy(vault_env)
+    if not get_env_value(current_env, "VAULT_ROLE_ID") or not get_env_value(
+        current_env, "VAULT_SECRET_ID"
+    ):
+        role_id, secret_id = issue_staging_approle(vault_env, role)
+        current_env = set_env_value(current_env, "VAULT_ADDR", vault_addr)
+        current_env = set_env_value(current_env, "VAULT_ROLE_ID", role_id)
+        current_env = set_env_value(current_env, "VAULT_SECRET_ID", secret_id)
+        if not get_env_value(current_env, "INTERNAL_DOMAIN") and internal_domain:
+            current_env = set_env_value(current_env, "INTERNAL_DOMAIN", internal_domain)
 
 current_git_sha = get_env_value(current_env, "GIT_SHA")
 print(
