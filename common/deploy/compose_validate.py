@@ -48,8 +48,9 @@ CI_COMPOSE_ENV: dict[str, str] = {
     "IMAGE_DIGEST": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "RELEASE_ID": "release-manifest:0000000000000000000000000000000000000000000000000000000000000000",
     "CONFIGURATION_SHA256": "0000000000000000000000000000000000000000000000000000000000000000",
-    # The deploy issues the full infra2 commit SHA. The alerting image tag requires it (`:?`).
+    # The deploy issues the full infra2 commit SHA and 32-hex input tags (`:?`).
     "INFRA_IAC_REF": "0" * 40,
+    "INFRA_ALERTING_IMAGE_TAG": "0" * 32,
     "CAPTURE_APPROVED_BY": "ci:compose-validation",
     "TA_POSTGRES_PORT": "15432",
     "OP_CONNECT_TOKEN": "dummy-op-connect-token",

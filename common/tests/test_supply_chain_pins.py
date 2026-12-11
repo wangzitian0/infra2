@@ -49,17 +49,19 @@ def is_digest_pinned(image_ref: str) -> bool:
 
 
 def _commit_tagged_refs() -> dict[tuple[str, str], str]:
-    """``{(compose, service): image}`` of each commit-tagged platform image (#1822).
+    """``{(compose, service): image}`` of each dynamic-tag platform image (#1822).
 
-    The tag is the full infra2 commit SHA that the deploy issues. CI builds it from that
-    commit and never pushes a tag again (`.github/workflows/platform-images.yml`).
+    The tag is either the full infra2 commit SHA (``commit``) or the 32-hex input hash
+    (``input_auto``) issued at deploy time. CI builds it and never pushes an immutable tag again.
     """
     from common.deploy.platform_images import PLATFORM_IMAGES
 
     return {
-        (image.compose, service): image.commit_ref
+        (image.compose, service): (
+            image.auto_ref if image.tag_kind == "input_auto" else image.commit_ref
+        )
         for image in PLATFORM_IMAGES.values()
-        if image.tag_kind == "commit"
+        if image.tag_kind in ("commit", "input_auto")
         for service in image.services
     }
 
@@ -261,8 +263,8 @@ def test_supply_chain_ratchet_detects_mutations(tmp_path: Path) -> None:
 def test_the_commit_tag_counts_as_pinned_only_for_its_registered_service(
     tmp_path: Path,
 ) -> None:
-    """The alerting commit tag passes; the same text on another service does not."""
-    ref = "ghcr.io/wangzitian0/infra2-alerting:${INFRA_IAC_REF:?}"
+    """The alerting dynamic tag passes; the same text on another service does not."""
+    ref = "ghcr.io/wangzitian0/infra2-alerting:${INFRA_ALERTING_IMAGE_TAG:?}"
     assert _commit_tagged_refs() == {
         ("platform/12.alerting/compose.yaml", "feishu-alert-bridge"): ref,
         ("platform/12.alerting/compose.yaml", "infra-probe-runner"): ref,

@@ -1055,6 +1055,8 @@ def _own_dir_services(changed_files: list[str]) -> set[str]:
     map to nothing."""
     services: set[str] = set()
     for file_path in changed_files:
+        if file_path.strip().lower().endswith(".md"):
+            continue
         parts = file_path.split("/")
         if parts[0] == "platform" and len(parts) >= 2 and "." in parts[1]:
             services.add(f"platform/{parts[1].split('.', 1)[1]}")

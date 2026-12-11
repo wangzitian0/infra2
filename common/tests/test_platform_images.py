@@ -57,6 +57,34 @@ def test_hash_is_the_documented_formula(tmp_path: Path) -> None:
     assert pi.expected_tag(image, tmp_path) == expected[:32]
 
 
+def test_expected_tag_for_ref_resolves_historical_commit_and_falls_back(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    image = _tree(tmp_path, "FROM a\nCOPY lib /app/lib\n", {"lib/m.py": "x = 1\n"})
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "v1"], cwd=tmp_path, check=True)
+    c1 = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+    ).strip()
+    t1 = pi.expected_tag(image, tmp_path)
+
+    (tmp_path / "lib" / "m.py").write_text("x = 2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "v2"], cwd=tmp_path, check=True)
+    t2 = pi.expected_tag(image, tmp_path)
+    assert t1 != t2
+    assert pi.expected_tag_for_ref(image, c1, tmp_path) == t1
+    assert pi.expected_tag_for_ref(image, "HEAD", tmp_path) == t2
+    assert pi.expected_tag_for_ref(image, "f" * 40, tmp_path) == t2
+
+
 def test_a_copied_file_change_changes_the_tag(tmp_path: Path) -> None:
     image = _tree(tmp_path, "FROM a\nCOPY lib /app/lib\n", {"lib/m.py": "x = 1\n"})
     before = pi.input_hash(image, tmp_path)
@@ -203,9 +231,17 @@ def _commit_tree(tmp_path: Path, monkeypatch, service: str) -> pi.PlatformImage:
 def test_the_commit_tag_is_the_deploy_ref_and_stops_compose_without_it() -> None:
     assert pi.COMMIT_TAG == "${INFRA_IAC_REF:?}"
     image = pi.PLATFORM_IMAGES["alerting"]
-    assert image.tag_kind == "commit"
-    assert image.commit_ref == "ghcr.io/wangzitian0/infra2-alerting:${INFRA_IAC_REF:?}"
-    assert set(pi.pinned_refs(image).values()) == {image.commit_ref}
+    assert image.tag_kind == "input_auto"
+    assert image.env_var == "INFRA_ALERTING_IMAGE_TAG"
+    assert (
+        image.auto_ref
+        == "ghcr.io/wangzitian0/infra2-alerting:${INFRA_ALERTING_IMAGE_TAG:?}"
+    )
+    assert set(pi.pinned_refs(image).values()) == {image.auto_ref}
+    assert pi.auto_image_env("platform/alerting") == {
+        "INFRA_ALERTING_IMAGE_TAG": pi.expected_tag(image)
+    }
+    assert pi.auto_image_env("platform/s3") == {}
 
 
 def test_a_copied_file_change_needs_no_commit_pin_edit(
@@ -252,6 +288,35 @@ def test_a_commit_image_service_that_builds_is_a_problem(
 def test_an_unknown_tag_kind_raises() -> None:
     with pytest.raises(ValueError, match="tag_kind 'latest'"):
         pi.PlatformImage("t", "r", "d", ".", "c", ("a",), tag_kind="latest")
+    with pytest.raises(ValueError, match="requires env_var"):
+        pi.PlatformImage("t", "r", "d", ".", "c", ("a",), tag_kind="input_auto")
+
+
+def test_input_auto_pin_and_env_contract(tmp_path: Path, monkeypatch) -> None:
+    image = pi.PlatformImage(
+        "t",
+        "ghcr.io/x/t",
+        "svc/Dockerfile",
+        ".",
+        "svc/compose.yaml",
+        ("app",),
+        tag_kind="input_auto",
+        env_var="TEST_AUTO_TAG",
+    )
+    _tree(tmp_path, "FROM a\nCOPY lib /app/lib\n", {"lib/m.py": "x = 1\n"})
+    (tmp_path / "svc" / "compose.yaml").write_text(
+        'services:\n  app:\n    image: "ghcr.io/x/t:${TEST_AUTO_TAG:?}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pi, "PLATFORM_IMAGES", {"t": image})
+    assert pi.pin_problems(tmp_path) == []
+    # Wrong env var or fallback fails closed
+    (tmp_path / "svc" / "compose.yaml").write_text(
+        'services:\n  app:\n    image: "ghcr.io/x/t:${TEST_AUTO_TAG:-latest}"\n',
+        encoding="utf-8",
+    )
+    [problem] = pi.pin_problems(tmp_path)
+    assert "is not ghcr.io/x/t:${TEST_AUTO_TAG:?}" in problem
 
 
 def test_the_deploy_waits_for_the_commit_image_of_alerting_only() -> None:
@@ -427,6 +492,14 @@ def test_the_matrix_has_one_row_per_image() -> None:
                 "pinned_digest": "",
             }
             continue
+        if image.tag_kind == "input_auto":
+            assert row == {
+                **common,
+                "kind": "input_auto",
+                "image": f"{image.repository}:{pi.expected_tag_for_ref(image, commit)}",
+                "pinned_digest": "",
+            }
+            continue
         [ref] = set(pi.pinned_refs(image).values())
         assert row == {
             **common,
@@ -495,7 +568,7 @@ def test_each_publish_job_has_a_concurrency_group_per_resolved_image_tag() -> No
         "cancel-in-progress": False,
     }
     [row] = pi.build_matrix(commit="e" * 40, commit_only=True)
-    assert row["image"].endswith(":" + "e" * 40)
+    assert row["image"].endswith(":" + pi.expected_tag(pi.PLATFORM_IMAGES["alerting"]))
 
 
 def _run_matrix_step(
@@ -617,9 +690,14 @@ def test_the_workflow_reads_the_table_at_the_workflow_ref_and_builds_the_resolve
 
 
 def test_a_commit_only_matrix_has_the_commit_images_alone() -> None:
+    expected_alerting_tag = pi.expected_tag(pi.PLATFORM_IMAGES["alerting"])
     rows = pi.build_matrix(commit="e" * 40, commit_only=True)
     assert [(r["key"], r["kind"], r["image"]) for r in rows] == [
-        ("alerting", "commit", "ghcr.io/wangzitian0/infra2-alerting:" + "e" * 40)
+        (
+            "alerting",
+            "input_auto",
+            f"ghcr.io/wangzitian0/infra2-alerting:{expected_alerting_tag}",
+        )
     ]
 
 
