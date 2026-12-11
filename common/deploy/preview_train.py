@@ -154,43 +154,15 @@ def ci_ready(
 
 def active_host_train_runs(repo: str, token: str, opener: Opener) -> list[int]:
     """Active Staging/Prod train operation run IDs holding the shared VPS host."""
-    from common.core.harness.prod_queue import (
-        PROD_TITLE,
-        STAGING_ANY_TITLE,
-        WORKFLOW_FILE,
-        _production_operation_active,
-        _staging_operation_holds_host,
-    )
+    from common.core.harness.prod_queue import active_host_train_runs_via_api
 
-    data = get_json(
-        f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?status=in_progress&per_page=20",
+    return active_host_train_runs_via_api(
+        repo,
         token,
         opener,
-        AGENT,
+        get_json_fn=get_json,
+        user_agent=AGENT,
     )
-    active: list[int] = []
-    for raw in data.get("workflow_runs") or ():
-        title = str(raw.get("display_title") or "")
-        is_prod = PROD_TITLE.search(title) is not None
-        is_staging = STAGING_ANY_TITLE.search(title) is not None
-        if not (is_prod or is_staging):
-            continue
-        run_id = int(raw["id"])
-        jobs = (
-            get_json(
-                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=30",
-                token,
-                opener,
-                AGENT,
-            ).get("jobs")
-            or ()
-        )
-        predicate = (
-            _production_operation_active if is_prod else _staging_operation_holds_host
-        )
-        if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
-            active.append(run_id)
-    return active
 
 
 def plan(

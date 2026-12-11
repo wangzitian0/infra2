@@ -244,25 +244,44 @@ def has_active_production_operation(
     return find_active_train_operations(root, target_env="production", runner=runner)
 
 
-def has_active_host_operation(
-    root: Path, *, runner: Runner = subprocess.run
-) -> tuple[list[int], str]:
-    """Return active Staging or Production train run IDs holding the shared VPS host."""
-    prod_ids, prod_err = find_active_train_operations(
-        root, target_env="production", runner=runner
+def active_host_train_runs_via_api(
+    repo: str,
+    token: str,
+    opener: Any,
+    *,
+    get_json_fn: Callable[..., dict[str, Any]],
+    user_agent: str,
+) -> list[int]:
+    """Return active Staging/Prod train operation run IDs holding the shared VPS host."""
+    data = get_json_fn(
+        f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?status=in_progress&per_page=20",
+        token,
+        opener,
+        user_agent,
     )
-    if prod_err:
-        return [], prod_err
-    staging_ids, staging_err = find_active_train_operations(
-        root, target_env="staging", runner=runner
-    )
-    if staging_err:
-        return [], staging_err
-    seen: list[int] = []
-    for run_id in (*prod_ids, *staging_ids):
-        if run_id not in seen:
-            seen.append(run_id)
-    return seen, ""
+    active: list[int] = []
+    for raw in data.get("workflow_runs") or ():
+        title = str(raw.get("display_title") or "")
+        is_prod = PROD_TITLE.search(title) is not None
+        is_staging = STAGING_ANY_TITLE.search(title) is not None
+        if not (is_prod or is_staging):
+            continue
+        run_id = int(raw["id"])
+        jobs = (
+            get_json_fn(
+                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=30",
+                token,
+                opener,
+                user_agent,
+            ).get("jobs")
+            or ()
+        )
+        predicate = (
+            _production_operation_active if is_prod else _staging_operation_holds_host
+        )
+        if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
+            active.append(run_id)
+    return active
 
 
 def wait_for_peer_train_operation(
@@ -427,6 +446,7 @@ __all__ = [
     "STAGING_TAG_TITLE",
     "ProductionQueue",
     "ProductionRun",
+    "active_host_train_runs_via_api",
     "find_active_train_operations",
     "has_active_production_operation",
     "main",
