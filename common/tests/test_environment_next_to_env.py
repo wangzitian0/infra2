@@ -60,9 +60,9 @@ def env_without_environment(text: str) -> list[str]:
 
 def test_scope_is_not_empty() -> None:
     files = _compose_files()
-    # Measured 2026-11-27, after deleting handwritten app preview composes (#1822):
-    # 24 files, 13 of them x-infra2 sources.
-    assert len(files) >= 24, [str(p.relative_to(ROOT)) for p in files]
+    # Measured 2026-12-11, after deleting compose-simple.yaml (#2361):
+    # 23 files, 13 of them x-infra2 sources.
+    assert len(files) >= 23, [str(p.relative_to(ROOT)) for p in files]
     x_infra2 = [p for p in files if has_x_infra2(p.read_text(encoding="utf-8"))]
     assert len(x_infra2) >= 13, [str(p.relative_to(ROOT)) for p in x_infra2]
     with_env = [p for p in files if "ENV: ${ENV" in _deployed_text(p)]
