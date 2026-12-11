@@ -219,7 +219,7 @@ def test_workflow_deploy_jobs_install_the_pinned_sdk() -> None:
         # scripts/ci_retry.sh makes at most 3 attempts for the install (#2166).
         assert re.search(
             r'sdk="\$\(python tools/sdk_requirement\.py\)"\n\s+'
-            r'scripts/ci_retry\.sh python -m pip install invoke httpx python-dotenv rich "\$sdk"',
+            r'scripts/ci_retry\.sh uv pip install --system invoke httpx python-dotenv rich "\$sdk"',
             text,
         ), wf
 

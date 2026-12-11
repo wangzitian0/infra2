@@ -81,8 +81,7 @@ def test_scope_is_not_empty() -> None:
 @pytest.mark.parametrize("path", tracked_compose_files())
 def test_every_identity_service_sets_service_version(path: str) -> None:
     services = identity_services(load_stack(path).compiled)
-    expected = SERVICE_VERSION if manifest_declares_service_version(path) else None
-    assert {n: v for n, v in services.items() if v != expected} == {}
+    assert {n: v for n, v in services.items() if v != SERVICE_VERSION} == {}
 
 
 @pytest.mark.parametrize(

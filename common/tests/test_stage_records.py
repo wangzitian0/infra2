@@ -255,21 +255,29 @@ def test_the_writer_names_each_upload_step_variable(monkeypatch, tmp_path) -> No
 
 
 def test_each_reconcile_upload_step_reads_the_variable_the_writer_sets() -> None:
-    """Each train job uploads the record of its own phase (#1646)."""
+    """Each train job uploads the record of its own phase (#1646), and operation uploads prod post too."""
     jobs = yaml.safe_load((ROOT / RECONCILE).read_text())["jobs"]
-    for phase in ("pre", "operation", "post"):
+    expected_steps = {
+        "pre": {"Upload stage record pre": "STAGE_RECORD_PRE"},
+        "operation": {
+            "Upload stage record operation": "STAGE_RECORD_OPERATION",
+            "Upload stage record post (prod)": "STAGE_RECORD_POST",
+        },
+        "post": {"Upload stage record post": "STAGE_RECORD_POST"},
+    }
+    for phase, expected in expected_steps.items():
         uploads = {
             s["name"]: s
             for s in jobs[phase]["steps"]
             if s.get("name", "").startswith("Upload stage record")
         }
-        assert set(uploads) == {f"Upload stage record {phase}"}
-        step = uploads[f"Upload stage record {phase}"]
-        var = f"STAGE_RECORD_{phase.upper()}"
-        assert step["if"] == f"always() && env.{var} != ''"
-        assert step.get("continue-on-error") is not True
-        assert step["with"]["name"] == f"${{{{ env.{var} }}}}"
-        assert step["with"]["path"] == f"stage-records/${{{{ env.{var} }}}}.json"
+        assert set(uploads) == set(expected)
+        for step_name, var in expected.items():
+            step = uploads[step_name]
+            assert step["if"] == f"always() && env.{var} != ''"
+            assert step.get("continue-on-error") is not True
+            assert step["with"]["name"] == f"${{{{ env.{var} }}}}"
+            assert step["with"]["path"] == f"stage-records/${{{{ env.{var} }}}}.json"
 
 
 # -- the CI post record of main -----------------------------------------------------------
@@ -321,6 +329,21 @@ def test_a_cancelled_ci_run_writes_no_record(tmp_path) -> None:
     needs["lint-python"] = "cancelled"
     assert writer.ci_post_record(_ci_env(needs), tmp_path) is None
     assert list(tmp_path.iterdir()) == []
+
+
+def test_stage_record_imports_ci_env_without_cell_policies_ci_post(monkeypatch) -> None:
+    """Import-time CI_ENV stays decoupled from CELL_POLICIES['ci.post']."""
+    import importlib
+    import infra2_sdk.delivery as sdk_delivery
+
+    reduced = {k: v for k, v in sdk_delivery.CELL_POLICIES.items() if k != "ci.post"}
+    monkeypatch.setattr(sdk_delivery, "CELL_POLICIES", reduced)
+    reloaded = importlib.reload(writer)
+    try:
+        assert reloaded.CI_ENV == "github_ci.merge_authority"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(writer)
 
 
 def test_the_record_job_needs_every_blocking_job_and_runs_on_a_push_to_main_only() -> (
@@ -1105,12 +1128,16 @@ def test_a_rejected_production_marker_gives_a_failed_operation_record(
         raise reconcile.ProductionMarkerRejected("GitHub App push refused")
 
     records, argv = _drive_prod_promotion(monkeypatch, tmp_path, rejected)
-    assert reconcile.main(argv) == 0  # the deploy outcome does not change
+    with pytest.raises(
+        reconcile.ProductionMarkerRejected, match="GitHub App push refused"
+    ):
+        reconcile.main(argv)
     operation = _operation_of(records)
     assert operation.verdict == "fail"
     marker = operation.checks[-1]
     assert (marker.name, marker.ok) == ("production_marker", False)
     assert "GitHub App push refused" in marker.detail
+    assert not [f for f in records.iterdir() if "-post-" in f.name]
 
 
 def test_a_crashing_production_marker_writes_the_failed_operation_record_then_raises(
@@ -1138,10 +1165,11 @@ def test_the_sdk_unit_never_raises(monkeypatch, capsys) -> None:
 
 
 def test_reconcile_record_upload_steps_fail_closed() -> None:
-    for job in ("pre", "operation", "post"):
+    expected_counts = {"pre": 1, "operation": 2, "post": 1}
+    for job, count in expected_counts.items():
         steps = yaml.safe_load((ROOT / RECONCILE).read_text())["jobs"][job]["steps"]
         uploads = [s for s in steps if "STAGE_RECORD_" in str(s.get("if", ""))]
-        assert len(uploads) == 1, (RECONCILE, job)
+        assert len(uploads) == count, (RECONCILE, job)
         assert all(s.get("continue-on-error") is not True for s in uploads), (
             RECONCILE,
             job,

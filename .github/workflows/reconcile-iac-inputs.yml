@@ -430,6 +430,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot && (steps.signoz.outcome == 'success' || steps.signoz.outcome == 'failure') }}
         env:
           SIGNOZ_OUTCOME: ${{ steps.signoz.outcome }}
+          INFRA2_RELEASE_BOT_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
         run: |
           set -euo pipefail
           marker_args=(--record-production-marker --after "$RECONCILE_AFTER" --promote-prod --domain "$INTERNAL_DOMAIN")
@@ -443,6 +444,15 @@ jobs:
         with:
           name: ${{ env.STAGE_RECORD_OPERATION }}
           path: stage-records/${{ env.STAGE_RECORD_OPERATION }}.json
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Upload stage record post (prod)
+        uses: actions/upload-artifact@v7
+        if: always() && env.STAGE_RECORD_POST != ''
+        with:
+          name: ${{ env.STAGE_RECORD_POST }}
+          path: stage-records/${{ env.STAGE_RECORD_POST }}.json
           if-no-files-found: ignore
           overwrite: true
 

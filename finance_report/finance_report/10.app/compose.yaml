@@ -81,6 +81,7 @@ services:
       DEBUG: ${DEBUG:-false}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       # BE->OpenPanel (server-side product analytics). Same non-secret per-env
       # client-id the frontend uses (injected by deploy_primitive from
       # tools/openpanel_clients.py); empty => backend analytics is a no-op.
@@ -160,6 +161,7 @@ services:
       # recreated, so it can keep running against a stale rendered secrets file
       # (truealpha#447 was this exact gap on a different service).
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       # The same runtime configuration the backend gets. PREFECT_API_URL is in there:
       # without it Prefect starts an ephemeral API server, times out, and this worker
       # crash-loops at ~1.5 cores per environment (2026-09-08: 71 restarts). So is

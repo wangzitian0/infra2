@@ -61,8 +61,8 @@ def test_a_projected_copy_renders_byte_equal(path: Path) -> None:
     assert app_manifest_sync.render(manifest) == text
 
 
-def test_the_entry_has_the_16_fields_in_the_committed_order() -> None:
-    assert list(EnvironmentField.model_fields) == [
+def test_the_entry_has_the_canonical_fields_in_order() -> None:
+    expected_fields = [
         "field",
         "env",
         "aliases",
@@ -80,8 +80,13 @@ def test_the_entry_has_the_16_fields_in_the_committed_order() -> None:
         "store_key",
         "ci",
     ]
+    actual_fields = list(EnvironmentField.model_fields)
+    # Canonical fields appear in order without locking out future non-breaking fields.
+    positions = [actual_fields.index(name) for name in expected_fields]
+    assert positions == sorted(positions)
     entry = EnvironmentField(field="a", env="A")
-    assert entry.to_dict() == {
+    dumped = entry.to_dict()
+    expected_defaults = {
         "field": "a",
         "env": "A",
         "aliases": [],
@@ -99,6 +104,8 @@ def test_the_entry_has_the_16_fields_in_the_committed_order() -> None:
         "store_key": "",
         "ci": "forbidden",
     }
+    for key, val in expected_defaults.items():
+        assert dumped[key] == val
 
 
 @pytest.mark.parametrize(

@@ -78,6 +78,10 @@ WRITERS: dict[str, tuple[str, frozenset[str]]] = {
         ".github/workflows/infra-ci.yml",
         frozenset({"push"}),
     ),
+    "preview.runtime": (
+        ".github/workflows/deploy.yml",
+        frozenset({"workflow_dispatch"}),
+    ),
 }
 
 
@@ -111,6 +115,7 @@ def _download(url: str, token: str, opener: Opener) -> bytes:
 
 #: The tag in a stage record name such as `...-post-tag-v3.2.102`.
 _TAG_SUBJECT_IN_NAME = re.compile(r"-tag-(v\d+\.\d+\.\d+)$")
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def _check_artifact(
@@ -175,7 +180,9 @@ def _check_artifact(
             or not isinstance(record.get("checks"), list)
         ):
             return "the record does not match its artifact name or its run"
-        if not _run_is_the_subject(run, subject, repo, token, opener, commits):
+        if not _run_is_the_subject(
+            run, subject, repo, token, opener, commits, env=str(env), record=record
+        ):
             return "the run did not build the commit of the subject"
     return record, run
 
@@ -187,16 +194,28 @@ def _run_is_the_subject(
     token: str,
     opener: Opener,
     commits: Mapping[str, concurrent.futures.Future] | None = None,
+    *,
+    env: str = "",
+    record: Mapping[str, Any] | None = None,
 ) -> bool:
     """The run built the commit that the subject names, on main or on that tag.
 
-    ``sha:<commit>``: a run on main whose ``head_sha`` is the commit. ``tag:<tag>`` from a tag
-    push: a run on that tag whose ``head_sha`` is the commit of the tag. ``tag:<tag>`` from a
-    dispatch: a run on main. A run of any other branch never counts, whatever it uploaded.
+    ``sha:<commit>``: for ``preview.runtime``, a run on main whose ``record["units"]``
+    records ``@{ident}`` for a 40-hex commit; otherwise a run on main whose ``head_sha``
+    is the commit. ``tag:<tag>`` from a tag push: a run on that tag whose ``head_sha``
+    is the commit of the tag. ``tag:<tag>`` from a dispatch: a run on main. A run of any
+    other branch never counts, whatever it uploaded.
     """
     kind, _, ident = subject.partition(":")
     branch, head = run.get("head_branch"), run.get("head_sha")
     if kind == "sha":
+        if env == "preview.runtime":
+            if branch != "main" or not _HEX40_RE.fullmatch(ident):
+                return False
+            units = (record or {}).get("units")
+            return isinstance(units, list) and any(
+                isinstance(unit, str) and unit.endswith(f"@{ident}") for unit in units
+            )
         return branch == "main" and head == ident
     if kind != "tag":
         return False

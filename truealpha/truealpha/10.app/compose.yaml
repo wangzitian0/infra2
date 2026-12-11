@@ -62,6 +62,10 @@ services:
       # only human / runtime values, so the deployment states these here.
       ENVIRONMENT: ${ENV}
       NODE_ENV: production
+      # Preview walk accounts (passed via --walk-env); empty in fixed staging/prod.
+      TA_EMAIL: ${TA_EMAIL:-}
+      TA_MEMBER_EMAIL: ${TA_MEMBER_EMAIL:-}
+      TA_PASSWORD: ${TA_PASSWORD:-}
     healthcheck:
       # python stdlib probe: the uv-based slim image ships no curl/wget.
       # 127.0.0.1, not localhost: alpine/slim images often resolve localhost to
@@ -79,7 +83,6 @@ services:
       timeout: 5s
     volumes:
       - secrets:/secrets:ro
-      - /data/infra2-status:/data/infra2-status:ro
     networks:
       - dokploy-network
     x-routes:

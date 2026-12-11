@@ -408,6 +408,35 @@ def test_recorded_check_cli_corrupt_report_and_scheduled_audit_crash_fallback(
     ]
 
 
+def test_hook_items_from_stage_record_does_not_drop_services_after_non_colon_check() -> (
+    None
+):
+    """A non-colon check must not return early and hide subsequent failing services."""
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+
+    rec = StageRecord(
+        env="staging.provider_regression",
+        phase="post",
+        subject="sha:abc",
+        ref="refs/heads/main",
+        event="schedule",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/9",
+        started_at="2026-11-01T00:00:00Z",
+        finished_at="2026-11-01T00:01:00Z",
+        checks=(
+            CheckVerdict("scheduled_audit", False, "runner precheck failed"),
+            CheckVerdict(
+                "truealpha/app:ai_provider",
+                False,
+                "[v0.3.57] provider timeout",
+            ),
+        ),
+    )
+    items = deploy_guard_audit._hook_items_from_stage_record(rec)
+    assert [i["service"] for i in items] == ["scheduled_audit", "truealpha/app"]
+    assert all(i["status"] == "fail" for i in items)
+
+
 def test_app_hook_pair_surfaces_multiple_failed_checks_without_skipped() -> None:
     """Multiple failed sub-checks appear together as failed=[...] while skipped checks stay out."""
     key, detail = deploy_guard_audit.app_hook_pair(

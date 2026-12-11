@@ -488,23 +488,51 @@ def _format_timeout_detail(exc: BaseException) -> str:
     return f" [{'; '.join(parts)}]" if parts else ""
 
 
+_TRANSIENT_PULL_RE = re.compile(
+    r"unexpected eof|\beof\b|connection reset|i/o timeout|tls handshake timeout|"
+    r"context deadline exceeded|temporary failure|toomanyrequests|too many requests|"
+    r"timed out|blob unknown|error pulling image configuration|\b50[234]\b",
+    re.I,
+)
+
+
 def _pull_image(host: str, image: str, *, runner, timeout: float) -> None:
-    """Pull ``image`` on the host, so that the check timeout holds only the check."""
-    try:
-        result = runner(
-            [*_ssh_args(host), shlex.join(["docker", "pull", "--quiet", image])],
-            text=True,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        detail = _format_timeout_detail(exc)
-        raise SchemaGateError(
-            f"pre-deploy schema gate: the pull of {image} on {host} "
-            f"did not finish ({type(exc).__name__}) within {timeout:g}s{detail}"
-        ) from None
-    if result.returncode != 0:
+    """Pull ``image`` on the host with bounded timeout and 1 transient cold-blob retry."""
+    remote_argv = [
+        "timeout",
+        "-k",
+        "10",
+        str(max(int(timeout), 1)),
+        "docker",
+        "pull",
+        "--quiet",
+        image,
+    ]
+    ssh_cmd = [*_ssh_args(host), shlex.join(remote_argv)]
+    for attempt in range(2):
+        try:
+            result = runner(
+                ssh_cmd,
+                text=True,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            if attempt == 0:
+                continue
+            detail = _format_timeout_detail(exc)
+            raise SchemaGateError(
+                f"pre-deploy schema gate: the pull of {image} on {host} "
+                f"did not finish ({type(exc).__name__}) within {timeout:g}s{detail}"
+            ) from None
+        if result.returncode == 0:
+            return
         pull_output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+        is_transient = result.returncode == 124 or bool(
+            _TRANSIENT_PULL_RE.search(pull_output)
+        )
+        if attempt == 0 and is_transient:
+            continue
         detail = _sanitize_tail(pull_output, limit=500)
         raise SchemaGateError(
             f"pre-deploy schema gate: the pull of {image} on {host} failed "

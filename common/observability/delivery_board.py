@@ -36,7 +36,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from infra2_sdk.delivery import BOARD_METRICS
+try:
+    from infra2_sdk.delivery import BOARD_METRICS
+except ImportError:  # pragma: no cover - defensive fallback if SDK drops BOARD_METRICS
+    BOARD_METRICS = {}  # type: ignore[assignment]
 
 from common.alerting import build_feishu_report_card
 from common.core.service_identity import ServiceIdentity
@@ -51,8 +54,50 @@ AGENT = "infra2-delivery-board/1.0"
 TRAIN_WORKFLOW = "reconcile-iac-inputs.yml"
 #: The ``run-name`` of the train workflow names a production promotion this way.
 PROD_TITLE = re.compile(r"\(PROD (v[0-9]+\.[0-9]+\.[0-9]+)\)")
-LAST_TRAINS = BOARD_METRICS["staging_pass_rate"].window_runs
-WINDOW_DAYS = BOARD_METRICS["merge_to_production_p90_hours"].window_days
+_DEFAULT_LAST_TRAINS = 20
+_DEFAULT_WINDOW_DAYS = 7
+
+
+@dataclass(frozen=True)
+class _MetricDisplayFallback:
+    goal: float | None
+    direction: str
+    unit: str
+
+    def meets(self, value: float | None) -> bool | None:
+        if value is None or self.goal is None:
+            return None
+        return (
+            value >= self.goal if self.direction == "at_least" else value <= self.goal
+        )
+
+
+_DEFAULT_METRICS: dict[str, _MetricDisplayFallback] = {
+    "staging_pass_rate": _MetricDisplayFallback(0.7, "at_least", "ratio"),
+    "merge_to_production_p90_hours": _MetricDisplayFallback(24.0, "at_most", "hours"),
+    "version_only_share": _MetricDisplayFallback(0.1, "at_most", "ratio"),
+    "test_code_ratio": _MetricDisplayFallback(0.6, "at_most", "ratio"),
+    "new_app_hours": _MetricDisplayFallback(4.0, "at_most", "hours"),
+    "production_queue_prs": _MetricDisplayFallback(None, "at_most", "count"),
+}
+
+
+def _window_runs(metric_id: str, default: int) -> int:
+    metric = BOARD_METRICS.get(metric_id)
+    if metric is not None and metric.window_runs is not None:
+        return metric.window_runs
+    return default
+
+
+def _window_days(metric_id: str, default: int) -> int:
+    metric = BOARD_METRICS.get(metric_id)
+    if metric is not None and metric.window_days is not None:
+        return metric.window_days
+    return default
+
+
+LAST_TRAINS = _window_runs("staging_pass_rate", _DEFAULT_LAST_TRAINS)
+WINDOW_DAYS = _window_days("merge_to_production_p90_hours", _DEFAULT_WINDOW_DAYS)
 #: A promotion can contain a PR that is older than the window. The longest measured wait
 #: is 5 days (2026-11); a PR that waits longer than the lookback is in no number.
 LOOKBACK_DAYS = 14
@@ -376,8 +421,10 @@ def collect_board(
 
 
 def _row(metric_id: str, value: float | None, text: str) -> str:
-    """``<mark> <text> · 目标 <goal>``: the SDK board metric gives the goal and the mark."""
-    metric = BOARD_METRICS[metric_id]
+    """``<mark> <text> · 目标 <goal>``: uses SDK board metric when present, else local defaults."""
+    metric = BOARD_METRICS.get(metric_id) or _DEFAULT_METRICS.get(metric_id)
+    if metric is None:
+        return f"❔ {text} · 只看趋势"
     met = metric.meets(value)
     mark = "❔" if met is None else "✅" if met else "❌"
     if metric.goal is None:

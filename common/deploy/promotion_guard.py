@@ -385,9 +385,14 @@ def require_upstream_post(
             repo, token, env=CI_ENV, subject=f"sha:{commit}", phase="post", event="push"
         ),
     }
-    required = dict(required) if before else {}
+    required = dict(required)
     window: list[dict] = []
     if required:
+        if not before:
+            raise SystemExit(
+                "::error::upstream_post refused: no production marker (before) "
+                f"to bound staging_gate window for {sorted(required)}"
+            )
         window_tags = releases(before, after, repo_root)
         pending_tags = [tag for tag in window_tags if tag != after]
         fetched: dict[str, Any] = {}

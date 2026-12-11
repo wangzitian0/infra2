@@ -34,6 +34,7 @@ def test_lookup_distinguishes_fixed_stacks_from_previews() -> None:
     assert fixed is not None and fixed.directory == "truealpha/truealpha/10.app"
     assert preview is not None and preview.source_env == "staging"
     assert "DATABASE_URL" in preview.exclude_envs
+    assert "TA_PASSWORD" in preview.exclude_envs
     assert secrets_registry.lookup("platform", "nonesuch") is None
 
 

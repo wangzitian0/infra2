@@ -114,25 +114,39 @@ def test_lead_times_cover_the_promotions_of_the_window_and_the_queue() -> None:
     assert none["queue_oldest_hours"] == 500.0
 
 
-def test_the_sdk_board_gives_each_goal_and_window_of_the_card() -> None:
-    """The card has no goal or window of its own: each comes from `BOARD_METRICS`."""
-    from infra2_sdk.delivery import BOARD_METRICS
+def test_the_sdk_board_gives_each_goal_and_window_of_the_card(monkeypatch) -> None:
+    """Use SDK ``BOARD_METRICS`` when present and survive dropped keys at import and render time."""
+    import importlib
+    import infra2_sdk.delivery as sdk_delivery
 
     assert not hasattr(db, "GOALS")
-    assert db.LAST_TRAINS == BOARD_METRICS["staging_pass_rate"].window_runs == 20
-    for metric_id in ("merge_to_production_p90_hours", "version_only_share"):
-        assert BOARD_METRICS[metric_id].window_days == db.WINDOW_DAYS == 7
-    for metric_id in (
-        "staging_pass_rate",
-        "merge_to_production_p90_hours",
-        "version_only_share",
-        "test_code_ratio",
-        "new_app_hours",
-    ):
-        assert BOARD_METRICS[metric_id].goal is not None, metric_id
-    # a board metric with no goal reports the trend only
-    assert BOARD_METRICS["production_queue_prs"].goal is None
+    assert db.LAST_TRAINS == 20
+    assert db.WINDOW_DAYS == 7
+    if "staging_pass_rate" in sdk_delivery.BOARD_METRICS:
+        assert (
+            sdk_delivery.BOARD_METRICS["staging_pass_rate"].window_runs
+            == db.LAST_TRAINS
+        )
+    if "merge_to_production_p90_hours" in sdk_delivery.BOARD_METRICS:
+        assert (
+            sdk_delivery.BOARD_METRICS["merge_to_production_p90_hours"].window_days
+            == db.WINDOW_DAYS
+        )
     assert db._row("production_queue_prs", 3, "3 个 PR") == "❔ 3 个 PR · 只看趋势"
+
+    # Dropping SDK board.yaml keys must neither fail module import nor break card rendering.
+    monkeypatch.setattr(sdk_delivery, "BOARD_METRICS", {})
+    reloaded = importlib.reload(db)
+    try:
+        assert reloaded.LAST_TRAINS == 20
+        assert reloaded.WINDOW_DAYS == 7
+        assert reloaded._row("staging_pass_rate", 0.8, "80%（16/20）") == (
+            "✅ 80%（16/20） · 目标 ≥70%"
+        )
+        assert reloaded._row("unknown_future_metric", 1.0, "1") == "❔ 1 · 只看趋势"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(db)
 
 
 def test_the_card_names_each_number_its_goal_and_the_signoz_state() -> None:

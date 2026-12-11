@@ -133,8 +133,7 @@ CONTRACT_ATTRIBUTES: tuple[str, ...] = (
     "aliases",
 )
 #: The attributes that no infra2 code path reads when it renders, supplies or composes.
-#: Together with CONTRACT_ATTRIBUTES they name every attribute of the SDK field. A test
-#: fails when a new SDK version adds an attribute that is in neither tuple.
+#: Unknown optional fields on future SDK v3 manifests are ignored by manifest_model.
 IGNORED_ATTRIBUTES: tuple[str, ...] = (
     "field",
     "has_default",

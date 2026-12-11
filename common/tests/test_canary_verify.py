@@ -95,6 +95,7 @@ def _canned_stdout(
     status: str = HEALTHY_STATUS_LINE,
     environment: str = "production",
     container_started_at: str | None = None,
+    openpanel: str | None = None,
     **_ignored: object,
 ) -> str:
     metrics_line = canary_metrics or f"6\t6\t{_relative_ts(30, now=FIXED_NOW)}"
@@ -102,6 +103,26 @@ def _canned_stdout(
         f"=== CONTAINER_STARTED_AT ===\n{container_started_at}\n"
         if container_started_at is not None
         else ""
+    )
+    if openpanel is None:
+        if environment == "staging":
+            op_body = (
+                '{"html_ok": true, "has_set_global": true, "has_op1": true, '
+                '"has_client_id": true, "has_legacy_init_global": false, '
+                '"todo_post_status": 201, "todo_delete_status": 200, "error": ""}\n'
+                "CH_EVENT_COUNT=1"
+            )
+        else:
+            op_body = (
+                '{"html_ok": true, "has_set_global": true, "has_op1": true, '
+                '"has_client_id": true, "has_legacy_init_global": false, '
+                '"todo_post_status": null, "todo_delete_status": null, "error": ""}\n'
+                "CH_ROUNDTRIP_COUNT=1"
+            )
+    else:
+        op_body = openpanel
+    openpanel_section = (
+        f"=== OPENPANEL ===\n{op_body}\n" if op_body else "=== OPENPANEL ===\n"
     )
     return (
         "=== STATUS ===\n"
@@ -115,6 +136,7 @@ def _canned_stdout(
         "=== CANARY_METRICS ===\n"
         f"{metrics_line}\n"
         f"{started_section}"
+        f"{openpanel_section}"
         "=== LLM_SUMMARY ===\n"
         '{"status": "pass", "input_tokens": 120, "output_tokens": 35}\n'
         "=== LLM_SUMMARY_STREAM ===\n"
@@ -2426,9 +2448,21 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
     legacy_report, _ = _verify_with_canned_ssh(
         "staging", legacy_base + bad_legacy, expected_sdk="4.14.4"
     )
-    assert legacy_report.all_ok is True
-    assert legacy_report.openpanel.ok is True
-    assert "skipped for legacy SDK 4.14.4" in legacy_report.openpanel.summary
+    assert legacy_report.all_ok is False
+    assert legacy_report.openpanel.ok is False
+
+    empty_op_base = _canned_stdout(
+        traces=ts_tr,
+        logs=ts_lg,
+        environment="staging",
+        openpanel="",
+    )
+    empty_report, _ = _verify_with_canned_ssh(
+        "staging", empty_op_base, expected_sdk="4.15.7"
+    )
+    assert empty_report.all_ok is False
+    assert empty_report.openpanel.ok is False
+    assert "missing" in empty_report.openpanel.summary
 
 
 def test_canary_verify_openpanel_pillar_production_read_only() -> None:

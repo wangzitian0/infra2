@@ -370,6 +370,10 @@ def test_run_schema_gate_pulls_the_image_before_the_check_under_the_pull_timeout
     pull_call, check_call = runner.calls[1], runner.calls[2]
     assert pull_call["args"][-2] == "root@1.2.3.4"
     assert shlex.split(pull_call["args"][-1]) == [
+        "timeout",
+        "-k",
+        "10",
+        "3300",
         "docker",
         "pull",
         "--quiet",
@@ -407,6 +411,31 @@ def test_run_schema_gate_stops_with_no_verdict_and_no_check_when_the_pull_fails(
         sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
     assert "pull_pw" not in str(exc_info.value)
     assert len(runner.calls) == 2  # no docker run after a failed pull
+
+
+def test_pull_image_retries_once_on_transient_cold_blob_failure_and_fails_closed():
+    """#2386: transient pull failure retries once, succeeds on recovery, fails closed after 2."""
+    runner = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _fail(1, stderr="unexpected EOF while reading blob"),
+            _PULLED,
+            _ok(stdout="ROLLBACK_CLASS: A\n"),
+        ]
+    )
+    assert sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5)) == "A"
+    assert len(runner.calls) == 4
+
+    exhausted = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _fail(124, stderr="timeout pulling layer"),
+            _fail(124, stderr="timeout pulling layer"),
+        ]
+    )
+    with pytest.raises(sg.SchemaGateError, match="pull of .* failed \\(exit 124\\)"):
+        sg.run_schema_gate(**_gate_kwargs(runner=exhausted, timeout=5))
+    assert len(exhausted.calls) == 3  # 1 secrets read + 2 pull attempts, no docker run
 
 
 def test_run_schema_gate_blocks_on_ssh_transport_failure():

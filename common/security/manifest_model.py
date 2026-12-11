@@ -325,10 +325,13 @@ APPLICATION_KEYS: Final[tuple[str, ...]] = (
     "group",
     "description",
 )
-_OPTIONAL_APPLICATION_KEYS: Final[frozenset[str]] = frozenset({"preview_exclude"})
 #: The supply facts of one variable. infra2 owns them for a version 3 manifest.
 BINDING_KEYS: Final[tuple[str, ...]] = tuple(
     name for name in EnvironmentField.model_fields if name not in APPLICATION_KEYS
+)
+#: Infra-owned keys that a version 3 application entry must never declare.
+_RESERVED_INFRA_KEYS: Final[frozenset[str]] = frozenset(BINDING_KEYS) | frozenset(
+    {"mirror_to_1password"}
 )
 
 
@@ -450,12 +453,10 @@ def bind_application_manifest(
     for entry in entries:
         if not isinstance(entry, Mapping):
             raise ValueError("an environment manifest entry must be an object")
-        if unknown := sorted(
-            set(entry) - set(APPLICATION_KEYS) - _OPTIONAL_APPLICATION_KEYS
-        ):
+        if reserved := sorted(set(entry) & _RESERVED_INFRA_KEYS):
             raise ValueError(
-                f"version 3 entry {entry.get('env')!r} has key(s) that infra2 owns "
-                f"or does not know: {unknown}"
+                f"version 3 entry {entry.get('env')!r} has key(s) that infra2 owns: "
+                f"{reserved}"
             )
         if "preview_exclude" in entry and not isinstance(
             entry["preview_exclude"], bool
@@ -469,9 +470,7 @@ def bind_application_manifest(
             facts = binding[env]
             _check_binding_entry(env, facts)
         app_entry = {
-            key: value
-            for key, value in entry.items()
-            if key not in _OPTIONAL_APPLICATION_KEYS
+            key: value for key, value in entry.items() if key in APPLICATION_KEYS
         }
         joined.append({**app_entry, **facts})
     manifest = EnvironmentManifest.from_dict(
