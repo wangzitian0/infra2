@@ -766,7 +766,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=41.0.0" },
     { name = "fastapi", specifier = ">=0.162.0,<1" },
     { name = "httpx", specifier = ">=0.25.0" },
-    { name = "infra2-sdk", url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.13/infra2_sdk-4.15.13-py3-none-any.whl" },
+    { name = "infra2-sdk", url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.14/infra2_sdk-4.15.14-py3-none-any.whl" },
     { name = "invoke", specifier = ">=2.2.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.7,<3" },
@@ -795,15 +795,15 @@ e2e = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.15.13"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.13/infra2_sdk-4.15.13-py3-none-any.whl" }
+version = "4.15.14"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.14/infra2_sdk-4.15.14-py3-none-any.whl" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.13/infra2_sdk-4.15.13-py3-none-any.whl", hash = "sha256:1b09baf45d704a909edfa5ac09ce1452382a251628a949649c4b70090c09e0d6" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.14/infra2_sdk-4.15.14-py3-none-any.whl", hash = "sha256:ff78ef7c6c23e09ae5fb7e27f31c0d5ed7795c2ec9a4813f0dc8df6a800bde0a" },
 ]
 
 [package.metadata]
