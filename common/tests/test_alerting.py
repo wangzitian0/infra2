@@ -681,11 +681,14 @@ def test_alerting_dockerfile_installs_every_import_the_packaged_code_needs() -> 
     )
 
 
-def test_alerting_shared_tasks_are_invoke_tasks() -> None:
+def test_alerting_shared_tasks_are_invoke_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Infra-007 alerting: invoke exposes channel payload and test-send tasks."""
     fake_invoke = types.ModuleType("invoke")
     fake_invoke.task = lambda func=None, **_kwargs: func if func else (lambda f: f)
-    sys.modules.setdefault("invoke", fake_invoke)
+    if "invoke" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "invoke", fake_invoke)
 
     path = ROOT / "platform/12.alerting/shared_tasks.py"
     spec = importlib.util.spec_from_file_location("alerting_shared_under_test", path)
