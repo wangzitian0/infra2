@@ -152,6 +152,47 @@ def ci_ready(
     return bool(runs) or now - committed_at >= NO_CI_GRACE
 
 
+def active_host_train_runs(repo: str, token: str, opener: Opener) -> list[int]:
+    """Active Staging/Prod train operation run IDs holding the shared VPS host."""
+    from common.core.harness.prod_queue import (
+        PROD_TITLE,
+        STAGING_ANY_TITLE,
+        WORKFLOW_FILE,
+        _production_operation_active,
+        _staging_operation_holds_host,
+    )
+
+    data = get_json(
+        f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?status=in_progress&per_page=20",
+        token,
+        opener,
+        AGENT,
+    )
+    active: list[int] = []
+    for raw in data.get("workflow_runs") or ():
+        title = str(raw.get("display_title") or "")
+        is_prod = PROD_TITLE.search(title) is not None
+        is_staging = STAGING_ANY_TITLE.search(title) is not None
+        if not (is_prod or is_staging):
+            continue
+        run_id = int(raw["id"])
+        jobs = (
+            get_json(
+                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=30",
+                token,
+                opener,
+                AGENT,
+            ).get("jobs")
+            or ()
+        )
+        predicate = (
+            _production_operation_active if is_prod else _staging_operation_holds_host
+        )
+        if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
+            active.append(run_id)
+    return active
+
+
 def plan(
     repo: str,
     token: str,
@@ -162,6 +203,10 @@ def plan(
 ) -> tuple[Candidate | None, str]:
     """The commit to check now, or ``None`` and the reason."""
     now = now or datetime.now(timezone.utc)
+    busy_runs = active_host_train_runs(repo, token, opener)
+    if busy_runs:
+        joined = ", ".join(str(run_id) for run_id in busy_runs)
+        return None, f"yielding to active host train operation run(s): {joined}"
     commits = {
         service: (
             repository,

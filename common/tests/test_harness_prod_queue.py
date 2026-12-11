@@ -468,3 +468,70 @@ def test_cli_prod_queue_exit_code(monkeypatch, capsys, queue, expected) -> None:
     assert "prod_queue:" in capsys.readouterr().out
     assert harness_cli.main(["prod-queue", "--root", str(ROOT), "--json"]) == expected
     assert json.loads(capsys.readouterr().out)["exit"] == expected
+
+
+def test_skipped_peer_wait_hook_slot_does_not_hold_host(tmp_path: Path) -> None:
+    """run_hook_slot / dry_run skips PEER_WAIT_STEP_NAME and must not block prod (#2305)."""
+    hook_run = STAGING | {
+        "id": 901,
+        "display_title": "Reconcile IaC Inputs (staging main)",
+    }
+    deploy_run = STAGING | {"id": 902}
+
+    def runner(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"workflow_runs": [hook_run, deploy_run]}),
+                stderr="",
+            )
+        if "runs/901/jobs" in url:
+            jobs = [
+                {
+                    "name": "operation (deploy, smoke, marker)",
+                    "status": "in_progress",
+                    "steps": [
+                        {
+                            "name": prod_queue.PEER_WAIT_STEP_NAME,
+                            "status": "completed",
+                            "conclusion": "skipped",
+                        },
+                        {
+                            "name": prod_queue.OPERATION_PHASE_STEP_NAME,
+                            "status": "in_progress",
+                        },
+                    ],
+                }
+            ]
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"jobs": jobs}), stderr=""
+            )
+        if "runs/902/jobs" in url:
+            jobs = [
+                {
+                    "name": "operation (deploy, smoke, marker)",
+                    "status": "in_progress",
+                    "steps": [
+                        {
+                            "name": prod_queue.PEER_WAIT_STEP_NAME,
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "name": prod_queue.OPERATION_PHASE_STEP_NAME,
+                            "status": "in_progress",
+                        },
+                    ],
+                }
+            ]
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"jobs": jobs}), stderr=""
+            )
+        raise AssertionError(f"unexpected call: {argv}")
+
+    ids, err = prod_queue.find_active_train_operations(
+        tmp_path, target_env="staging", runner=runner
+    )
+    assert err == ""
+    assert ids == [902]

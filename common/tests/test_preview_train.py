@@ -55,6 +55,8 @@ def test_plan_skips_a_commit_whose_check_started_inside_the_hold(monkeypatch):
     monkeypatch.setattr(train, "started_at", lambda repo, sha, *a: started.get(sha))
 
     def get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
         if "/check-runs" in path:
             return {"check_runs": [{"status": "completed"}]}
         return next(rows for _, (r, rows) in commits.items() if f"/repos/{r}/" in path)
@@ -258,3 +260,71 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
     assert train_rc == dv2.BINDING_GAP_EXIT_CODE
     assert calls[-1][-1] == "--down"
     assert list(tmp_path.glob("*.json")) == []
+
+
+def test_plan_yields_to_active_host_train_and_ignores_skipped_hook_slot(monkeypatch):
+    monkeypatch.setattr(
+        train,
+        "preview_apps",
+        lambda: pytest.fail("should yield before reading commits"),
+    )
+
+    def busy_get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 700,
+                        "display_title": "Reconcile IaC Inputs (PROD v4.10.10)",
+                    }
+                ]
+            }
+        if "/actions/runs/700/jobs" in path:
+            return {
+                "jobs": [
+                    {
+                        "name": "operation (deploy, smoke, marker)",
+                        "status": "in_progress",
+                    }
+                ]
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    monkeypatch.setattr(train, "get_json", busy_get_json)
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None
+    assert "yielding to active host train operation" in reason
+    assert "700" in reason
+
+    # A non-deploy run_hook_slot (`conclusion="skipped"` on peer-wait) does NOT block Preview.
+    def hook_only_get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 701,
+                        "display_title": "Reconcile IaC Inputs (staging main)",
+                    }
+                ]
+            }
+        if "/actions/runs/701/jobs" in path:
+            return {
+                "jobs": [
+                    {
+                        "name": "operation (deploy, smoke, marker)",
+                        "status": "in_progress",
+                        "steps": [
+                            {
+                                "name": "Wait for peer train operation on shared host",
+                                "status": "completed",
+                                "conclusion": "skipped",
+                            },
+                            {"name": "Operation phase", "status": "in_progress"},
+                        ],
+                    }
+                ]
+            }
+        raise AssertionError(f"unexpected path: {path}")
+
+    monkeypatch.setattr(train, "get_json", hook_only_get_json)
+    assert train.active_host_train_runs("o/infra2", "t", lambda *_: None) == []

@@ -2674,3 +2674,60 @@ def test_diagnose_failure_surfaces_sync_pipeline_error_instead_of_stdout_info(
     assert "SchemaGateError" in diagnostic["summary"]
     assert "pre-deploy schema gate" in diagnostic["summary"]
     assert "S3 bucket" not in diagnostic["summary"]
+
+
+def test_diagnose_failure_does_not_misclassify_1password_lacks_warning(
+    monkeypatch,
+) -> None:
+    sync_runner = _load_module(
+        "sync_runner_op_lacks_under_test",
+        IAC_RUNNER / "sync_runner.py",
+        monkeypatch,
+    )
+
+    diagnostic = sync_runner.diagnose_failure(
+        stderr=(
+            "⚠️ openpanel: 1Password lacks ['resend_api_key']\n"
+            "✅ openpanel: secret supply ok (platform/openpanel (production): no changes)\n"
+            "ERROR: openpanel.sync sync failed: Dokploy deploy/redeploy did not produce a new deployment record"
+        ),
+        stdout="",
+    )
+    assert diagnostic["error_kind"] == "unknown_invoke_failure"
+
+    op_failed = sync_runner.diagnose_failure(
+        stderr="❌ openpanel: 1Password to Vault sync failed: Service Account token expired",
+        stdout="",
+    )
+    assert op_failed["error_kind"] == "onepassword_auth_failed"
+
+
+def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
+    monkeypatch, tmp_path
+) -> None:
+    sync_runner = _load_module(
+        "sync_runner_timeout_under_test",
+        IAC_RUNNER / "sync_runner.py",
+        monkeypatch,
+    )
+    seen_timeouts: list[int] = []
+
+    def fake_run(args, **kwargs):
+        if args[:3] == ["vault", "write", "-format=json"]:
+            return types.SimpleNamespace(
+                returncode=0, stdout='{"auth": {"client_token": "t"}}', stderr=""
+            )
+        seen_timeouts.append(kwargs["timeout"])
+        return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    spec = {
+        "mode": "fixed",
+        "action": "up",
+        "env": "staging",
+        "service": "todo_v4_15/app",
+        "timeout": 3300,
+    }
+    res = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")
+    assert res["success"] is True
+    assert seen_timeouts == [3420]

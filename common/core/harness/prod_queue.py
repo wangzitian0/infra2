@@ -143,6 +143,15 @@ def _staging_operation_holds_host(job: Mapping[str, Any]) -> bool:
     if not _production_operation_active(job):
         return False
     steps = job.get("steps") or ()
+    # Non-deploy `run_hook_slot` / `dry_run` jobs skip PEER_WAIT_STEP_NAME; they do not hold
+    # the host deploy lock even while `Operation phase` runs (#2305 false-block fix).
+    for step in steps:
+        if (
+            isinstance(step, Mapping)
+            and step.get("name") == PEER_WAIT_STEP_NAME
+            and str(step.get("conclusion") or "").lower() == "skipped"
+        ):
+            return False
     return any(
         isinstance(step, Mapping)
         and (
@@ -233,6 +242,27 @@ def has_active_production_operation(
 ) -> tuple[list[int], str]:
     """Return active production run IDs executing `operation` (not merely waiting on approval)."""
     return find_active_train_operations(root, target_env="production", runner=runner)
+
+
+def has_active_host_operation(
+    root: Path, *, runner: Runner = subprocess.run
+) -> tuple[list[int], str]:
+    """Return active Staging or Production train run IDs holding the shared VPS host."""
+    prod_ids, prod_err = find_active_train_operations(
+        root, target_env="production", runner=runner
+    )
+    if prod_err:
+        return [], prod_err
+    staging_ids, staging_err = find_active_train_operations(
+        root, target_env="staging", runner=runner
+    )
+    if staging_err:
+        return [], staging_err
+    seen: list[int] = []
+    for run_id in (*prod_ids, *staging_ids):
+        if run_id not in seen:
+            seen.append(run_id)
+    return seen, ""
 
 
 def wait_for_peer_train_operation(
