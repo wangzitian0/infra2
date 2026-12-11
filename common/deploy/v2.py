@@ -411,12 +411,14 @@ def _deploy_platform(
         service=service, env=type_spec.env, code_version=iac_sha, iac_ref=iac_sha
     )
     validate_deploy_target(target, spec)  # enforces env_shared / env legality
-    # A commit-tagged platform image (common.deploy.platform_images) must exist at the
-    # deploy commit before the runner pulls it. CI pushes it on each push to main.
+    # A dynamic-tag platform image (common.deploy.platform_images) must exist at the
+    # resolved tag (32-hex input hash for input_auto, full SHA for commit) before deploy.
     if spec.image_repositories:
+        from common.deploy.platform_images import wait_tag_for_service
+
         _wait_for_image_dependencies(
             spec,
-            iac_sha,
+            wait_tag_for_service(spec.key, iac_sha),
             timeout=opt.image_wait_seconds,
             poll_seconds=opt.image_poll_seconds,
         )
@@ -661,13 +663,15 @@ def _deploy_platform_batch(
         )
         _require_staging_first(spec, type_spec, opt)
         targets.append(target)
-    # Wait for every commit-tagged platform image before the runner deploys any service.
+    # Wait for every dynamic-tag platform image before the runner deploys any service.
+    from common.deploy.platform_images import wait_tag_for_service
+
     for service in services:
         spec = service_spec(service)
         if spec.image_repositories:
             _wait_for_image_dependencies(
                 spec,
-                iac_sha,
+                wait_tag_for_service(spec.key, iac_sha),
                 timeout=opt.image_wait_seconds,
                 poll_seconds=opt.image_poll_seconds,
             )

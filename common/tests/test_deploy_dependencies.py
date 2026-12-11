@@ -60,6 +60,30 @@ def test_own_dir_change_selects_only_that_service():
     assert affected == {"platform/openpanel"}
 
 
+def test_markdown_docs_never_fan_out_to_services():
+    assert service_key_from_path("platform/12.alerting/README.md") is None
+    assert (
+        service_key_from_path("finance_report/finance_report/10.app/NOTES.MD") is None
+    )
+    assert (
+        match_changed_services(
+            [
+                "platform/12.alerting/README.md",
+                "finance_report/finance_report/10.app/README.md",
+                "docs/ssot/README.md",
+            ],
+            manifest={},
+        )
+        == set()
+    )
+    decision = explain_fanout(
+        ["platform/12.alerting/README.md", "platform/12.alerting/compose.yaml"],
+        manifest={},
+    )
+    assert set(decision.selected) == {"platform/alerting"}
+    assert decision.dropped == ["platform/12.alerting/README.md"]
+
+
 def test_multiple_own_dir_changes():
     affected = match_changed_services(
         [

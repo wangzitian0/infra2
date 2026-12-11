@@ -49,6 +49,11 @@ def _app_roots() -> tuple[str, ...]:
     return roots or ("finance_report", "truealpha", "todo_v4_15")
 
 
+def _is_ignored_doc_path(file_path: str) -> bool:
+    """Markdown documentation edits never alter runtime containers or images."""
+    return str(file_path).strip().lower().endswith(".md")
+
+
 def service_key_from_path(file_path: str) -> str | None:
     """Map a changed file under a service directory to its service key.
 
@@ -58,8 +63,10 @@ def service_key_from_path(file_path: str) -> str | None:
     <app>/<app>/preview/...        -> <app>/preview
     bootstrap/<NN>.<svc>/...       -> bootstrap/<svc-with-dashes>
     bootstrap/templates/...        -> bootstrap/templates
-    Anything else (common/, tools/, docs/, repo root) -> None (no own-dir owner).
+    Anything else (common/, tools/, docs/, *.md, repo root) -> None (no own-dir owner).
     """
+    if _is_ignored_doc_path(file_path):
+        return None
     parts = file_path.split("/")
     if parts[0] == "platform" and len(parts) >= 2 and "." in parts[1]:
         return f"platform/{parts[1].split('.', 1)[1]}"

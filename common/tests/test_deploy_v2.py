@@ -1836,7 +1836,15 @@ def test_platform_batch_cli_routes_services_once(monkeypatch, capsys):
     assert rc == 0
     assert sent["services"] == ["platform/redis", "platform/alerting"]
     # The CLI passes its image wait flags to the batch.
-    assert waits == [("platform/alerting", SHA_IAC, {"timeout": 7, "poll_seconds": 2})]
+    from common.deploy.platform_images import PLATFORM_IMAGES, expected_tag
+
+    assert waits == [
+        (
+            "platform/alerting",
+            expected_tag(PLATFORM_IMAGES["alerting"]),
+            {"timeout": 7, "poll_seconds": 2},
+        )
+    ]
     output = json.loads(capsys.readouterr().out)
     assert output["service"] == ["platform/redis", "platform/alerting"]
     assert output["backend"] == "iac-runner"
@@ -1940,7 +1948,10 @@ ALERTING_IMAGE = "ghcr.io/wangzitian0/infra2-alerting"
 
 
 def test_platform_alerting_waits_for_its_commit_image_before_the_runner(monkeypatch):
-    """The alerting compose runs `infra2-alerting:${INFRA_IAC_REF:?}` (#1822)."""
+    """The alerting compose runs `infra2-alerting:${INFRA_ALERTING_IMAGE_TAG:?}` (#1822)."""
+    from common.deploy.platform_images import PLATFORM_IMAGES, expected_tag
+
+    expected_alerting_tag = expected_tag(PLATFORM_IMAGES["alerting"])
     order = []
 
     def fake_wait(spec, image_ref, **kw):
@@ -1966,13 +1977,16 @@ def test_platform_alerting_waits_for_its_commit_image_before_the_runner(monkeypa
         deps=DeployDeps(client=object(), domain="zitian.party"),
     )
     assert order == [
-        ("wait", "platform/alerting", (ALERTING_IMAGE,), SHA_IAC),
+        ("wait", "platform/alerting", (ALERTING_IMAGE,), expected_alerting_tag),
         ("trigger", SHA_IAC),
     ]
 
 
 def test_platform_alerting_fails_closed_without_its_commit_image(monkeypatch):
-    """A missing commit tag stops the deploy before the runner gets a request."""
+    """A missing input_auto tag stops the deploy before the runner gets a request."""
+    from common.deploy.platform_images import PLATFORM_IMAGES, expected_tag
+
+    expected_alerting_tag = expected_tag(PLATFORM_IMAGES["alerting"])
     trigger = []
     seen = []
 
@@ -1986,7 +2000,9 @@ def test_platform_alerting_fails_closed_without_its_commit_image(monkeypatch):
     monkeypatch.setattr(
         dv2, "trigger_platform_deploy", lambda **kw: trigger.append(kw) or {}
     )
-    with pytest.raises(RuntimeError, match=f"missing {ALERTING_IMAGE}:{SHA_IAC}"):
+    with pytest.raises(
+        RuntimeError, match=f"missing {ALERTING_IMAGE}:{expected_alerting_tag}"
+    ):
         deploy_v2(
             service="platform/alerting",
             deploy_type="staging",
@@ -1994,11 +2010,14 @@ def test_platform_alerting_fails_closed_without_its_commit_image(monkeypatch):
             options=DeployOptions(image_wait_seconds=0, image_poll_seconds=0),
             deps=DeployDeps(client=object(), domain="zitian.party"),
         )
-    assert seen == [(ALERTING_IMAGE, SHA_IAC)]
+    assert seen == [(ALERTING_IMAGE, expected_alerting_tag)]
     assert trigger == []
 
 
 def test_platform_batch_waits_for_alerting_before_any_service(monkeypatch):
+    from common.deploy.platform_images import PLATFORM_IMAGES, expected_tag
+
+    expected_alerting_tag = expected_tag(PLATFORM_IMAGES["alerting"])
     trigger = []
     waits = []
     monkeypatch.setattr(dv2, "resolve_to_sha", lambda ref, **kw: SHA_IAC)
@@ -2020,7 +2039,7 @@ def test_platform_batch_waits_for_alerting_before_any_service(monkeypatch):
     assert waits == [
         (
             "platform/alerting",
-            SHA_IAC,
+            expected_alerting_tag,
             {"timeout": 7, "poll_seconds": 2},
         )
     ]

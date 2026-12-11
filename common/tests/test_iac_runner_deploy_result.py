@@ -2534,6 +2534,7 @@ def test_sync_runner_own_dir_services_matches_service_key_from_path(
     )
     sample_paths = [
         "platform/12.alerting/compose.yaml",
+        "platform/12.alerting/README.md",
         "finance_report/finance_report/01.app/compose.yaml",
         "truealpha/truealpha/01.app/compose.yaml",
         "bootstrap/06.iac_runner/compose.yaml",

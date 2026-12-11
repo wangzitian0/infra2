@@ -182,8 +182,8 @@ jobs:
         if: matrix.kind != 'check'
         run: |
           digest="$(docker buildx imagetools inspect "$IMAGE" | awk '/^Digest:/ {print $2; exit}')"
-          if [ "$KIND" = "commit" ]; then
-            echo "published: $IMAGE@$digest (the compose names the commit tag; no pin)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$KIND" = "commit" ] || [ "$KIND" = "input_auto" ]; then
+            echo "published: $IMAGE@$digest (the compose names the $KIND tag; no pin)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "pin: $IMAGE@$digest" | tee -a "$GITHUB_STEP_SUMMARY"

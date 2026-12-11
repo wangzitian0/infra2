@@ -8,7 +8,7 @@ The tag is the first ``TAG_LENGTH`` hex characters of the input hash: the sha256
 ``<repo-relative path>:<sha256 of bytes>`` of the Dockerfile and of each file that it
 copies (the file set of the config hash, ``config_hash._dockerfile_copy_sources``).
 
-An image has one of two tag kinds (``PlatformImage.tag_kind``):
+An image has one of three tag kinds (``PlatformImage.tag_kind``):
 
 - ``inputs``: the compose pins ``<repository>:<tag>@sha256:<digest>``. ``pin_problems`` fails
   when the pinned tag is not the tag of the files in this checkout, so a Dockerfile edit
@@ -17,7 +17,12 @@ An image has one of two tag kinds (``PlatformImage.tag_kind``):
 - ``commit``: the tag is the full infra2 commit SHA. The compose names
   ``<repository>:${INFRA_IAC_REF:?}``; the deploy issues ``INFRA_IAC_REF``, the commit that it
   deploys (``common/deploy/sync_pipeline.py``). CI builds the tag on each push to ``main``.
-  No PR edits a pin. Use it for an image that copies files that most PRs change.
+  No PR edits a pin.
+- ``input_auto``: the tag is the 32-hex input-file hash (same formula as ``inputs``), without
+  requiring a manual digest pin in compose. The compose names
+  ``<repository>:${<env_var>:?}``; the deploy issues ``<env_var>=<expected_tag>`` and waits
+  for ``<expected_tag>``. CI skips rebuild+push whenever GHCR already has that input tag,
+  avoiding unnecessary image pulls on unrelated commits.
 
 CI pushes a tag only when GHCR does not have it, so a tag holds one image.
 """
@@ -26,9 +31,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,7 +48,7 @@ from common.deploy.yaml_text import safe_load_text
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = "ghcr.io/wangzitian0"
 TAG_LENGTH = 32
-TAG_KINDS = ("inputs", "commit")
+TAG_KINDS = ("inputs", "commit", "input_auto")
 # The compose tag of a ``commit`` image. ``:?`` stops `docker compose` when the deploy
 # issues no INFRA_IAC_REF, so the stack never pulls another tag.
 COMMIT_TAG = "${INFRA_IAC_REF:?}"
@@ -57,17 +66,25 @@ class PlatformImage:
     compose: str  # repo-relative compose file that pins the image
     services: tuple[str, ...]  # compose services that run the image
     tag_kind: str = "inputs"  # one of TAG_KINDS
+    env_var: str = ""  # required when tag_kind == "input_auto"
 
     def __post_init__(self) -> None:
         if self.tag_kind not in TAG_KINDS:
             raise ValueError(
                 f"{self.key}: tag_kind {self.tag_kind!r} is not in {TAG_KINDS}"
             )
+        if self.tag_kind == "input_auto" and not self.env_var:
+            raise ValueError(f"{self.key}: tag_kind 'input_auto' requires env_var")
 
     @property
     def commit_ref(self) -> str:
         """The exact compose image value of a ``commit`` image."""
         return f"{self.repository}:{COMMIT_TAG}"
+
+    @property
+    def auto_ref(self) -> str:
+        """The exact compose image value of an ``input_auto`` image."""
+        return f"{self.repository}:${{{self.env_var}:?}}"
 
     @property
     def pin_re(self) -> re.Pattern[str]:
@@ -90,7 +107,8 @@ PLATFORM_IMAGES: dict[str, PlatformImage] = {
         ),
         # The image copies only the runtime alerting/core/observability/security packages,
         # runtime deploy helpers, and probe-runner tools (excluding common/tests and
-        # rollout/reconcile tooling). The commit tag needs no pin edit (#1822, #2193).
+        # rollout/reconcile tooling). input_auto uses the 32-hex input hash so unrelated
+        # commits reuse the existing GHCR image without rebuilding or pulling (#1822, #2193).
         PlatformImage(
             key="alerting",
             repository=f"{REGISTRY}/infra2-alerting",
@@ -98,16 +116,17 @@ PLATFORM_IMAGES: dict[str, PlatformImage] = {
             context=".",
             compose="platform/12.alerting/compose.yaml",
             services=("feishu-alert-bridge", "infra-probe-runner"),
-            tag_kind="commit",
+            tag_kind="input_auto",
+            env_var="INFRA_ALERTING_IMAGE_TAG",
         ),
     )
 }
 
 
 def commit_image_repositories(service_id: str) -> tuple[str, ...]:
-    """GHCR repositories of the ``commit`` images that the stack of ``service_id`` runs.
+    """GHCR repositories of dynamic-tag images (``commit`` / ``input_auto``) run by ``service_id``.
 
-    The deploy waits until each repository has the tag of the deploy commit
+    The deploy waits until each repository exposes the resolved deploy tag
     (``ServiceSpec.image_repositories``, ``preflight._wait_for_image_dependencies``).
     """
     from common.deploy.dependencies import service_key_from_path
@@ -115,7 +134,7 @@ def commit_image_repositories(service_id: str) -> tuple[str, ...]:
     return tuple(
         image.repository
         for image in PLATFORM_IMAGES.values()
-        if image.tag_kind == "commit"
+        if image.tag_kind in ("commit", "input_auto")
         and service_key_from_path(image.compose) == service_id
     )
 
@@ -146,6 +165,76 @@ def input_hash(image: PlatformImage, root: Path = REPO_ROOT) -> str:
 
 def expected_tag(image: PlatformImage, root: Path = REPO_ROOT) -> str:
     return input_hash(image, root)[:TAG_LENGTH]
+
+
+def expected_tag_for_ref(
+    image: PlatformImage, git_ref: str, root: Path = REPO_ROOT
+) -> str:
+    """Compute ``expected_tag`` from the tree at ``git_ref``, falling back to ``root``."""
+    resolved_root = root.resolve()
+    ref_clean = str(git_ref or "").strip()
+    if not ref_clean or not (resolved_root / ".git").exists():
+        return expected_tag(image, resolved_root)
+    ref_proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref_clean}^{{commit}}"],
+        cwd=resolved_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ref_proc.returncode != 0:
+        return expected_tag(image, resolved_root)
+    target_sha = ref_proc.stdout.strip().lower()
+    head_proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        cwd=resolved_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head_proc.returncode == 0 and head_proc.stdout.strip().lower() == target_sha:
+        return expected_tag(image, resolved_root)
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", target_sha],
+        cwd=resolved_root,
+        capture_output=True,
+        check=False,
+    )
+    if archive.returncode != 0:
+        return expected_tag(image, resolved_root)
+    with tempfile.TemporaryDirectory(prefix="platform-image-ref-") as tmp:
+        tmp_path = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tf:
+            tf.extractall(tmp_path, filter="fully_trusted")
+        return expected_tag(image, tmp_path)
+
+
+def auto_image_env(
+    service_id: str | None = None, root: Path = REPO_ROOT
+) -> dict[str, str]:
+    """Environment variables carrying 32-hex input tags for ``input_auto`` images."""
+    from common.deploy.dependencies import service_key_from_path
+
+    return {
+        image.env_var: expected_tag(image, root)
+        for image in PLATFORM_IMAGES.values()
+        if image.tag_kind == "input_auto"
+        and image.env_var
+        and (service_id is None or service_key_from_path(image.compose) == service_id)
+    }
+
+
+def wait_tag_for_service(service_id: str, iac_sha: str, root: Path = REPO_ROOT) -> str:
+    """Return the image tag ``deploy_v2`` waits on for ``service_id`` at ``iac_sha``."""
+    from common.deploy.dependencies import service_key_from_path
+
+    for image in PLATFORM_IMAGES.values():
+        if (
+            image.tag_kind == "input_auto"
+            and service_key_from_path(image.compose) == service_id
+        ):
+            return expected_tag_for_ref(image, iac_sha, root)
+    return iac_sha
 
 
 def pinned_refs(image: PlatformImage, root: Path = REPO_ROOT) -> dict[str, str]:
@@ -179,6 +268,10 @@ def pin_problems(root: Path = REPO_ROOT) -> list[str]:
             if image.tag_kind == "commit":
                 if ref != image.commit_ref:
                     problems.append(f"{where} image {ref!r} is not {image.commit_ref}")
+                continue
+            if image.tag_kind == "input_auto":
+                if ref != image.auto_ref:
+                    problems.append(f"{where} image {ref!r} is not {image.auto_ref}")
                 continue
             match = image.pin_re.match(ref)
             if not match:
@@ -233,11 +326,25 @@ def build_matrix(
             "compose": image.compose,
             "pinned_digest": "",
         }
-        if image.tag_kind == "commit":
+        if image.tag_kind in ("commit", "input_auto"):
             if commit:
-                rows.append(
-                    {**row, "kind": "commit", "image": f"{image.repository}:{commit}"}
-                )
+                if image.tag_kind == "input_auto":
+                    tag = expected_tag_for_ref(image, commit, root)
+                    rows.append(
+                        {
+                            **row,
+                            "kind": "input_auto",
+                            "image": f"{image.repository}:{tag}",
+                        }
+                    )
+                else:
+                    rows.append(
+                        {
+                            **row,
+                            "kind": "commit",
+                            "image": f"{image.repository}:{commit}",
+                        }
+                    )
             elif check and changed is not None:
                 inputs = {
                     path.relative_to(root.resolve()).as_posix()
