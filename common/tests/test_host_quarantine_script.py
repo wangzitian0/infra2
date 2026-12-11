@@ -301,7 +301,7 @@ def test_second_batch_data_litter_quarantined(tmp_path: Path) -> None:
     assert "/data/truealpha/ingest (legacy_host_ingest_venv)" in out
     assert "/data/platform/activepieces (retired_activepieces_data_dir)" in out
     assert (
-        "/data/platform/openpanel-staging (prod_only_service_staging_leftover)" in out
+        "/data/platform/openpanel-staging (env_shared_service_staging_leftover)" in out
     )
     assert (
         "/data/bootstrap/1password_dbreset_backup_20260609T132132Z (legacy_1password_upgrade_backup)"

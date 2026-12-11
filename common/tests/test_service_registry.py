@@ -19,7 +19,7 @@ def test_reader_extracts_known_deployer_facts() -> None:
     attrs = reg.service_attrs()
 
     signoz = attrs["platform/signoz"]
-    assert signoz.prod_only is True
+    assert signoz.env_shared is True
     # Infra-014 follow-up: SigNoz routing is Dokploy-managed again. The base flow
     # registers the Web UI domain from subdomain="signoz", and deploy.py registers the
     # second otel-collector ingest domain via an extra ensure_domains call. No
@@ -27,11 +27,11 @@ def test_reader_extracts_known_deployer_facts() -> None:
     assert signoz.subdomain == "signoz"
 
     authentik = attrs["platform/authentik"]
-    assert authentik.prod_only is False
+    assert authentik.env_shared is False
     assert authentik.subdomain == "sso"
 
     postgres = attrs["platform/postgres"]
-    assert postgres.prod_only is False
+    assert postgres.env_shared is False
     assert postgres.subdomain is None
 
     app = attrs["finance_report/app"]
@@ -122,8 +122,8 @@ def test_sync_runner_service_set_is_derived_not_hand_listed() -> None:
     assert {"_all_services", "_service_task_map"} <= functions
 
 
-def test_shared_services_are_the_prod_only_set() -> None:
-    """shared (single-instance) services are exactly the prod_only ones."""
+def test_shared_services_are_the_env_shared_set() -> None:
+    """shared (single-instance) services are exactly the env_shared ones."""
     assert reg.shared_services() == {
         "platform/signoz",
         "platform/clickhouse",
@@ -149,7 +149,7 @@ services:
 
 
 def _restart_after_tree(
-    tmp_path, monkeypatch, restart_after: str, *, prod_only: bool = False
+    tmp_path, monkeypatch, restart_after: str, *, env_shared: bool = False
 ) -> None:
     """A two-service registry: platform/redis and a platform/queue that declares
     `restart_after = (<restart_after>,)` against its own compose file."""
@@ -162,7 +162,7 @@ def _restart_after_tree(
         "class QueueDeployer(Deployer):\n"
         "    service = 'queue'\n"
         "    compose_path = 'platform/30.queue/compose.yaml'\n"
-        f"    prod_only = {prod_only}\n"
+        f"    env_shared = {env_shared}\n"
         f"    restart_after = ({restart_after},)\n"
     )
     monkeypatch.setattr(reg, "_LAYERS", {"platform": platform})
@@ -187,14 +187,14 @@ def test_restart_after_resolves_container_names_per_environment(
     assert reg.restart_after_containers("platform/postgres", "production", "") == {}
 
 
-def test_a_prod_only_dependent_is_restarted_only_in_production(
+def test_a_env_shared_dependent_is_restarted_only_in_production(
     tmp_path, monkeypatch
 ) -> None:
     _restart_after_tree(
         tmp_path,
         monkeypatch,
         "RestartAfterFacet(dependency='platform/redis', services=('api',))",
-        prod_only=True,
+        env_shared=True,
     )
     assert reg.restart_after_containers("platform/redis", "production", "") == {
         "platform/queue": ("platform-queue-api",)
@@ -258,7 +258,7 @@ def test_restart_after_fails_closed_at_registry_load(
 def test_redis_dependents_are_the_services_that_break_on_a_redis_recreate() -> None:
     """#726 / #713: OpenPanel api + worker (EVALSHA without NOSCRIPT recovery) and the
     Authentik worker. Names come from each dependent's compose, per environment;
-    OpenPanel is prod_only, so a staging Redis restarts only Authentik's worker."""
+    OpenPanel is env_shared, so a staging Redis restarts only Authentik's worker."""
     from common.deploy.in_service import container_names
 
     def names(compose: str, suffix: str, *services: str) -> tuple[str, ...]:

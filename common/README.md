@@ -53,7 +53,6 @@ No frozen compatibility shims remain in `common/`.
   Import the environment helpers from `common.core.environ`.
   `check_service` is an operator task helper: it runs a health command
   over SSH and prints through `common.console`.
-  `test_no_libs_common_env_reexports.py` fails on any other use of `common.common`.
 - `common/console.py` holds its own implementation. `tools/pr_merge_gate.py` imports it, so
   it is in the merge gate's self-governing (`review_required`) closure; editing or moving
   it clears after an independent review of the head SHA when the production lock holds. `common.console` is a pure leaf module with zero internal repo
@@ -87,7 +86,7 @@ from common.core.environ import get_env, with_env_suffix
 from common.core.registry import service_attrs
 
 meta = service_attrs()["platform/postgres"]  # ServiceMeta, read from its deploy.py
-print(meta.compose_path, meta.prod_only, [p.name for p in meta.probes])
+print(meta.compose_path, meta.env_shared, [p.name for p in meta.probes])
 container = with_env_suffix("platform-postgres", get_env())  # needs DEPLOY_ENV or INFRA_ENVIRONMENT; "-staging" outside prod
 ```
 

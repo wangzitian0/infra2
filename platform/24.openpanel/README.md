@@ -81,7 +81,7 @@ compose `environment:`.
 ## Monitoring
 
 `deploy.py` declares the probes that `platform/12.alerting` runs from every
-environment (OpenPanel is `prod_only`, so the targets carry no suffix). Severity
+environment (OpenPanel is `env_shared`, so the targets carry no suffix). Severity
 follows [ops.observability §3/§5](../../docs/ssot/ops.observability.md#3-告警分级-severity):
 
 | Probe | Severity | Why |

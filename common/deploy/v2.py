@@ -408,7 +408,7 @@ def _deploy_platform(
     target = make_deploy_target(
         service=service, env=type_spec.env, code_version=iac_sha, iac_ref=iac_sha
     )
-    validate_deploy_target(target, spec)  # enforces prod_only / env legality
+    validate_deploy_target(target, spec)  # enforces env_shared / env legality
     # A commit-tagged platform image (common.deploy.platform_images) must exist at the
     # deploy commit before the runner pulls it. CI pushes it on each push to main.
     if spec.image_repositories:
@@ -587,7 +587,7 @@ def _require_staging_first(
 
     A service that only production runs has no Staging deploy (#2181).
     """
-    if service.prod_only or not env_config(deploy_type.env).requires_staging_first:
+    if service.env_shared or not env_config(deploy_type.env).requires_staging_first:
         return
     if options.staging_validated:
         return

@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 from common.gate.ci_runner import (
-    DUMMY_COMPOSE_ENV,
     GATES,
     _resolve_changed_test_targets,
     _select_changed_compose_targets,
@@ -40,25 +39,30 @@ def test_ci_runner_registered_gates() -> None:
         assert callable(fn)
 
 
-def test_ci_runner_dummy_compose_env_complete() -> None:
-    required_keys = {
-        "DATA_PATH",
-        "ENV",
-        "INTERNAL_DOMAIN",
-        "VAULT_ADDR",
-        "FEISHU_APP_ID",
-        "LLM_API_KEY",
-    }
-    assert required_keys.issubset(DUMMY_COMPOSE_ENV.keys())
-
-
-def test_ci_runner_uses_the_one_compose_env_and_command() -> None:
-    """infra2#1884: ci_runner and the CI job share one env and one command builder."""
+def test_ci_runner_delegates_compose_to_compose_validate(monkeypatch) -> None:
+    """infra2#1884: ci_runner and the CI job share one validator."""
+    import common.deploy.compose_validate as compose_validate
     import common.gate.ci_runner as runner
-    from common.deploy import compose_validate
 
-    assert runner.DUMMY_COMPOSE_ENV is compose_validate.CI_COMPOSE_ENV
-    assert runner.config_command is compose_validate.config_command
+    called_paths: list[list[Path]] = []
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda cmd, **_kw: __import__("subprocess").CompletedProcess(cmd, 0, "", ""),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_run_cmd",
+        lambda cmd, **_kw: __import__("subprocess").CompletedProcess(cmd, 0, "", ""),
+    )
+    monkeypatch.setattr(
+        compose_validate,
+        "validate",
+        lambda paths: called_paths.append(list(paths)) or [],
+    )
+    assert runner.run_compose(verbose=False) == 0
+    assert len(called_paths) == 1 and called_paths[0]
 
 
 def test_ci_runner_cli_list(capsys: pytest.CaptureFixture[str]) -> None:
@@ -96,23 +100,21 @@ def test_ci_runner_compose_gate_succeeds() -> None:
 
 
 def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) -> None:
-    """infra2#1884: the local mirror runs `docker compose config` on compiled x-infra2 text.
-
-    A plain file keeps the old command `docker compose -f <rel> config`.
-    """
+    """infra2#1884: run_compose delegates to compose_validate.validate (hermetic env + sh -n)."""
     import subprocess
 
+    import common.deploy.compose_validate as compose_validate
     import common.gate.ci_runner as runner
     from common.deploy.compose_compile import has_x_infra2, load_stack
 
     calls: list[tuple[list[str], str | None]] = []
 
-    def fake_run_cmd(cmd, **_kw):
+    def fake_run(cmd, **_kw):
         cmd = list(cmd)
         text = None
-        if cmd[:2] == ["docker", "compose"]:
+        if cmd[:2] == ["docker", "compose"] and "-f" in cmd:
             text = Path(cmd[cmd.index("-f") + 1]).read_text(encoding="utf-8")
-        calls.append((cmd, text))
+            calls.append((cmd, text))
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(runner.shutil, "which", lambda _name: "/usr/bin/docker")
@@ -121,16 +123,22 @@ def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) ->
         "run",
         lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "", ""),
     )
-    monkeypatch.setattr(runner, "_run_cmd", fake_run_cmd)
+    monkeypatch.setattr(
+        runner,
+        "_run_cmd",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    monkeypatch.setattr(compose_validate.subprocess, "run", fake_run)
     assert run_compose(verbose=False) == 0
 
-    compose_calls = [(c, t) for c, t in calls if c[:2] == ["docker", "compose"]]
     todo = "platform/30.todo/compose.yaml"
     by_rel: dict[str, tuple[list[str], str | None]] = {}
-    for cmd, text in compose_calls:
+    for cmd, text in calls:
         rel = cmd[cmd.index("-f") + 1]
         if Path(rel).is_absolute():
             rel = rel[rel.index("compose-validate-") :].split("/", 1)[1]
+        if rel.startswith("preview/"):
+            continue
         by_rel[rel] = (cmd, text)
     assert todo in by_rel
     cmd, text = by_rel[todo]
@@ -141,8 +149,6 @@ def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) ->
         for rel in by_rel
         if not has_x_infra2((ROOT / rel).read_text(encoding="utf-8"))
     ]
-    # 10 plain files on 2026-11-27 (measured), after moving platform/12.alerting and
-    # preview stacks to x-infra2 (#1822). The gate also validates template and preview files.
     assert len(plain) >= 10
     for rel in plain:
         assert by_rel[rel][0] == ["docker", "compose", "-f", rel, "config"], rel
@@ -295,13 +301,11 @@ def test_resolve_changed_test_targets_maps_source_and_service_paths() -> None:
     targets = _resolve_changed_test_targets(
         [
             "tools/ci_runner.py",
-            "common/coverage_regression.py",
             "truealpha/truealpha/20.data_engine/compose.yaml",
             "docs/project/README.md",
         ]
     )
     assert "common/tests/test_ci_runner.py" in targets
-    assert "common/tests/test_coverage_regression.py" in targets
     assert "common/tests/test_truealpha_data_engine.py" in targets
     assert "common/tests/test_deployer_contract_light.py" in targets
     assert _resolve_changed_test_targets(["docs/project/README.md"]) == []

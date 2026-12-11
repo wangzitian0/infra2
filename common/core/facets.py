@@ -56,10 +56,10 @@ from dataclasses import dataclass
 # The literal ``${ENV_SUFFIX}`` placeholder used inside per-environment probe
 # targets. Facets keep it symbolic (so declarations stay env-neutral and the
 # env-isolation lint semantics survive the migration off compose.yaml); the
-# alerting deployer resolves it from the deploy env at render time. prod_only
+# alerting deployer resolves it from the deploy env at render time. env_shared
 # services deliberately do NOT carry it (single shared prod instance — a
 # suffixed host never exists and would be a permanent false-positive alert);
-# that rule is enforced from the registry's ``prod_only`` fact, not comments.
+# that rule is enforced from the registry's ``env_shared`` fact, not comments.
 ENV_SUFFIX_PLACEHOLDER = "${ENV_SUFFIX}"
 
 
@@ -112,7 +112,7 @@ class PublicRouteFacet:
     ``https://{subdomain}{ENV_DOMAIN_SUFFIX}.{INTERNAL_DOMAIN}{path}`` with
     probe name ``{service}-public-route`` — into ``PUBLIC_ROUTE_PROBE_SPECS``
     (see ``common.observability.probe_specs.render_public_route_spec_text``). Environment
-    rules come from registry facts, not repetition: ``prod_only`` services
+    rules come from registry facts, not repetition: ``env_shared`` services
     render for production only (their staging host never exists — infra2#307),
     and non-production renders downgrade to ``warning`` severity (a broken
     staging route is not a page-worthy production incident), matching the
@@ -254,7 +254,7 @@ class RestartAfterFacet:
     ``container_name`` with ``${ENV_SUFFIX}`` resolved for the environment, so no
     per-environment literal exists. The registry fails closed at load on an unknown
     ``dependency`` or a service key the compose does not declare with a
-    ``container_name``. A ``prod_only`` dependent is restarted only after the
+    ``container_name``. A ``env_shared`` dependent is restarted only after the
     production dependency — it has no instance anywhere else.
     """
 

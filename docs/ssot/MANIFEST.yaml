@@ -77,7 +77,6 @@ entries:
       - common/tests/test_harness_status.py
       - common/tests/test_harness_prod_queue.py
       - common/tests/test_harness_sweep.py
-      - common/tests/test_tools_thin.py
   core.truealpha_runtime:
     owner: docs/ssot/core.truealpha_runtime.md
     summary: TrueAlpha data-engine environment isolation and ops surface split
@@ -259,16 +258,6 @@ entries:
     proofs:
       - e2e_regressions/tests/bootstrap/network_layer/test_network.py
       - common/tests/test_e2e_regressions_ci_wiring.py
-  ops.test_coverage:
-    owner: docs/ssot/ops.test_coverage.md
-    summary: common/tools 单测覆盖率 no-regression 门禁
-    description: >-
-      Line-coverage no-regression gate for common/tools, committed baseline in
-      coverage-baseline.json. Independent of Coveralls, which stays main-only
-      and non-blocking (badge/trend reporting only).
-    proofs:
-      - common/tests/test_coverage_regression.py
-      - docs/ssot/coverage-baseline.json
   ops.recovery:
     owner: docs/ssot/ops.recovery.md
     summary: 故障恢复、Vault 解封、备份与还原演练

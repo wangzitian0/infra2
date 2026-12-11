@@ -2,38 +2,15 @@
 
 from __future__ import annotations
 
-import json
-import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from xml.etree import ElementTree
 
 from common.core._sdk_wire import _yaml, parse_iso_utc
 
-_GATE_ID_RE = re.compile(r"\A[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+\Z")
-_REQUIRED_GATE_FIELDS = ("id", "stage", "task_category", "workflow", "job")
-
-SPEC_VERSION = "1.0.0"
-GATE_WALL_CLOCK_BUDGET_S = 90
-SOFT_WARN_S = 75
-MAX_SINGLE_TEST_S = 30
-TARGET_PER_SHARD_S = 45
-SHARD_MIN = 2
-SHARD_MAX = 8
-
-BANNED_IN_GATE_PATTERNS = (
-    "benchmark",
-    "make bench",
-    "reconciliation",
-    "full_recon",
-    "full_reconcile",
-    "soak_test",
-)
-BANNED_GATE_MARKERS = ("benchmark", "slow", "reconciliation", "full_recon")
 GATE_EXEMPT_RE = re.compile(r"#\s*gate-exempt:\s*(\S.*)")
 _JOB_KEY_RE = re.compile(r"^  ([A-Za-z_][\w-]*):\s*$")
 _BLOCK_SCALAR_RE = re.compile(r":\s*[|>][+-]?\d*\s*$")
@@ -62,10 +39,6 @@ def _parse_workflow(path: str | Path) -> tuple[dict, str, str | None]:
 def read_workflow(path: str | Path) -> tuple[dict, str]:
     parsed, source, _ = _parse_workflow(path)
     return parsed, source
-
-
-def workflow_read_error(path: str | Path) -> str | None:
-    return _parse_workflow(path)[2]
 
 
 def load_workflow(path: str | Path) -> dict:
@@ -237,119 +210,12 @@ def defanged_steps(workflow: dict, job_id: str, source: str = "") -> list[str]:
     return out
 
 
-EPSILON = 1e-6
-
-
-class CoverageArtifactMissing(RuntimeError):
-    """Expected Cobertura XML file is missing or malformed."""
-
-
-class CoverageBaselineInvalid(RuntimeError):
-    """Committed coverage baseline file is malformed."""
-
-
-def read_coverage_summary(xml_path: Path) -> dict[str, float | int]:
-    if not xml_path.is_file():
-        raise CoverageArtifactMissing(
-            f"required coverage artifact is missing ({xml_path})"
-        )
-    try:
-        root = ElementTree.parse(xml_path).getroot()
-        valid, covered = (
-            int(root.attrib["lines-valid"]),
-            int(root.attrib["lines-covered"]),
-        )
-    except (ElementTree.ParseError, KeyError, ValueError) as exc:
-        raise CoverageArtifactMissing(
-            f"{xml_path} is not a valid Cobertura report: {exc}"
-        ) from exc
-    return {
-        "lines_valid": valid,
-        "lines_covered": covered,
-        "line_rate": covered / valid if valid else 0.0,
-    }
-
-
-def load_baseline(baseline_path: Path) -> dict[str, float | int] | None:
-    if not baseline_path.is_file():
-        return None
-    try:
-        data = json.loads(baseline_path.read_text(encoding="utf-8"))
-        return {
-            "lines_valid": int(data["lines_valid"]),
-            "lines_covered": int(data["lines_covered"]),
-            "line_rate": float(data["line_rate"]),
-        }
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-        raise CoverageBaselineInvalid(
-            f"{baseline_path} is not a valid baseline: {exc}"
-        ) from exc
-
-
-def write_baseline(baseline_path: Path, summary: dict[str, float | int]) -> None:
-    baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "line_rate": round(summary["line_rate"], 6),
-        "lines_covered": summary["lines_covered"],
-        "lines_valid": summary["lines_valid"],
-    }
-    baseline_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-
-
-def check_no_regression(
-    current: dict[str, float | int], baseline: dict[str, float | int] | None
-) -> tuple[bool, str]:
-    cur_pct = current["line_rate"] * 100
-    if baseline is None:
-        return True, f"no committed baseline yet; current line coverage {cur_pct:.2f}%"
-    base_pct = baseline["line_rate"] * 100
-    if current["line_rate"] + EPSILON < baseline["line_rate"]:
-        return False, (
-            f"line coverage regressed: {cur_pct:.2f}% "
-            f"(covered {current['lines_covered']}/{current['lines_valid']}) < "
-            f"baseline {base_pct:.2f}% "
-            f"(covered {baseline['lines_covered']}/{baseline['lines_valid']})"
-        )
-    return True, f"line coverage {cur_pct:.2f}% >= baseline {base_pct:.2f}%"
-
-
-_GITHUB_OUTPUT_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_DEFAULT_OUTPUT_ENV = "_".join(("GITHUB", "OUTPUT"))
-
-
 def parse_github_time(value: str | None) -> datetime | None:
     return (
         None
         if value is None or not value.strip()
         else parse_iso_utc(value, allow_naive=True)
     )
-
-
-def write_github_output(
-    values: Mapping[str, str],
-    *,
-    output_path: str | Path | None = None,
-    output_env: str = _DEFAULT_OUTPUT_ENV,
-) -> None:
-    resolved_path = (
-        str(output_path) if output_path is not None else os.getenv(output_env)
-    )
-    if not resolved_path:
-        return
-    for key in values:
-        if not isinstance(key, str) or not _GITHUB_OUTPUT_KEY_RE.fullmatch(key):
-            raise ValueError(f"invalid GitHub output key: {key!r}")
-    with open(resolved_path, "a", encoding="utf-8") as handle:
-        for key, value in values.items():
-            if "\n" not in value and "\r" not in value:
-                print(f"{key}={value}", file=handle)
-                continue
-            delim = f"INFRA2_SDK_OUTPUT_{os.urandom(16).hex()}"
-            while delim in value.splitlines():
-                delim = f"INFRA2_SDK_OUTPUT_{os.urandom(16).hex()}"
-            print(f"{key}<<{delim}\n{value}\n{delim}", file=handle)
 
 
 @lru_cache(maxsize=1)
@@ -370,74 +236,18 @@ def load_delivery_stages(path: str | Path | None = None) -> dict[str, dict]:
     return mapping
 
 
-def validate_gate(
-    raw: dict, *, stage_ids: set[str], id_prefix: str | None = None
-) -> list[str]:
-    errors = [
-        f"missing required field {f!r}"
-        for f in _REQUIRED_GATE_FIELDS
-        if not str(raw.get(f, "")).strip()
-    ]
-    gate_id = str(raw.get("id", ""))
-    if gate_id and not _GATE_ID_RE.match(gate_id):
-        errors.append(f"gate id {gate_id!r} must match {_GATE_ID_RE.pattern}")
-    if id_prefix and gate_id and not gate_id.startswith(id_prefix):
-        errors.append(f"gate id {gate_id!r} must carry the repo prefix {id_prefix!r}")
-    stage = raw.get("stage")
-    if stage and stage not in stage_ids:
-        errors.append(f"unknown stage {stage!r}")
-    return errors
-
-
-def validate_inventory(
-    gates: list[dict], *, stage_ids: set[str], id_prefix: str | None = None
-) -> dict[str, object]:
-    errors: list[str] = []
-    seen: set[str] = set()
-    for idx, gate in enumerate(gates):
-        errors.extend(
-            f"gate[{idx}] ({gate.get('id', '?')}): {err}"
-            for err in validate_gate(gate, stage_ids=stage_ids, id_prefix=id_prefix)
-        )
-        gate_id = str(gate.get("id", ""))
-        if gate_id in seen:
-            errors.append(f"duplicate gate id {gate_id!r}")
-        elif gate_id:
-            seen.add(gate_id)
-    return {"errors": errors, "ids": sorted(seen)}
-
-
 def validate_manifest_offline(manifest: Any) -> list[str]:
     return list(manifest.validate_offline())
 
 
 __all__ = [
-    "BANNED_GATE_MARKERS",
-    "BANNED_IN_GATE_PATTERNS",
-    "CoverageArtifactMissing",
-    "CoverageBaselineInvalid",
-    "EPSILON",
     "GATE_EXEMPT_RE",
-    "GATE_WALL_CLOCK_BUDGET_S",
-    "MAX_SINGLE_TEST_S",
-    "SHARD_MAX",
-    "SHARD_MIN",
-    "SOFT_WARN_S",
-    "SPEC_VERSION",
     "ScheduleError",
-    "TARGET_PER_SHARD_S",
-    "check_no_regression",
     "defanged_steps",
     "largest_gap",
-    "load_baseline",
     "load_delivery_stages",
     "load_workflow",
     "parse_github_time",
-    "read_coverage_summary",
     "read_workflow",
-    "validate_inventory",
     "validate_manifest_offline",
-    "workflow_read_error",
-    "write_baseline",
-    "write_github_output",
 ]

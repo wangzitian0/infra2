@@ -112,7 +112,7 @@ services:
     # `expose`d, never published). The ONLY public surface is the single ingest
     # domain otel.${INTERNAL_DOMAIN}, forwarded to :4318 (OTLP HTTP). Browsers cannot
     # reach the internal collector, so this is the one path FE spans take.
-    # Architecture: ONE shared collector for every env (SigNoz is prod_only / no
+    # Architecture: ONE shared collector for every env (SigNoz is env_shared / no
     # ENV_SUFFIX); envs are split downstream by the deployment.environment resource
     # attribute, NOT by per-env routes.
     #

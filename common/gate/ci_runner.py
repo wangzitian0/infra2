@@ -17,14 +17,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Sequence
-
-# infra2#1884: one definition of the compose command and its dummy environment.
-from common.deploy.compose_validate import CI_COMPOSE_ENV as DUMMY_COMPOSE_ENV
-from common.deploy.compose_validate import config_command
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -316,29 +311,13 @@ def run_compose(verbose: bool = False, changed_only: bool = False) -> int:
             has_docker = False
 
     if has_docker:
-        print(
-            f"  Docker compose is available. Validating {len(docker_targets)} configuration(s) with docker..."
-        )
-        failed_compose: list[Path] = []
-        work = Path(tempfile.mkdtemp(prefix="compose-validate-"))
-        for file in docker_targets:
-            rel = file.relative_to(ROOT)
-            cmd = config_command(rel, work)
-            res = _run_cmd(
-                cmd,
-                env=DUMMY_COMPOSE_ENV,
-                check=False,
-                capture_output=not verbose,
-            )
-            if res.returncode != 0:
-                print(f"  ❌ Invalid compose configuration: {rel}")
-                if res.stderr:
-                    print(res.stderr, file=sys.stderr)
-                failed_compose.append(rel)
-            elif verbose:
-                print(f"  ✅ Valid compose: {rel}")
-        shutil.rmtree(work, ignore_errors=True)
+        from common.deploy.compose_validate import validate as validate_compose_files
 
+        rels = [file.relative_to(ROOT) for file in docker_targets]
+        print(
+            f"  Docker compose is available. Validating {len(rels)} configuration(s) with docker..."
+        )
+        failed_compose = validate_compose_files(rels)
         if failed_compose:
             print(f"❌ {len(failed_compose)} compose file(s) failed validation.")
             return 1
@@ -633,7 +612,7 @@ def run_harness(verbose: bool = False) -> int:
 
 
 def run_lint(verbose: bool = False) -> int:
-    """Run ruff linter, ruff formatter, and anti-tautology test linter."""
+    """Run ruff linter and ruff formatter checks."""
     print("▶ Running Python linter and format checks...")
     start_time = time.monotonic()
 
@@ -754,7 +733,7 @@ GATES: dict[str, tuple[str, Callable[..., int]]] = {
     "vault": ("Validate Vault agent settings and policy syntax", run_vault),
     "harness": ("Validate workspace harness consistency", run_harness),
     "lint": (
-        "Run ruff linter, ruff formatter, and anti-tautology test linter",
+        "Run ruff linter and ruff formatter checks",
         run_lint,
     ),
     "unit-tests": (

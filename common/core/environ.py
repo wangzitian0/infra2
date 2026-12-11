@@ -100,12 +100,12 @@ def SHARED_PLATFORM_SERVICES() -> set[str]:
     Derived, not hand-maintained: a short name is shared iff it's a
     bootstrap-plane singleton (_BOOTSTRAP_ONLY_SHARED_SERVICES — no registry
     entry exists to derive this from) OR it maps to a registered service whose
-    Deployer declares ``prod_only = True`` (only ever deployed to prod, so
+    Deployer declares ``env_shared = True`` (only ever deployed to prod, so
     there is no staging instance to ever need a suffix against).
 
     This used to be a hand-maintained literal that had silently drifted from
     reality: `sso`/`s3`/`s3_console` were hardcoded in even though
-    authentik/s3 are actually `prod_only=False` — real, separate staging
+    authentik/s3 are actually `env_shared=False` — real, separate staging
     instances exist and always have (`sso-staging.zitian.party`,
     `s3-staging.zitian.party`). A function, not a module-level constant, so it
     stays fresh (and importing this module never performs a filesystem scan as

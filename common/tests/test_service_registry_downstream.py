@@ -4,13 +4,13 @@ on the facts they SHARE.
 History: Infra-013 P1 first REJECTED generating the probe specs (the per-probe
 truth — health paths, expected codes, severities, cascade depends_on, command
 round-trips — had no owner-side home), and instead made the registry the
-enforced source for the one shared fact: a service's `prod_only` identity,
+enforced source for the one shared fact: a service's `env_shared` identity,
 which decides whether its probe target carries `${ENV_SUFFIX}`. #541 gave the
 per-probe truth a home (ProbeFacet declarations on each owning Deployer), so
 the specs ARE now generated — from the same registry — and this audit keeps
 the shared-fact rule pointed at the rendered output.
 
-The trap is unchanged: a prod_only service (single shared instance, no per-env
+The trap is unchanged: a env_shared service (single shared instance, no per-env
 copy) probed with `${ENV_SUFFIX}` targets a host that never exists -> a
 *permanent false-positive alert*. Its inverse — a per-env service probed
 WITHOUT the suffix — only ever checks prod and silently ignores staging. Both
@@ -41,7 +41,7 @@ def _target_host(kind: str, target: str) -> str:
     return netloc.split(":", 1)[0]  # drop :port (suffix has no colon)
 
 
-def test_infra_probe_specs_env_suffix_matches_registry_prod_only() -> None:
+def test_infra_probe_specs_env_suffix_matches_registry_env_shared() -> None:
     rows = _probe_spec_lines()
     assert rows, "rendered INFRA_PROBE_SPECS empty (renderer drift?)"
 
@@ -60,12 +60,12 @@ def test_infra_probe_specs_env_suffix_matches_registry_prod_only() -> None:
             continue  # bootstrap svc (dokploy/vault/...) — outside the platform registry scan
         checked += 1
         has_suffix = _SUFFIX in host
-        if meta.prod_only and has_suffix:
+        if meta.env_shared and has_suffix:
             problems.append(
-                f"{name}: prod_only service '{meta.service_id}' must NOT use {_SUFFIX} "
+                f"{name}: env_shared service '{meta.service_id}' must NOT use {_SUFFIX} "
                 f"(single shared instance; -staging targets a host that never exists)"
             )
-        if not meta.prod_only and not has_suffix:
+        if not meta.env_shared and not has_suffix:
             problems.append(
                 f"{name}: per-env service '{meta.service_id}' should use {_SUFFIX} "
                 f"(else only prod is probed and staging is silently unmonitored)"
@@ -73,5 +73,5 @@ def test_infra_probe_specs_env_suffix_matches_registry_prod_only() -> None:
 
     assert checked, "no probe targets resolved to registry services (mapping drift?)"
     assert not problems, (
-        "probe env-suffix disagrees with registry prod_only:\n" + "\n".join(problems)
+        "probe env-suffix disagrees with registry env_shared:\n" + "\n".join(problems)
     )

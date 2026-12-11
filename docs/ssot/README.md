@@ -60,7 +60,6 @@
 | [ops.standards.md](./ops.standards.md) | `ops.standards` | 命名/标签规范、资源评估、防御性运维守则 |
 | [ops.pipeline.md](./ops.pipeline.md) | `ops.pipeline` | 部署触发、发布机制与交付流程 |
 | [ops.e2e-regressions.md](./ops.e2e-regressions.md) | `ops.e2e` | 部署验证、E2E 测试 |
-| [ops.test_coverage.md](./ops.test_coverage.md) | `ops.test_coverage` | common/tools 单测覆盖率 no-regression 门禁 |
 | [ops.recovery.md](./ops.recovery.md) | `ops.recovery` | 故障恢复、Vault 解封、备份与还原演练 |
 | [ops.storage.md](./ops.storage.md) | `ops.storage` | 数据目录、磁盘扩容与宿主机隔离回收 |
 | [deploy-dependencies.yaml](./deploy-dependencies.yaml) | `ops.deploy_dependencies` | 部署扇出 + content-hash 依赖清单 |

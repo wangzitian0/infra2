@@ -111,15 +111,15 @@ def test_prepare_dirs_reasserts_subpath_ownership_after_blanket_chown(
     )
 
 
-def test_sync_skips_prod_only_service_on_non_production(monkeypatch) -> None:
-    """prod_only services (observability/analytics: signoz, clickhouse, openpanel)
+def test_sync_skips_env_shared_service_on_non_production(monkeypatch) -> None:
+    """env_shared services (observability/analytics: signoz, clickhouse, openpanel)
     are never deployed to non-production envs — sync() short-circuits to 'skipped'
     before any vault/dokploy work, so a staging copy is never created."""
     from common.deploy.deployer import Deployer
 
     class ObsDeployer(Deployer):
         service = "signoz"
-        prod_only = True
+        env_shared = True
 
         @classmethod
         def env(cls):

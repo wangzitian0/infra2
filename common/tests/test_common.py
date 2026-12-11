@@ -63,11 +63,11 @@ def test_every_registry_backed_short_name_maps_to_a_real_registered_service():
         assert key in attrs, f"{short_name!r} maps to {key!r}, not in service_attrs()"
 
 
-def test_shared_platform_services_registry_portion_matches_prod_only():
+def test_shared_platform_services_registry_portion_matches_env_shared():
     # The whole point of deriving instead of hand-maintaining: every member beyond the
-    # bootstrap-plane pair must correspond to a REAL prod_only=True service. This is
+    # bootstrap-plane pair must correspond to a REAL env_shared=True service. This is
     # exactly the assertion that would have caught sso/s3/s3_console being
-    # wrongly hardcoded in as "shared" when authentik/s3 are actually prod_only=False
+    # wrongly hardcoded in as "shared" when authentik/s3 are actually env_shared=False
     # (real, separate staging instances exist: sso-staging.zitian.party,
     # s3-staging.zitian.party).
     attrs = service_registry.service_attrs()
@@ -75,19 +75,19 @@ def test_shared_platform_services_registry_portion_matches_prod_only():
     registry_portion = shared - _BOOTSTRAP_ONLY_SHARED_SERVICES
     for short_name in registry_portion:
         key = _REGISTRY_BACKED_SHORT_NAMES[short_name]
-        assert attrs[key].prod_only is True, (
+        assert attrs[key].env_shared is True, (
             f"{short_name!r} ({key!r}) is in SHARED_PLATFORM_SERVICES() but "
-            f"prod_only={attrs[key].prod_only!r} — it has a real per-env instance "
+            f"env_shared={attrs[key].env_shared!r} — it has a real per-env instance "
             "and must not be treated as one shared endpoint."
         )
 
 
-def test_shared_platform_services_excludes_a_registry_backed_name_whose_service_is_not_prod_only():
-    # authentik (short name "sso") is prod_only=False today — a live, separate
-    # staging instance actually exists. Pin this so a future prod_only flip on
+def test_shared_platform_services_excludes_a_registry_backed_name_whose_service_is_not_env_shared():
+    # authentik (short name "sso") is env_shared=False today — a live, separate
+    # staging instance actually exists. Pin this so a future env_shared flip on
     # authentik is what changes this test, not a silent hand-edit of a hardcoded set.
     attrs = service_registry.service_attrs()
-    assert attrs["platform/authentik"].prod_only is False
+    assert attrs["platform/authentik"].env_shared is False
     assert "sso" not in SHARED_PLATFORM_SERVICES()
 
 

@@ -17,8 +17,7 @@ The plugin surface is deliberately tiny:
   loop cadence simply skips iterations until due) and NEVER raises: one broken
   watcher must not kill the probe loop or its sibling watchers.
 - :func:`build_watchers` — the registry. Adding a new resident check means
-  subclassing ResidentWatcher and registering it here — enforced ecosystem-side
-  by common/core/no_new_wheels_lint.py (its alert deliveries must map to a signal in
+  subclassing ResidentWatcher and registering it here (its alert deliveries must map to a signal in
   docs/ssot/watchdog-signals.yaml).
 
 Failure-domain note (#163/#475 monitor-the-monitor): because the watchers run

@@ -6,7 +6,7 @@
 
 - Storage (ClickHouse and ZooKeeper): [`platform/03.clickhouse/README.md`](../../platform/03.clickhouse/README.md) and [`db.clickhouse.md`](../ssot/db.clickhouse.md).
 - Application (query service, frontend, OTLP collector): [`platform/11.signoz/README.md`](../../platform/11.signoz/README.md).
-- Both stacks are `prod_only` (`platform/03.clickhouse/deploy.py`, `platform/11.signoz/deploy.py`). Deploy: `python -m tools.deploy_v2 --help`. A production deploy follows Root section `Production reservation`.
+- Both stacks are `env_shared` (`platform/03.clickhouse/deploy.py`, `platform/11.signoz/deploy.py`). Deploy: `python -m tools.deploy_v2 --help`. A production deploy follows Root section `Production reservation`.
 - URLs: `common.core.environ.SERVICE_SUBDOMAINS` (key `signoz`) and `common.core.environ.otel_ingest_endpoint`.
 
 ## Troubleshooting

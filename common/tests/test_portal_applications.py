@@ -156,7 +156,7 @@ def test_no_link_points_to_another_environment() -> None:
 def test_dashboard_link_targets_the_one_signoz_instance(
     environment: str, name: str
 ) -> None:
-    """SigNoz is prod_only: no `signoz-staging` host exists, so both portals use `signoz`."""
+    """SigNoz is env_shared: no `signoz-staging` host exists, so both portals use `signoz`."""
     title = json.loads(DASHBOARDS[name].read_text(encoding="utf-8"))["title"]
     url = _application_urls(environment)[name]
     parsed = urlparse(url)
@@ -199,15 +199,17 @@ def test_dashboard_links_follow_the_dashboard_files(tmp_path: Path) -> None:
     assert "Finance Report" in without
 
 
-def test_prod_only_application_has_no_staging_link() -> None:
-    """A prod_only service has no staging host, so only the production portal links it."""
+def test_env_shared_application_has_no_staging_link() -> None:
+    """A env_shared service has no staging host, so only the production portal links it."""
     import dataclasses
 
     from common.core.registry import service_attrs
     from common.observability.portal_apps import application_items
 
     attrs = dict(service_attrs())
-    attrs["truealpha/app"] = dataclasses.replace(attrs["truealpha/app"], prod_only=True)
+    attrs["truealpha/app"] = dataclasses.replace(
+        attrs["truealpha/app"], env_shared=True
+    )
 
     def names(suffix: str) -> set[str]:
         items = application_items(

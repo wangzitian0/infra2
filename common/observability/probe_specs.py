@@ -169,7 +169,7 @@ def public_route_host(meta, facet, *, domain: str, domain_suffix: str) -> str:
         # non-production keeps the prefix: truealpha-staging.truealpha.club
         # (truealpha#474 — the formula the deploy ships as APP_HOST).
         return meta.domain
-    host_suffix = "" if (meta.prod_only or facet.env_shared) else domain_suffix
+    host_suffix = "" if (meta.env_shared or facet.env_shared) else domain_suffix
     return f"{sub}{host_suffix}.{meta.domain or domain}"
 
 
@@ -179,7 +179,7 @@ def render_public_route_spec_text(env: str, domain: str, attrs=None) -> str:
     reversing #209's internal-public-probes-off decision).
 
     Environment rules derive from registry facts, never repeated per-facet:
-    ``prod_only`` services render for production only (their staging host does
+    ``env_shared`` services render for production only (their staging host does
     not exist — a permanent false positive otherwise), and every non-production
     render is downgraded to ``warning`` severity (a broken staging route is not
     a page-worthy production incident). The probe name is
@@ -201,8 +201,8 @@ def render_public_route_spec_text(env: str, domain: str, attrs=None) -> str:
             continue
         for facet in meta.public_routes:
             service_id = facet.service_id or owner_id
-            prod_only = meta.prod_only
-            if prod_only and not is_production:
+            env_shared = meta.env_shared
+            if env_shared and not is_production:
                 continue
             host = public_route_host(
                 meta, facet, domain=domain, domain_suffix=domain_suffix

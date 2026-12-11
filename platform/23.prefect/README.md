@@ -1,7 +1,7 @@
 # Prefect (Prefect Workflow Orchestration)
 
 > **Purpose**: Workflow orchestration platform for automating data pipelines and scheduled tasks.
-> **Deployment**: Single global instance (production only), environment isolation via Prefect projects.
+> **Deployment**: Per-environment deployment (`env_shared = False`; independent Staging and Production instances via `ENV_SUFFIX`).
 
 ## Overview
 
@@ -24,13 +24,9 @@ Prefect is a modern workflow orchestration platform. This deployment includes:
 The compiled text has no `vault-agent.hcl` or `secrets.ctmpl` file in git. Read it with
 `python -m tools.compose_compile print platform/23.prefect/compose.yaml`.
 
-### Environment Strategy and Multi-Environment Note
+### Environment Strategy
 
-Prefect uses a shared deployment topology:
-- The deployer supports standard `ENV_SUFFIX` parameters for staging and production.
-- Applications currently share a single global Prefect instance to reduce resource usage.
-- Projects and tags separate workloads between environments (e.g., `env:production`, `env:staging`).
-- **Isolation Note**: This shared topology diverges from strict multi-environment isolation. Workloads needing full isolation must deploy dedicated runner pools or separate instances.
+Prefect deploys per environment via standard `ENV_SUFFIX` parameters (`env_shared = False`; separate Staging and Production instances).
 
 ## Architecture
 

@@ -135,7 +135,7 @@ def test_an_alert_facet_must_declare_its_renotify_window() -> None:
             service_id="platform/example",
             layer="platform",
             service="example",
-            prod_only=False,
+            env_shared=False,
             subdomain=None,
             service_port=None,
             service_name=None,

@@ -402,7 +402,7 @@ def test_config_hash_change_reconciles_all_iac_pinned_services() -> None:
     )
 
 
-def test_prod_only_services_skip_staging() -> None:
+def test_env_shared_services_skip_staging() -> None:
     plan = build_plan(["platform/11.signoz/compose.yaml"])
 
     assert "platform/signoz" not in plan.staging_services

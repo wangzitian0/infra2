@@ -105,7 +105,7 @@ def test_env_suffix_placeholders_resolve_for_each_env() -> None:
     assert ENV_SUFFIX_PLACEHOLDER not in prod
     assert "platform-postgres-staging:5432" in staging
     assert "platform-postgres:5432" in prod
-    # prod_only shared instances are NEVER suffixed, in any env
+    # env_shared shared instances are NEVER suffixed, in any env
     assert "http://platform-signoz:8080" in staging
     assert "platform-openpanel-api:3000" in staging
 
@@ -184,8 +184,8 @@ def _make_expiring_clock():
 # --- comment intent preserved as mechanism, not prose ------------------------
 
 
-def test_probe_env_suffix_agrees_with_registry_prod_only() -> None:
-    """The old literal documented 'prod_only => no suffix' as comments; the
+def test_probe_env_suffix_agrees_with_registry_env_shared() -> None:
+    """The old literal documented 'env_shared => no suffix' as comments; the
     facet form enforces it from the registry fact, for the rendered output."""
     problems: list[str] = []
     for row in normalized_probe_fields(render_probe_spec_text()):
@@ -198,9 +198,9 @@ def test_probe_env_suffix_agrees_with_registry_prod_only() -> None:
         if meta is None:
             continue  # bootstrap plane — outside the registry scan
         has_suffix = ENV_SUFFIX_PLACEHOLDER in host
-        if meta.prod_only and has_suffix:
-            problems.append(f"{name}: prod_only service must NOT use ENV_SUFFIX")
-        if not meta.prod_only and not has_suffix:
+        if meta.env_shared and has_suffix:
+            problems.append(f"{name}: env_shared service must NOT use ENV_SUFFIX")
+        if not meta.env_shared and not has_suffix:
             problems.append(f"{name}: per-env service must carry ENV_SUFFIX")
     assert not problems, "\n".join(problems)
 

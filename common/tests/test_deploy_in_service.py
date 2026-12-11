@@ -833,7 +833,7 @@ def test_an_applied_redis_sync_restarts_exactly_its_declared_dependents(monkeypa
 
 
 def test_a_staging_redis_sync_restarts_only_staging_dependents(monkeypatch):
-    """OpenPanel is prod_only (no staging instance), so a staging Redis restarts only
+    """OpenPanel is env_shared (no staging instance), so a staging Redis restarts only
     Authentik's staging worker — never a production container."""
     redis, _deployed = _redis_sync(
         monkeypatch, remote_hash="h0", env="staging", suffix="-staging"

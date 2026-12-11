@@ -133,7 +133,7 @@ The `Applications` group is not hand-written. `deploy.py::_render_config` fills 
   staging portal shows staging hosts and the production portal shows production hosts.
 - One dashboard link for an application only when `<layer>/observability/dashboard.json`
   exists. It opens the SigNoz dashboard list, filtered by the title of that file. SigNoz is
-  `prod_only`, so both portals use the `signoz` host.
+  `env_shared`, so both portals use the `signoz` host.
 - A missing registry fact makes `_render_config` return none. The deploy then stops before
   it uploads a partial file.
 

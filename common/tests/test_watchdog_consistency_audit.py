@@ -502,10 +502,10 @@ def test_a_vps_route_entry_no_facet_renders_fails(monkeypatch) -> None:
     ) in _audit_with(monkeypatch, ghost)
 
 
-def test_a_vps_route_entry_for_a_prod_only_service_in_staging_fails(
+def test_a_vps_route_entry_for_a_env_shared_service_in_staging_fails(
     monkeypatch,
 ) -> None:
-    """signoz is prod_only: no staging probe exists to own."""
+    """signoz is env_shared: no staging probe exists to own."""
 
     def staging_signoz(signals):
         signals["production.signoz.public-route"]["environment"] = "staging"

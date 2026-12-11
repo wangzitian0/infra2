@@ -8,7 +8,7 @@ host. For one environment this module derives, for every business application in
   through ``public_route_host``, the function the public-route probes use;
 - a SigNoz dashboard link, only when the application layer holds an
   ``observability/dashboard.json`` file. The SigNoz host comes from the same
-  function, so a ``prod_only`` SigNoz has one host in every environment.
+  function, so a ``env_shared`` SigNoz has one host in every environment.
 
 A fact the registry lacks raises ``ValueError``. The portal then fails to render
 instead of showing a partial group.
@@ -95,8 +95,8 @@ def application_items(
         meta = attrs.get(service_id)
         if meta is None:
             raise ValueError(f"application {service_id} is not registered")
-        if meta.prod_only and domain_suffix:
-            continue  # the host of a prod_only service exists in production only
+        if meta.env_shared and domain_suffix:
+            continue  # the host of a env_shared service exists in production only
         facet = next((f for f in meta.public_routes if f.path == WEB_ROOT_PATH), None)
         if facet is None:
             raise ValueError(f"{service_id} declares no public route at /")
