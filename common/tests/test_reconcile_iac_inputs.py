@@ -6315,6 +6315,9 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_k: "runner ok"
     )
     monkeypatch.setattr(
+        reconcile, "assert_app_version_ref_matches_train", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
         lambda *_a, **_k: {"todo_v4_15/app": "v4.15.13"},
