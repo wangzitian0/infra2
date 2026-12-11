@@ -592,19 +592,24 @@ def test_the_workflow_reads_the_table_at_the_workflow_ref_and_builds_the_resolve
         None,
         {"ref": "${{ needs.matrix.outputs.sha }}", "path": "src"},
     ]
-    builds = [s["run"] for s in publish["steps"] if "docker build " in s.get("run", "")]
+    builds = [
+        s["run"] for s in publish["steps"] if "docker buildx build " in s.get("run", "")
+    ]
     assert len(builds) == 2
     for run in builds:
         assert '-f "src/$DOCKERFILE"' in run and '"src/$CONTEXT"' in run
-    [push] = [run for run in builds if "docker push" in run]
+        assert '--cache-from "type=gha,scope=$CACHE_SCOPE"' in run
+    [push] = [run for run in builds if " --push " in run]
     assert 'state="$(bash scripts/ghcr_tag_state.sh "$IMAGE")"' in push
-    assert push.index("ghcr_tag_state.sh") < push.index("docker build")
+    assert push.index("ghcr_tag_state.sh") < push.index("docker buildx build")
+    assert '--cache-to "type=gha,scope=$CACHE_SCOPE,mode=max"' in push
     [check] = [
         s
         for s in publish["steps"]
-        if "docker build " in s.get("run", "") and "docker push" not in s["run"]
+        if "docker buildx build " in s.get("run", "") and " --push " not in s["run"]
     ]
     assert check["if"] == "matrix.kind == 'check'"
+    assert "--cache-to" not in check["run"]
     assert publish["env"]["SHA"] == "${{ needs.matrix.outputs.sha }}"
 
 
