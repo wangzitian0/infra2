@@ -1085,7 +1085,7 @@ def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatc
         dp.execute_fixed_rollout(
             "staging",
             FULL_SHA,
-            options=PromoteOptions(iac_ref="b" * 40),
+            options=PromoteOptions(iac_ref="b" * 40, timeout=3300),
             deps=PromoteDeps(client=client, domain="zitian.party"),
         )
     assert len(calls) == 1
@@ -1094,6 +1094,8 @@ def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatc
     assert kwargs["compose_path"] == "finance_report/finance_report/10.app/compose.yaml"
     assert kwargs["env_suffix"] == "-staging"
     assert kwargs["image_ref"] == SHORT_SHA
+    # The pull of the new image has the rollout timeout, not the check timeout.
+    assert kwargs["pull_timeout"] == 3300
     assert client.updated == []
     assert client.deployed == []
     assert client.branch_updates == []

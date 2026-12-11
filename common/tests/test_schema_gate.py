@@ -44,6 +44,10 @@ def _fail(code, stdout="", stderr=""):
     return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
 
 
+# The answer of ``docker pull`` on the host: the gate pulls before the check.
+_PULLED = _ok()
+
+
 # --- gate_applies -----------------------------------------------------------------
 
 
@@ -204,6 +208,7 @@ def test_run_schema_gate_returns_rollback_class_on_a_clean_pass():
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _ok(stdout="Pre-deploy schema check verified...\nROLLBACK_CLASS: A\n"),
         ]
     )
@@ -216,11 +221,12 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
     runner = FakeRunner(
         [
             _ok(stdout=f'DATABASE_URL="{url}"\n'),
+            _PULLED,
             _ok(stdout="ROLLBACK_CLASS: A\n"),
         ]
     )
     sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
-    docker_call = runner.calls[1]
+    docker_call = runner.calls[2]
     assert docker_call["args"][0] == "ssh"
     assert docker_call["args"][-2] == "root@1.2.3.4"
     assert shlex.split(docker_call["args"][-1]) == [
@@ -228,6 +234,7 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "run",
         "--rm",
         "-i",
+        "--pull=never",
         "--network",
         "dokploy-network",
         "--memory=1g",
@@ -274,6 +281,7 @@ def test_run_schema_gate_blocked_message_includes_the_rollback_class_when_presen
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(1, stdout=stdout),
         ]
     )
@@ -286,6 +294,7 @@ def test_run_schema_gate_blocks_on_exit_1_discrepancy():
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(1, stdout="ERROR: Schema discrepancies found\nROLLBACK_CLASS: C\n"),
         ]
     )
@@ -301,6 +310,7 @@ def test_run_schema_gate_blocks_on_exit_3_not_evaluated():
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(3, stderr="NOT EVALUATED — deploy blocked: no database URL"),
         ]
     )
@@ -316,12 +326,71 @@ def test_run_schema_gate_blocks_on_an_unexpected_exit_code():
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(125, stderr="docker: Error response from daemon: no such image"),
         ]
     )
     with pytest.raises(sg.SchemaGateError, match="NO VERDICT .*exit 125") as exc_info:
         sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
     assert exc_info.value.verdict == sg.VERDICT_NO_VERDICT
+
+
+def test_run_schema_gate_pulls_the_image_before_the_check_under_the_pull_timeout():
+    """The pull has its own bound, so the check timeout holds only the check.
+
+    On 2026-12-11 the first pull of a new 157.6 MB Canary image took about 15 minutes
+    (the host read GHCR at 171 kB/s). With one 300 s timeout for the pull and the check,
+    the gate stopped a correct deploy with no verdict.
+    """
+    runner = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
+            _ok(stdout="ROLLBACK_CLASS: A\n"),
+        ]
+    )
+    result = sg.run_schema_gate(
+        **_gate_kwargs(runner=runner, timeout=5, pull_timeout=3300)
+    )
+    assert result == "A"
+    pull_call, check_call = runner.calls[1], runner.calls[2]
+    assert pull_call["args"][-2] == "root@1.2.3.4"
+    assert shlex.split(pull_call["args"][-1]) == [
+        "docker",
+        "pull",
+        "--quiet",
+        "ghcr.io/wangzitian0/finance_report-backend:abc1234",
+    ]
+    assert pull_call["timeout"] == 3300
+    assert "--pull=never" in shlex.split(check_call["args"][-1])
+    assert check_call["timeout"] == 5
+
+
+def test_run_schema_gate_stops_with_no_verdict_and_no_check_when_the_pull_fails():
+    def timed_out(args, **kwargs):
+        if "docker exec" in args[-1]:
+            return _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n')
+        raise subprocess.TimeoutExpired(cmd=args, timeout=kwargs["timeout"])
+
+    with pytest.raises(
+        sg.SchemaGateError,
+        match="pull of .* did not finish \\(TimeoutExpired\\) within 7s",
+    ) as exc_info:
+        sg.run_schema_gate(**_gate_kwargs(runner=timed_out, timeout=5, pull_timeout=7))
+    assert exc_info.value.verdict == sg.VERDICT_NO_VERDICT
+
+    runner = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _fail(1, stderr="denied: postgresql://user:pull_pw@db:5432/app"),
+        ]
+    )
+    with pytest.raises(
+        sg.SchemaGateError, match="pull of .* failed \\(exit 1\\)"
+    ) as exc_info:
+        sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
+    assert "pull_pw" not in str(exc_info.value)
+    assert len(runner.calls) == 2  # no docker run after a failed pull
 
 
 def test_run_schema_gate_blocks_on_ssh_transport_failure():
@@ -341,6 +410,7 @@ def test_run_schema_gate_takes_the_store_url_when_the_sidecar_does_not_exist():
         [
             _fail(1),
             _fail(1, stderr=f"{_NO_SIDECAR}\n"),
+            _PULLED,
             _ok(stdout="ROLLBACK_CLASS: C pending=True\n"),
         ]
     )
@@ -352,7 +422,7 @@ def test_run_schema_gate_takes_the_store_url_when_the_sidecar_does_not_exist():
     assert runner.calls[1]["args"][-1] == (
         f"docker container inspect --format '{{{{.Name}}}}' {_SIDECAR}"
     )
-    assert runner.calls[2]["input"] == f"{url}\n"
+    assert runner.calls[3]["input"] == f"{url}\n"
 
 
 @pytest.mark.parametrize(
@@ -468,6 +538,7 @@ def test_run_schema_gate_blocks_an_unparseable_pass_rather_than_trusting_it():
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _ok(stdout="looks fine but no ROLLBACK_CLASS line\n"),
         ]
     )
@@ -497,6 +568,7 @@ def test_run_schema_gate_sanitizes_db_credentials_in_error() -> None:
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(
                 1,
                 stderr="fatal: connection to postgresql://user:sensitive_pw@db:5432/app failed",
@@ -516,6 +588,7 @@ def test_run_schema_gate_sanitizes_db_credentials_on_missing_rollback_class() ->
     runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _ok(
                 stdout="connected to postgresql://user:leak_secret_pw@db.internal:5432/app without class\n"
             ),
@@ -1004,6 +1077,7 @@ def test_run_schema_gate_parses_labeled_storage_cli_rollback_class():
     pass_runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _ok(stdout="[finance_report/app] ROLLBACK_CLASS: A pending=0\n"),
         ]
     )
@@ -1012,6 +1086,7 @@ def test_run_schema_gate_parses_labeled_storage_cli_rollback_class():
     block_runner = FakeRunner(
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
             _fail(1, stdout="[finance_report/app] ROLLBACK_CLASS: C pending=1\n"),
         ]
     )

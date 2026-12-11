@@ -23,7 +23,11 @@ also use) and:
    ``/vault/secrets/.env``. The about-to-be-replaced old container uses the same value
    to reach this exact database (host and credentials do not change across an
    app-code deploy within one env).
-2. Runs a throwaway container FROM THE IMAGE ABOUT TO BE DEPLOYED, entrypoint
+2. Pulls that image with ``docker pull``, bounded by the rollout timeout. The first pull
+   of a new image can take longer than the check: on 2026-12-11 the host read GHCR at
+   171 kB/s, and a 157.6 MB Canary image took about 15 minutes. A check timeout that
+   also holds the pull stops a correct deploy with no verdict.
+3. Runs a throwaway container FROM THE IMAGE ABOUT TO BE DEPLOYED, entrypoint
    overridden to plain ``python3`` (the image's own entrypoint runs migrations and
    starts the app server -- NEVER let it run un-overridden here: an earlier live probe
    without ``--entrypoint`` booted a full extra app instance and ran migrations against
@@ -560,6 +564,28 @@ def _sanitize_db_url(text: str) -> str:
     return _DB_PASSWORD_RE.sub(r"://\1:******@", text)
 
 
+def _pull_image(host: str, image: str, *, runner, timeout: float) -> None:
+    """Pull ``image`` on the host, so that the check timeout holds only the check."""
+    try:
+        result = runner(
+            [*_ssh_args(host), shlex.join(["docker", "pull", "--quiet", image])],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise SchemaGateError(
+            f"pre-deploy schema gate: the pull of {image} on {host} "
+            f"did not finish ({type(exc).__name__}) within {timeout:g}s"
+        ) from None
+    if result.returncode != 0:
+        detail = _sanitize_db_url((result.stderr or "").strip()[-500:])
+        raise SchemaGateError(
+            f"pre-deploy schema gate: the pull of {image} on {host} failed "
+            f"(exit {result.returncode}): {detail}"
+        )
+
+
 def _run_remote_check(
     host: str,
     *,
@@ -575,6 +601,7 @@ def _run_remote_check(
         "run",
         "--rm",
         "-i",
+        "--pull=never",
         "--network",
         _DOKPLOY_NETWORK,
         "--memory=1g",
@@ -612,8 +639,12 @@ def run_schema_gate(
     runner=subprocess.run,
     timeout: float = 300,
     store_url: Callable[[], str] | None = None,
+    pull_timeout: float | None = None,
 ) -> str:
     """Fail-closed pre-deploy schema gate; returns the ``ROLLBACK_CLASS`` on a pass.
+
+    ``timeout`` bounds each SSH step and the check. ``pull_timeout`` bounds the pull of
+    the image (default: ``timeout``); the rollout gives its own deploy timeout.
 
     The database URL comes from the vault-agent sidecar of the service. A first deploy
     has no sidecar: when the host answers that the container does not exist,
@@ -648,9 +679,16 @@ def run_schema_gate(
             "the database URL comes from the secret store"
         )
         database_url = store_url()
+    image = f"{spec.image_repository}:{image_ref}"
+    _pull_image(
+        resolved_host,
+        image,
+        runner=runner,
+        timeout=timeout if pull_timeout is None else pull_timeout,
+    )
     result = _run_remote_check(
         resolved_host,
-        image=f"{spec.image_repository}:{image_ref}",
+        image=image,
         service=service,
         spec=spec,
         database_url=database_url,

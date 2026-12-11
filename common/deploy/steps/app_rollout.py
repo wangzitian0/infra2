@@ -508,11 +508,13 @@ def evaluate_schema_gate(
     *,
     force_promote: bool = False,
     environment: str | None = None,
+    pull_timeout: float | None = None,
 ) -> str | None:
     """Run pre-deploy schema gate when applicable to ``service``.
 
     ``environment`` names the secret store that gives the database URL for a first
-    deploy. Without it, a service with no sidecar stops at the gate.
+    deploy. Without it, a service with no sidecar stops at the gate. ``pull_timeout``
+    bounds the pull of the new image (the rollout timeout).
     """
     if not schema_gate.gate_applies(service):
         return None
@@ -536,6 +538,7 @@ def evaluate_schema_gate(
                 if environment
                 else None
             ),
+            pull_timeout=pull_timeout,
         )
     except schema_gate.SchemaGateError as exc:
         if not force_promote:
@@ -869,6 +872,7 @@ def execute_fixed_rollout(
         image_tag,
         force_promote=opt.force_promote,
         environment=deploy_environment,
+        pull_timeout=opt.timeout,
     )
 
     source_fields = rollout_source_fields(
