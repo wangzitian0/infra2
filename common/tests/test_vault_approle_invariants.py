@@ -46,10 +46,10 @@ X_INFRA2_VAULT_COMPOSES = [
 def test_discovery_is_non_empty() -> None:
     """Sanity: if discovery returned nothing the parametrized guards below would vacuously
     pass, hiding a regression. Pin a sane floor."""
-    # 2 hand-written vault-agent.hcl files (measured 2026-11-27): truealpha/app,
-    # finance_report/app, and platform x-infra2 stacks compile their agent config inline
+    # 1 hand-written vault-agent.hcl file remains after platform/24.openpanel moved to
+    # x-infra2 (#2390); platform x-infra2 stacks compile their agent config inline
     # (common/security/secrets_render.py).
-    assert len(VAULT_AGENT_HCLS) >= 2, VAULT_AGENT_HCLS
+    assert len(VAULT_AGENT_HCLS) >= 1, VAULT_AGENT_HCLS
     assert len(VAULT_AGENT_COMPOSES) >= 12, VAULT_AGENT_COMPOSES
 
 

@@ -55,7 +55,7 @@ def test_libs_change_fans_out_to_nothing():
 
 def test_own_dir_change_selects_only_that_service():
     affected = match_changed_services(
-        ["platform/24.openpanel/secrets.ctmpl"], manifest={}
+        ["platform/24.openpanel/env.manifest.json"], manifest={}
     )
     assert affected == {"platform/openpanel"}
 
