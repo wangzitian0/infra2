@@ -34,6 +34,18 @@ from common.deploy.stage_record_reader import (
 )
 from common.deploy.stage_hooks import stage_hook_plan
 
+STAGING_NIGHTLY_VERDICT_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "truealpha/app": (
+        "https://truealpha-staging.truealpha.club/api/health",
+        (
+            "output_invariants",
+            "report_surface_proof",
+            "macro_freshness",
+            "market_data_freshness",
+        ),
+    ),
+}
+
 
 def _canary_services_in_checkout(repo_root: Path | None = None) -> set[str]:
     """Canary services defined in this checkout (`platform/todo` plus any Canary App rows)."""
@@ -203,6 +215,74 @@ def _check_prod_canary_url(
         )
 
 
+def _fetch_health_json(
+    url: str,
+    *,
+    http_get: Callable[[str, float], tuple[int, str]] | None = None,
+) -> tuple[int, str]:
+    if http_get is not None:
+        return http_get(url, 10.0)
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "infra2-promotion-guard/1.0"}
+    )
+    with urllib.request.urlopen(req, timeout=10.0) as resp:
+        return int(resp.status), resp.read().decode("utf-8", errors="replace")
+
+
+def check_staging_nightly_verdicts(
+    required_gates: Mapping[str, str],
+    *,
+    http_get: Callable[[str, float], tuple[int, str]] | None = None,
+) -> list[str]:
+    """Verify critical Staging ``nightly_verdicts`` for promoted target services (#2251)."""
+    refusals: list[str] = []
+    for svc, (url, critical_checks) in STAGING_NIGHTLY_VERDICT_TARGETS.items():
+        if svc not in required_gates and not any(
+            k.startswith(f"{svc}:") for k in required_gates
+        ):
+            continue
+        try:
+            status, raw = _fetch_health_json(url, http_get=http_get)
+        except Exception as exc:  # noqa: BLE001 - fail closed on transport error
+            refusals.append(f"staging nightly_verdicts {svc} {url} failed ({exc})")
+            continue
+        if status != 200:
+            refusals.append(
+                f"staging nightly_verdicts {svc} {url} returned HTTP {status}"
+            )
+            continue
+        try:
+            body = json.loads(raw)
+        except ValueError as exc:
+            refusals.append(
+                f"staging nightly_verdicts {svc} {url} invalid JSON ({exc})"
+            )
+            continue
+        entries = body.get("nightly_verdicts") if isinstance(body, dict) else None
+        if not isinstance(entries, list):
+            refusals.append(
+                f"staging nightly_verdicts {svc} missing nightly_verdicts list"
+            )
+            continue
+        by_check = {
+            str(item.get("check")): item
+            for item in entries
+            if isinstance(item, dict) and item.get("check")
+        }
+        failing: list[str] = []
+        for check_name in critical_checks:
+            entry = by_check.get(check_name)
+            if entry is None:
+                failing.append(f"{check_name}=missing")
+            elif entry.get("ok") is not True:
+                failing.append(f"{check_name}=fail")
+        if failing:
+            refusals.append(
+                f"staging nightly_verdicts {svc} failed: {', '.join(failing)}"
+            )
+    return refusals
+
+
 def assert_uv_lock_sdk_verified(
     after: str,
     repo_root: Path,
@@ -330,5 +410,9 @@ def require_upstream_post(
         print(f"upstream_post: staging_gate since {before}: {gates}")
         if not gates_ok:
             refusals.append(f"staging_gate: {gates}")
+        verdict_refusals = check_staging_nightly_verdicts(required)
+        for detail in verdict_refusals:
+            print(f"upstream_post: {detail}")
+        refusals.extend(verdict_refusals)
     if refusals:
         raise SystemExit("::error::upstream_post refused: " + " | ".join(refusals))

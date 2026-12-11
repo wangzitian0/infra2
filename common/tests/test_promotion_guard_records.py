@@ -79,6 +79,7 @@ def world(repo, monkeypatch, tmp_path):
         lambda *a, **k: stage_records.read_record(*a, opener=gh, **k),
     )
     monkeypatch.setattr(guard, "check_prod_canary_health", lambda **_k: None)
+    monkeypatch.setattr(guard, "check_staging_nightly_verdicts", lambda *_a, **_k: [])
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setenv("GITHUB_RUN_ID", "9")
@@ -723,3 +724,115 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
             served_ref="v4.10.5", repo_root=repo, http_get=fake_get
         )
     assert probed_urls == ["https://todo-v4-15.zitian.party/api/health"]
+
+
+def test_check_staging_nightly_verdicts_passes_when_critical_checks_ok() -> None:
+    payload = json.dumps(
+        {
+            "ok": True,
+            "nightly_verdicts": [
+                {"check": "output_invariants", "ok": True},
+                {"check": "report_surface_proof", "ok": True},
+                {"check": "macro_freshness", "ok": True},
+                {"check": "market_data_freshness", "ok": True},
+                {"check": "job_run_health", "ok": False},
+            ],
+        }
+    )
+    probed: list[str] = []
+
+    def fake_get(url: str, _timeout: float) -> tuple[int, str]:
+        probed.append(url)
+        return 200, payload
+
+    assert (
+        guard.check_staging_nightly_verdicts(
+            {"truealpha/app": "v0.1.0"}, http_get=fake_get
+        )
+        == []
+    )
+    assert probed == ["https://truealpha-staging.truealpha.club/api/health"]
+
+
+def test_check_staging_nightly_verdicts_skips_unrelated_services() -> None:
+    probed: list[str] = []
+
+    def fake_get(url: str, _timeout: float) -> tuple[int, str]:
+        probed.append(url)
+        return 500, "{}"
+
+    assert (
+        guard.check_staging_nightly_verdicts(
+            {"finance_report/app": "v0.3.35"}, http_get=fake_get
+        )
+        == []
+    )
+    assert probed == []
+
+
+def test_check_staging_nightly_verdicts_refuses_failing_missing_or_http_error() -> None:
+    bad_payload = json.dumps(
+        {
+            "nightly_verdicts": [
+                {"check": "output_invariants", "ok": False},
+                {"check": "report_surface_proof", "ok": True},
+                {"check": "macro_freshness", "ok": True},
+            ]
+        }
+    )
+    refusals = guard.check_staging_nightly_verdicts(
+        {"truealpha/app:staging_gate": "v0.1.0"},
+        http_get=lambda _u, _t: (200, bad_payload),
+    )
+    assert len(refusals) == 1
+    assert "output_invariants=fail" in refusals[0]
+    assert "market_data_freshness=missing" in refusals[0]
+
+    http_refusals = guard.check_staging_nightly_verdicts(
+        {"truealpha/app": "v0.1.0"},
+        http_get=lambda _u, _t: (503, "{}"),
+    )
+    assert len(http_refusals) == 1
+    assert "HTTP 503" in http_refusals[0]
+
+
+def test_require_upstream_post_blocks_on_failing_staging_nightly_verdicts(
+    repo, monkeypatch
+) -> None:
+    gh = FakeGitHub()
+    commit = _git(repo, "rev-parse", f"{TAG}^{{commit}}")
+    staging = _record(subject=f"tag:{TAG}", run=1)
+    staging["checks"] = [
+        {
+            "name": "truealpha/app:staging_gate",
+            "ok": True,
+            "detail": "",
+            "seconds": 1.0,
+        }
+    ]
+    gh.add(staging, run=1)
+    ci = _record(env=writer.CI_ENV, subject=f"sha:{commit}", run=2)
+    gh.add(ci, run=2, path=CI, event="push")
+    monkeypatch.setattr(
+        guard,
+        "read_record",
+        lambda *a, **k: stage_records.read_record(*a, opener=gh, **k),
+    )
+    monkeypatch.setattr(guard, "check_prod_canary_health", lambda **_k: None)
+    monkeypatch.setattr(
+        guard,
+        "check_staging_nightly_verdicts",
+        lambda *_a, **_k: [
+            "staging nightly_verdicts truealpha/app failed: macro_freshness=fail"
+        ],
+    )
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
+    with pytest.raises(SystemExit, match="macro_freshness=fail"):
+        guard.require_upstream_post(
+            TAG,
+            repo,
+            before="v0.0.1",
+            required={"truealpha/app": "v0.1.0"},
+            releases=lambda *_a: [TAG],
+            env=env,
+        )
