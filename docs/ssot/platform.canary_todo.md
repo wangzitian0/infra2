@@ -10,15 +10,15 @@
 | Canary App rows (`todo_v4_15` line `v4.15`, `todo_v4_16` line `v4.16`), pins, and compose | `harness/apps.yaml`, `harness/repos.yaml`, `todo_v4_15/todo_v4_15/10.app/`, `todo_v4_16/todo_v4_16/10.app/` (`deploy.py`, `compose.yaml`, `env.manifest.json`, `env.binding.json`) |
 | App code, checks and status document | infra2-sdk `canary/todo/` (`app.py`, `README.md`) |
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
-| Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `todo_v4_15/todo_v4_15/10.app/deploy.py` (`AppDeployer`) |
-| Containers, routes and capabilities | `todo_v4_15/todo_v4_15/10.app/compose.yaml` (`x-capabilities` incl. `s3: {public: true}`) |
-| Pre-deploy schema gate | `common/deploy/schema_gate.py` (`todo_v4_15/app` reads `canary_schema:METADATA` and `alembic.ini`) |
+| Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `todo_v4_15/todo_v4_15/10.app/deploy.py`, `todo_v4_16/todo_v4_16/10.app/deploy.py` (`AppDeployer`) |
+| Containers, routes and capabilities | `todo_v4_15/todo_v4_15/10.app/compose.yaml`, `todo_v4_16/todo_v4_16/10.app/compose.yaml` (`x-capabilities` incl. `s3: {public: true}`) |
+| Pre-deploy schema gate | `common/deploy/schema_gate.py` reads `schema_check` from infra2-sdk `canary/todo/runtime-hooks.manifest.json` at the deployed source SHA. A release without it uses the `_SCHEMA_CHECK_SPECS` fallback (`todo_v4_15/app`, `todo_v4_16/app`: `canary_schema:METADATA` and `alembic.ini`) |
 | Runtime verification hooks | infra2-sdk `canary/todo/runtime-hooks.manifest.json` (`app_hooks_manifest_path` in `common/deploy/app_contract.py`) |
 | Reality check and promotion guard | `tools/canary_verify.py` (`--help`), `common/observability/canary_verify.py`, `common/deploy/promotion_guard.py` |
-| Alert and dashboard | `todo_v4_15/todo_v4_15/observability/alert_rules.json`, `todo_v4_15/todo_v4_15/observability/dashboard.json` |
+| Alert and dashboard | `todo_v4_15/todo_v4_15/observability/alert_rules.json`, `todo_v4_15/todo_v4_15/observability/dashboard.json`, `todo_v4_16/todo_v4_16/observability/alert_rules.json`, `todo_v4_16/todo_v4_16/observability/dashboard.json` |
 | Tests | `common/tests/test_todo_canary_depth.py`, `common/tests/test_canary_verify.py`, `common/tests/test_canary_lines.py` |
 
-Division of work: the Canary publishes its facts in its SDK manifest (`infra2-sdk` `canary/todo/`), and `infra2` projects derived files into `todo_v4_15/todo_v4_15/10.app/` (Standing decisions D1, Workspace tier).
+Division of work: the Canary publishes its facts in its SDK manifest (`infra2-sdk` `canary/todo/`), and `infra2` projects derived files into `todo_v4_15/todo_v4_15/10.app/` and `todo_v4_16/todo_v4_16/10.app/` (Standing decisions D1, Workspace tier).
 
 ## 1A. One Canary App per SDK minor line (#2239)
 
@@ -29,17 +29,17 @@ Service key, host, check names and the proof rule of an App SDK pin: `canary_lin
 ## 2. What Each Check Proves
 
 - Checks, states (`pass`, `fail`, `unconfigured`) and HTTP answers of `GET /api/canary/status`: infra2-sdk `canary/todo/app.py` and `canary/todo/README.md`.
-- Probe, severity and signal: `AppDeployer.probes` and `AppDeployer.signals` (`todo_v4_15/todo_v4_15/10.app/deploy.py`).
-- Telemetry alert: `todo_v4_15/todo_v4_15/observability/alert_rules.json`.
+- Probe, severity and signal: `AppDeployer.probes` and `AppDeployer.signals` (`todo_v4_15/todo_v4_15/10.app/deploy.py`, `todo_v4_16/todo_v4_16/10.app/deploy.py`).
+- Telemetry alert: `todo_v4_15/todo_v4_15/observability/alert_rules.json`, `todo_v4_16/todo_v4_16/observability/alert_rules.json`.
 - OpenPanel: the probe sends no OpenPanel event ([`platform.openpanel.md`](./platform.openpanel.md) §3). The `openpanel` check of `tools/canary_verify.py` checks the OpenPanel path of the Canary ([`platform.openpanel.md`](./platform.openpanel.md) §5).
 
 ## 4. Credentials
 
-Secrets for `todo_v4_15/app` follow the App Vault contract (`todo_v4_15/todo_v4_15/10.app/env.manifest.json`, `env.binding.json`). Shared Postgres (`todo_v4_15_app`/`todo_v4_15`) and S3 bucket (`todo-v4-15` / `todo-v4-15-staging`) are provisioned via `Deployer` shared-store steps (`common/deploy/deployer.py`). Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=todo_v4_15 --env=<env> --service=app`.
+Secrets for `todo_v4_15/app` and `todo_v4_16/app` follow the App Vault contract (`todo_v4_15/todo_v4_15/10.app/env.manifest.json`, `todo_v4_16/todo_v4_16/10.app/env.manifest.json`, and the `env.binding.json` next to each). The `Deployer` shared-store steps (`common/deploy/deployer.py`) provision the shared Postgres role and database (`todo_v4_15_app`/`todo_v4_15`, `todo_v4_16_app`/`todo_v4_16`) and the S3 bucket (`todo-v4-15` / `todo-v4-15-staging`, `todo-v4-16` / `todo-v4-16-staging`); names: `common/deploy/instance_names.py`. Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=<line> --env=<env> --service=app`.
 
 ## 5. Telemetry
 
-Service name and resource attributes: `AppDeployer` (`todo_v4_15/todo_v4_15/10.app/deploy.py`) with `x-capabilities.otel` in `todo_v4_15/todo_v4_15/10.app/compose.yaml`. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release of the Canary.
+Service name and resource attributes: `AppDeployer` (`todo_v4_15/todo_v4_15/10.app/deploy.py`, `todo_v4_16/todo_v4_16/10.app/deploy.py`) with `x-capabilities.otel` in the `compose.yaml` of each line. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release of the Canary.
 
 ## 6. Constraints
 

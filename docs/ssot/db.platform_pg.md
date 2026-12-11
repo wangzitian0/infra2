@@ -8,7 +8,7 @@
 - Instance (container name, data path, root user variables): `platform/01.postgres/compose.yaml`.
 - Deployer: `platform/01.postgres/deploy.py`. Deploy: `python -m tools.deploy_v2 --help`.
 - Secret declaration: `platform/01.postgres/env.manifest.json`.
-- Database and user of an app: `invoke --help service.onboard` (`common/core/service_onboard.py`).
+- Database and user of an App: the App row in `harness/apps.yaml` (`stores.postgres: shared | own`). For `shared`, the deploy provisions the database and role (`Deployer._ensure_shared_stores` in `common/deploy/deployer.py`, `ensure_shared_postgres` in `common/deploy/shared_stores.py`).
 - Status: `DEPLOY_ENV=<env> invoke postgres.shared.status`.
 - Credential rules: [`db.overview.md`](./db.overview.md).
 - Proofs: `docs/ssot/MANIFEST.yaml`, key `db.platform_pg`.
