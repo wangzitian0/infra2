@@ -516,7 +516,7 @@ def raw_source_fields(compose_file: str) -> dict[str, Any]:
     # composePath must point at the raw file: Dokploy writes the raw compose to
     # code/docker-compose.yml but writes .env to dirname(composePath)/.env with no mkdir,
     # after it wipes code/. A record switched from github keeps e.g.
-    # "platform/30.todo/compose.yaml", so .env was never written and the stack ran with no
+    # "platform/02.redis/compose.yaml", so .env was never written and the stack ran with no
     # ENV/ENV_SUFFIX (staging v3.1.142, #1889). Dokploy source: builders/compose.ts
     # getCreateEnvFileCommand; db/schema/compose.ts default "./docker-compose.yml".
     return {

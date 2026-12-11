@@ -28,7 +28,6 @@ import pytest
 from common.core import registry as reg
 from common.core.constants import APP_HEALTH_PATH
 from common.core.service_identity import ServiceIdentity
-from common.deploy.canary_pin import load_canary_slots
 from common.deploy.env_config import preview_service_config
 from common.tests.compose_env import compose_services, raw_environment, resolve
 from common.tests.test_sdk_contract_adoption import _tracked_sources
@@ -169,18 +168,13 @@ def violations_of(meta: reg.ServiceMeta, services: dict[str, dict]) -> list[str]
     service_class = class_of(meta)
     must_set: str | tuple[str, ...] | None = None
     if service_class == "platform":
-        must_set = (
-            tuple(s.compose_service for s in load_canary_slots())
-            if meta.service_id == "platform/todo"
-            else meta.service_name
-        )
+        must_set = meta.service_name
     return commit_env_violations(
         services,
         service_class=service_class,
         issued=issued_env(meta),
         # The telemetry service of a platform compose is the compose service of the
-        # Deployer (or every active Canary slot in slots.yaml). An app Deployer names its
-        # Traefik service, which can differ.
+        # Deployer. An app Deployer names its Traefik service, which can differ.
         must_set=must_set,
     )
 
@@ -213,7 +207,6 @@ def test_guard_covers_both_classes_and_all_four_services() -> None:
     assert {class_of(meta) for meta in services.values()} == {"platform", "app"}
     assert set(services) == {
         "platform/alerting",
-        "platform/todo",
         "finance_report/app",
         "todo_v4_15/app",
         "truealpha/app",
@@ -235,15 +228,15 @@ def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> 
 @pytest.mark.parametrize(
     ("service_id", "compose_service", "mutant"),
     [
-        ("platform/todo", "todo-v4-14", "unknown"),
-        ("platform/todo", "todo-v4-14", None),
-        ("platform/todo", "todo-v4-14", "${GIT_COMMIT_SHA:-unknown}"),
-        ("platform/todo", "todo-v4-14", "${INFRA_IAC_REF}"),
-        ("platform/todo", "todo-v4-14", SHA40),
         ("todo_v4_15/app", "app", "unknown"),
         ("todo_v4_15/app", "app", None),
+        ("todo_v4_15/app", "app", "${INFRA_IAC_REF:-unknown}"),
+        ("todo_v4_15/app", "app", "${INFRA_IAC_REF}"),
         ("platform/alerting", "feishu-alert-bridge", "unknown"),
         ("platform/alerting", "feishu-alert-bridge", None),
+        ("platform/alerting", "feishu-alert-bridge", "${GIT_COMMIT_SHA:-unknown}"),
+        ("platform/alerting", "feishu-alert-bridge", "${INFRA_IAC_REF}"),
+        ("platform/alerting", "feishu-alert-bridge", SHA40),
         ("finance_report/app", "backend", "unknown"),
         ("finance_report/app", "backend", "${INFRA_IAC_REF:-unknown}"),
         ("truealpha/app", "web", "${INFRA_IAC_REF:-unknown}"),
@@ -263,7 +256,7 @@ def test_guard_rejects_a_seeded_wrong_compose_value(
 
 
 def test_guard_rejects_a_platform_compose_that_drops_the_key_everywhere() -> None:
-    meta = telemetry_services()["platform/todo"]
+    meta = telemetry_services()["platform/alerting"]
     services = copy.deepcopy(compose_of(meta))
     for service in services.values():
         environment = raw_environment(service)
@@ -271,7 +264,7 @@ def test_guard_rejects_a_platform_compose_that_drops_the_key_everywhere() -> Non
         service["environment"] = environment
     assert violations_of(meta, services) == [
         f"no compose service sets {ENV_KEY}",
-        f"todo-v4-14 does not set {ENV_KEY}",
+        f"feishu-alert-bridge does not set {ENV_KEY}",
     ]
 
 
@@ -348,16 +341,16 @@ def test_no_infra2_python_reads_the_commit_from_the_environment() -> None:
     documented = [
         tick for tick in _ticks(platform_row["Reader"]) if tick.endswith(".py")
     ]
-    # The page that shows the commit lives in infra2-sdk (#247); infra2 reads it back in the gate.
-    assert documented == ["platform/30.todo/probe_health.py"]
-    assert "infra2-sdk, canary/todo/app.py" in platform_row["Reader"]
+    assert documented == []
+    assert "has no reader" in platform_row["Reader"]
 
 
 def test_contract_code_anchors_exist() -> None:
     for service_class, row in contract_table().items():
         for column in ("Issued by", "Reader"):
             anchors = [tick for tick in _ticks(row[column]) if tick.endswith(".py")]
-            assert anchors, f"{service_class}/{column} names no code file"
+            if column == "Issued by" or "has no reader" not in row[column]:
+                assert anchors, f"{service_class}/{column} names no code file"
             for anchor in anchors:
                 assert (ROOT / anchor).is_file(), f"{service_class}/{column}: {anchor}"
 
@@ -580,7 +573,7 @@ def test_no_non_test_code_calls_the_sdk_attribute_emitter() -> None:
 
 def test_service_identity_emits_the_five_infra_resource_keys() -> None:
     identity = ServiceIdentity.build(
-        "platform/todo", "production", version=SHA40, iac_ref=SHA40
+        "platform/alerting", "production", version=SHA40, iac_ref=SHA40
     )
     ours = dict(
         pair.split("=", 1) for pair in identity.otel_resource_attributes().split(",")
@@ -613,7 +606,6 @@ def test_the_container_values_exist_for_both_classes() -> None:
     """Control: the container values exist for every service of both classes."""
     assert {(service_id, name) for service_id, name, _ in PLATFORM_VALUES} == {
         ("platform/alerting", "feishu-alert-bridge"),
-        ("platform/todo", "todo-v4-14"),
     }
     assert {service_id for service_id, _, _ in APP_VALUES} == {
         "finance_report/app",

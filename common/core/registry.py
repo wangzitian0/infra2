@@ -161,31 +161,14 @@ def _cached_meta_from_deploy_file(
     where: str,
     service_id: str,
     layer: str,
-    slots_mtime_ns: int = 0,
 ) -> ServiceMeta:
     """Build and cache one ServiceMeta from a deploy.py via AST (never imported)."""
-    _ = (mtime_ns, file_size, slots_mtime_ns)
+    _ = (mtime_ns, file_size)
     service_name_dir = service_id.split("/", 1)[1]
     tree = ast.parse(deploy_file.read_text(encoding="utf-8"))
     service_name = _class_attr(tree, "service_name")
     probes = _facet_seq(tree, "probes", ProbeFacet, where)
     secrets = _facet_seq(tree, "secrets", SecretsFacet, where)
-    slots_file = deploy_file.parent / "slots.yaml"
-    if (
-        service_id == "platform/todo"
-        and slots_mtime_ns > 0
-        and slots_file.is_file()
-        and not probes
-        and not secrets
-    ):
-        from common.deploy.canary_pin import canary_todo_facets
-
-        derived_name, derived_probes, derived_secrets = canary_todo_facets(
-            deploy_file.parents[2]
-        )
-        service_name = service_name or derived_name
-        probes = derived_probes
-        secrets = derived_secrets
     return ServiceMeta(
         service_id=service_id,
         layer=layer,
@@ -219,8 +202,6 @@ def _meta_from_deploy_file(
 ) -> ServiceMeta:
     """Build one ServiceMeta from a deploy.py via AST (never imported)."""
     st = deploy_file.stat()
-    slots_file = deploy_file.parent / "slots.yaml"
-    slots_mtime_ns = slots_file.stat().st_mtime_ns if slots_file.is_file() else 0
     where = str(deploy_file.relative_to(REPO_ROOT))
     return _cached_meta_from_deploy_file(
         deploy_file.resolve(),
@@ -229,7 +210,6 @@ def _meta_from_deploy_file(
         where,
         service_id,
         layer,
-        slots_mtime_ns,
     )
 
 

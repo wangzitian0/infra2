@@ -493,7 +493,7 @@ def test_observability_ssot_names_the_digest_entrypoints() -> None:
 
 
 def test_canary_todo_docs_match_deep_probe_and_manifest_contracts() -> None:
-    for rel_path in ("docs/ssot/platform.canary_todo.md", "platform/30.todo/README.md"):
+    for rel_path in ("docs/ssot/platform.canary_todo.md",):
         text = (ROOT / rel_path).read_text(encoding="utf-8")
         assert "alias minio" not in text.lower(), f"stale minio alias in {rel_path}"
         assert "alias `minio`" not in text.lower(), f"stale minio alias in {rel_path}"

@@ -71,13 +71,8 @@ def load_hook_budgets(
     repo_root: Path = ROOT,
     manifest_fetcher: Callable[[str], bytes | str] | None = None,
 ) -> dict[str, int]:
-    """Load local and pinned App hook manifests and derive hook budgets without overrides."""
-    from common.deploy.stage_hooks import load_hooks_manifest
-
+    """Load pinned App hook manifests and derive hook budgets without overrides."""
     manifests: dict[str, Any] = {}
-    todo_manifest = repo_root / "platform/30.todo/runtime-hooks.manifest.json"
-    if todo_manifest.is_file():
-        manifests["platform/todo"] = load_hooks_manifest(todo_manifest)
 
     repos_yaml = repo_root / "harness/repos.yaml"
     tags_by_slug: dict[str, str] = {}

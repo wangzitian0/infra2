@@ -124,7 +124,7 @@ failure_classes:
 conditions:
   canary-todo:
     signals:
-      - production.todo-v4-14-canary-status # in-band probe runner, every 60 s
+      - production.todo-v4-15-app-http # in-band probe runner, every 60 s
 
   iac-runner-health:
     signals:

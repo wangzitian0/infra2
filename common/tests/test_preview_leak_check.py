@@ -355,7 +355,22 @@ def _platform_slots():
     ]
 
 
-def test_platform_slot_is_judged_against_infra2_prs_not_an_app_repo() -> None:
+def test_platform_slot_is_judged_against_infra2_prs_not_an_app_repo(
+    monkeypatch,
+) -> None:
+    from common.deploy import env_config
+
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        "platform/todo",
+        env_config.PreviewServiceConfig(
+            project="platform",
+            slug_prefix="platform-todo-preview",
+            compose_path="x",
+            db_name="",
+            base_subdomain="todo",
+        ),
+    )
     seen = []
 
     def opener(request, timeout=0):
@@ -378,6 +393,17 @@ def test_platform_slot_is_judged_against_infra2_prs_not_an_app_repo() -> None:
 def test_one_platform_prefix_per_unit_not_per_project(monkeypatch) -> None:
     from common.deploy import env_config
 
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        "platform/todo",
+        env_config.PreviewServiceConfig(
+            project="platform",
+            slug_prefix="platform-todo-preview",
+            compose_path="x",
+            db_name="",
+            base_subdomain="todo",
+        ),
+    )
     other = env_config.PreviewServiceConfig(
         project="platform",
         slug_prefix="platform-other-preview",

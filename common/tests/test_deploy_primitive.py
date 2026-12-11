@@ -1478,7 +1478,7 @@ def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
 
     from common.observability.openpanel import OPENPANEL_CLIENTS, openpanel_env
 
-    todo_preview = openpanel_env("preview", app="platform/todo", domain="zitian.party")
+    todo_preview = openpanel_env("preview", app="todo_v4_15/app", domain="zitian.party")
     assert todo_preview["OPENPANEL_CLIENT_ID"] == OPENPANEL_CLIENTS["preview"]
     assert todo_preview["OPENPANEL_ENVIRONMENT"] == "preview"
 

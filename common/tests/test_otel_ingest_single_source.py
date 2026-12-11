@@ -44,8 +44,6 @@ _LEGACY_CORS_ORIGINS = [
     "https://truealpha-branch-main.truealpha.club",
     "https://todo-v4-15-staging.zitian.party",
     "https://todo-v4-15.zitian.party",
-    "https://todo-v4-14-staging.zitian.party",
-    "https://todo-v4-14.zitian.party",
     "http://localhost:3000",
 ]
 

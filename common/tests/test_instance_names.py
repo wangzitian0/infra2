@@ -646,37 +646,6 @@ def test_a_canary_row_gets_the_names_of_the_ssot_example() -> None:
         platform_databases=platform_database_names(),
     )
     assert problems == []
-    # Platform slot v4-14 still owns database todo_4_14 (rule 3) and host todo-v4-14 (rule 4).
-    db_collision = validate_rows(
-        (
-            _row(
-                "todo_4_14",
-                repository="infra2-sdk",
-                path="canary/todo",
-                stores={"postgres": "shared", "redis": "shared"},
-                release_line="v4.14",
-            ),
-        ),
-        repositories=["infra2-sdk"],
-        platform_labels=platform_host_labels(),
-        platform_databases=platform_database_names(),
-    )
-    host_collision = validate_rows(
-        (
-            _row(
-                "todo_v4_14",
-                repository="infra2-sdk",
-                path="canary/todo",
-                stores={"postgres": "shared", "redis": "shared"},
-                release_line="v4.14",
-            ),
-        ),
-        repositories=["infra2-sdk"],
-        platform_labels=platform_host_labels(),
-        platform_databases=platform_database_names(),
-    )
-    assert any("rule 3" in p for p in db_collision)
-    assert any("rule 4" in p for p in host_collision)
 
 
 def test_app_standard_rules_and_observability_match_derived_telemetry_names() -> None:

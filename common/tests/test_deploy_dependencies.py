@@ -473,14 +473,14 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
     assert decision_reg.selected == {}
     assert decision_reg.dropped == ["common/security/registry.py"]
 
-    # 4. Compiled output changed only for platform/todo -> only platform/todo selected.
+    # 4. Compiled output changed only for platform/alerting -> only platform/alerting selected.
     monkeypatch.setattr(
         deps_mod,
         "_compiled_hashes_at_ref",
         lambda ref, rels, **_kw: {
             rel: (
                 f"changed:{ref}"
-                if rel == "platform/30.todo/compose.yaml"
+                if rel == "platform/12.alerting/compose.yaml"
                 else f"same:{rel}"
             )
             for rel in rels
@@ -492,7 +492,7 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
         before_ref="1" * 40,
         after_ref="2" * 40,
     )
-    assert list(decision_one.selected) == ["platform/todo"]
+    assert list(decision_one.selected) == ["platform/alerting"]
     assert decision_one.dropped == []
 
     # 5. Subprocess failure (None) falls back conservatively to all x-infra2 stacks.
@@ -507,7 +507,7 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
         before_ref="1" * 40,
         after_ref="2" * 40,
     )
-    assert "platform/todo" in decision_fallback.selected
+    assert "todo_v4_15/app" in decision_fallback.selected
     assert len(decision_fallback.selected) > 1
 
 

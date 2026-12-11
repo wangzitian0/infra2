@@ -19,7 +19,6 @@ def test_vault_token_targets_contains_all_core_services(monkeypatch):
         ("platform", "alerting"),
         ("platform", "prefect"),
         ("platform", "openpanel"),
-        ("platform", "todo"),
         ("finance_report", "postgres"),
         ("finance_report", "redis"),
         ("finance_report", "app"),

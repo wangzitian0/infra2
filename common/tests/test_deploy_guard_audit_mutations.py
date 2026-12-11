@@ -160,8 +160,11 @@ def test_renaming_service_dir_without_dot_fails_unmapped_and_floor_guards(
         "platform/12_alerting/compose.yaml: compose file does not map to a service key in service_key_from_path"
         in violations
     )
+    platform_compose_floor = deploy_guard_audit._SERVICE_ROOT_FLOORS["platform"][0]
     assert any(
-        v.startswith("platform: found 0 compose files, below floor 13")
+        v.startswith(
+            f"platform: found 0 compose files, below floor {platform_compose_floor}"
+        )
         for v in violations
     )
     platform_floor = deploy_guard_audit._SERVICE_ROOT_FLOORS["platform"][1]
@@ -302,8 +305,8 @@ def test_rewriting_mounts_and_contexts_to_bare_var_fails_dockerfile_canary_and_f
 def test_audit_cli_includes_vault_agent_template_and_prints_per_root_breakdown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Case 7: `find_service_composes()` includes `bootstrap/templates/vault-agent.compose.yaml`
-    and `30.todo/preview.compose.yaml`, and `main()` exits 0 while printing each service root's counts."""
+    """Case 7: `find_service_composes()` includes `bootstrap/templates/vault-agent.compose.yaml`,
+    and `main()` exits 0 while printing each service root's counts."""
     composes = deploy_guard_audit.find_service_composes()
     rels = {c.relative_to(deploy_guard_audit.ROOT).as_posix() for c in composes}
     assert "bootstrap/templates/vault-agent.compose.yaml" in rels

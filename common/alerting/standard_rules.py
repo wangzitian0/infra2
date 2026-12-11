@@ -254,13 +254,6 @@ STANDARD_RULES: tuple[dict[str, Any], ...] = (
     _error_logs(
         "PlatformAlertingErrorLogs", "platform/alerting", "platform-alerting", 5
     ),
-    _error_logs(
-        "PlatformTodoErrorLogs",
-        "platform/todo",
-        "platform-todo",
-        10,
-        service_name_regex="^platform-todo(-v[0-9]+-[0-9]+)?$",
-    ),
 )
 
 

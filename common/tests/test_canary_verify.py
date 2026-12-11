@@ -451,8 +451,10 @@ def test_remote_queries_differ_only_in_environment_value() -> None:
         traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
         logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
     )
-    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout, slot="v4-14")
-    _r2, production_cmds = _verify_with_canned_ssh("production", stdout, slot="v4-14")
+    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout, slot="todo_v4_15")
+    _r2, production_cmds = _verify_with_canned_ssh(
+        "production", stdout, slot="todo_v4_15"
+    )
 
     for marker, next_marker in (("TRACES", "LOGS"), ("LOGS", "LEDGER")):
         staging_sql = _remote_query(staging_cmds[0], marker, next_marker)
@@ -924,27 +926,33 @@ def test_staging_steady_recovery_requires_clean_soak_and_fresh_ok_and_never_rela
 
 
 def _write_pin(repo, version: str) -> None:
-    """Write one Canary slot of SDK ``version`` (``slots.yaml`` and its compose service)."""
-    from common.deploy import canary_pin
-
-    stack = repo / "platform/30.todo"
-    stack.mkdir(parents=True, exist_ok=True)
-    digest = "sha256:" + version.replace(".", "").ljust(64, "a")
+    """Write one App-path Canary row of SDK ``version`` in ``harness/apps.yaml`` and ``harness/repos.yaml``."""
+    harness = repo / "harness"
+    harness.mkdir(parents=True, exist_ok=True)
     major, minor, _ = version.split(".")
-    slot = f"v{major}-{minor}"
-    command = (
-        f'export SERVICE_VERSION="v{version}" && '
-        f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}"
-    )
-    (stack / "compose.yaml").write_text(
-        f"services:\n  todo-{slot}:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v{version}@{digest}\n"
-        f"    command: {json.dumps(['sh', '-c', command])}\n",
+    app_id = f"todo_v{major}_{minor}"
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        f"  - id: {app_id}\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        f"    release_line: v{major}.{minor}\n",
         encoding="utf-8",
     )
-    (stack / "slots.yaml").write_text(
-        f"slots:\n- slot: {slot}\n  version: {version}\n  digest: {digest}\n"
-        f"  compose_service: todo-{slot}\n  primary: true\n",
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        f"      {app_id}/app:\n"
+        f"        release_tag: v{version}\n",
         encoding="utf-8",
     )
 
@@ -968,7 +976,7 @@ def test_canary_verify_reads_expected_sdk_from_release_ref_canary_pin(tmp_path) 
 
     # v1.2.41 (production marker): SDK 3.6.0
     _write_pin(repo, "3.6.0")
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "v1.2.41"],
         check=True,
@@ -979,7 +987,7 @@ def test_canary_verify_reads_expected_sdk_from_release_ref_canary_pin(tmp_path) 
 
     # v1.2.44 (newest release tag): SDK 3.7.1
     _write_pin(repo, "3.7.1")
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "v1.2.44"],
         check=True,
@@ -989,7 +997,7 @@ def test_canary_verify_reads_expected_sdk_from_release_ref_canary_pin(tmp_path) 
 
     # main (unreleased HEAD): SDK 3.7.3
     _write_pin(repo, "3.7.3")
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "main"],
         check=True,
@@ -1062,7 +1070,7 @@ def test_canary_verify_resolves_remote_production_marker_when_local_stale(
         ["git", "-C", str(author), "config", "user.name", "Test"], check=True
     )
     _write_pin(author, "3.6.0")
-    subprocess.run(["git", "-C", str(author), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(author), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(author), "commit", "-m", "v1.2.41"],
         check=True,
@@ -1093,7 +1101,7 @@ def test_canary_verify_resolves_remote_production_marker_when_local_stale(
 
     # Origin later advances to v1.2.44 + production/v1.2.44 (SDK 3.7.1) without local fetching.
     _write_pin(author, "3.7.1")
-    subprocess.run(["git", "-C", str(author), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(author), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(author), "commit", "-m", "v1.2.44"],
         check=True,
@@ -1628,19 +1636,17 @@ def test_findings_name_the_slot_and_each_red_pillar(monkeypatch, tmp_path) -> No
         "common.observability.canary_verify.verify_canary",
         lambda *_a, **_k: reports.pop(0),
     )
-    from common.deploy.canary_lines import line_for_slot
-
     monkeypatch.setattr(
         "common.deploy.canary_lines.canary_lines",
-        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
+        lambda *_a, **_k: _synthetic_two_lines(),
     )
     path = tmp_path / "findings.json"
     monkeypatch.setenv(deploy_guard_audit.FINDINGS_ENV, str(path))
     assert main(["--env", "staging", "--all-slots"]) == 1
     assert json.loads(path.read_text()) == {
-        "v4-14:sdk": "wrong sdk",
-        "v4-14:llm": "no provider",
-        "v4-13:logs": "stale",
+        "todo_v4_14:sdk": "wrong sdk",
+        "todo_v4_14:llm": "no provider",
+        "todo_v4_13:logs": "stale",
     }
 
 
@@ -1741,45 +1747,37 @@ def test_the_span_wait_equals_the_metric_wait() -> None:
         assert f"break; sleep 5; {name}=" in commands[0]
 
 
-def _synthetic_two_slots():
-    from common.deploy.canary_pin import CanarySlot
+def _synthetic_two_lines():
+    from common.deploy.canary_lines import CanaryLine
 
     return (
-        CanarySlot(
-            slot="v4-13",
-            version="4.13.2",
-            digest="sha256:" + "a" * 64,
-            compose_service="todo-v4-13",
-            container_prefix="platform-todo-v4-13",
-            otel_service_name="platform-todo-v4-13",
-            database="todo_v4_13",
-            pg_role="todo_v4_13_app",
-            redis_key_prefix="canary:v4-13:probe:",
-            s3_key_prefix="canary/v4-13/",
-            primary=False,
-        ),
-        CanarySlot(
-            slot="v4-14",
+        CanaryLine(
+            line="4.14",
             version="4.14.3",
-            digest="sha256:" + "b" * 64,
-            compose_service="todo-v4-14",
-            container_prefix="platform-todo-v4-14",
-            otel_service_name="platform-todo-v4-14",
-            database="todo_4_14",
-            pg_role="todo_4_14_app",
-            redis_key_prefix="canary:v4-14:probe:",
-            s3_key_prefix="canary/v4-14/",
-            primary=True,
+            service="todo_v4_14/app",
+            instance="todo_v4_14",
+            container_prefix="todo_v4_14-app",
+            signal="todo-v4-14-app-http",
+            telemetry_service="todo-v4-14-app",
+            is_app_path=True,
+        ),
+        CanaryLine(
+            line="4.13",
+            version="4.13.2",
+            service="todo_v4_13/app",
+            instance="todo_v4_13",
+            container_prefix="todo_v4_13-app",
+            signal="todo-v4-13-app-http",
+            telemetry_service="todo-v4-13-app",
+            is_app_path=True,
         ),
     )
 
 
 def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
-    from common.deploy.canary_lines import line_for_slot
-
     monkeypatch.setattr(
         "common.deploy.canary_lines.canary_lines",
-        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
+        lambda *_a, **_k: _synthetic_two_lines(),
     )
     fresh = _relative_ts(30, now=FIXED_NOW)
     stdout = _canned_stdout(
@@ -1790,15 +1788,15 @@ def test_slot_v4_13_targets_isolated_service_db_and_probe(monkeypatch) -> None:
     )
 
     report, commands = _verify_with_canned_ssh(
-        "staging", stdout, slot="v4-13", require_llm=False
+        "staging", stdout, slot="todo_v4_13", require_llm=False
     )
 
     assert len(commands) == 1
     cmd = commands[0]
     assert report.all_ok is True, report
-    assert "platform-todo-v4-13-staging" in cmd
-    assert "'platform-todo-v4-13'" in cmd
-    assert "todo-v4-13-canary-status" in cmd
+    assert "todo_v4_13-app-staging" in cmd
+    assert "'todo-v4-13-app'" in cmd
+    assert "todo-v4-13-app-http" in cmd
 
 
 def test_restart_grace_seconds_covers_start_period_and_probe_interval() -> None:
@@ -1820,11 +1818,9 @@ def test_restart_grace_seconds_covers_start_period_and_probe_interval() -> None:
 
 
 def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None:
-    from common.deploy.canary_lines import line_for_slot
-
     monkeypatch.setattr(
         "common.deploy.canary_lines.canary_lines",
-        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
+        lambda *_a, **_k: _synthetic_two_lines(),
     )
     pass_report = CanaryRealityReport(
         environment="staging",
@@ -1841,7 +1837,7 @@ def test_all_slots_cli_verifies_primary_and_secondary_slots(monkeypatch) -> None
     assert len(mock_verify.call_args_list) == 2
     assert mock_verify.call_args_list[0].kwargs["slot"] is None
     assert mock_verify.call_args_list[0].kwargs["require_llm"] is True
-    assert mock_verify.call_args_list[1].kwargs["slot"] == "v4-13"
+    assert mock_verify.call_args_list[1].kwargs["slot"] == "todo_v4_13"
     assert mock_verify.call_args_list[1].kwargs["require_llm"] is False
 
 
@@ -2033,7 +2029,7 @@ def test_ssh_cmd_retries_transient_255_transport_drop_only(monkeypatch) -> None:
 def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout(
     tmp_path,
 ) -> None:
-    """verify_canary inspects slots.yaml from the served/promoted release ref, not ahead HEAD."""
+    """verify_canary inspects Canary App manifests from the served/promoted release ref, not ahead HEAD."""
     import subprocess
 
     repo = tmp_path / "repo"
@@ -2047,27 +2043,33 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         check=True,
     )
 
-    stack = repo / "platform/30.todo"
-    stack.mkdir(parents=True, exist_ok=True)
-    digest_14 = "sha256:" + "1".ljust(64, "a")
-    digest_15 = "sha256:" + "2".ljust(64, "b")
-
-    (stack / "slots.yaml").write_text(
-        "slots:\n"
-        "- slot: v4-14\n"
-        "  version: 4.14.4\n"
-        f"  digest: {digest_14}\n"
-        "  database: todo_4_14\n"
-        "  pg_role: todo_4_14_app\n"
-        "  primary: true\n",
+    harness = repo / "harness"
+    harness.mkdir(parents=True, exist_ok=True)
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_14\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.14\n",
         encoding="utf-8",
     )
-    (stack / "compose.yaml").write_text(
-        "services:\n  todo-v4-14:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n",
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_14/app:\n"
+        "        release_tag: v4.14.4\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "v3.2.81"],
         check=True,
@@ -2076,40 +2078,46 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.81"], check=True)
     subprocess.run(["git", "-C", str(repo), "tag", "production/v3.2.81"], check=True)
 
-    # Ahead checkout (`main`) moves primary slot to v4-15 (4.15.0).
-    (stack / "slots.yaml").write_text(
-        "slots:\n"
-        "- slot: v4-14\n"
-        "  version: 4.14.4\n"
-        f"  digest: {digest_14}\n"
-        "  database: todo_4_14\n"
-        "  pg_role: todo_4_14_app\n"
-        "  primary: false\n"
-        "- slot: v4-15\n"
-        "  version: 4.15.0\n"
-        f"  digest: {digest_15}\n"
-        "  database: todo_v4_15\n"
-        "  pg_role: todo_v4_15_app\n"
-        "  primary: true\n",
+    # Ahead checkout (`main`) adds todo_v4_15 (4.15.0).
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_14\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.14\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
         encoding="utf-8",
     )
-    (stack / "compose.yaml").write_text(
-        "services:\n"
-        "  todo-v4-14:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n"
-        "  todo-v4-15:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.0@{digest_15}\n",
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_14/app:\n"
+        "        release_tag: v4.14.4\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.0\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "v3.2.82"],
         check=True,
         capture_output=True,
     )
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.82"], check=True)
-
-    from common.deploy.canary_pin import CanaryPinError
 
     captured: list[str] = []
 
@@ -2150,8 +2158,8 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
 
     assert report.expected_sdk == "4.14.4"
     assert report.all_ok is True
-    assert "platform-todo-v4-14" in captured[0]
-    assert "platform-todo-v4-15" not in captured[0]
+    assert "todo_v4_14-app" in captured[0]
+    assert "todo_v4_15-app" not in captured[0]
 
     # CLI `--env production` resolves served release ref even when `--expected-sdk` is passed,
     # and fails closed when no served production marker can be resolved.
@@ -2191,28 +2199,21 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             now=FIXED_NOW,
             release_ref="nonexistent-ref",
         )
-    with patch(
-        "common.deploy.canary_pin.load_canary_slots",
-        side_effect=AssertionError("must not fall back to checkout load_canary_slots"),
-    ):
-        assert (
-            main(
-                ["--env", "staging", "--release-ref", "nonexistent-ref", "--all-slots"]
-            )
-            == 1
-        )
+    assert (
+        main(["--env", "staging", "--release-ref", "nonexistent-ref", "--all-slots"])
+        == 1
+    )
 
-    # Malformed slots.yaml or compose image mismatch at a tag raises CanaryPinError instead
-    # of falling back to legacy platform-todo.
-    (stack / "slots.yaml").write_text("slots: [\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    # Malformed apps.yaml or release_line mismatch at a tag raises ValueError.
+    (harness / "apps.yaml").write_text("apps: [\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "bad yaml"],
         check=True,
         capture_output=True,
     )
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.83"], check=True)
-    with pytest.raises(CanaryPinError):
+    with pytest.raises(ValueError):
         verify_canary(
             "staging",
             expected_sdk="4.15.0",
@@ -2221,29 +2222,38 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             release_ref="v3.2.83",
         )
 
-    (stack / "slots.yaml").write_text(
-        "slots:\n"
-        "- slot: v4-15\n"
-        "  version: 4.15.0\n"
-        f"  digest: {digest_15}\n"
-        "  database: todo_v4_15\n"
-        "  pg_role: todo_v4_15_app\n"
-        "  primary: true\n",
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_15\n"
+        "    repository: sdk-repo\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.15\n",
         encoding="utf-8",
     )
-    (stack / "compose.yaml").write_text(
-        "services:\n  todo-v4-15:\n"
-        f"    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.14.4@{digest_14}\n",
+    (harness / "repos.yaml").write_text(
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.14.4\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "-C", str(repo), "add", "platform"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "mismatched compose"],
+        ["git", "-C", str(repo), "commit", "-m", "mismatched release_line"],
         check=True,
         capture_output=True,
     )
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.84"], check=True)
-    with pytest.raises(CanaryPinError, match="image"):
+    with pytest.raises(ValueError, match="release_line"):
         verify_canary(
             "staging",
             expected_sdk="4.15.0",
@@ -2572,11 +2582,9 @@ def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
         main(["--env", "staging", "--all-slots", "--expected-sdk", "4.15.8"])
     assert excinfo.value.code != 0
 
-    from common.deploy.canary_lines import line_for_slot
-
     monkeypatch.setattr(
         "common.deploy.canary_lines.canary_lines",
-        lambda *_a, **_k: [line_for_slot(s) for s in _synthetic_two_slots()],
+        lambda *_a, **_k: _synthetic_two_lines(),
     )
     pass_report = CanaryRealityReport(
         environment="staging",

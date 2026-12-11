@@ -6,14 +6,14 @@
 
 - **`infra2-sdk`** is a standalone repository that owns pure data contracts, offline validators, and thin open-protocol adapters (`boto3`, `psycopg`, `httpx`, `opentelemetry`).
 - **`infra2`** serves two architectural roles:
-  1. **Host of temporary `infra2-sdk` version bridges during rollout and deployer of the Canary Todo application (`platform/30.todo`, source in `infra2-sdk` `canary/todo`).**
+  1. **Host of temporary `infra2-sdk` version bridges during rollout and deployer of the Canary Todo application (`todo_v4_15/todo_v4_15/10.app/`, source in `infra2-sdk` `canary/todo`).**
   2. **L1/L2 infrastructure implementation, L4 application deployer control plane, and multi-repository development workspace harness.**
 
 **Consumption boundary:** `infra2` pins an immutable released wheel of `infra2-sdk` in `pyproject.toml` and `uv.lock`; `tools/sdk_requirement.py` reads the pin for image and workflow installs. `infra2` never imports `repos/infra2-sdk` via `sys.path` or relative paths.
 
 ## 1. Core Architectural Principles
 
-1. **Canary Proving Ground for `infra2-sdk`:** `infra2` exercises `infra2-sdk` contracts (`infra2_sdk.config`, `infra2_sdk.telemetry`, `infra2_sdk.service`, `infra2_sdk.storage`, `infra2_sdk.llm`, `infra2_sdk.delivery`) in control-plane tools (`tools/deploy_v2.py`, `tools/reconcile_iac_inputs.py`) and deploys the `canary/todo` app (`platform/30.todo/deploy.py`, source in `infra2-sdk` `canary/todo/app.py`).
+1. **Canary Proving Ground for `infra2-sdk`:** `infra2` exercises `infra2-sdk` contracts (`infra2_sdk.config`, `infra2_sdk.telemetry`, `infra2_sdk.service`, `infra2_sdk.storage`, `infra2_sdk.llm`, `infra2_sdk.delivery`) in control-plane tools (`tools/deploy_v2.py`, `tools/reconcile_iac_inputs.py`) and deploys the `canary/todo` app (`todo_v4_15/todo_v4_15/10.app/deploy.py`, source in `infra2-sdk` `canary/todo/app.py`).
 2. **Layers:** L1 bootstrap, L2 platform (shared services and databases) and L4 App deployers: `docs/ssot/core.md` section 2.3.
    - current: the L4 deployers (`finance_report/`, `truealpha/`) hold App compose templates and App deploy facts; target: each App publishes its facts in its SDK manifest, and infra2 only orchestrates (Standing decisions D1, Workspace tier).
 3. **Secrets:** [`SECRETS.md`](SECRETS.md) and `docs/ssot/bootstrap.vars_and_secrets.md`.

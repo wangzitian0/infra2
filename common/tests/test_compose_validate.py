@@ -17,7 +17,7 @@ from common.deploy.compose_validate import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-TODO = "platform/30.todo/compose.yaml"
+TODO = "platform/12.alerting/compose.yaml"
 INFRA_CI = ROOT / ".github/workflows/infra-ci.yml"
 
 
@@ -146,16 +146,6 @@ def test_the_ci_job_runs_the_compiled_validation():
 @pytest.mark.parametrize("key", ["ENV", "ENV_SUFFIX", "VAULT_ADDR", "IMAGE_DIGEST"])
 def test_ci_compose_env_holds_the_deploy_variables(key):
     assert CI_COMPOSE_ENV[key]
-
-
-def test_ci_compose_env_holds_todo_preview_throwaway_secrets():
-    from common.deploy.env_config import preview_service_config
-
-    config = preview_service_config("platform/todo")
-    missing = [
-        name for name in config.throwaway_secrets if not CI_COMPOSE_ENV.get(name)
-    ]
-    assert missing == []
 
 
 def test_validate_runs_preview_mode_for_x_infra2_preview_stacks():

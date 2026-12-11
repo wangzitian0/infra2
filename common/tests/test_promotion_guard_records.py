@@ -20,7 +20,6 @@ import pytest
 
 from common.deploy import promotion_guard as guard
 from common.deploy.canary_lines import canary_lines
-from common.deploy.canary_pin import CANARY_SLOTS_REL
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
@@ -51,15 +50,16 @@ def repo(tmp_path) -> Path:
     (root / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
         (ROOT / "docs/ssot/deploy-dependencies.yaml").read_text(encoding="utf-8")
     )
-    (root / "harness" / "repos.yaml").write_text(
-        "schema_version: 1\nrepositories:\n"
-        "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.61\n",
+    (root / "harness" / "apps.yaml").write_text(
+        (ROOT / "harness" / "apps.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    # The promotion reads the Canary lines at the release tag (#2239).
-    (root / CANARY_SLOTS_REL).parent.mkdir(parents=True)
-    (root / CANARY_SLOTS_REL).write_text(
-        (ROOT / CANARY_SLOTS_REL).read_text(encoding="utf-8"), encoding="utf-8"
+    (root / "harness" / "repos.yaml").write_text(
+        "schema_version: 1\nrepositories:\n"
+        "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.61\n"
+        "  - id: sdk-repo\n    role: cross-repository-contract\n    release_identity: sdk-semver\n"
+        "    app_releases:\n      todo_v4_15/app:\n        release_tag: v4.15.13\n",
+        encoding="utf-8",
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", ".")
@@ -119,10 +119,10 @@ def _green(
             {
                 "name": line.check("staging_gate"),
                 "ok": True,
-                "detail": f"[{TAG}] todo gate ok",
+                "detail": f"[v{line.version}] todo gate ok",
                 "seconds": 1.0,
             }
-            for line in canary_lines()
+            for line in canary_lines(world.repo)
         ),
     ]
     world.add(st, run=1, **(staging or {}))
@@ -184,7 +184,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     red = _record(subject=f"tag:{TAG}", run=1)
     red["checks"] = [
         {
-            "name": "platform/todo:staging_gate",
+            "name": "todo_v4_15/app:staging_gate",
             "ok": True,
             "detail": "",
             "seconds": 1.0,
@@ -207,7 +207,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     with pytest.raises(SystemExit) as refused:
         _pre(world)
     assert "failed check truealpha/app:staging_gate" in str(refused.value)
-    assert "platform/todo" not in str(refused.value)
+    assert "todo_v4_15/app" not in str(refused.value)
 
 
 def test_pre_refuses_the_staging_post_record_of_another_tag(world) -> None:
@@ -329,7 +329,13 @@ def _app_post(tag: str, version: str, *, ok: bool = True, run: int = 1) -> dict:
             "ok": ok,
             "detail": f"[{version}] journey",
             "seconds": 1.0,
-        }
+        },
+        {
+            "name": "todo_v4_15/app:staging_gate#4.15.13",
+            "ok": True,
+            "detail": "[v4.15.13] canary ok",
+            "seconds": 1.0,
+        },
     ]
     return record
 
@@ -480,7 +486,7 @@ def test_the_guard_reads_only_the_artifact_and_run_endpoints() -> None:
     }, endpoints
 
 
-def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_changes(
+def test_required_staging_gates_includes_canary_todo_on_platform_and_shared_changes(
     tmp_path,
 ) -> None:
     lines_repo = two_line_repo(tmp_path)
@@ -491,18 +497,18 @@ def test_required_staging_gates_includes_platform_todo_on_platform_and_shared_ch
         "common/observability/canary_verify.py",
         "uv.lock",
     ):
+        assert "todo_v4_15/app" in reconcile.build_plan([changed]).selected, changed
         plan = reconcile.build_plan([changed], after="v3.2.14", app_release_tags={})
-        assert "platform/todo" in plan.selected, changed
         assert plan.canary_version_ref == "v3.2.14", changed
         # One gate of each Canary line of the staged release, not of the checkout (#2239).
         staged = dataclasses.replace(plan, canary_version_ref="v1.0.0")
         assert guard.required_staging_gates(staged, lines_repo) == {
-            "platform/todo:staging_gate#4.14.4": "v1.0.0"
+            "todo_v4_14/app:staging_gate#4.14.4": "v4.14.4"
         }, changed
         head = dataclasses.replace(plan, canary_version_ref="HEAD")
         assert guard.required_staging_gates(head, lines_repo) == {
-            "platform/todo:staging_gate#4.15.6": "HEAD",
-            "platform/todo:staging_gate#4.14.4": "HEAD",
+            "todo_v4_15/app:staging_gate#4.15.6": "v4.15.6",
+            "todo_v4_14/app:staging_gate#4.14.4": "v4.14.4",
         }, changed
     with pytest.raises(ValueError, match="cannot read v9.9.9"):
         guard.required_staging_gates(
@@ -638,7 +644,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
     monkeypatch.setattr(guard, "check_staging_nightly_verdicts", lambda *_a, **_k: [])
 
-    # App-only promotion (no platform/todo in required) must refuse when prod canary is down.
+    # App-only promotion (no canary gate in required) must refuse when prod canary is down.
     with pytest.raises(SystemExit, match="live prod todo canary unhealthy"):
         guard.require_upstream_post(
             TAG,
@@ -649,7 +655,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
             env=env,
         )
 
-    # Canary recovery promotion (platform/todo in required) bypasses live prod check in `pre`.
+    # Canary recovery promotion (canary gate in required) bypasses live prod check in `pre`.
     guard.require_upstream_post(
         TAG,
         repo,

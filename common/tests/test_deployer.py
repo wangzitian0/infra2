@@ -1738,7 +1738,7 @@ class TestRedeployOnRefChange:
         d.service = "todo"
         d.telemetry_service_name = None
         d.compute_local_config_hash.return_value = "h"
-        d.service_id_from_path.return_value = "platform/todo"
+        d.service_id_from_path.return_value = "todo_v4_15/app"
         d._find_remote_compose.return_value = {}
         pipe = SyncPipeline(d, MagicMock())
         pipe.ctx.env = {"ENV": "staging"}

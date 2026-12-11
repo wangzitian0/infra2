@@ -31,7 +31,7 @@ def test_partition_sync_waves_places_stateful_infra_before_apps(monkeypatch) -> 
         [
             "finance_report/app",
             "truealpha/app",
-            "platform/todo",
+            "todo_v4_15/app",
             "platform/postgres",
             "finance_report/postgres",
             "platform/prefect",
@@ -39,7 +39,7 @@ def test_partition_sync_waves_places_stateful_infra_before_apps(monkeypatch) -> 
     )
     assert waves == [
         ["finance_report/postgres", "platform/postgres", "platform/prefect"],
-        ["finance_report/app", "platform/todo", "truealpha/app"],
+        ["finance_report/app", "todo_v4_15/app", "truealpha/app"],
     ]
 
 

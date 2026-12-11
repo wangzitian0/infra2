@@ -341,7 +341,7 @@ def test_preview_capability_is_the_config_registry():
     )
 
     assert "supports_preview" not in {f.name for f in dataclasses.fields(ServiceSpec)}
-    assert "platform/todo" in _PREVIEW_SERVICE_CONFIGS
+    assert "todo_v4_15/app" in _PREVIEW_SERVICE_CONFIGS
     for key in _PREVIEW_SERVICE_CONFIGS:
         assert preview_service_config(key) is _PREVIEW_SERVICE_CONFIGS[key]
         service_spec(key)  # every registered unit is a known service
@@ -375,5 +375,5 @@ def test_service_spec_artifact_source_and_companion_inheritance():
     assert service_spec("finance_report/app").artifact_source == "app"
     assert service_spec("truealpha/app").artifact_source == "app"
     assert service_spec("truealpha/data_engine").artifact_source == "app"
-    assert service_spec("platform/todo").artifact_source == "infra2"
+    assert service_spec("platform/alerting").artifact_source == "infra2"
     assert service_spec("platform/redis").artifact_source == "infra2"

@@ -131,7 +131,7 @@ def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) ->
     monkeypatch.setattr(compose_validate.subprocess, "run", fake_run)
     assert run_compose(verbose=False) == 0
 
-    todo = "platform/30.todo/compose.yaml"
+    todo = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
     by_rel: dict[str, tuple[list[str], str | None]] = {}
     for cmd, text in calls:
         rel = cmd[cmd.index("-f") + 1]
@@ -142,14 +142,14 @@ def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) ->
         by_rel[rel] = (cmd, text)
     assert todo in by_rel
     cmd, text = by_rel[todo]
-    assert text == load_stack(todo).compiled
+    assert text == load_stack(todo, mode="deploy").compiled
     assert text != (ROOT / todo).read_text(encoding="utf-8")
     plain = [
         rel
         for rel in by_rel
         if not has_x_infra2((ROOT / rel).read_text(encoding="utf-8"))
     ]
-    assert len(plain) >= 9
+    assert len(plain) >= 8
     for rel in plain:
         assert by_rel[rel][0] == ["docker", "compose", "-f", rel, "config"], rel
 

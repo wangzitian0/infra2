@@ -75,7 +75,7 @@ def test_scope_is_not_empty() -> None:
         for path, text in _compiled().items()
         for name in identity_services(text)
     }
-    assert len(services) >= 8, sorted(services)
+    assert len(services) >= 7, sorted(services)
 
 
 @pytest.mark.parametrize("path", tracked_compose_files())
@@ -87,7 +87,7 @@ def test_every_identity_service_sets_service_version(path: str) -> None:
 @pytest.mark.parametrize(
     ("path", "declares"),
     [
-        ("platform/30.todo/compose.yaml", True),
+        ("todo_v4_15/todo_v4_15/10.app/compose.yaml", True),
         ("finance_report/finance_report/10.app/compose.yaml", False),
         ("truealpha/truealpha/20.data_engine/compose.yaml", True),
     ],

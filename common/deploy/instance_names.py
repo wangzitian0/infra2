@@ -513,8 +513,4 @@ def platform_database_names(root: Path = REPO_ROOT) -> frozenset[str]:
     names: set[str] = set(_BUILT_IN_DATABASES)
     for source in sorted((root / "platform").glob("*/*.py")):
         names |= set(literal.findall(source.read_text(encoding="utf-8")))
-    slots = root / "platform" / "30.todo" / "slots.yaml"
-    if slots.is_file():
-        data = safe_load_text(yaml, slots.read_text(encoding="utf-8")) or {}
-        names |= {str(slot["database"]) for slot in data.get("slots") or ()}
     return frozenset(names)

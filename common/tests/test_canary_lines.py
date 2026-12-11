@@ -12,13 +12,13 @@ from common.deploy import canary_lines as lines_mod
 from common.deploy.canary_lines import (
     CanaryLine,
     canary_lines,
-    line_for_slot,
+    line_for_app,
     line_of,
     record_line_checks,
     sdk_pin_verdicts,
     version_key,
 )
-from common.deploy.canary_pin import CanarySlot, load_canary_slots
+from common.deploy.instance_names import AppRow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "platform-todo-v4-15", "s")
@@ -42,50 +42,44 @@ def test_version_key_and_line_of_accept_only_x_y_z() -> None:
             version_key(bad)
 
 
-def test_canary_lines_reads_each_slot_of_the_checkout_newest_line_first() -> None:
-    slots = load_canary_slots(REPO_ROOT)
+def test_canary_lines_reads_each_app_canary_of_the_checkout_newest_line_first() -> None:
     lines = canary_lines(REPO_ROOT)
-    assert len(lines) >= len(slots) >= 1
+    assert len(lines) >= 1
     assert [line.version for line in lines] == sorted(
         (line.version for line in lines), key=version_key, reverse=True
     )
     assert len({line.line for line in lines}) == len(lines)
     for line in lines:
+        assert line.is_app_path is True
         assert line.line == line_of(line.version)
         assert (
             line.check("staging_gate") == f"{line.service}:staging_gate#{line.version}"
         )
 
 
-def test_line_for_slot_gives_the_names_of_one_slot() -> None:
-    def slot(name: str, version: str, primary: bool) -> CanarySlot:
-        return CanarySlot(
-            slot=name,
-            version=version,
-            digest="sha256:" + "a" * 64,
-            compose_service=f"todo-{name}",
-            container_prefix=f"platform-todo-{name}",
-            otel_service_name=f"platform-todo-{name}",
-            database="db",
-            pg_role="role",
-            redis_key_prefix="r",
-            s3_key_prefix="s",
-            primary=primary,
+def test_line_for_app_gives_the_names_of_one_canary_app() -> None:
+    def row(app_id: str, release_line: str) -> AppRow:
+        return AppRow(
+            id=app_id,
+            repository="sdk-repo",
+            path="canary/todo",
+            stores={"postgres": "shared", "redis": "shared"},
+            images=("infra2-canary-todo",),
+            release_line=release_line,
         )
 
-    newest = line_for_slot(slot("v4-15", "4.15.5", True))
-    older = line_for_slot(slot("v4-14", "4.14.4", False))
+    newest = line_for_app(row("todo_v4_15", "v4.15"), "v4.15.5")
+    older = line_for_app(row("todo_v4_14", "v4.14"), "v4.14.4")
     assert newest.host("staging") == "todo-v4-15-staging.zitian.party"
     assert newest.host("production") == "todo-v4-15.zitian.party"
-    # Only the alias of the primary slot has the SSO routes (measured 2026-12-07).
-    assert newest.sso_host("staging") == "todo-staging.zitian.party"
-    assert newest.public_host("production") == "todo.zitian.party"
-    assert newest.signal == "todo-canary-status"
-    assert older.sso_host("staging") == ""
+    assert newest.sso_host("staging") == "todo-v4-15-staging.zitian.party"
+    assert newest.public_host("production") == "todo-v4-15.zitian.party"
+    assert newest.signal == "todo-v4-15-app-http"
+    assert older.sso_host("staging") == "todo-v4-14-staging.zitian.party"
     assert older.public_host("staging") == "todo-v4-14-staging.zitian.party"
-    assert older.signal == "todo-v4-14-canary-status"
-    assert older.container("staging") == "platform-todo-v4-14-staging"
-    assert older.container("prod") == "platform-todo-v4-14"
+    assert older.signal == "todo-v4-14-app-http"
+    assert older.container("staging") == "todo_v4_14-app-staging"
+    assert older.container("prod") == "todo_v4_14-app"
     for wrong in ("Production", "preview", ""):
         with pytest.raises(ValueError, match="unknown Canary environment"):
             older.host(wrong)
@@ -103,31 +97,60 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _slots_yaml(*slots: tuple[str, str, bool]) -> str:
-    rows = "".join(
-        f"- slot: {name}\n  version: {version}\n  digest: sha256:{'a' * 64}\n"
-        f"  compose_service: todo-{name}\n  primary: {str(primary).lower()}\n"
-        for name, version, primary in slots
+def _apps_yaml(*rows: tuple[str, str]) -> str:
+    items = "".join(
+        f"  - id: {app_id}\n"
+        f"    repository: sdk-repo\n"
+        f"    path: canary/todo\n"
+        f"    stores: {{postgres: shared, redis: shared}}\n"
+        f"    images: [infra2-canary-todo]\n"
+        f"    release_line: v{line}\n"
+        for app_id, line in rows
     )
-    return "slots:\n" + rows
+    return f"schema_version: 1\napps:\n{items}"
+
+
+def _repos_yaml(*releases: tuple[str, str]) -> str:
+    entries = "".join(
+        f"      {app_id}/app:\n        release_tag: v{version}\n"
+        for app_id, version in releases
+    )
+    return (
+        "repositories:\n"
+        "  - id: sdk-repo\n"
+        "    path: repos/sdk\n"
+        "    checkout: submodule\n"
+        "    role: cross-repository-contract\n"
+        "    governance: coordinated\n"
+        "    source: https://github.com/example/sdk\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        f"{entries}"
+    )
 
 
 def two_line_repo(tmp_path: Path) -> Path:
     """A repository whose tag v1.0.0 has Canary line 4.14 only; HEAD adds line 4.15."""
     root = tmp_path / "lines"
-    stack = root / "platform/30.todo"
-    stack.mkdir(parents=True)
+    harness = root / "harness"
+    harness.mkdir(parents=True)
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "t@example.test")
     _git(root, "config", "user.name", "t")
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-14", "4.14.4", True)), encoding="utf-8"
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_14", "4.14")), encoding="utf-8"
     )
-    _git(root, "add", "platform")
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_14", "4.14.4")), encoding="utf-8"
+    )
+    _git(root, "add", "harness")
     _git(root, "commit", "-q", "-m", "one line")
     _git(root, "tag", "v1.0.0")
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-14", "4.14.4", False), ("v4-15", "4.15.6", True)),
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_14", "4.14"), ("todo_v4_15", "4.15")), encoding="utf-8"
+    )
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_14", "4.14.4"), ("todo_v4_15", "4.15.6")),
         encoding="utf-8",
     )
     _git(root, "commit", "-q", "-am", "two lines")
@@ -142,19 +165,27 @@ def test_canary_lines_at_a_ref_reads_that_ref_and_fails_closed(tmp_path) -> None
     _git(repo, "config", "user.name", "t")
     (repo / "README").write_text("x\n", encoding="utf-8")
     _git(repo, "add", "README")
-    _git(repo, "commit", "-q", "-m", "no slots")
+    _git(repo, "commit", "-q", "-m", "no canary rows")
     _git(repo, "tag", "v1.0.0")
-    stack = repo / "platform/30.todo"
-    stack.mkdir(parents=True)
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-14", "4.14.4", False), ("v4-15", "4.15.5", True)),
+    harness = repo / "harness"
+    harness.mkdir(parents=True)
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_14", "4.14"), ("todo_v4_15", "4.15")),
         encoding="utf-8",
     )
-    _git(repo, "add", "platform")
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_14", "4.14.4"), ("todo_v4_15", "4.15.5")),
+        encoding="utf-8",
+    )
+    _git(repo, "add", "harness")
     _git(repo, "commit", "-q", "-m", "two lines")
     _git(repo, "tag", "v1.0.1")
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-14", "4.15.4", False), ("v4-15", "4.15.5", True)),
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_14", "4.15"), ("todo_v4_15", "4.15")),
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_14", "4.15.4"), ("todo_v4_15", "4.15.5")),
         encoding="utf-8",
     )
     _git(repo, "commit", "-q", "-am", "two Canaries of one line")
@@ -164,9 +195,7 @@ def test_canary_lines_at_a_ref_reads_that_ref_and_fails_closed(tmp_path) -> None
         "4.15.5",
         "4.14.4",
     ]
-    with pytest.raises(
-        ValueError, match="cannot read v1.0.0:platform/30.todo/slots.yaml"
-    ):
+    with pytest.raises(ValueError, match="cannot read v1.0.0:harness/apps.yaml"):
         canary_lines(repo, ref="v1.0.0")
     with pytest.raises(ValueError, match="two Canaries of one SDK line"):
         canary_lines(repo, ref="v1.0.2")
@@ -176,11 +205,11 @@ def test_record_line_checks_reads_only_line_checks() -> None:
     record = _record(
         "tag:v1",
         {
-            "platform/todo:staging_gate#4.15.5": True,
-            "platform/todo:canary_verify#4.14.4": False,
-            "platform/todo:hash_skip#4.15.5": True,
+            "todo_v4_15/app:staging_gate#4.15.5": True,
+            "todo_v4_14/app:canary_verify#4.14.4": False,
+            "todo_v4_15/app:hash_skip#4.15.5": True,
             "finance_report/app:staging_gate": True,
-            "platform/todo:staging_gate": False,
+            "todo_v4_15/app:staging_gate": False,
         },
         units=["sdk:4.14.4"],
     )
@@ -189,16 +218,8 @@ def test_record_line_checks_reads_only_line_checks() -> None:
         "4.15": [("staging_gate", "4.15.5", True)],
         "4.14": [("canary_verify", "4.14.4", False)],
     }
-    legacy = _record(
-        "tag:v0",
-        {"platform/todo:staging_gate": True, "canary_verify": True},
-        units=["platform/todo", "sdk:4.15.2"],
-    )
-    assert record_line_checks(legacy) == {
-        "4.15": [("staging_gate", "4.15.2", True), ("canary_verify", "4.15.2", True)]
-    }
     assert (
-        record_line_checks(_record("tag:v0", {"platform/todo:staging_gate": True}))
+        record_line_checks(_record("tag:v0", {"todo_v4_15/app:staging_gate": True}))
         == {}
     )
 
@@ -431,44 +452,22 @@ def test_read_sdk_pin_verdicts_needs_a_repo_and_a_token(monkeypatch) -> None:
         lines_mod.read_sdk_pin_verdicts(["4.15.5"], repo="o/r")
 
 
-def test_canary_lines_combines_app_path_row_and_legacy_slot(tmp_path) -> None:
-    """#2239 Slice 5: Canary App rows from apps.yaml + repos.yaml combine with legacy slots."""
+def test_canary_lines_reads_app_path_rows_and_rejects_duplicate_lines(tmp_path) -> None:
+    """#2239 Slice 5: Canary App rows from apps.yaml + repos.yaml drive canary_lines()."""
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
-        "schema_version: 1\napps:\n"
-        "  - id: todo_v4_15\n"
-        "    repository: sdk-repo\n"
-        "    path: canary/todo\n"
-        "    stores: {postgres: shared, redis: shared}\n"
-        "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.15\n",
+        _apps_yaml(("todo_v4_14", "4.14"), ("todo_v4_15", "4.15")),
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
-        "repositories:\n"
-        "  - id: sdk-repo\n"
-        "    path: repos/sdk\n"
-        "    checkout: submodule\n"
-        "    role: cross-repository-contract\n"
-        "    governance: coordinated\n"
-        "    source: https://github.com/example/sdk\n"
-        "    release_identity: sdk-semver\n"
-        "    app_releases:\n"
-        "      todo_v4_15/app:\n"
-        "        release_tag: v4.15.8\n",
-        encoding="utf-8",
-    )
-    stack = tmp_path / "platform/30.todo"
-    stack.mkdir(parents=True)
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-14", "4.14.4", False)),
+        _repos_yaml(("todo_v4_14", "4.14.4"), ("todo_v4_15", "4.15.8")),
         encoding="utf-8",
     )
 
     lines = canary_lines(tmp_path)
     assert [item.line for item in lines] == ["4.15", "4.14"]
-    app_line, slot_line = lines
+    app_line, older_line = lines
     assert app_line.is_app_path is True
     assert app_line.service == "todo_v4_15/app"
     assert app_line.host("staging") == "todo-v4-15-staging.zitian.party"
@@ -476,11 +475,15 @@ def test_canary_lines_combines_app_path_row_and_legacy_slot(tmp_path) -> None:
     assert app_line.container("staging") == "todo_v4_15-app-staging"
     assert app_line.effective_telemetry_service == "todo-v4-15-app"
     assert app_line.check("staging_gate") == "todo_v4_15/app:staging_gate#4.15.8"
-    assert slot_line.is_app_path is False
-    assert slot_line.sso_host("staging") == ""
+    assert older_line.is_app_path is True
+    assert older_line.sso_host("staging") == "todo-v4-14-staging.zitian.party"
 
-    (stack / "slots.yaml").write_text(
-        _slots_yaml(("v4-15", "4.15.7", True)),
+    (harness / "apps.yaml").write_text(
+        _apps_yaml(("todo_v4_14", "4.15"), ("todo_v4_15", "4.15")),
+        encoding="utf-8",
+    )
+    (harness / "repos.yaml").write_text(
+        _repos_yaml(("todo_v4_14", "4.15.7"), ("todo_v4_15", "4.15.8")),
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="two Canaries of one SDK line"):

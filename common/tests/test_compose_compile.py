@@ -26,10 +26,9 @@ from common.deploy.compose_equivalence import (
 from common.deploy.config_hash import config_hash_from_items
 
 ROOT = Path(__file__).resolve().parents[2]
-TODO = "platform/30.todo/compose.yaml"
+TODO = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
 # The stacks on x-infra2. A migration adds its file here and proves its equivalence.
 X_INFRA2_FILES = {
-    TODO,
     "finance_report/finance_report/01.postgres/compose.yaml",
     "finance_report/finance_report/02.redis/compose.yaml",
     "truealpha/truealpha/01.postgres/compose.yaml",
@@ -50,13 +49,13 @@ X_INFRA2_FILES = {
 
 
 # The Canary image has no default hosts: /api/canary/status turns red when the compiled
-# todo service lacks one of these (REDIS_URL comes from Vault via _todo_template()).
+# app service lacks one of these (REDIS_URL comes from Vault via _todo_template()).
 CANARY_HOSTS = {
     "S3_ENDPOINT": "${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}",
     "SIGNOZ_OTEL_COLLECTOR": "http://platform-signoz-otel-collector:13133",
     "OPENPANEL_HEALTH_URL": "http://platform-openpanel-api:3000/healthcheck",
     "OPENPANEL_API_URL": "${OPENPANEL_API_URL:-https://openpanel.zitian.party/api}",
-    "AUTHENTIK_ENDPOINT": "http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/",
+    "AUTHENTIK_ENDPOINT": "${AUTHENTIK_ENDPOINT:-http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/}",
 }
 
 
@@ -411,7 +410,7 @@ def test_the_dokploy_client_sends_raw_source_and_compose_file() -> None:
 
 
 def _todo_source() -> str:
-    """The real 30.todo compose: an x-infra2 source since #1822 Slice 2."""
+    """The real todo_v4_15 compose: an x-infra2 source."""
     return (ROOT / TODO).read_text(encoding="utf-8")
 
 
@@ -430,7 +429,7 @@ def _todo_compiled(source: str | None = None) -> str:
 def _todo_without(source: str, name: str) -> str:
     """The todo source without the one line or capability that sets ``name``."""
     if name == "S3_ENDPOINT":
-        old = "      s3: {}\n"
+        old = "      s3:\n        public: true\n"
         assert old in source
         return source.replace(old, "")
     if name == "OPENPANEL_API_URL":
@@ -448,7 +447,7 @@ def _todo_without(source: str, name: str) -> str:
 
 def test_the_compiled_todo_sets_each_canary_host() -> None:
     """The Canary image has no default hosts (#1822 Slice 2)."""
-    env = yaml.safe_load(_todo_compiled())["services"]["todo-v4-14"]["environment"]
+    env = yaml.safe_load(_todo_compiled())["services"]["app"]["environment"]
     assert {name: env.get(name) for name in CANARY_HOSTS} == CANARY_HOSTS
     assert "REDIS_URL=" in _todo_template()
 
@@ -456,9 +455,7 @@ def test_the_compiled_todo_sets_each_canary_host() -> None:
 @pytest.mark.parametrize("name", sorted(CANARY_HOSTS))
 def test_a_todo_source_that_drops_a_canary_host_compiles_without_it(name: str) -> None:
     source = _todo_without(_todo_source(), name)
-    env = yaml.safe_load(_todo_compiled(source))["services"]["todo-v4-14"][
-        "environment"
-    ]
+    env = yaml.safe_load(_todo_compiled(source))["services"]["app"]["environment"]
     assert name not in env
     assert {n: env.get(n) for n in CANARY_HOSTS} != CANARY_HOSTS
 
@@ -496,7 +493,7 @@ def test_the_compiled_sidecar_forwards_each_env_that_the_template_reads() -> Non
     reads = set(re.findall(r'env "([A-Z_]+)"', template))
     assert reads == {"ENVIRONMENT", "ENV_SUFFIX"}
     sidecar = yaml.safe_load(_todo_compiled())["services"]["vault-agent"]
-    assert sidecar["container_name"] == "platform-todo-vault-agent${ENV_SUFFIX}"
+    assert sidecar["container_name"] == "todo_v4_15-app-vault-agent${ENV_SUFFIX}"
     env = sidecar["environment"]
     assert {name: env.get(name) for name in ("ENVIRONMENT", "ENV_SUFFIX")} == {
         "ENVIRONMENT": "${ENV}",
@@ -717,8 +714,8 @@ def test_check_reports_a_plain_file_that_the_compile_changes(monkeypatch) -> Non
     monkeypatch.setattr(eq, "compile_stack", lambda text, **k: text + "\n")
     report = eq.check("HEAD")
     plain = [p for p in report.problems if not p.startswith(tuple(X_INFRA2_FILES))]
-    # 9 plain files remain after platform/24.openpanel moved to x-infra2 (#2390).
-    assert len(plain) == report.files - len(X_INFRA2_FILES) >= 9
+    # 8 plain files remain after platform/30.todo removal.
+    assert len(plain) == report.files - len(X_INFRA2_FILES) >= 8
     assert all("a plain file changed in the compile" in p for p in plain)
 
 
@@ -744,11 +741,9 @@ def test_text_at_ref_refuses_an_unknown_base_and_returns_none_for_a_missing_file
     from common.deploy import compose_equivalence as eq
 
     with pytest.raises(ValueError, match="is not a commit"):
-        eq.text_at_ref("deadbeefnotaref", "platform/30.todo/compose.yaml")
+        eq.text_at_ref("deadbeefnotaref", TODO)
     assert eq.text_at_ref("HEAD", "no/such/compose.yaml") is None
-    assert "services:" in (
-        eq.text_at_ref("HEAD", "platform/30.todo/compose.yaml") or ""
-    )
+    assert "services:" in (eq.text_at_ref("HEAD", TODO) or "")
 
 
 def test_check_reports_an_unknown_base_before_any_file_migrates() -> None:

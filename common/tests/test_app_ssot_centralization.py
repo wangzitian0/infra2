@@ -132,7 +132,6 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
         "finance_report/finance_report/observability/alert_rules.json",
         "truealpha/truealpha/observability/alert_rules.json",
         "todo_v4_15/todo_v4_15/observability/alert_rules.json",
-        "platform/30.todo/alert_rules.json",
     )
     assert tuple(p.relative_to(ROOT).as_posix() for p in obs.DASHBOARD_FILES) == (
         "finance_report/finance_report/observability/dashboard.json",
@@ -140,7 +139,6 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
         "todo_v4_15/todo_v4_15/observability/dashboard.json",
         "platform/12.alerting/observability/dashboard.json",
         "platform/12.alerting/dashboard.json",
-        "platform/30.todo/dashboard.json",
     )
 
     # Synthetic service directory with observability/{dashboard,alert_rules}.json is discovered

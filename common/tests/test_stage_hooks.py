@@ -26,7 +26,7 @@ def _manifest_for_argv(
     return parse_hooks_manifest(
         {
             "schema_version": 3,
-            "service": "platform/todo",
+            "service": "todo_v4_15/app",
             "checks": [
                 {
                     "id": "probe",

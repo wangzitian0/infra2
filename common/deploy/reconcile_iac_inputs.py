@@ -90,7 +90,6 @@ from common.deploy.stage_record import (
 )
 from common.deploy.canary_lines import (
     APP_SDK_RANGE,
-    CANARY_SLOT_SERVICE,
     CanaryLine,
     canary_lines,
     in_app_sdk_range,
@@ -1487,15 +1486,17 @@ def hook_prover(service: str, *, target_env: str = "staging") -> str:
     if app in APP_SOURCES:
         return app
     env_name = _env_name(target_env)
+    canary_svcs = sorted(_canary_app_services())
+    fallback = canary_svcs[0] if canary_svcs else "todo_v4_15/app"
     try:
         lines = [
             line
             for line in canary_lines()
             if not (env_name == "production" and not _canary_line_in_production(line))
         ]
-        return lines[0].service if lines else CANARY_SLOT_SERVICE
+        return lines[0].service if lines else fallback
     except ValueError:
-        return CANARY_SLOT_SERVICE
+        return fallback
 
 
 def run_post_deploy_app_hooks(
@@ -1569,7 +1570,7 @@ def run_post_deploy_app_hooks(
         svc_results: list[dict[str, object]] = []
         hook_env_name = _env_name(target_env)
         # Canary lines run their hooks once per line with line-tagged check names (#2239).
-        canary_svcs = {CANARY_SLOT_SERVICE, *_canary_app_services(repo_root)}
+        canary_svcs = _canary_app_services(repo_root)
         canary_for_service = (
             [
                 line
@@ -1588,11 +1589,6 @@ def run_post_deploy_app_hooks(
             else [(app_url, "")]
         )
         try:
-            extra_hook_env = (
-                {"CANARY_SKIP_GIT_SHA_CHECK": "1"}
-                if service == CANARY_SLOT_SERVICE and not canary_deployed
-                else {}
-            )
             for target_url, line_version in targets:
                 for single_slot in slots:
                     res, entry = _run_hook_slot_with_dedup(
@@ -1610,11 +1606,6 @@ def run_post_deploy_app_hooks(
                         line=line_version,
                         cwd=hook_cwd,
                         runner=runner,
-                        **(
-                            {"ambient_env": {**os.environ, **extra_hook_env}}
-                            if extra_hook_env
-                            else {}
-                        ),
                     )
                     svc_results.append(entry)
                     if res.status != "pass":
@@ -1899,7 +1890,7 @@ def _latest_canary_release_tag(
         tags = releases_between(before, after_ref, repo_root)
         if len(tags) <= 1:
             return after_ref
-        canary_services = {CANARY_SLOT_SERVICE} | _canary_app_services(repo_root)
+        canary_services = _canary_app_services(repo_root)
         for tag in reversed(tags):
             prev = plan_base(
                 tag, "", promote_prod=False, repo_root=repo_root, previous_tag=True
@@ -2037,8 +2028,8 @@ def build_plan(
         canary_version_ref=(
             _latest_canary_release_tag(repo_root, before=before, after=after)
             if any(
-                svc in selected
-                for svc in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root))
+                svc in selected or matches_service_dependencies(svc, files)
+                for svc in _canary_app_services(repo_root)
             )
             else ""
         ),
@@ -3164,8 +3155,6 @@ def _service_post_version_ref(
         )
         if app_key in APP_SOURCES:
             return (plan.app_release_tags.get(app_key) or after).strip()
-        if service == "platform/todo":
-            return (plan.canary_version_ref or after).strip()
     return after.strip()
 
 
@@ -3539,7 +3528,7 @@ def _service_hash_skip_allowed(
         return True
     if not _rev_exists(repo_root, train.before) or not _rev_exists(repo_root, after):
         return False
-    if service in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root)):
+    if service in _canary_app_services(repo_root):
         # Canary lines must write their Staging proof on every tag (#2262, #2265).
         return False
     app_key = service if service in APP_SOURCES else f"{service.split('/', 1)[0]}/app"
@@ -4029,10 +4018,7 @@ def run_operation(
     two_wave_staging = bool(not promote_prod and not args.dry_run and wave2_cmds)
     canary_verify_checks: list[CheckVerdict] = []
     green_results: list[dict[str, object]] = []
-    canary_services = {
-        CANARY_SLOT_SERVICE,
-        *_canary_app_services(repo_root),
-    }
+    canary_services = _canary_app_services(repo_root)
     hooks_started = utc_now()
     if two_wave_staging:
         # Wave 1 deploys platform + Canary and verifies Canary before Wave 2 Apps deploy.
@@ -4048,10 +4034,6 @@ def run_operation(
             repo_root=repo_root,
             promote_prod=False,
         )
-        canary_deployed = (
-            CANARY_SLOT_SERVICE in w1_applied
-            and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
-        )
         if wave1_cmds and not deploy_failed and operation_slots:
             hook_results.extend(
                 _run_operation_slots(
@@ -4065,7 +4047,7 @@ def run_operation(
                     target_env=target_env,
                     domain=args.domain,
                     operation_slots=operation_slots,
-                    canary_deployed=canary_deployed,
+                    canary_deployed=True,
                 )
             )
         hooks_failed = any(item.get("status") != "pass" for item in hook_results)
@@ -4120,7 +4102,7 @@ def run_operation(
                             target_env=target_env,
                             domain=args.domain,
                             operation_slots=operation_slots,
-                            canary_deployed=canary_deployed,
+                            canary_deployed=True,
                         )
                     )
                 else:
@@ -4136,7 +4118,7 @@ def run_operation(
                             target_env=target_env,
                             domain=args.domain,
                             operation_slots=operation_slots,
-                            canary_deployed=canary_deployed,
+                            canary_deployed=True,
                         )
                     )
                 hooks_failed = any(
@@ -4157,10 +4139,6 @@ def run_operation(
                 promote_prod=promote_prod,
             )
         )
-        canary_deployed = promote_prod or (
-            CANARY_SLOT_SERVICE in all_op_applied
-            and deploy_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
-        )
         if train.applied and not args.dry_run and not deploy_failed and operation_slots:
             hook_results = _run_operation_slots(
                 train,
@@ -4172,7 +4150,7 @@ def run_operation(
                 target_env=target_env,
                 domain=args.domain,
                 operation_slots=operation_slots,
-                canary_deployed=canary_deployed,
+                canary_deployed=True,
             )
         hooks_failed = any(item.get("status") != "pass" for item in hook_results)
         run_staging_canary = not promote_prod
@@ -4212,6 +4190,7 @@ def run_operation(
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
         # As a hook result, the alert names it, and a green run clears its page key.
         ingress_env = "production" if promote_prod else "staging"
+        fallback_ingress = next(iter(sorted(canary_services)), "todo_v4_15/app")
         try:
             active_lines = [
                 line
@@ -4221,9 +4200,9 @@ def run_operation(
             sso_lines = [
                 line for line in active_lines if line.sso_host(ingress_env)
             ] or active_lines
-            ingress_service = sso_lines[0].service if sso_lines else CANARY_SLOT_SERVICE
+            ingress_service = sso_lines[0].service if sso_lines else fallback_ingress
         except ValueError:
-            ingress_service = CANARY_SLOT_SERVICE
+            ingress_service = fallback_ingress
         canary_verify_checks.append(
             CheckVerdict(
                 f"{ingress_service}:public_ingress",
@@ -4411,18 +4390,10 @@ def run_post(
     )
     active_services = all_applied - set(skipped_services)
     op_record = _load_operation_stage_record(stage)
-    op_outcomes = op_record.deploy_outcomes if op_record is not None else {}
-    canary_services = {
-        CANARY_SLOT_SERVICE,
-        *_canary_app_services(repo_root),
-    }
-    canary_deployed = promote_prod or (
-        CANARY_SLOT_SERVICE in all_applied
-        and op_outcomes.get(CANARY_SLOT_SERVICE) != "skipped"
-    )
+    del op_record
+    canary_services = _canary_app_services(repo_root)
     canary_post = not promote_prod
     if (train.applied or canary_post) and not args.dry_run and post_slots:
-        canary_post_kw = {"canary_deployed": False} if not canary_deployed else {}
         run_hooks = functools.partial(
             run_post_deploy_app_hooks,
             train.plan,
@@ -4431,7 +4402,6 @@ def run_post(
             after=args.after,
             target_env=target_env,
             domain=args.domain,
-            **canary_post_kw,
         )
         if not skipped_services:
             if train.applied:
@@ -4883,8 +4853,7 @@ def main(argv: list[str] | None = None) -> int:
                 version_ref,
                 repo_root,
             )
-            if args.hook_service
-            in ({CANARY_SLOT_SERVICE} | _canary_app_services(repo_root))
+            if args.hook_service in _canary_app_services(repo_root)
             else {}
         )
         try:

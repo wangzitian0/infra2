@@ -31,7 +31,6 @@
     "platform/24.openpanel/compose.yaml::op-ch",
     "platform/24.openpanel/compose.yaml::vault-agent",
     "platform/25.free/compose.yaml::free",
-    "platform/30.todo/compose.yaml::vault-agent",
     "todo_v4_15/todo_v4_15/10.app/compose.yaml::app",
     "todo_v4_15/todo_v4_15/10.app/compose.yaml::vault-agent",
     "truealpha/truealpha/01.postgres/compose.yaml::postgres",

@@ -714,10 +714,25 @@ def test_preview_refuses_a_commit_off_app_main_before_side_effects(calls, monkey
     assert calls["image_waits"] == []
 
 
-def test_platform_preview_refuses_a_commit_sha(calls):
+def test_platform_preview_refuses_a_commit_sha(calls, monkeypatch):
+    from common.deploy import env_config
+
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        "platform/alerting",
+        env_config.PreviewServiceConfig(
+            project="platform",
+            slug_prefix="platform-alerting-preview",
+            compose_path="platform/12.alerting/compose.yaml",
+            db_name="",
+            base_subdomain="alerting",
+        ),
+    )
     with pytest.raises(ValueError, match="deploys its iac_ref"):
         _deploy(
-            service="platform/todo", deploy_type="preview", version_ref=SHA_MAIN_COMMIT
+            service="platform/alerting",
+            deploy_type="preview",
+            version_ref=SHA_MAIN_COMMIT,
         )
     assert calls["preview"] is None
 
@@ -1080,7 +1095,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     rc = dv2.main(
         [
             "--service",
-            "platform/todo",
+            "todo_v4_15/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -1094,7 +1109,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     assert rc == 0
     assert made == ["cloud.zitian.party"]
     assert isinstance(calls["preview"]["client"], _Client)
-    assert calls["preview"]["service"] == "platform/todo"
+    assert calls["preview"]["service"] == "todo_v4_15/app"
 
 
 def test_cli_platform_staging_builds_no_dokploy_client(monkeypatch):
@@ -1338,8 +1353,21 @@ def test_cli_down_of_a_main_commit_removes_the_main_slot(monkeypatch, capsys):
     assert downs == [("branch", "main")]
 
 
-def test_platform_preview_reads_a_blank_version_ref_as_main(calls):
-    _deploy(service="platform/todo", deploy_type="preview", version_ref="  ")
+def test_platform_preview_reads_a_blank_version_ref_as_main(calls, monkeypatch):
+    from common.deploy import env_config
+
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        "platform/alerting",
+        env_config.PreviewServiceConfig(
+            project="platform",
+            slug_prefix="platform-alerting-preview",
+            compose_path="platform/12.alerting/compose.yaml",
+            db_name="",
+            base_subdomain="alerting",
+        ),
+    )
+    _deploy(service="platform/alerting", deploy_type="preview", version_ref="  ")
     assert (calls["preview"]["kind"], calls["preview"]["value"]) == ("branch", "main")
 
 
@@ -1833,16 +1861,31 @@ def test_platform_prod_requires_code_reviewed(monkeypatch):
 def test_platform_preview_routes_to_runner_preview(monkeypatch, calls):
     # T3a (#1647): a registered platform unit reaches the Preview lifecycle, never the
     # staging/prod webhook. The code is the infra2 iac_ref; version_ref names the slot only.
+    from common.deploy import env_config
+
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        "platform/alerting",
+        env_config.PreviewServiceConfig(
+            project="platform",
+            slug_prefix="platform-alerting-preview",
+            compose_path="platform/12.alerting/compose.yaml",
+            db_name="",
+            base_subdomain="alerting",
+        ),
+    )
     trigger = []
     monkeypatch.setattr(
         dv2, "trigger_platform_deploy", lambda **kw: trigger.append(kw) or {}
     )
-    res = _deploy(service="platform/todo", deploy_type="preview/branch", version_ref="")
+    res = _deploy(
+        service="platform/alerting", deploy_type="preview/branch", version_ref=""
+    )
     assert trigger == []
     assert res.backend == "sync-pipeline"
     preview = calls["preview"]
     assert (preview["service"], preview["kind"], str(preview["value"])) == (
-        "platform/todo",
+        "platform/alerting",
         "branch",
         "main",
     )
@@ -2151,13 +2194,13 @@ def test_orthogonal_preview_type_resolves_branch_and_defaults_iac_ref(
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
 
     res_todo = deploy_v2(
-        service="platform/todo",
+        service="todo_v4_15/app",
         deploy_type="preview",
         version_ref="main",
         deps=DeployDeps(client=object()),
     )
     assert res_todo.backend == "sync-pipeline"
-    assert calls["preview"]["service"] == "platform/todo"
+    assert calls["preview"]["service"] == "todo_v4_15/app"
     assert calls["preview"]["value"] == "main"
 
 

@@ -218,7 +218,6 @@ def test_cors_allowed_origins_includes_truealpha():
     assert "https://truealpha.zitian.party" not in origins
     assert "https://truealpha-staging.zitian.party" not in origins
     assert "https://todo-v4-15-staging.zitian.party" in origins
-    assert "https://todo-v4-14-staging.zitian.party" in origins
     assert "https://todo-staging.zitian.party" not in origins
     assert "https://report-canary-preview.zitian.party" not in origins
     assert "https://report-commit-*.zitian.party" not in origins

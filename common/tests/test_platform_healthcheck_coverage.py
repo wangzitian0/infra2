@@ -119,9 +119,9 @@ def test_discovery_finds_platform_services() -> None:
     """Guard against GREEN-WHILE-EMPTY: a broken glob must not pass the guard."""
     found = _load_named_services()
     compose_files = {rel for rel, _ in found}
-    assert "platform/30.todo/compose.yaml" in compose_files
-    # The compiled x-infra2 todo carries the sidecar (#1822 Slice 2).
-    assert ("platform/30.todo/compose.yaml", "vault-agent") in found
+    assert "platform/12.alerting/compose.yaml" in compose_files
+    # The compiled x-infra2 alerting stack carries the sidecar (#1822 Slice 2).
+    assert ("platform/12.alerting/compose.yaml", "vault-agent") in found
     assert "platform/21.portal/compose.yaml" in compose_files
     assert len(found) >= 20, f"discovery found only {len(found)} named services"
 

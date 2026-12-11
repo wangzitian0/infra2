@@ -26,7 +26,7 @@ RETRY_BACKOFF_SECONDS = 2.0
 
 #: What to do about a pin that locks an infra2-sdk version without a Canary pass.
 CANARY_FIRST = (
-    "Move the Canary slot of platform/30.todo/slots.yaml to that infra2-sdk version, "
+    "Advance the Canary App pin in harness/repos.yaml to that infra2-sdk version, "
     "pass one Staging train, then move the App pin."
 )
 #: The start of a line for a pin that the ``pre`` phase of a Staging train refuses.

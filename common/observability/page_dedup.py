@@ -1109,19 +1109,8 @@ def _legacy_public_ingress_service(repo_root: Path = REPO_ROOT) -> str:
         except (OSError, yaml.YAMLError):
             pass
 
-    slots_file = repo_root / "platform" / "30.todo" / "slots.yaml"
-    if slots_file.is_file():
-        try:
-            slots_doc = yaml.safe_load(slots_file.read_text(encoding="utf-8")) or {}
-            for slot in slots_doc.get("slots") or ():
-                if isinstance(slot, Mapping):
-                    if (ver := _ver_key(str(slot.get("version") or ""))) is not None:
-                        candidates.append((ver, "platform/todo"))
-        except (OSError, yaml.YAMLError):
-            pass
-
     if not candidates:
-        return "platform/todo"
+        return "todo_v4_15/app"
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1]
 

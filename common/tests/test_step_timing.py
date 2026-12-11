@@ -135,7 +135,7 @@ class _VerifyDeployer:
             "deploy_ref": "r1",
             "identity_schema": "v1",
             "managed_by": "infra2",
-            "service_id": "platform/todo",
+            "service_id": "todo_v4_15/app",
             "environment": "staging",
         }
 
@@ -162,7 +162,7 @@ def _verify(fail: str = "") -> tuple[SyncResult, list[str]]:
         deploy_env=lambda: {
             "INFRA_IDENTITY_SCHEMA": "v1",
             "INFRA_MANAGED_BY": "infra2",
-            "INFRA_SERVICE_ID": "platform/todo",
+            "INFRA_SERVICE_ID": "todo_v4_15/app",
             "INFRA_ENVIRONMENT": "staging",
         }
     )

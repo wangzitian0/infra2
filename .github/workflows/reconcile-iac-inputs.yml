@@ -168,10 +168,6 @@ jobs:
             sync_args+=(--create-pr)
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"
-          # The Canary image pin follows the newest infra2-sdk release (#1823 Step 0).
-          pin_args=(--sync-sdk-pins)
-          [[ "$INPUT_DRY_RUN" == "true" ]] || pin_args+=(--create-pr)
-          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${pin_args[@]}"
 
       # Standing decisions D3: the tool cuts a Staging release tag only at a D3 trigger (#2188).
       # The checkout pushes with the release bot token: a tag pushed with github.token starts no train.
@@ -408,7 +404,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              */*/observability/*|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|platform/30.todo/alert_rules.json|platform/30.todo/dashboard.json|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
+              */*/observability/*|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
                 obs_changed="true"
                 break
                 ;;

@@ -20,12 +20,6 @@ from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
-from common.deploy.canary_lines import canary_lines, read_sdk_pin_verdicts
-from common.deploy.canary_pin import (
-    CanaryImageMissing,
-    resolve_canary_digest,
-    sync_canary_pin_files,
-)
 from common.deploy.git_refs import next_patch_tag
 from common.deploy.preflight import assert_app_version_ref_on_main
 from common.deploy.reconcile_iac_inputs import (
@@ -33,7 +27,6 @@ from common.deploy.reconcile_iac_inputs import (
     SERVICE_TO_APP_REPO_ID,
     UnverifiedSdkError,
     assert_app_sdk_version_verified,
-    default_github_repository,
     load_app_release_tags,
 )
 from common.deploy.release_markers import (
@@ -562,123 +555,9 @@ def sync_app_releases(
     }
 
 
-def sync_sdk_pins(
-    repo_root: Path = REPO_ROOT,
-    *,
-    create_pr: bool = False,
-    pr_branch: str = "chore/canary-sdk-pin",
-    latest_sdk: str | None = None,
-    verified_versions: set[str] | None = None,
-    digest_resolver: Callable[[str], str] | None = None,
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> dict[str, object]:
-    """Move the Canary image pin to the newest infra2-sdk release; hold App bumps until verified."""
-    if latest_sdk is not None:
-        target_sdk = latest_sdk.strip().removeprefix("v")
-    else:
-        rel_proc = runner(
-            [
-                "gh",
-                "release",
-                "view",
-                "--repo",
-                "wangzitian0/infra2-sdk",
-                "--json",
-                "tagName",
-                "--jq",
-                ".tagName",
-            ],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        target_sdk = (rel_proc.stdout or "").strip().removeprefix("v")
-
-    # The bot moves the newest Canary line; App-path Canary lines advance via sync_app_releases (#2239).
-    lines = canary_lines(repo_root)
-    newest_line = lines[0]
-    current_sdk = newest_line.version
-    needs_canary_bump = bool(
-        not newest_line.is_app_path
-        and target_sdk
-        and version_key(f"v{target_sdk}") > version_key(f"v{current_sdk}")
-    )
-    if verified_versions is not None:
-        verified = set(verified_versions)
-    elif needs_canary_bump or not target_sdk:
-        verified = set()
-    else:
-        verified = {
-            version
-            for version, (ok, _) in read_sdk_pin_verdicts(
-                [target_sdk], repo=default_github_repository(), repo_root=repo_root
-            ).items()
-            if ok
-        }
-    canary_verified = bool(target_sdk and target_sdk in verified)
-    held_apps = [] if canary_verified else sorted(APP_SOURCES.keys())
-    eligible_apps = sorted(APP_SOURCES.keys()) if canary_verified else []
-
-    digest = ""
-    pr_created = False
-    pr_updated = False
-    pr_url = ""
-    pr_number: int | None = None
-    image_published = True
-    if needs_canary_bump and create_pr:
-        try:
-            digest = (digest_resolver or resolve_canary_digest)(target_sdk)
-        except CanaryImageMissing:
-            image_published = False
-            print(
-                f"::notice::infra2-canary-todo:v{target_sdk} is not on ghcr.io yet; no pin PR"
-            )
-    if needs_canary_bump and create_pr and image_published:
-        updated_paths = sync_canary_pin_files(repo_root, target_sdk, digest)
-        commit_msg = f"chore(todo): pin the Canary image to infra2-sdk v{target_sdk}"
-        pr_body = (
-            f"Move the Canary image pin from `v{current_sdk}` to `v{target_sdk}@{digest}` "
-            "(infra2-sdk#247, #1823 Step 0).\n\n"
-            "The next release tag deploys it to staging. Its staging gate requires the "
-            f"running Canary to report `sdk_version == {target_sdk}`, and its record holds "
-            f"the green check `platform/todo:staging_gate#{target_sdk}`. App SDK bumps wait "
-            "for that check (#2239)."
-        )
-        pr_result = _open_or_update_pr(
-            repo_root,
-            pr_branch=pr_branch,
-            commit_msg=commit_msg,
-            pr_body=pr_body,
-            paths_to_add=updated_paths,
-            runner=runner,
-        )
-        pr_created = bool(pr_result["pr_created"])
-        pr_updated = bool(pr_result["pr_updated"])
-        pr_url = str(pr_result["pr_url"])
-        raw_num = pr_result["pr_number"]
-        pr_number = raw_num if isinstance(raw_num, int) else None
-
-    return {
-        "latest_sdk": target_sdk,
-        "current_canary_sdk": current_sdk,
-        "needs_canary_bump": needs_canary_bump,
-        "canary_digest": digest,
-        "canary_image_published": image_published,
-        "canary_verified": canary_verified,
-        "held_apps": held_apps,
-        "eligible_apps": eligible_apps,
-        "pr_branch": pr_branch if create_pr and needs_canary_bump else "",
-        "pr_created": pr_created,
-        "pr_updated": pr_updated,
-        "pr_url": pr_url,
-        "pr_number": pr_number,
-    }
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="sync App release pins and Canary infra2-sdk pins via PR"
+        description="sync App release pins in harness/repos.yaml via PR"
     )
     parser.add_argument("--repo-root", default=".", help="git repository root")
     parser.add_argument("--domain", default=infra_domain())
@@ -686,11 +565,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--sync-app-releases",
         action="store_true",
         help="query upstream App repositories and sync harness/repos.yaml release_tag pins (#1416)",
-    )
-    parser.add_argument(
-        "--sync-sdk-pins",
-        action="store_true",
-        help="bump Canary infra2-sdk pin first and hold downstream App bumps until verified (#1639)",
     )
     parser.add_argument(
         "--sync-service",
@@ -718,40 +592,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--output-json", default="", help="optional output JSON path")
     args = parser.parse_args(argv)
-    if not (args.sync_app_releases or args.sync_sdk_pins):
-        parser.error("one of --sync-app-releases or --sync-sdk-pins is required")
+    if not args.sync_app_releases:
+        parser.error("--sync-app-releases is required")
 
     repo_root = Path(args.repo_root).resolve()
-    if args.sync_sdk_pins:
-        sdk_res = sync_sdk_pins(
-            repo_root,
-            create_pr=args.create_pr and not args.dry_run,
-            pr_branch=(
-                "chore/canary-sdk-pin"
-                if args.pr_branch == "chore/sync-app-releases"
-                else args.pr_branch
-            ),
+    sync_res = sync_app_releases(
+        repo_root,
+        services=args.sync_service,
+        apply_repos_yaml=args.apply_repos_yaml,
+        create_pr=args.create_pr,
+        pr_branch=args.pr_branch,
+        dry_run=args.dry_run,
+        domain=args.domain,
+    )
+    print(json.dumps(sync_res, sort_keys=True))
+    if args.output_json:
+        Path(args.output_json).write_text(
+            json.dumps(sync_res, indent=2), encoding="utf-8"
         )
-        print(json.dumps(sdk_res, sort_keys=True))
-        if args.output_json:
-            Path(args.output_json).write_text(
-                json.dumps(sdk_res, indent=2), encoding="utf-8"
-            )
-    if args.sync_app_releases:
-        sync_res = sync_app_releases(
-            repo_root,
-            services=args.sync_service,
-            apply_repos_yaml=args.apply_repos_yaml,
-            create_pr=args.create_pr,
-            pr_branch=args.pr_branch,
-            dry_run=args.dry_run,
-            domain=args.domain,
-        )
-        print(json.dumps(sync_res, sort_keys=True))
-        if args.output_json:
-            Path(args.output_json).write_text(
-                json.dumps(sync_res, indent=2), encoding="utf-8"
-            )
     return 0
 
 
@@ -760,7 +618,6 @@ __all__ = [
     "_query_remote_app_refs",
     "main",
     "sync_app_releases",
-    "sync_sdk_pins",
     "update_repos_yaml_release_tags",
 ]
 

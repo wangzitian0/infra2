@@ -2,8 +2,8 @@
 
 ``canary_lines()`` is the one reader of the Canary lines. The proof rule, the post hooks,
 ``canary_verify``, the public edge and ingress checks and the production promotion check
-read it (#2239 slice 4). Today each line is one slot of ``platform/todo``
-(``platform/30.todo/slots.yaml``).
+read it (#2239 slice 4). Each line is an App-path Canary row in ``harness/apps.yaml``
+with a pinned release tag in ``harness/repos.yaml``.
 
 Proof rule (``sdk_pin_verdicts``): the Staging records of Canary line ``X.Y`` are read newest
 first. The newest proof of the line decides: a record with each check of the line green and a
@@ -29,6 +29,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Lower bound: the oldest SDK an app runs in staging or production (4.9.0).
 # Upper bound: the next major after 4.x.
@@ -60,29 +62,11 @@ def in_app_sdk_range(version: str) -> bool:
     return version_key(low) <= value < version_key(high)
 
 
-from common.deploy import canary_pin  # noqa: E402
-from common.deploy.canary_pin import (  # noqa: E402
-    CANARY_SLOTS_REL,
-    REPO_ROOT,
-    CanaryPinError,
-    CanarySlot,
-    slots_from_yaml_text,
-)
-
-#: The service key of the slots of today. #2239 slice 5 gives line 4.15 its own App row.
-CANARY_SLOT_SERVICE = "platform/todo"
 #: Hook checks that belong to a Canary line. A proof needs ``staging_gate``.
 LINE_CHECKS = frozenset({"smoke", "staging_gate", "prod_gate", "canary_verify"})
 _LINE_CHECK = re.compile(
     r"(?P<service>[a-z0-9_/-]+):(?P<check>[a-z_]+)#(?P<version>\d+\.\d+\.\d+)\Z"
 )
-#: Records written before #2239 slice 4 name no line in a check. Their ``sdk:`` unit names
-#: the one line that their Canary checks proved. #2239 slice 5 deletes this reading.
-_UNLINED_CANARY_CHECKS = {
-    "canary_verify": "canary_verify",
-    f"{CANARY_SLOT_SERVICE}:staging_gate": "staging_gate",
-    f"{CANARY_SLOT_SERVICE}:canary_verify": "canary_verify",
-}
 
 
 @dataclass(frozen=True)
@@ -146,23 +130,6 @@ def _env_suffix(environment: str) -> str:
     if environment == "staging":
         return "-staging"
     raise ValueError(f"unknown Canary environment: {environment!r}")
-
-
-def line_for_slot(slot: CanarySlot) -> CanaryLine:
-    """The Canary line that one slot of ``platform/todo`` serves."""
-    return CanaryLine(
-        line=line_of(slot.version),
-        version=slot.version,
-        service=CANARY_SLOT_SERVICE,
-        instance=slot.slot,
-        container_prefix=slot.container_prefix,
-        # TodoDeployer names the probe of the primary slot without the slot (#2239 slice 5
-        # deletes the primary slot).
-        signal="todo-canary-status"
-        if slot.primary
-        else f"todo-{slot.slot}-canary-status",
-        alias="todo" if slot.primary else "",
-    )
 
 
 def line_for_app(
@@ -231,9 +198,12 @@ def _app_canary_lines(repo_root: Path, *, ref: str = "") -> list[CanaryLine]:
         apps_text = apps_file.read_text(encoding="utf-8")
         repos_text = repos_file.read_text(encoding="utf-8")
 
-    apps_doc = safe_load_text(yaml, apps_text) or {}
+    try:
+        apps_doc = safe_load_text(yaml, apps_text) or {}
+        repos_doc = safe_load_text(yaml, repos_text) or {}
+    except yaml.YAMLError as err:
+        raise ValueError(f"invalid Canary manifest YAML: {err}") from err
     raw_rows = apps_doc.get("apps") or ()
-    repos_doc = safe_load_text(yaml, repos_text) or {}
     tags = parse_repos_yaml_release_tags(repos_doc)
     out: list[CanaryLine] = []
     for raw in raw_rows:
@@ -256,20 +226,13 @@ def canary_lines(
 ) -> tuple[CanaryLine, ...]:
     """The Canary of each supported line, newest line first.
 
-    Combines App-path Canary rows from ``harness/apps.yaml`` and remaining slot rows
-    from ``platform/30.todo/slots.yaml``. With ``ref``, reads that git ref of ``repo_root``.
+    Reads App-path Canary rows from ``harness/apps.yaml`` and ``harness/repos.yaml``.
+    With ``ref``, reads that git ref of ``repo_root``.
     """
     lines = _app_canary_lines(repo_root, ref=ref)
-    if ref:
-        slots_text = _git_show_optional(repo_root, ref, CANARY_SLOTS_REL)
-        slots = slots_from_yaml_text(slots_text) if slots_text is not None else ()
-    else:
-        slots_path = repo_root / CANARY_SLOTS_REL
-        slots = canary_pin.load_canary_slots(repo_root) if slots_path.is_file() else ()
-    lines.extend(line_for_slot(slot) for slot in slots)
     if not lines:
-        where = f"{ref}:{CANARY_SLOTS_REL}" if ref else str(repo_root)
-        raise CanaryPinError(f"cannot read {where}")
+        where = f"{ref}:harness/apps.yaml" if ref else str(repo_root)
+        raise ValueError(f"cannot read {where}")
     if len({item.line for item in lines}) != len(lines):
         raise ValueError("Canary configuration holds two Canaries of one SDK line")
     return tuple(
@@ -280,7 +243,6 @@ def canary_lines(
 def record_line_checks(record: Mapping) -> dict[str, list[tuple[str, str, bool]]]:
     """``line -> [(check, version, ok)]`` for each Canary line check of one stage record."""
     found: dict[str, list[tuple[str, str, bool]]] = {}
-    unlined: list[tuple[str, bool]] = []
     for chk in record.get("checks") or ():
         if not isinstance(chk, Mapping):
             continue
@@ -291,17 +253,6 @@ def record_line_checks(record: Mapping) -> dict[str, list[tuple[str, str, bool]]
                 version = match["version"]
                 found.setdefault(line_of(version), []).append(
                     (match["check"], version, ok)
-                )
-        elif name in _UNLINED_CANARY_CHECKS:
-            unlined.append((_UNLINED_CANARY_CHECKS[name], ok))
-    if unlined and not found:
-        for unit in record.get("units") or ():
-            version = (
-                str(unit).removeprefix("sdk:") if str(unit).startswith("sdk:") else ""
-            )
-            if _VERSION.fullmatch(version):
-                found.setdefault(line_of(version), []).extend(
-                    (check, version, ok) for check, ok in unlined
                 )
     return found
 
