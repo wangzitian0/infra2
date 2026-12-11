@@ -9,9 +9,10 @@ import os
 import re
 import shlex
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import yaml
 from invoke import task
 
 from common.core.environ import (
@@ -45,6 +46,7 @@ from common.deploy.env_util import (
     _preserve_runtime_env,
 )
 from common.deploy.rollout import TERMINAL_SUCCESS_STATUSES
+from common.deploy.step_timing import timed_step
 from common.deploy.sync_pipeline import (
     EXACT_COMMIT_RE,
     SOURCE_CONFIG_HASH_VERSION,
@@ -53,6 +55,7 @@ from common.deploy.sync_pipeline import (
     SyncPipeline,
     SyncResult,
 )
+from common.deploy.yaml_text import safe_load_text
 from common.security.store import get_secrets
 from common.core.facets import (
     BackupFacet,
@@ -881,6 +884,10 @@ class Deployer:
             # labels in a single pass (avoiding an expensive second redeploy).
             cls.ensure_compose_domains(client, compose_id, e)
 
+            # Pull immutable ghcr.io images BEFORE acquiring the 1-way Dokploy lock so
+            # slow GHCR transfers never stall unrelated deploys in BullMQ (#2386, #2400).
+            cls._pre_pull_compose_images(c, stack, e, env_vars)
+
             info(f"Deploying compose {compose_id}...")
             cls._deploy_compose_with_record_check(client, compose_id)
         except Exception:
@@ -1430,6 +1437,91 @@ class Deployer:
                     return f"{verdict.message}; {'; '.join(details)}"
                 return verdict.message
             time.sleep(cls.IN_SERVICE_INTERVAL_SECONDS)
+
+    @staticmethod
+    def _compose_image_refs(
+        compiled_yaml: str, env_vars: Mapping[str, Any]
+    ) -> list[str]:
+        """Resolve unique ghcr.io image references from compiled compose YAML."""
+        if not compiled_yaml or not compiled_yaml.strip():
+            return []
+        try:
+            doc = safe_load_text(yaml, compiled_yaml) or {}
+        except Exception:  # noqa: BLE001
+            return []
+        services = doc.get("services") if isinstance(doc, dict) else None
+        if not isinstance(services, dict):
+            return []
+
+        var_re = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?[-?]([^}]*))?\}")
+
+        def _subst(match: re.Match[str]) -> str:
+            name, default = match.group(1), match.group(2)
+            raw = env_vars.get(name)
+            if raw is not None and str(raw) != "":
+                return str(raw)
+            if (
+                default is not None
+                and not match.group(0).startswith(f"${{{name}:?")
+                and not match.group(0).startswith(f"${{{name}?")
+            ):
+                return default
+            return match.group(0)
+
+        refs: list[str] = []
+        seen: set[str] = set()
+        for spec in services.values():
+            if not isinstance(spec, dict):
+                continue
+            image = spec.get("image")
+            if not isinstance(image, str) or not image.strip():
+                continue
+            resolved = var_re.sub(_subst, image.strip())
+            if "${" in resolved or not resolved.startswith("ghcr.io/"):
+                continue
+            if resolved not in seen:
+                seen.add(resolved)
+                refs.append(resolved)
+        return refs
+
+    @classmethod
+    def _pre_pull_compose_images(
+        cls,
+        c: "Context",
+        stack: Any,
+        env: Mapping[str, Any],
+        env_vars: Mapping[str, Any],
+    ) -> None:
+        """Warm local Docker cache on VPS outside Dokploy's single-concurrency FIFO queue."""
+        host = str(
+            env.get("VPS_HOST")
+            or os.environ.get("VPS_HOST")
+            or os.environ.get("INFRA2_WATCHDOG_SSH_HOST")
+            or ""
+        ).strip()
+        runner = getattr(c, "run", None)
+        compiled = getattr(stack, "compiled", "")
+        if not host or not callable(runner) or not isinstance(compiled, str):
+            return
+        merged_env = {**env, **env_vars}
+        refs = cls._compose_image_refs(compiled, merged_env)
+        if not refs:
+            return
+        with timed_step("deploy.pre_pull"):
+            for ref in refs:
+                qref = shlex.quote(ref)
+                remote_cmd = (
+                    f"docker image inspect {qref} >/dev/null 2>&1 || "
+                    f"docker pull {qref} || (sleep 5 && docker pull {qref})"
+                )
+                try:
+                    runner(
+                        f"ssh root@{host} {shlex.quote(remote_cmd)}",
+                        hide=True,
+                        warn=True,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    warning(f"{cls.service}: pre-pull skipped for {ref} ({exc})")
 
     @classmethod
     def _deploy_compose_with_record_check(

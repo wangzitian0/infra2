@@ -456,3 +456,93 @@ def test_a_wait_with_no_deploy_around_it_keeps_one_window():
             sleep_fn=sleep,
             time_fn=lambda: seconds[0],
         )
+
+
+def test_deploy_compose_skips_redeploy_when_other_compose_is_running_in_dokploy():
+    """When Dokploy's 1-way FIFO queue is actively executing another compose, wait instead
+    of doubling queue congestion with compose.redeploy."""
+    from common.deploy.dokploy_adapter import deploy_compose_with_record_check
+
+    seconds, sleep = _clocked()
+    triggers: list[str] = []
+    warnings: list[str] = []
+    poll_count = [0]
+
+    class BusyQueueClient:
+        def list_projects(self):
+            return [
+                {
+                    "environments": [
+                        {
+                            "compose": [
+                                {
+                                    "composeId": "compose-1",
+                                    "name": "platform/openpanel",
+                                },
+                                {
+                                    "composeId": "compose-alerting",
+                                    "name": "platform/alerting",
+                                    "deployments": [
+                                        {
+                                            "deploymentId": "dep-head",
+                                            "status": "running",
+                                        }
+                                    ],
+                                },
+                            ]
+                        }
+                    ]
+                }
+            ]
+
+        def get_compose_deployments(self, _compose_id):
+            poll_count[0] += 1
+            if poll_count[0] <= 9:
+                return []
+            return [{"id": "d-late", "status": "done"}]
+
+        def deploy_compose(self, _compose_id):
+            triggers.append("deploy")
+
+        def redeploy_compose(self, _compose_id):
+            triggers.append("redeploy")
+
+    deploy_compose_with_record_check(
+        BusyQueueClient(),
+        "compose-1",
+        timeout_seconds=420,
+        interval_seconds=1,
+        sleep_fn=sleep,
+        time_fn=lambda: seconds[0],
+        log_warning=warnings.append,
+    )
+    assert triggers == ["deploy"]
+    assert any("while queue is busy" in w and "redeploying" in w for w in warnings)
+
+
+def test_dokploy_deploy_lock_serializes_concurrent_deployments(tmp_path):
+    """Process/thread-level _dokploy_deploy_lock keeps at most one active deploy."""
+    import threading
+    import time
+    from common.deploy.dokploy_adapter import _dokploy_deploy_lock
+
+    lock_file = tmp_path / "dokploy.lock"
+    active = [0]
+    peak = [0]
+    guard = threading.Lock()
+
+    def worker():
+        with _dokploy_deploy_lock(lock_file):
+            with guard:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            time.sleep(0.03)
+            with guard:
+                active[0] -= 1
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak[0] == 1

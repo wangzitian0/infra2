@@ -6,14 +6,16 @@ This module communicates with Dokploy API endpoints and tracks deployment record
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
+import fcntl
 import logging
 import os
 import re
 import shlex
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -198,6 +200,72 @@ def started_before_trigger(
 _RECORD_WAIT_END: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "dokploy_record_wait_end", default=None
 )
+_DEFAULT_DOKPLOY_LOCK_PATH = "/tmp/infra2-dokploy-deploy.lock"
+_UNSET = object()
+
+
+@contextlib.contextmanager
+def _dokploy_deploy_lock(lock_path: Path | str | None = _UNSET) -> Iterator[None]:
+    """Serialize Dokploy compose submissions across processes on the runner container."""
+    raw = (
+        os.environ.get("INFRA2_DOKPLOY_DEPLOY_LOCK", _DEFAULT_DOKPLOY_LOCK_PATH)
+        if lock_path is _UNSET
+        else lock_path
+    )
+    resolved = str(raw or "").strip()
+    if not resolved:
+        yield
+        return
+    path = Path(resolved)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _active_dokploy_running_deployments(
+    client: Any, exclude_compose_id: str
+) -> list[tuple[str, str]]:
+    """Return [(compose_label, deployment_id)] for other composes currently running in Dokploy."""
+    list_projects_fn = getattr(client, "list_projects", None)
+    if not callable(list_projects_fn):
+        return []
+    try:
+        projects = list_projects_fn() or []
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(projects, list):
+        return []
+    busy: list[tuple[str, str]] = []
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        for env in project.get("environments") or []:
+            if not isinstance(env, dict):
+                continue
+            for compose in env.get("compose") or []:
+                if not isinstance(compose, dict):
+                    continue
+                cid = str(compose.get("composeId") or "")
+                if not cid or cid == exclude_compose_id:
+                    continue
+                deployments = compose.get("deployments")
+                if not isinstance(deployments, list):
+                    deployments = get_compose_deployments(client, cid)
+                for dep in deployments:
+                    if not isinstance(dep, dict):
+                        continue
+                    if str(dep.get("status") or "").strip().lower() == "running":
+                        dep_id = str(dep.get("deploymentId") or dep.get("id") or "")
+                        label = str(
+                            compose.get("name") or compose.get("appName") or cid
+                        )
+                        busy.append((label, dep_id))
+                        break
+    return busy
 
 
 def wait_for_new_deployment_record(
@@ -285,10 +353,12 @@ def deploy_compose_with_record_check(
     log_warning: Callable[[str], None] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     time_fn: Callable[[], float] | None = None,
+    lock_path: Path | str | None = _UNSET,
 ) -> None:
     """Trigger deploy and verify Dokploy creates a deployment record.
 
-    Retries with redeploy_compose if deploy_compose produces no record.
+    Serializes submissions per runner container and avoids enqueueing duplicate
+    `redeploy_compose` requests when Dokploy's 1-way queue is busy with another compose.
     """
     if sleep_fn is None:
         sleep_fn = time.sleep
@@ -320,43 +390,61 @@ def deploy_compose_with_record_check(
                 trigger_epoch,
             )
 
-    started = time_fn()
-    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
-    trigger_epoch = time.time()
-    client.deploy_compose(compose_id)
-    try:
-        # Only this first wait can give a late record more time (see _RECORD_WAIT_END).
-        token = _RECORD_WAIT_END.set(started + 1.5 * max(0, timeout_seconds))
+    with _dokploy_deploy_lock(lock_path):
+        started = time_fn()
+        before_ids = deployment_ids(get_compose_deployments(client, compose_id))
+        trigger_epoch = time.time()
+        client.deploy_compose(compose_id)
         try:
-            if _wait(before_ids, trigger_epoch):
-                return
-        finally:
-            _RECORD_WAIT_END.reset(token)
-        warn(
-            "Dokploy deploy did not produce a new deployment record; retrying with compose.redeploy"
+            # Only this first wait can give a late record more time (see _RECORD_WAIT_END).
+            token = _RECORD_WAIT_END.set(started + 1.5 * max(0, timeout_seconds))
+            try:
+                if _wait(before_ids, trigger_epoch):
+                    return
+            finally:
+                _RECORD_WAIT_END.reset(token)
+
+            busy = _active_dokploy_running_deployments(client, compose_id)
+            if busy:
+                busy_desc = ", ".join(
+                    f"{name}:{dep_id}" if dep_id else name for name, dep_id in busy[:3]
+                )
+                warn(
+                    "Dokploy deploy did not produce a new deployment record while queue "
+                    f"is busy ({busy_desc}); waiting for queued deploy without redeploying"
+                )
+                if _wait(before_ids, trigger_epoch):
+                    return
+                raise RuntimeError(
+                    "Dokploy deploy did not produce a new deployment record while "
+                    f"queue was busy ({busy_desc}); runtime may still be running stale code"
+                )
+
+            warn(
+                "Dokploy deploy did not produce a new deployment record; retrying with compose.redeploy"
+            )
+        except RuntimeError as exc:
+            if not isinstance(exc.__cause__, RolloutError) and not str(exc).startswith(
+                "Dokploy deployment record entered error"
+            ):
+                raise
+            if time_fn() - started > timeout_seconds:
+                # The error of a late record: one window earlier the deploy failed here too,
+                # and a retry would leave less than a window before the task limit.
+                raise
+            warn(f"Dokploy deploy failed ({exc}); retrying once with compose.redeploy")
+            sleep_fn(max(1, interval_seconds))
+
+        before_ids = deployment_ids(get_compose_deployments(client, compose_id))
+        trigger_epoch = time.time()
+        client.redeploy_compose(compose_id)
+        if _wait(before_ids, trigger_epoch):
+            return
+
+        raise RuntimeError(
+            "Dokploy deploy/redeploy did not produce a new deployment record; "
+            "runtime may still be running stale code"
         )
-    except RuntimeError as exc:
-        if not isinstance(exc.__cause__, RolloutError) and not str(exc).startswith(
-            "Dokploy deployment record entered error"
-        ):
-            raise
-        if time_fn() - started > timeout_seconds:
-            # The error of a late record: one window earlier the deploy failed here too,
-            # and a retry would leave less than a window before the task limit.
-            raise
-        warn(f"Dokploy deploy failed ({exc}); retrying once with compose.redeploy")
-        sleep_fn(max(1, interval_seconds))
-
-    before_ids = deployment_ids(get_compose_deployments(client, compose_id))
-    trigger_epoch = time.time()
-    client.redeploy_compose(compose_id)
-    if _wait(before_ids, trigger_epoch):
-        return
-
-    raise RuntimeError(
-        "Dokploy deploy/redeploy did not produce a new deployment record; "
-        "runtime may still be running stale code"
-    )
 
 
 def prune_stale_dokploy_domains(
