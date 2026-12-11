@@ -954,6 +954,16 @@ def _lines_of_the_checkout(monkeypatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_github_compare_call(monkeypatch) -> None:
+    """The App ref check calls the GitHub compare API. These tests run offline: an
+    anonymous call from CI meets the 60/hour budget of the runner IP and fails at random.
+    test_deploy_v2.py tests the check itself."""
+    monkeypatch.setattr(
+        reconcile, "assert_app_version_ref_on_main", lambda *_a, **_k: None
+    )
+
+
 def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
     monkeypatch, tmp_path
 ) -> None:
