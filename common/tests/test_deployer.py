@@ -1768,3 +1768,45 @@ class TestRedeployOnRefChange:
         assert (
             self._step(monkeypatch, flag=False, remote_ref=self.OLD).action == "skipped"
         )
+
+
+def test_compose_image_refs_and_pre_pull_warm_ghcr_outside_dokploy_queue(monkeypatch):
+    from common.deploy.deployer import Deployer
+
+    compiled = (
+        "services:\n"
+        "  vault-agent:\n"
+        "    image: hashicorp/vault:1.15\n"
+        "  app:\n"
+        "    image: ghcr.io/wangzitian0/infra2-alerting:${INFRA_ALERTING_IMAGE_TAG:?}\n"
+        "  probes:\n"
+        "    image: ghcr.io/wangzitian0/infra2-alerting:${INFRA_ALERTING_IMAGE_TAG:?}\n"
+        "  unresolved:\n"
+        "    image: ghcr.io/wangzitian0/other:${MISSING_VAR:?}\n"
+    )
+    refs = Deployer._compose_image_refs(
+        compiled, {"INFRA_ALERTING_IMAGE_TAG": "abc123"}
+    )
+    assert refs == ["ghcr.io/wangzitian0/infra2-alerting:abc123"]
+
+    ran: list[str] = []
+
+    class FakeCtx:
+        def run(self, cmd, **kwargs):
+            ran.append(cmd)
+
+    class FakeStack:
+        pass
+
+    stack = FakeStack()
+    stack.compiled = compiled
+    Deployer._pre_pull_compose_images(
+        FakeCtx(),
+        stack,
+        {"VPS_HOST": "10.0.0.5"},
+        {"INFRA_ALERTING_IMAGE_TAG": "abc123"},
+    )
+    assert len(ran) == 1
+    assert "ssh root@10.0.0.5" in ran[0]
+    assert "docker pull" in ran[0]
+    assert "ghcr.io/wangzitian0/infra2-alerting:abc123" in ran[0]
