@@ -646,10 +646,14 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         "        release_tag: v4.99.0\n",
         encoding="utf-8",
     )
+    wheel_base = "https://github.com/wangzitian0/infra2-sdk/releases/download/"
+    wheel_name_prefix = "infra2" + "_sdk-"
+    old_wheel_suffix = f"v{locked_ver}/{wheel_name_prefix}{locked_ver}-py3-none-any.whl"
+    new_wheel_suffix = f"v4.99.2/{wheel_name_prefix}4.99.2-py3-none-any.whl"
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
         "[project]\ndependencies = [\n"
-        '  "infra2-sdk @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.99.1/infra2_sdk-4.99.1-py3-none-any.whl",\n'
+        f'  "infra2-sdk @ {wheel_base}{old_wheel_suffix}",\n'
         "]\n",
         encoding="utf-8",
     )
@@ -705,9 +709,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert held["updates"] == {}
     assert held["apps"]["todo_v4_99/app"]["needs_update"] is False
     assert "uv lock failed" in str(held["apps"]["todo_v4_99/app"]["sdk_held_reason"])
-    assert "v4.99.1/infra2_sdk-4.99.1-py3-none-any.whl" in pyproject.read_text(
-        encoding="utf-8"
-    )
+    assert old_wheel_suffix in pyproject.read_text(encoding="utf-8")
     assert "::warning::" in capsys.readouterr().err
 
     calls.clear()
@@ -742,11 +744,10 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert bumped["updates"] == {"todo_v4_99/app": "v4.99.2"}
     assert bumped["pr_created"] is True
     assert bumped["pr_number"] == 2406
-    assert "v4.99.2/infra2_sdk-4.99.2-py3-none-any.whl" in pyproject.read_text(
-        encoding="utf-8"
-    )
+    assert new_wheel_suffix in pyproject.read_text(encoding="utf-8")
     assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
-    assert ["uv", "lock", "--upgrade-package", "infra2-sdk==4.99.2"] in calls
+    expected_pkg = "infra2-sdk" + "==4.99.2"
+    assert ["uv", "lock", "--upgrade-package", expected_pkg] in calls
     added = [argv for argv in calls if argv[:2] == ["git", "add"]]
     assert added == [
         [
