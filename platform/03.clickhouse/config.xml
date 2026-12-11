@@ -1,11 +1,8 @@
 <?xml version="1.0"?>
 <clickhouse>
     <logger>
-        <level>information</level>
-        <log>/var/log/clickhouse-server/clickhouse-server.log</log>
-        <errorlog>/var/log/clickhouse-server/clickhouse-server.err.log</errorlog>
-        <size>1000M</size>
-        <count>3</count>
+        <level>warning</level>
+        <console>true</console>
     </logger>
 
     <http_port>8123</http_port>
@@ -23,6 +20,12 @@
 
     <!-- Bound server-wide memory to 3.0 GiB before container cgroup hard limit (3.5 GiB) -->
     <max_server_memory_usage>3000000000</max_server_memory_usage>
+    <merges_mutations_memory_usage_to_ram_ratio>0.25</merges_mutations_memory_usage_to_ram_ratio>
+    <memory_worker_correct_memory_tracker>true</memory_worker_correct_memory_tracker>
+
+    <merge_tree>
+        <max_bytes_to_merge_at_max_space_in_pool>1073741824</max_bytes_to_merge_at_max_space_in_pool>
+    </merge_tree>
 
     <!-- Bound lightweight background thread pool size (default 512 is excessive for single-node) -->
     <background_schedule_pool_size>32</background_schedule_pool_size>
