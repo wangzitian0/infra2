@@ -1,10 +1,10 @@
-"""Diagnose one service: error logs, slow traces, 5xx rate and deploys in one window.
+"""Diagnose one service or multi-component App: error logs, slow traces, 5xx rate and deploys.
 
-Usage: python -m tools.diagnose <service> --env staging|production --since 30m
+Usage: python -m tools.diagnose <service-or-app> --env staging|production --since 30m [--fetch]
 
-`<service>` is the OTEL `service.name`, for example `finance-report-backend`.
-The command reads ClickHouse over SSH, the same path as `tools.canary_verify`.
-The command only reads telemetry and git tags. It writes nothing.
+`<service-or-app>` is an OTEL `service.name` (e.g. `finance-report-backend`),
+an App alias (`finance_report` / `truealpha`), or a `+`/`,`-separated service list.
+The command reads ClickHouse over SSH and git tags. It writes no deployed state.
 """
 
 from __future__ import annotations
@@ -30,7 +30,34 @@ _SINCE_RE = re.compile(r"\A([0-9]+)([smhd])\Z")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _CLICKHOUSE = "platform-clickhouse"
 
+APP_SERVICE_COMPONENTS: dict[str, tuple[str, ...]] = {
+    "finance_report": ("finance-report-backend", "finance-report-worker"),
+    "finance-report": ("finance-report-backend", "finance-report-worker"),
+    "truealpha": ("truealpha-app", "truealpha-data-engine"),
+    "todo_v4_15": ("todo-v4-15-app",),
+    "todo_v4_16": ("todo-v4-16-app",),
+}
+
 Runner = Callable[[str], str]
+
+
+def resolve_services(target: str) -> tuple[str, ...]:
+    """Expand an App alias or `+`/`,`-separated target into unique OTEL service names."""
+    raw = target.strip()
+    if not raw:
+        raise ValueError("service target must not be empty")
+    if raw in APP_SERVICE_COMPONENTS:
+        return APP_SERVICE_COMPONENTS[raw]
+    parts = [part.strip() for part in re.split(r"[+,]", raw) if part.strip()]
+    if not parts:
+        raise ValueError(f"service target resolved to nothing: {target!r}")
+    seen: list[str] = []
+    for part in parts:
+        expanded = APP_SERVICE_COMPONENTS.get(part, (part,))
+        for name in expanded:
+            if name not in seen:
+                seen.append(name)
+    return tuple(seen)
 
 
 def parse_since(text: str) -> int:
@@ -61,9 +88,21 @@ def _rows(output: str) -> list[list[str]]:
 
 
 def deploys_in_window(
-    *, window_seconds: int, repo_root: str | Path, now: datetime | None = None
+    *,
+    window_seconds: int,
+    repo_root: str | Path,
+    now: datetime | None = None,
+    fetch_remote: bool = False,
 ) -> list[tuple[str, str, str]]:
     """Return (tag, time, commit) for release tags and production markers in the window."""
+    if fetch_remote:
+        subprocess.run(
+            ["git", "fetch", "--quiet", "--tags", "origin"],
+            cwd=Path(repo_root),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     result = subprocess.run(
         [
             "git",
@@ -89,21 +128,15 @@ def deploys_in_window(
     return found
 
 
-def diagnose(
-    service: str,
-    environment: str,
-    window_seconds: int,
-    *,
-    run: Runner,
-    repo_root: str | Path = ".",
-) -> str:
-    """Return the four report sections as text."""
+def _service_sections(
+    service_name: str, environment: str, window_seconds: int, *, run: Runner
+) -> list[str]:
     args = {
-        "service_name": service,
+        "service_name": service_name,
         "environment": environment,
         "window_seconds": window_seconds,
     }
-    lines = [f"== Error logs ({service}, {environment}, last {window_seconds}s)"]
+    lines = [f"== Error logs ({service_name}, {environment}, last {window_seconds}s)"]
     logs = _rows(run(error_logs_query(**args)))
     lines += [
         f"{r[0]}  trace={r[1] or '-'}  {r[2] if len(r) > 2 else ''}" for r in logs
@@ -125,9 +158,32 @@ def diagnose(
     total, errors = (int(counts[0][0]), int(counts[0][1])) if counts else (0, 0)
     rate = f"{100 * errors / total:.2f}%" if total else "n/a (no requests)"
     lines.append(f"{errors} of {total} root spans: {rate}")
+    return lines
+
+
+def diagnose(
+    service: str,
+    environment: str,
+    window_seconds: int,
+    *,
+    run: Runner,
+    repo_root: str | Path = ".",
+    fetch_remote: bool = False,
+) -> str:
+    """Return telemetry sections per resolved service followed by shared deploys in window."""
+    services = resolve_services(service)
+    lines: list[str] = []
+    for idx, svc in enumerate(services):
+        if idx > 0:
+            lines.append("")
+        lines.extend(_service_sections(svc, environment, window_seconds, run=run))
 
     lines.append("== Deploys in window (tag, time, commit)")
-    deploys = deploys_in_window(window_seconds=window_seconds, repo_root=repo_root)
+    deploys = deploys_in_window(
+        window_seconds=window_seconds,
+        repo_root=repo_root,
+        fetch_remote=fetch_remote,
+    )
     lines += [f"{tag}  {when}  {commit}" for tag, when, commit in deploys]
     if not deploys:
         lines.append("none")
@@ -139,11 +195,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("service")
     parser.add_argument("--env", required=True, choices=("staging", "production"))
     parser.add_argument("--since", default="30m")
+    parser.add_argument(
+        "--fetch",
+        action="store_true",
+        help="fetch remote git tags from origin before listing deploys in window",
+    )
     args = parser.parse_args(argv)
     try:
         window = parse_since(args.since)
-        print(diagnose(args.service, args.env, window, run=ssh_runner()))
-    except (ValueError, RuntimeError) as exc:
+        print(
+            diagnose(
+                args.service,
+                args.env,
+                window,
+                run=ssh_runner(),
+                fetch_remote=args.fetch,
+            )
+        )
+    except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"diagnose: {exc}", file=sys.stderr)
         return 1
     return 0
