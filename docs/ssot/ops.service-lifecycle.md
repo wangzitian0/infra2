@@ -11,7 +11,9 @@ A run with `--env production` writes production secrets and data. It is a produc
 
 ## 2. 服务接入原子 Saga (Onboarding Saga)
 
-Steps, order and limits: `common/core/service_onboard.py`. Options: `python -m common.core.service_onboard --help`. The same task runs as `invoke service.onboard`.
+An external App does not use this saga. It onboards through its row in `harness/apps.yaml` and [`07.new-service-sop.md`](../onboarding/07.new-service-sop.md).
+
+Retired monolith services only (#2306): steps, order and limits are in `common/core/service_onboard.py`. Options: `python -m common.core.service_onboard --help`. The same task runs as `invoke service.onboard`.
 
 ## 3. 动态 Vault 目标发现契约 (Dynamic Discovery Contract)
 

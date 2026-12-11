@@ -55,6 +55,7 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 
 ### Rule 7: Pre-deploy schema gate
 - current: infra2 runs the schema gate before it replaces a container (`common.deploy.schema_gate`). It runs the SDK command `check-schema` in the image to deploy; its docstring names the module of each SDK line. Its exit codes and blocking cases are in that module. The rollback classes `A` and `C` are in infra2-sdk `src/infra2_sdk/_schema_gate.py`.
+- schema declaration: an App declares `"schema_check"` in its own `runtime-hooks.manifest.json` (`resolve_schema_check_spec`). The `_SCHEMA_CHECK_SPECS` table in `common/deploy/schema_gate.py` is the fallback for releases without that declaration. A new App does not add a row to the table.
 - first deploy: with no sidecar, `schema_gate.database_url_from_store` composes the URL from the service's own secret store, and the same check runs. A URL from another service's store stops the deploy.
 - target: the App runs its own schema check as an App task (Standing decisions D1, Workspace tier).
 
