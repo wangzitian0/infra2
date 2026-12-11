@@ -595,10 +595,9 @@ def test_t2_scheduled_job_signals_registered_with_expected_cadence_tiers() -> No
     assert audit._validate_tier_and_type(guard, guard["signal_id"]) == []
 
     leak = signals["global.infra2.preview-leak-check"]
-    assert leak["tier"] == "hour"
-    assert leak["type"] == "alert"
-    assert leak["consecutive_failures"] == 1
-    assert leak["renotify_window_sec"] == 21600
+    assert leak["cadence"] == "1d"
+    assert leak["tier"] == "day"
+    assert leak["type"] == "report"
     assert leak["layer"] == "github"
     assert leak["failure_class"] == "config-drift"
     assert audit._validate_tier_and_type(leak, leak["signal_id"]) == []

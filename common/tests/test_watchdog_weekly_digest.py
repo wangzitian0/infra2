@@ -949,6 +949,74 @@ def test_run_digest_cli_renders_ops_checks_jobs_section() -> None:
     assert "preview-leak-check" in card_blob
 
 
+def test_fetch_ops_checks_runs_queries_ops_checks_workflow_without_watchdog_filter(
+    monkeypatch,
+) -> None:
+    """run_digest_cli / fetch_ops_checks_runs query ops-checks.yml rather than watchdog.yml."""
+    digest = _load_module()
+    now = datetime(2026, 6, 9, 0, 0, tzinfo=UTC)
+    created = "2026-06-08T05:47:00Z"
+    requested_urls: list[str] = []
+
+    def fake_urlopen(request, timeout=0):
+        url = request.full_url
+        requested_urls.append(url)
+        if "/actions/workflows/ops-checks.yml/runs" in url:
+            return _Response(
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 501,
+                            "name": "Ops Checks",
+                            "event": "schedule",
+                            "created_at": created,
+                            "conclusion": "success",
+                        }
+                    ]
+                }
+            )
+        if "/actions/runs/501/jobs" in url:
+            return _Response(
+                {
+                    "jobs": [
+                        {
+                            "name": "Detect leaked Dokploy previews",
+                            "conclusion": "success",
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"unexpected url: {url}")
+
+    runs = digest.fetch_ops_checks_runs("o/r", "tok", now=now, opener=fake_urlopen)
+    assert len(runs) == 1
+    assert runs[0]["jobs"] == [
+        {"name": "Detect leaked Dokploy previews", "conclusion": "success"}
+    ]
+    assert any("/actions/workflows/ops-checks.yml/runs" in u for u in requested_urls)
+
+    recent_created = (datetime.now(UTC) - timedelta(hours=6)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    recent_runs = [{**runs[0], "created_at": recent_created}]
+    texts: list[str] = []
+    rc = digest.run_digest_cli(
+        {
+            "GITHUB_TOKEN": "tok",
+            "WATCHDOG_DIGEST_REVIEW_LOGS": "0",
+            "WATCHDOG_DIGEST_ESTATE_HEALTH": "0",
+            "WATCHDOG_DIGEST_STALE_ISSUES": "0",
+            "WATCHDOG_DIGEST_INCLUDE_STABILITY": "0",
+        },
+        argv=[],
+        runs_fetcher=lambda *a, **kw: [],
+        ops_checks_fetcher=lambda *a, **kw: recent_runs,
+        deliverer=lambda env, text, *, card=None: texts.append(text),
+    )
+    assert rc == 0
+    assert "- Detect leaked Dokploy previews: 1/1 ok (fail=0)" in texts[-1]
+
+
 def test_dry_run_watchdog_logs_are_not_alerts_without_delivery() -> None:
     """#1433: a manual dry run (dry_run=true) is not an alert missing delivery evidence."""
     digest = _load_module()

@@ -7,7 +7,7 @@ name: Preview train
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,8 @@ jobs:
 
       - name: Set up the train
         uses: ./.github/actions/train-setup
+        with:
+          fetch_main: "false"
 
       - name: Plan
         id: plan

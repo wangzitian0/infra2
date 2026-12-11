@@ -55,6 +55,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from infra2_sdk.delivery import RuntimeHooksManifest
+
 from common.core.constants import APP_SOURCES
 from common.core.http_transport import http_get
 from common.deploy.in_service import container_names
@@ -247,62 +249,45 @@ def verdict_for_exit(returncode: int) -> str:
     return VERDICT_NO_VERDICT
 
 
-def _require_str_tuple(value: object, *, field: str, service: str) -> tuple[str, ...]:
-    if value is None:
-        return ()
-    if not isinstance(value, (list, tuple)) or not all(
-        isinstance(item, str) and item.strip() for item in value
-    ):
-        raise SchemaGateError(
-            f"{service}: runtime-hooks.manifest.json schema_check.{field} "
-            "must be a list of non-empty strings"
-        )
-    return tuple(item.strip() for item in value)
-
-
 def schema_check_spec_from_hooks_manifest(
-    raw: Mapping[str, Any], *, service: str = "<manifest>"
+    raw: RuntimeHooksManifest | Mapping[str, Any], *, service: str = "<manifest>"
 ) -> SchemaCheckSpec | None:
-    """Parse an optional ``schema_check`` declaration from ``runtime-hooks.manifest.json``."""
-    block = raw.get("schema_check")
-    if block is None:
+    """Read an optional ``schema_check`` declaration from ``RuntimeHooksManifest``."""
+    if isinstance(raw, RuntimeHooksManifest):
+        parsed_spec = raw.schema_check
+    else:
+        block = raw.get("schema_check")
+        if block is None:
+            return None
+        if not isinstance(block, Mapping):
+            raise SchemaGateError(
+                f"{service}: runtime-hooks.manifest.json schema_check must be a JSON object"
+            )
+        # Validate via infra2_sdk's RuntimeHooksManifest contract (supplying
+        # inherit="sdk" only when a caller/test passes an empty check list).
+        probe_raw: dict[str, Any] = dict(raw)
+        if not probe_raw.get("checks") and not probe_raw.get("inherit"):
+            probe_raw["inherit"] = "sdk"
+        try:
+            manifest = RuntimeHooksManifest.from_dict(probe_raw)
+        except ValueError as exc:
+            raise SchemaGateError(
+                f"{service}: runtime-hooks.manifest.json schema_check invalid: {exc}"
+            ) from None
+        parsed_spec = manifest.schema_check
+    if parsed_spec is None:
         return None
-    if not isinstance(block, Mapping):
-        raise SchemaGateError(
-            f"{service}: runtime-hooks.manifest.json schema_check must be a JSON object"
-        )
-    image_repository = block.get("image_repository")
-    metadata = block.get("metadata")
-    if not isinstance(image_repository, str) or not image_repository.strip():
+    if not parsed_spec.image_repository:
         raise SchemaGateError(
             f"{service}: runtime-hooks.manifest.json schema_check.image_repository "
             "must be a non-empty string"
         )
-    if not isinstance(metadata, str) or not metadata.strip():
-        raise SchemaGateError(
-            f"{service}: runtime-hooks.manifest.json schema_check.metadata "
-            "must be a non-empty string"
-        )
-    alembic_config = block.get("alembic_config")
-    if alembic_config is not None and (
-        not isinstance(alembic_config, str) or not alembic_config.strip()
-    ):
-        raise SchemaGateError(
-            f"{service}: runtime-hooks.manifest.json schema_check.alembic_config "
-            "must be a non-empty string when set"
-        )
     return SchemaCheckSpec(
-        image_repository=image_repository.strip(),
-        metadata=metadata.strip(),
-        imports=_require_str_tuple(
-            block.get("imports"), field="imports", service=service
-        ),
-        alembic_config=alembic_config.strip()
-        if isinstance(alembic_config, str)
-        else None,
-        ignore_tables=_require_str_tuple(
-            block.get("ignore_tables"), field="ignore_tables", service=service
-        ),
+        image_repository=parsed_spec.image_repository,
+        metadata=parsed_spec.metadata,
+        imports=tuple(parsed_spec.imports),
+        alembic_config=parsed_spec.alembic_config,
+        ignore_tables=tuple(parsed_spec.ignore_tables),
     )
 
 

@@ -273,12 +273,6 @@ jobs:
           DELIVERY_BOARD_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
         run: python tools/delivery_board.py
 
-      - name: Remind the owner of a green staging tag
-        if: ${{ github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all' }}
-        env:
-          PROMOTION_REMINDER_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
-        run: python tools/promotion_reminder.py
-
       - name: Probe the next production promotion
         if: ${{ github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all' }}
         env:

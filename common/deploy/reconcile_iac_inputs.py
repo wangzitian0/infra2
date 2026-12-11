@@ -3369,15 +3369,17 @@ def run_canary_reality_gate(
     max_attempts = 4
     report = None
     red_llm_attempts = 0
+    llm_passed = env_name != "staging"
+    llm_summary = ""
     for attempt in range(1, max_attempts + 1):
         try:
             report = verify_canary(
                 environment=env_name,
                 expected_sdk=line.version,
                 repo_root=repo_root,
-                # Staging proves the line with a real LLM call. Production does not
-                # spend on one: the same release passed Staging (#2181, #2239).
-                require_llm=env_name == "staging",
+                # Staging proves the line with a real LLM call once; once it passes,
+                # retries wait for the remaining red pillars without re-spending LLM (#2181, #2239).
+                require_llm=not llm_passed,
                 require_platform_deps=True,
                 expected_version=f"v{line.version}",
                 slot=line.instance,
@@ -3388,12 +3390,16 @@ def run_canary_reality_gate(
                 False,
                 f"canary_verify failed closed ({env_name}, line {line.line}): {exc}",
             )
+        if not llm_passed and report.llm.ok:
+            llm_passed = True
+            llm_summary = report.llm.summary
         if report.all_ok:
+            summary = llm_summary or report.llm.summary
             return (
                 True,
                 f"canary_verify passed ({env_name}, line {line.line}, "
                 f"sdk={report.installed_sdk}, attempt {attempt} of {max_attempts}); "
-                f"{report.llm.summary}",
+                f"{summary}",
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
         red_llm_attempts += not report.llm.ok

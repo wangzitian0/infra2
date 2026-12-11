@@ -137,6 +137,10 @@ jobs:
         with:
           bun: "true"
 
+      - name: Restore App tool caches
+        if: ${{ inputs.check }}
+        uses: ./.github/actions/app-caches
+
       - name: Install runtime dependencies
         if: ${{ !inputs.check }}
         # common/security/store.py reads secret stores through infra2-sdk; install the wheel uv.lock

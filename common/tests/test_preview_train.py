@@ -47,16 +47,33 @@ def test_plan_skips_a_commit_whose_check_started_inside_the_hold(monkeypatch):
         "finance_report/app": ("o/fr", _commits(("c", "11:00"))),
         "truealpha/app": ("o/ta", _commits(("e", "10:30"))),
     }
-    started = {"e" * 40: NOW - timedelta(minutes=5), "c" * 40: NOW - train.STARTED_HOLD}
     monkeypatch.setattr(
         train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
     )
-    monkeypatch.setattr(train, "has_record", lambda *a: False)
-    monkeypatch.setattr(train, "started_at", lambda repo, sha, *a: started.get(sha))
+    artifact_calls: list[str] = []
 
     def get_json(path, *a):
         if "/actions/workflows/" in path:
             return {"workflow_runs": []}
+        if "/actions/artifacts" in path:
+            artifact_calls.append(path)
+            return {
+                "total_count": 2,
+                "artifacts": [
+                    {
+                        "name": f"{train.START_PREFIX}{'e' * 40}",
+                        "created_at": (NOW - timedelta(minutes=5)).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        ),
+                    },
+                    {
+                        "name": f"{train.START_PREFIX}{'c' * 40}",
+                        "created_at": (NOW - train.STARTED_HOLD).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        ),
+                    },
+                ],
+            }
         if "/check-runs" in path:
             return {"check_runs": [{"status": "completed"}]}
         return next(rows for _, (r, rows) in commits.items() if f"/repos/{r}/" in path)
@@ -67,6 +84,72 @@ def test_plan_skips_a_commit_whose_check_started_inside_the_hold(monkeypatch):
     # dispatch of finance_report c waits behind it. A marker as old as the hold is a dead run.
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert (picked.service, picked.sha[0]) == ("finance_report/app", "c")
+    assert artifact_calls == ["/repos/o/infra2/actions/artifacts?per_page=100&page=1"]
+
+
+def test_fetch_workflow_artifacts_paginates_until_last_page(monkeypatch):
+    pages = {
+        1: {
+            "total_count": 101,
+            "artifacts": [{"name": f"a-{i}"} for i in range(100)],
+        },
+        2: {
+            "total_count": 101,
+            "artifacts": [{"name": "target-record"}],
+        },
+    }
+    seen_paths: list[str] = []
+
+    def fake_get_json(path, *a):
+        seen_paths.append(path)
+        page = int(path.split("&page=")[1])
+        return pages[page]
+
+    monkeypatch.setattr(train, "get_json", fake_get_json)
+    rows = train.fetch_workflow_artifacts("o/infra2", "t")
+    assert len(rows) == 101
+    assert rows[-1]["name"] == "target-record"
+    assert seen_paths == [
+        "/repos/o/infra2/actions/artifacts?per_page=100&page=1",
+        "/repos/o/infra2/actions/artifacts?per_page=100&page=2",
+    ]
+
+
+def test_preview_train_and_deploy_check_workflow_wiring():
+    from pathlib import Path
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    preview_wf = yaml.safe_load(
+        (root / ".github/workflows/preview-train.yml").read_text(encoding="utf-8")
+    )
+    on_block = preview_wf.get(True, preview_wf.get("on"))
+    assert on_block["schedule"] == [{"cron": "*/30 * * * *"}]
+    setup_step = next(
+        s
+        for s in preview_wf["jobs"]["plan"]["steps"]
+        if s.get("uses") == "./.github/actions/train-setup"
+    )
+    assert setup_step["with"]["fetch_main"] == "false"
+
+    deploy_wf = yaml.safe_load(
+        (root / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+    )
+    deploy_steps = deploy_wf["jobs"]["deploy"]["steps"]
+    cache_step = next(
+        s for s in deploy_steps if s.get("uses") == "./.github/actions/app-caches"
+    )
+    assert cache_step["if"] == "${{ inputs.check }}"
+    app_caches = yaml.safe_load(
+        (root / ".github/actions/app-caches/action.yml").read_text(encoding="utf-8")
+    )
+    restore_steps = [
+        s
+        for s in app_caches["runs"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/cache/restore@")
+    ]
+    assert len(restore_steps) == 2
+    assert all("restore-keys" in s["with"] for s in restore_steps)
 
 
 def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():

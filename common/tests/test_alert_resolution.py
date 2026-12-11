@@ -469,7 +469,6 @@ DIGEST_STEPS = (
     "Configure SSH key",
     "Build and send digest",
     "Send the delivery board",
-    "Remind the owner of a green staging tag",
     "Probe the next production promotion",
     "Alert on failure",
     "Resolve the digest failure alert",
@@ -479,8 +478,8 @@ DIGEST_STEPS = (
 @pytest.mark.parametrize(
     ("event", "schedule", "task", "expected"),
     [
-        ("schedule", "0 13 * * *", "", {"Send the delivery board", "Remind the owner of a green staging tag", "Probe the next production promotion"}),
-        ("workflow_dispatch", "", "promotion-reminder", {"Send the delivery board", "Remind the owner of a green staging tag", "Probe the next production promotion"}),
+        ("schedule", "0 13 * * *", "", {"Send the delivery board", "Probe the next production promotion"}),
+        ("workflow_dispatch", "", "promotion-reminder", {"Send the delivery board", "Probe the next production promotion"}),
         ("schedule", "0 1 * * 1", "", {"Configure SSH key", "Build and send digest", "Resolve the digest failure alert"}),
         ("workflow_dispatch", "", "watchdog-weekly-digest", {"Configure SSH key", "Build and send digest", "Resolve the digest failure alert"}),
     ],

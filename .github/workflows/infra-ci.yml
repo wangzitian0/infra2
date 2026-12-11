@@ -186,6 +186,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -263,6 +265,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -314,6 +317,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -425,6 +430,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -576,6 +583,8 @@ jobs:
       - name: Checkout
         if: needs.detect-changes.outputs.has_1password == 'true'
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Go
         if: needs.detect-changes.outputs.has_1password == 'true'
@@ -609,6 +618,8 @@ jobs:
       - name: Checkout
         if: needs.detect-changes.outputs.has_vault == 'true'
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         if: needs.detect-changes.outputs.has_vault == 'true'
@@ -642,6 +653,8 @@ jobs:
       - name: Checkout
         if: needs.detect-changes.outputs.has_deployers == 'true'
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         if: needs.detect-changes.outputs.has_deployers == 'true'
@@ -677,6 +690,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -687,10 +702,10 @@ jobs:
         run: pip install "ruff==0.15.22"  # pinned: 0.16 added rules that fail the estate repo-wide (2026-07-27); bump deliberately with the fixes
 
       - name: Run ruff check
-        run: ruff check common/ bootstrap/ platform/ finance_report/ truealpha/ todo_v4_15/ tools/
+        run: ruff check .
 
       - name: Run ruff format check
-        run: ruff format --check common/ bootstrap/ platform/ finance_report/ truealpha/ todo_v4_15/ tools/
+        run: ruff format --check .
 
   # The CI post record of a commit on main (#1645). The production pre record of a release
   # reads it, so it names every job of the merge authority (`blocks_merge: true` in
@@ -749,6 +764,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          filter: blob:none
 
       - name: Set up Python
         uses: actions/setup-python@v6

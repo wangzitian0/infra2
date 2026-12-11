@@ -74,6 +74,9 @@ omit = [
 show_missing = true
 skip_covered = false
 
+[tool.ruff]
+extend-exclude = ["repos"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["e2e_regressions*"]

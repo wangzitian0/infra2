@@ -1,7 +1,6 @@
 """The one authenticated GET of the GitHub REST API for the stage tools (standard library only).
 
-``tools/ci_tree_reuse.py``, ``tools/promotion_reminder.py`` and
-``common/deploy/stage_record_reader.py`` call it. A GET that fails with HTTP 5xx or a network
+``tools/ci_tree_reuse.py`` and ``common/deploy/stage_record_reader.py`` call it. A GET that fails with HTTP 5xx or a network
 error is sent again after each delay of ``RETRY_DELAYS``. The last error is raised.
 """
 
