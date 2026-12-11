@@ -11,11 +11,19 @@ import os
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from common.deploy.compose_compile import COMPILED_TEMPLATE_PATH, VAULT_TEMPLATE_LABEL
+from common.observability.ops_report_readers import (  # noqa: F401
+    CAN_FAIL_BUT_REPORT_INFO,
+    VAULT_REPORT_ENV as REPORT_ENV,
+    load_vault_report as load_report,
+    read_vault_unevaluated as read_unevaluated,
+    vault_confirmed_finding_pairs as confirmed_finding_pairs,
+    vault_unevaluated_keys as unevaluated_keys,
+)
 from common.security.vault_audit import (
     DEFAULT_LOG_SINCE,
     PREVIEW_STACK_SKIPPED,
@@ -273,10 +281,6 @@ def write_report(report: dict[str, Any], *, as_json: bool = False) -> str:
     return "\n".join(lines)
 
 
-REPORT_ENV = "VAULT_SELF_REFRESH_AUDIT_REPORT"
-CAN_FAIL_BUT_REPORT_INFO = ("deployed-template",)
-
-
 def run_check(
     env: str = "production",
     *,
@@ -300,51 +304,6 @@ def run_check(
         if audit_fn is not None
         else audit_from_observations(services, observations, env=env)
     )
-
-
-def confirmed_finding_pairs(report: dict[str, Any]) -> list[tuple[str, str]]:
-    """``(identity key, display line)`` per confirmed ``fail`` result (#962)."""
-    return [
-        (
-            f"{r['service_id']}::{r['check_id']}",
-            f"- {r['severity']} {r['service_id']}::{r['check_id']} - {r['summary']}",
-        )
-        for r in report["results"]
-        if r["status"] == "fail"
-    ]
-
-
-def unevaluated_keys(report: dict[str, Any]) -> list[str]:
-    """Key prefixes of checks that reported ``info`` instead of pass/fail (#962)."""
-    return [
-        f"{r['service_id']}::{r['check_id']}"
-        for r in report["results"]
-        if r["status"] == "info" and r["check_id"] in CAN_FAIL_BUT_REPORT_INFO
-    ]
-
-
-def load_report(env: Mapping[str, str]) -> dict[str, Any] | None:
-    """Return the JSON report written by ``main_check()``, or None if missing/invalid."""
-    path = (env.get(REPORT_ENV) or "").strip()
-    if not path:
-        return None
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def read_unevaluated(env: Mapping[str, str]) -> list[str]:
-    """Return unevaluated prefixes from the last report, or ``[""]`` when unreadable."""
-    path = (env.get(REPORT_ENV) or "").strip()
-    try:
-        report = json.loads(Path(path).read_text(encoding="utf-8"))
-        if report["status"] == "pass":
-            return unevaluated_keys(report)
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return [""]
 
 
 def main_check(*, run_fn: Callable[[str], dict[str, Any]] | None = None) -> int:

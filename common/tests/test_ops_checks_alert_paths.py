@@ -33,7 +33,8 @@ def test_the_weekly_digest_pages_when_it_fails() -> None:
     )
     assert "promotion-reminder" not in alert["if"]
     assert "0 13 * * *" not in alert["if"]
-    assert "deliver_out_of_band_alert" in alert["run"]
+    assert "common.observability.page_dedup alert" in alert["run"]
+    assert "--preset watchdog-digest" in alert["run"]
     assert (
         digest["env"]["INFRA2_OUT_OF_BAND_FEISHU_CHAT_ID"]
         == "${{ secrets.INFRA2_OUT_OF_BAND_FEISHU_CHAT_ID }}"
@@ -82,39 +83,6 @@ def test_the_daily_report_runs_only_after_a_successful_watchdog() -> None:
         report["env"]["INFRA2_WATCHDOG_OUTCOME"]
         == "${{ steps." + watchdog["id"] + ".outcome }}"
     )
-
-
-def test_ops_checks_hook_duration_report_wires_page_dedup_alert_and_resolve() -> None:
-    """hook-duration-report opens/closes a dedup GitHub Issue on failure/recovery without Feishu secrets."""
-    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    job = jobs["hook-duration-report"]
-    assert job["permissions"] == {
-        "contents": "read",
-        "actions": "read",
-        "issues": "write",
-    }
-    assert "secrets." not in yaml.safe_dump(job)
-    steps = _steps(job)
-    names = [step.get("name") for step in job["steps"]]
-    alert = steps["Alert on failure"]
-    resolve = steps["Resolve alert on recovery"]
-    assert (
-        names.index("Report hook durations")
-        < names.index("Alert on failure")
-        < names.index("Resolve alert on recovery")
-    )
-    assert (
-        alert["if"]
-        == "failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)"
-    )
-    assert (
-        resolve["if"]
-        == "success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)"
-    )
-    assert 'job="ops-checks.hook-duration-report"' in alert["run"]
-    assert "dedup_page(" in alert["run"]
-    assert 'job="ops-checks.hook-duration-report"' in resolve["run"]
-    assert "resolve_page_state(" in resolve["run"]
 
 
 def test_ops_checks_scheduled_app_audit_runs_on_ubuntu_24_04_for_playwright() -> None:
@@ -208,8 +176,8 @@ def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_de
         assert guard_name in audit_names
     assert "Run scheduled App runtime audits (#1493)" not in audit_names
     audit_alert = audit_steps[audit_names.index("Alert on confirmed failure")]
-    assert "dedup_page(" in audit_alert["run"]
-    assert "STATIC_GUARD_KEYS" in audit_alert["run"]
+    assert "common.observability.page_dedup alert" in audit_alert["run"]
+    assert "--preset deploy-guard-static" in audit_alert["run"]
     assert audit_names.index("Alert on confirmed failure") < audit_names.index(
         "Resolve the paged failures"
     )
@@ -229,8 +197,8 @@ def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_de
     resolve_idx = names.index("Resolve the paged failures")
     assert hook_idx < alert_idx < resolve_idx
     alert_step = app_steps[alert_idx]
-    assert "dedup_page(" in alert_step["run"]
-    assert "RUNTIME_GUARD_KEYS" in alert_step["run"]
+    assert "common.observability.page_dedup alert" in alert_step["run"]
+    assert "--preset deploy-guard-runtime" in alert_step["run"]
 
 
 def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:

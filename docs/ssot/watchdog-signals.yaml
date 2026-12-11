@@ -601,6 +601,9 @@ signals:
     primary_owner: github
     failure_class: watchdog-liveness
     severity: critical
+    tier: day
+    type: report
+    pages: true
     cadence: 1d
 
   - signal_id: global.infra2-ssh.github
@@ -664,6 +667,9 @@ signals:
     primary_owner: github
     failure_class: peer-scheduler
     severity: critical
+    tier: day
+    type: report
+    pages: true
     cadence: 1d
 
   # Scheduled ops-checks jobs that GitHub failed before they started (#1101). Such a
@@ -681,6 +687,9 @@ signals:
     primary_owner: github
     failure_class: scheduled-job-start
     severity: critical
+    tier: day
+    type: report
+    pages: true
     cadence: 1d
 
   # Weekly off-host backups and the restore rehearsal (#895). Until this, both only
@@ -698,6 +707,9 @@ signals:
     primary_owner: github
     failure_class: data-protection
     severity: critical
+    tier: day
+    type: report
+    pages: true
     cadence: 1d
 
   # Staging never pages (#908): a stale Staging backup is a report line.
@@ -719,6 +731,9 @@ signals:
     primary_owner: github
     failure_class: data-protection
     severity: critical
+    tier: day
+    type: report
+    pages: true
     cadence: 1d
 
   # Container-breakdown watch (#425 T5 registration; #475 is the debounce this

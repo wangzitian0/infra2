@@ -17,7 +17,6 @@ name: Ops Checks
     - cron: "17 8 * * *" # daily Vault self-refresh audit (#531)
     - cron: "27 8 * * *" # daily secrets reconcile + capacity (secrets supply chain, PR-E)
     - cron: "13 5 * * *" # daily e2e_regressions smoke pyramid against live production
-    - cron: "7 6 * * *" # daily report-only check: a hook p95 duration above 70% of its budget (#1823)
   workflow_dispatch:
     inputs:
       task:
@@ -34,7 +33,6 @@ name: Ops Checks
           - vault-self-refresh-audit
           - secrets-reconcile
           - e2e-regressions-smoke
-          - hook-duration-report
           - all
       dry_run:
         description: "Run checks without sending Feishu notifications"
@@ -50,7 +48,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.event_name == 'schedule' && github.event.schedule == '37 2 * * *' && 'infra2-scheduled-app-audit' || github.event_name == 'schedule' && github.event.schedule == '47 5 * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && github.event.schedule == '7 6 * * *' && 'infra2-hook-duration-report' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
+  group: ${{ github.event_name == 'schedule' && github.event.schedule == '37 2 * * *' && 'infra2-scheduled-app-audit' || github.event_name == 'schedule' && github.event.schedule == '47 5 * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
   cancel-in-progress: false
 
 env:
@@ -176,64 +174,13 @@ jobs:
           INFRA2_REPORTS_FEISHU_APP_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_ID }}
           INFRA2_REPORTS_FEISHU_APP_SECRET: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_SECRET }}
           INFRA2_REPORTS_FEISHU_CHAT_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_CHAT_ID }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import (
-              dedup_page,
-              record_unconfirmed_failure,
-              run_url_from_env,
-          )
-          from tools.deploy_guard_audit import (
-              STATIC_GUARD_KEYS,
-              confirmed_finding_pairs,
-              observed_all_clean,
-              unevaluated_prefixes,
-          )
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          pairs = confirmed_finding_pairs(os.environ, keys=STATIC_GUARD_KEYS, include_hooks=False)
-          if not pairs:
-              record_unconfirmed_failure(os.environ, job="audit", label="部署守卫审计")
-          detail = "\n".join(line for _key, line in pairs)
-          outcome = dedup_page(
-              os.environ,
-              job="audit",
-              label="部署守卫审计",
-              findings=pairs,
-              observed_clean=observed_all_clean(os.environ, keys=STATIC_GUARD_KEYS, include_hooks=False),
-              unevaluated=unevaluated_prefixes(os.environ, keys=STATIC_GUARD_KEYS, include_hooks=False),
-              detail=detail,
-              page_message=(
-                  f"🚨 Deploy-guard audit found {len(pairs)} failing check(s).\n"
-                  f"{detail}\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --preset deploy-guard-static
 
       - name: Resolve the paged failures
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.deploy_guard_audit import STATIC_GUARD_KEYS, unevaluated_prefixes
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="audit",
-              label="部署守卫审计",
-              unevaluated=unevaluated_prefixes(os.environ, keys=STATIC_GUARD_KEYS, include_hooks=False),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --preset deploy-guard-static
 
   scheduled-app-audit:
     # schedule-signal-exempt: isolates slow scheduled App runtime audits and Canary reality checks from fast static deploy guards (#1877)
@@ -347,64 +294,13 @@ jobs:
           INFRA2_REPORTS_FEISHU_APP_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_ID }}
           INFRA2_REPORTS_FEISHU_APP_SECRET: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_SECRET }}
           INFRA2_REPORTS_FEISHU_CHAT_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_CHAT_ID }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import (
-              dedup_page,
-              record_unconfirmed_failure,
-              run_url_from_env,
-          )
-          from tools.deploy_guard_audit import (
-              RUNTIME_GUARD_KEYS,
-              confirmed_finding_pairs,
-              observed_all_clean,
-              unevaluated_prefixes,
-          )
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          pairs = confirmed_finding_pairs(os.environ, keys=RUNTIME_GUARD_KEYS, include_hooks=True)
-          if not pairs:
-              record_unconfirmed_failure(os.environ, job="scheduled-app-audit", label="应用运行态与 Canary 定时审计")
-          detail = "\n".join(line for _key, line in pairs)
-          outcome = dedup_page(
-              os.environ,
-              job="scheduled-app-audit",
-              label="应用运行态与 Canary 定时审计",
-              findings=pairs,
-              observed_clean=observed_all_clean(os.environ, keys=RUNTIME_GUARD_KEYS, include_hooks=True),
-              unevaluated=unevaluated_prefixes(os.environ, keys=RUNTIME_GUARD_KEYS, include_hooks=True),
-              detail=detail,
-              page_message=(
-                  f"🚨 Scheduled App runtime audit found {len(pairs)} failing check(s).\n"
-                  f"{detail}\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --preset deploy-guard-runtime
 
       - name: Resolve the paged failures
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.deploy_guard_audit import RUNTIME_GUARD_KEYS, unevaluated_prefixes
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="scheduled-app-audit",
-              label="应用运行态与 Canary 定时审计",
-              unevaluated=unevaluated_prefixes(os.environ, keys=RUNTIME_GUARD_KEYS, include_hooks=True),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --preset deploy-guard-runtime
 
   preview-leak-check:
     # signal: preview-leak-check
@@ -468,50 +364,13 @@ jobs:
         if: failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          outcome = dedup_page(
-              os.environ,
-              job="preview-leak-check",
-              label="Dokploy 预览泄漏",
-              findings=[("preview-leak-check", "a preview stack outlived its lifecycle")],
-              detail="a preview stack outlived its lifecycle",
-              page_message=(
-                  "🚨 Dokploy preview LEAK detected.\n"
-                  "A preview stack outlived its lifecycle (a 1:1 teardown was skipped "
-                  "or failed). This is an exception, not routine — root-cause the "
-                  "teardown, then remediate per the SOP "
-                  "(docs/ssot/ops.pipeline.md#preview): "
-                  "`python -m tools.preview_leak_check --remediate`.\n"
-                  f"Run (see leak list): {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --job preview-leak-check --label "Dokploy 预览泄漏" --finding "preview-leak-check=a preview stack outlived its lifecycle" --detail "a preview stack outlived its lifecycle" --message "🚨 Dokploy preview LEAK detected. A preview stack outlived its lifecycle (a 1:1 teardown was skipped or failed). Remediate per docs/ssot/ops.pipeline.md#preview (python -m tools.preview_leak_check --remediate)."
 
       - name: Resolve the leaked-preview alert
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="preview-leak-check",
-              label="Dokploy 预览泄漏",
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --job preview-leak-check --label "Dokploy 预览泄漏"
 
   host-hygiene-schedule:
     # schedule-signal-exempt: idempotent host-GC re-ensure; T5 registration pending (#425 T2 backlog)
@@ -860,79 +719,13 @@ jobs:
           INFRA2_REPORTS_FEISHU_APP_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_ID }}
           INFRA2_REPORTS_FEISHU_APP_SECRET: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_SECRET }}
           INFRA2_REPORTS_FEISHU_CHAT_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_CHAT_ID }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from tools.vault_self_refresh_audit_check import (
-              confirmed_finding_pairs,
-              load_report,
-              unevaluated_keys,
-          )
-
-          report = load_report(os.environ)
-          if report is None:
-              pairs = []
-              observed_clean = False
-              unevaluated = [""]
-          else:
-              pairs = confirmed_finding_pairs(report)
-              observed_clean = report.get("status") == "pass"
-              unevaluated = unevaluated_keys(report)
-          if not pairs:
-              # The step failed without a confirmed fail result (e.g. a transient SSH
-              # or Dokploy lookup hiccup) -- visible in the run log for a human to
-              # notice, but not alert-worthy on its own (#524/#425/#475: don't page on
-              # a transient blip you can't distinguish from a real failure).
-              print("vault self-refresh audit step failed without a confirmed fail "
-                    "result -- not paging.")
-          detail = "\n".join(line for _key, line in pairs)
-          outcome = dedup_page(
-              os.environ,
-              job="vault-self-refresh-audit",
-              label="Vault self-refresh 审计",
-              findings=pairs,
-              # Only an all-pass run proves the earlier failures are gone, and not
-              # for a check that could only say "could not compare".
-              observed_clean=observed_clean,
-              unevaluated=unevaluated,
-              detail=detail,
-              page_message=(
-                  f"🚨 Vault self-refresh audit found {len(pairs)} confirmed failing "
-                  "check(s).\n"
-                  f"{detail}\n"
-                  "Read-only findings — investigate the named service's vault-agent/app "
-                  "containers on the VPS.\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --preset vault-self-refresh
 
       - name: Resolve the paged failures
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from tools.vault_self_refresh_audit_check import read_unevaluated
-
-          # A passing audit whose check could only say "could not compare" (info)
-          # does not prove that check's earlier failure is gone.
-          outcome = resolve_page_state(
-              os.environ,
-              job="vault-self-refresh-audit",
-              label="Vault self-refresh 审计",
-              unevaluated=read_unevaluated(os.environ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --preset vault-self-refresh
 
   secrets-reconcile:
     # signal: secrets-reconcile
@@ -1009,152 +802,13 @@ jobs:
           INFRA2_REPORTS_FEISHU_APP_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_ID }}
           INFRA2_REPORTS_FEISHU_APP_SECRET: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_SECRET }}
           INFRA2_REPORTS_FEISHU_CHAT_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_CHAT_ID }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import (
-              dedup_page,
-              record_unconfirmed_failure,
-              run_url_from_env,
-          )
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from tools.secrets_reconcile_check import (
-              load_report,
-              page_worthy_keys,
-              page_worthy_summary,
-              unevaluated_prefixes,
-          )
-
-          report = load_report(os.environ)
-          summary = page_worthy_summary(report)
-          if not summary:
-              record_unconfirmed_failure(os.environ, job="secrets-reconcile", label="密钥对账与容量")
-          outcome = dedup_page(
-              os.environ,
-              job="secrets-reconcile",
-              label="密钥对账与容量",
-              findings=page_worthy_keys(report),
-              # What the report did not observe (a transport error, an unread quota,
-              # a store reconciled without 1Password) proves nothing about its findings.
-              observed_clean=True,
-              unevaluated=unevaluated_prefixes(report),
-              detail=summary,
-              page_message=(
-                  "🚨 Secrets reconcile found drift or a quota over budget.\n"
-                  f"{summary}\n"
-                  "Names only; fix the 1Password item or rerun the deploy, never type into Vault.\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --preset secrets-reconcile
 
       - name: Resolve the paged findings
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-          from tools.secrets_reconcile_check import load_report, unevaluated_prefixes
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="secrets-reconcile",
-              label="密钥对账与容量",
-              # A quota that could not be read is not a quota that is fine.
-              unevaluated=unevaluated_prefixes(load_report(os.environ)),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
-
-  hook-duration-report:
-    # schedule-signal-exempt: report-only; opens/closes a dedup GitHub issue on read failure (#1823)
-    name: Hook duration against budget
-    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '7 6 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'hook-duration-report' || inputs.task == 'all')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      GITHUB_SERVER_URL: ${{ github.server_url }}
-      GITHUB_REPOSITORY: ${{ github.repository }}
-      GITHUB_RUN_ID: ${{ github.run_id }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: .python-version
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.3.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Install Python dependencies
-        run: |
-          scripts/ci_retry.sh uv sync --locked --no-dev
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
-      # Reads the stage records (`checks[].seconds`) and warns when the p95 of a hook is
-      # above 70% of its budget. It never fails on a slow hook; it fails when it cannot read.
-      - name: Report hook durations
-        run: python tools/hook_duration_report.py
-
-      - name: Alert on failure
-        if: failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import Finding, dedup_page, run_url_from_env
-
-          detail = "hook duration budget report could not read stage records"
-          outcome = dedup_page(
-              os.environ,
-              job="ops-checks.hook-duration-report",
-              label="Hook 时长预算报告",
-              findings=[Finding("ops-checks.hook-duration-report", detail)],
-              detail=detail,
-              page_message=(
-                  f"🚨 {detail}.\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=lambda _env, _text: None,
-              deliver_report=lambda text, _env: print(text) or True,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
-
-      - name: Resolve alert on recovery
-        if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="ops-checks.hook-duration-report",
-              label="Hook 时长预算报告",
-              deliver_page=lambda _env, _text: None,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --preset secrets-reconcile
 
   e2e-regressions-smoke:
     # signal: e2e-regressions-smoke
@@ -1228,43 +882,10 @@ jobs:
         if: failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import Finding, dedup_page, run_url_from_env
-
-          detail = "production e2e smoke suite failed (e2e_regressions/tests -m smoke)"
-          outcome = dedup_page(
-              os.environ,
-              job="e2e-regressions-smoke",
-              label="生产 e2e 冒烟",
-              findings=[Finding("prod.e2e-smoke", detail)],
-              detail=detail,
-              page_message=(
-                  f"🚨 {detail}.\nRun: {run_url_from_env(os.environ)}"
-              ),
-              # No Feishu secret here: the daily watchdog reads the state issue and
-              # puts it first in the report card (tools/out_of_band_watchdog.py).
-              deliver_page=lambda _env, message: print(message),
-              deliver_report=lambda text, _env: print(text) or True,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup alert --no-feishu --job e2e-regressions-smoke --label "生产 e2e 冒烟" --finding "prod.e2e-smoke=production e2e smoke suite failed (e2e_regressions/tests -m smoke)" --detail "production e2e smoke suite failed (e2e_regressions/tests -m smoke)"
 
       - name: Resolve the paged failures
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="e2e-regressions-smoke",
-              label="生产 e2e 冒烟",
-              deliver_page=lambda _env, message: print(message),
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --no-feishu --job e2e-regressions-smoke --label "生产 e2e 冒烟"

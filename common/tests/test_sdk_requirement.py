@@ -673,8 +673,8 @@ def test_every_uv_sync_or_run_step_locks_the_lockfile() -> None:
             ):
                 watchdog_syncs += 1
     assert uv_steps >= 10, f"expected >= 10 locked uv steps, found {uv_steps}"
-    assert ops_syncs >= 9, (
-        f"expected >= 9 locked uv sync steps in ops-checks.yml, found {ops_syncs}"
+    assert ops_syncs >= 8, (
+        f"expected >= 8 locked uv sync steps in ops-checks.yml, found {ops_syncs}"
     )
     assert watchdog_syncs >= 2, (
         f"expected >= 2 locked uv sync steps in watchdog.yml, found {watchdog_syncs}"

@@ -449,8 +449,8 @@ def test_ops_checks_schedules_the_reconcile_and_alerts_out_of_band() -> None:
     )
     alert = steps["Alert on confirmed findings"]
     assert (
-        "page_worthy_summary" in alert["run"]
-        and "deliver_out_of_band_alert" in alert["run"]
+        "common.observability.page_dedup alert" in alert["run"]
+        and "--preset secrets-reconcile" in alert["run"]
     )
     assert (
         "'27 8 * * *' && 'infra2-secrets-reconcile'" in workflow["concurrency"]["group"]

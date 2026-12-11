@@ -127,7 +127,6 @@ def test_workflow_runs_daily_and_can_be_dispatched() -> None:
         "facet-reconcile",
         "vault-self-refresh-audit",
         "secrets-reconcile",
-        "hook-duration-report",
         "e2e-regressions-smoke",  # #1649
     ]
 
@@ -1799,7 +1798,7 @@ def test_the_report_only_set_is_read_from_the_signal_registry(tmp_path) -> None:
     inventory = yaml.safe_load(watchdog.SIGNAL_REGISTRY.read_text(encoding="utf-8"))
     for signal in inventory["signals"]:
         if signal["signal"] == "cloudflare-worker-status":
-            signal.update(type="report", tier="day")
+            signal.update(type="report", tier="day", pages=False)
     edited = tmp_path / "watchdog-signals.yaml"
     edited.write_text(yaml.safe_dump(inventory), encoding="utf-8")
     assert watchdog.load_report_only_checks(edited) == REPORT_ONLY | {
@@ -1807,7 +1806,7 @@ def test_the_report_only_set_is_read_from_the_signal_registry(tmp_path) -> None:
     }
     for signal in inventory["signals"]:
         if signal.get("primary_owner") == "github":
-            signal.update(type="report", tier="day")
+            signal.update(type="report", tier="day", pages=False)
     edited.write_text(yaml.safe_dump(inventory), encoding="utf-8")
     with pytest.raises(ValueError, match="no paging GitHub signal"):
         watchdog.load_report_only_checks(edited)

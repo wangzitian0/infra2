@@ -15,7 +15,17 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-ENVS = ("preview", "staging", "prod")
+ENVS = ("preview", "staging", "staging.provider_regression", "prod")
+
+
+def _env_bucket(raw_env: str) -> str:
+    if raw_env == "staging.provider_regression" or raw_env.startswith(
+        "staging.provider_regression."
+    ):
+        return "staging.provider_regression"
+    return raw_env.split(".", 1)[0]
+
+
 KINDS = ("app", "sdk", "infra", "harness")
 TOP_FAILING = 3
 WILSON_Z = 1.96  # two-sided 95%
@@ -105,7 +115,7 @@ def summarize_delivery(
     """``{env: {"all": group, kind: group, ...}}`` for the envs that have a run."""
     runs: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
     for record in records:
-        env = str(record["env"]).split(".", 1)[0]
+        env = _env_bucket(str(record["env"]))
         if env in ENVS:
             runs.setdefault((env, str(record["run_url"])), []).append(record)
     summary: dict[str, dict[str, dict[str, Any]]] = {}
