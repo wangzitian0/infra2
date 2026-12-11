@@ -78,9 +78,13 @@ def test_authentik_resource_and_healthcheck_limits() -> None:
 
 
 def test_openpanel_and_finance_report_resource_bounds() -> None:
+    from common.deploy.compose_compile import load_stack
+
     openpanel_path = ROOT / "platform/24.openpanel/compose.yaml"
     assert openpanel_path.exists()
-    op_data = yaml.safe_load(openpanel_path.read_text(encoding="utf-8")) or {}
+    op_data = (
+        yaml.safe_load(load_stack("platform/24.openpanel/compose.yaml").compiled) or {}
+    )
     op_services = op_data.get("services", {})
 
     assert op_services.get("vault-agent", {}).get("mem_limit") == "128m"

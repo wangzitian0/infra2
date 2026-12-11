@@ -130,7 +130,6 @@
   "common/tests/test_platform_healthcheck_coverage.py": 2.09,
   "common/tests/test_platform_images.py": 0.34,
   "common/tests/test_platform_otel_adoption.py": 2.72,
-  "common/tests/test_platform_step_a_shape.py": 0.34,
   "common/tests/test_portal_applications.py": 1.8,
   "common/tests/test_portal_apps.py": 0.0,
   "common/tests/test_pr_merge_gate.py": 82.81,
