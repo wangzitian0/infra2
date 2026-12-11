@@ -657,3 +657,188 @@ def test_the_routing_inputs_resolve_with_only_the_jobs_packages() -> None:
     report_only, bound = result.stdout.splitlines()
     assert report_only == str(sorted(watchdog.load_report_only_checks()))
     assert int(bound) == watchdog.worker_status_max_age_seconds() > 0
+
+
+def test_restore_rehearsal_status_json_handles_pass_fail_and_stale() -> None:
+    good = json.dumps(
+        {
+            "schema_version": 1,
+            "checked_at_epoch": NOW_TS - 3600,
+            "environment": "production",
+            "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+            "failed_services": [],
+            "ok": True,
+            "infra2_sha": "abc123def456",
+        }
+    )
+    ok_res = watchdog._restore_rehearsal_status_result(
+        (0, good, ""),
+        now_ts=NOW_TS,
+        max_age_hours=180,
+        future_tolerance_hours=1,
+        expected_services=run_restore_rehearsal.ALL_SERVICES,
+        pass_summary_prefix=run_restore_rehearsal.PASS_SUMMARY_PREFIX,
+    )
+    assert ok_res.ok, ok_res.detail
+    assert "abc123def456" in ok_res.detail
+
+    failed = json.dumps(
+        {
+            "schema_version": 1,
+            "checked_at_epoch": NOW_TS - 60,
+            "environment": "production",
+            "passed_services": ["finance_report/postgres"],
+            "failed_services": ["truealpha/postgres"],
+            "ok": False,
+        }
+    )
+    fail_res = watchdog._restore_rehearsal_status_result(
+        (0, failed, ""),
+        now_ts=NOW_TS,
+        max_age_hours=180,
+        future_tolerance_hours=1,
+        expected_services=run_restore_rehearsal.ALL_SERVICES,
+        pass_summary_prefix=run_restore_rehearsal.PASS_SUMMARY_PREFIX,
+    )
+    assert not fail_res.ok
+    assert "failed=truealpha/postgres" in fail_res.detail
+
+    stale = json.dumps(
+        {
+            "schema_version": 1,
+            "checked_at_epoch": NOW_TS - 200 * 3600,
+            "environment": "production",
+            "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+            "failed_services": [],
+            "ok": True,
+        }
+    )
+    stale_res = watchdog._restore_rehearsal_status_result(
+        (0, stale, ""),
+        now_ts=NOW_TS,
+        max_age_hours=180,
+        future_tolerance_hours=1,
+        expected_services=run_restore_rehearsal.ALL_SERVICES,
+        pass_summary_prefix=run_restore_rehearsal.PASS_SUMMARY_PREFIX,
+    )
+    assert not stale_res.ok
+    assert "bound 180h" in stale_res.detail
+
+
+def test_run_backup_checks_prefers_status_json_over_legacy_log() -> None:
+    seen_commands: list[str] = []
+    good = json.dumps(
+        {
+            "schema_version": 1,
+            "checked_at_epoch": NOW_TS - 1800,
+            "environment": "production",
+            "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+            "failed_services": [],
+            "ok": True,
+            "infra2_sha": "deadbeef1234",
+        }
+    )
+
+    def fake_capture(cmd: str) -> tuple[int, str, str]:
+        seen_commands.append(cmd)
+        if watchdog.RESTORE_REHEARSAL_STATUS_PATH in cmd:
+            return 0, good, ""
+        return 1, "", "absent"
+
+    results = {
+        r.name: r
+        for r in watchdog.run_backup_checks(CONFIG, now=NOW, capture=fake_capture)
+    }
+    res = results[REHEARSAL]
+    assert res.ok, res.detail
+    assert "deadbeef1234" in res.detail
+    assert not any(watchdog.RESTORE_REHEARSAL_LOG in c for c in seen_commands)
+
+
+@pytest.mark.parametrize(
+    ("raw_payload", "needle"),
+    [
+        ("{bad", "invalid"),
+        ("[]", "not an object"),
+        (
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS,
+                }
+            ),
+            "schema_version",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "staging",
+                    "checked_at_epoch": NOW_TS,
+                }
+            ),
+            "environment",
+        ),
+        (
+            json.dumps({"schema_version": 1, "environment": "production"}),
+            "checked_at_epoch",
+        ),
+        (
+            '{"schema_version": 1, "environment": "production", "checked_at_epoch": NaN}',
+            "checked_at_epoch",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS + 7200,
+                    "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+                    "failed_services": [],
+                    "ok": True,
+                }
+            ),
+            "in the future",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS - 60,
+                    "passed_services": ["finance_report/postgres"],
+                    "failed_services": [],
+                    "ok": True,
+                }
+            ),
+            "missing=truealpha/postgres",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS - 60,
+                    "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+                    "failed_services": [],
+                    "ok": False,
+                }
+            ),
+            "ok!=true",
+        ),
+    ],
+)
+def test_restore_rehearsal_status_json_fails_closed_on_malformed_inputs(
+    raw_payload: str, needle: str
+) -> None:
+    res = watchdog._restore_rehearsal_status_result(
+        (0, raw_payload, ""),
+        now_ts=NOW_TS,
+        max_age_hours=180,
+        future_tolerance_hours=1,
+        expected_services=run_restore_rehearsal.ALL_SERVICES,
+        pass_summary_prefix=run_restore_rehearsal.PASS_SUMMARY_PREFIX,
+    )
+    assert not res.ok
+    assert needle in res.detail
