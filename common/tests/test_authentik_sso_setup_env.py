@@ -675,7 +675,12 @@ def test_create_proxy_app_exits_nonzero_when_a_final_step_fails(
 
 
 @pytest.mark.parametrize(
-    "rel", ["todo_v4_15/todo_v4_15/10.app/deploy.py", "platform/21.portal/deploy.py"]
+    "rel",
+    [
+        "todo_v4_15/todo_v4_15/10.app/deploy.py",
+        "todo_v4_16/todo_v4_16/10.app/deploy.py",
+        "platform/21.portal/deploy.py",
+    ],
 )
 @pytest.mark.parametrize("failing_step", [0, 1, 2])
 def test_sso_setup_stops_and_exits_nonzero_on_failed_step(
@@ -722,3 +727,79 @@ def test_sso_setup_exits_nonzero_without_internal_domain(rel, monkeypatch):
         mod.sso_setup.body(SimpleNamespace())
     assert exc.value.code == 1
     assert commands == []
+
+
+@pytest.mark.parametrize(
+    ("rel", "slug_prefix", "internal_prefix"),
+    [
+        (
+            "todo_v4_15/todo_v4_15/10.app/deploy.py",
+            "todo-v4-15",
+            "todo-v4-15-app-staging",
+        ),
+        (
+            "todo_v4_16/todo_v4_16/10.app/deploy.py",
+            "todo-v4-16",
+            "todo-v4-16-app-staging",
+        ),
+    ],
+)
+def test_canary_after_secret_supply_provisions_explicit_env_and_fails_closed(
+    rel: str,
+    slug_prefix: str,
+    internal_prefix: str,
+    monkeypatch,
+) -> None:
+    """Fixed deploys auto-provision Authentik SSO for explicit env even if process ENV differs."""
+    import common.deploy.authentik_sso as authentik_sso
+
+    mod = _load("auto_sso_" + rel.split("/")[0], rel)
+    deployer = mod.AppDeployer
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("INTERNAL_DOMAIN", "example.test")
+    monkeypatch.setattr(
+        deployer,
+        "_env_for",
+        classmethod(lambda cls, env=None: _env("-staging", "staging")),
+    )
+
+    seen: list[dict[str, object]] = []
+
+    def fake_ensure_proxy_app(**kwargs):
+        seen.append(kwargs)
+        return True
+
+    monkeypatch.setattr(authentik_sso, "ensure_proxy_app", fake_ensure_proxy_app)
+    assert deployer._after_secret_supply(SimpleNamespace(), (), env="staging") is True
+    assert len(seen) == 1
+    call = seen[0]
+    assert call["env_name"] == "staging"
+    assert call["slug"] == f"{slug_prefix}-staging"
+    assert call["external_host"] == f"https://{slug_prefix}-staging.example.test"
+    assert call["internal_host"] == internal_prefix
+    assert call["port"] == 8000
+
+    monkeypatch.setattr(authentik_sso, "ensure_proxy_app", lambda **kwargs: False)
+    assert deployer._after_secret_supply(SimpleNamespace(), (), env="staging") is False
+
+
+def test_ensure_canary_sso_app_skips_preview_env(monkeypatch) -> None:
+    """Preview deployments skip Authentik proxy provisioning without touching Vault/HTTP."""
+    import common.deploy.authentik_sso as authentik_sso
+
+    monkeypatch.setattr(
+        authentik_sso,
+        "ensure_proxy_app",
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("ensure_proxy_app must not run for preview")
+        ),
+    )
+    assert (
+        authentik_sso.ensure_canary_sso_app(
+            service_id="todo_v4_16/app",
+            display_line="v4.16",
+            env_name="preview",
+            env_map={"INTERNAL_DOMAIN": "example.test"},
+        )
+        is True
+    )

@@ -118,6 +118,23 @@ class AppDeployer(Deployer):
         )
         return base
 
+    @classmethod
+    def _after_secret_supply(
+        cls, c, changed: tuple[str, ...], *, env: str | None = None
+    ) -> bool:
+        """Idempotently ensure Authentik proxy provider + embedded outpost on fixed deploys."""
+        from common.deploy.authentik_sso import ensure_canary_sso_app
+
+        e = cls._env_for(env)
+        deploy_env = env or e.get("ENVIRONMENT") or e.get("ENV") or "production"
+        return ensure_canary_sso_app(
+            service_id="todo_v4_15/app",
+            display_line="v4.15",
+            env_name=str(deploy_env),
+            env_map=e,
+            port=cls.service_port,
+        )
+
 
 @task
 def sso_setup(c):
