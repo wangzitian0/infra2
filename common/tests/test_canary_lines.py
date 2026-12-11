@@ -21,8 +21,8 @@ from common.deploy.canary_lines import (
 from common.deploy.instance_names import AppRow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "platform-todo-v4-15", "s")
-OLD = CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "platform-todo-v4-14", "s")
+NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "c-v4-15", "s", "t", "d")
+OLD = CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "c-v4-14", "s", "t", "d")
 LINES = (NEW, OLD)
 
 
@@ -50,7 +50,6 @@ def test_canary_lines_reads_each_app_canary_of_the_checkout_newest_line_first() 
     )
     assert len({line.line for line in lines}) == len(lines)
     for line in lines:
-        assert line.is_app_path is True
         expected_line = (
             lines_mod.major_of(line.version)
             if lines_mod._is_major_line(line.line)
@@ -77,11 +76,7 @@ def test_line_for_app_gives_the_names_of_one_canary_app() -> None:
     older = line_for_app(row("todo_v4_14", "v4.14"), "v4.14.4")
     assert newest.host("staging") == "todo-v4-15-staging.zitian.party"
     assert newest.host("production") == "todo-v4-15.zitian.party"
-    assert newest.sso_host("staging") == "todo-v4-15-staging.zitian.party"
-    assert newest.public_host("production") == "todo-v4-15.zitian.party"
     assert newest.signal == "todo-v4-15-app-http"
-    assert older.sso_host("staging") == "todo-v4-14-staging.zitian.party"
-    assert older.public_host("staging") == "todo-v4-14-staging.zitian.party"
     assert older.signal == "todo-v4-14-app-http"
     assert older.container("staging") == "todo_v4_14-app-staging"
     assert older.container("prod") == "todo_v4_14-app"
@@ -473,15 +468,12 @@ def test_canary_lines_reads_app_path_rows_and_rejects_duplicate_lines(tmp_path) 
     lines = canary_lines(tmp_path)
     assert [item.line for item in lines] == ["4.15", "4.14"]
     app_line, older_line = lines
-    assert app_line.is_app_path is True
     assert app_line.service == "todo_v4_15/app"
     assert app_line.host("staging") == "todo-v4-15-staging.zitian.party"
-    assert app_line.sso_host("staging") == "todo-v4-15-staging.zitian.party"
     assert app_line.container("staging") == "todo_v4_15-app-staging"
-    assert app_line.effective_telemetry_service == "todo-v4-15-app"
+    assert app_line.telemetry_service == "todo-v4-15-app"
     assert app_line.check("staging_gate") == "todo_v4_15/app:staging_gate#4.15.8"
-    assert older_line.is_app_path is True
-    assert older_line.sso_host("staging") == "todo-v4-14-staging.zitian.party"
+    assert older_line.host("staging") == "todo-v4-14-staging.zitian.party"
 
     (harness / "apps.yaml").write_text(
         _apps_yaml(("todo_v4_14", "4.15"), ("todo_v4_15", "4.15")),
@@ -580,17 +572,16 @@ def test_sdk_pin_verdicts_major_line_v4_monotonic_downward_proof() -> None:
         "todo_v4_15",
         "todo_v4_15-app",
         "todo-v4-15-app-http",
-        is_app_path=True,
-    )
-    slot_414 = CanaryLine(
-        "4.14", "4.14.4", "platform/todo", "v4-14", "platform-todo-v4-14", "s"
+        "todo-v4-15-app",
+        "zitian.party",
     )
     records = [
         _record(
             "tag:v10",
             {
                 "todo_v4_15/app:staging_gate#4.16.0": True,
-                # Legacy 4.14 slot failure must never revoke v4 Canary coverage.
+                # A red check of the retired platform/todo slot in an old record never
+                # revokes the v4 Canary proof.
                 "platform/todo:staging_gate#4.14.4": False,
             },
         ),
@@ -598,20 +589,16 @@ def test_sdk_pin_verdicts_major_line_v4_monotonic_downward_proof() -> None:
     found = sdk_pin_verdicts(
         ["4.8.9", "4.9.0", "4.14.4", "4.15.15", "4.16.0", "4.16.1", "5.0.0"],
         records,
-        (v4_canary, slot_414),
+        (v4_canary,),
     )
+    proved = (True, "Canary line 4 proved 4.16.0 in tag:v10")
     assert found["4.8.9"][0] is False
-    assert found["4.9.0"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
-    assert found["4.14.4"][0] is False and "line 4.14" in found["4.14.4"][1]
-    assert found["4.15.15"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
-    assert found["4.16.0"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
+    assert found["4.9.0"] == proved
+    assert found["4.14.4"] == proved
+    assert found["4.15.15"] == proved
+    assert found["4.16.0"] == proved
     assert found["4.16.1"][0] is False and "older than 4.16.1" in found["4.16.1"][1]
     assert found["5.0.0"][0] is False
-
-    # Without legacy 4.14 slot, major line v4 covers 4.14.4 too, and ignores retired platform/todo failures.
-    found_no_slot = sdk_pin_verdicts(["4.14.4", "4.15.15"], records, (v4_canary,))
-    assert found_no_slot["4.14.4"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
-    assert found_no_slot["4.15.15"] == (True, "Canary line 4 proved 4.16.0 in tag:v10")
 
     # A red v4 Canary at 4.16.0 does not block older proved 4.15.16.
     mixed_records = [

@@ -1132,10 +1132,7 @@ def hook_findings_from_stage_records(
         for chk in rec.checks:
             if chk.skipped:
                 continue
-            if chk.name == "canary_verify":
-                svc, slot = "platform/todo", chk.name
-                vref, clean_detail = default_vref, chk.detail.strip()
-            elif chk.name == "public_ingress":
+            if chk.name == "public_ingress":
                 if legacy_ingress_service is None:
                     legacy_ingress_service = _legacy_public_ingress_service()
                 svc, slot = legacy_ingress_service, chk.name
