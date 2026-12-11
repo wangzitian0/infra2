@@ -165,6 +165,35 @@ def active_host_train_runs(repo: str, token: str, opener: Opener) -> list[int]:
     )
 
 
+def fetch_workflow_artifacts(
+    repo: str,
+    token: str,
+    opener: Opener = urllib.request.urlopen,
+    *,
+    max_pages: int = 5,
+    stop_when: Callable[[Sequence[Mapping[str, Any]]], bool] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch recent workflow artifacts via paginated ``/actions/artifacts?per_page=100``."""
+    found: list[dict[str, Any]] = []
+    for page in range(1, max_pages + 1):
+        data = get_json(
+            f"/repos/{repo}/actions/artifacts?per_page=100&page={page}",
+            token,
+            opener,
+            AGENT,
+        )
+        rows = [row for row in (data.get("artifacts") or []) if isinstance(row, dict)]
+        found.extend(rows)
+        if stop_when is not None and stop_when(found):
+            break
+        total_count = data.get("total_count")
+        if len(rows) < 100 or (
+            isinstance(total_count, int) and len(found) >= total_count
+        ):
+            break
+    return found
+
+
 def plan(
     repo: str,
     token: str,
@@ -191,11 +220,39 @@ def plan(
         )
         for service, repository in (apps or preview_apps()).items()
     }
+    record_names_by_app = {
+        service: {record_name(str(row["sha"])) for row in rows}
+        for service, (_, rows) in commits.items()
+    }
+
+    def _covered(rows: Sequence[Mapping[str, Any]]) -> bool:
+        seen = {str(r.get("name") or "") for r in rows}
+        return all(names & seen for names in record_names_by_app.values() if names)
+
+    max_pages = 5
+    artifacts = fetch_workflow_artifacts(
+        repo, token, opener, max_pages=max_pages, stop_when=_covered
+    )
+    by_name: dict[str, list[Mapping[str, Any]]] = {}
+    for row in artifacts:
+        name = str(row.get("name") or "")
+        if name:
+            by_name.setdefault(name, []).append(row)
+    truncated = not _covered(artifacts) and len(artifacts) >= max_pages * 100
+
+    def _recorded(sha: str) -> bool:
+        if record_name(sha) in by_name:
+            return True
+        return has_record(repo, sha, token, opener) if truncated else False
+
     reasons = []
-    for candidate in candidates(
-        commits, lambda sha: has_record(repo, sha, token, opener)
-    ):
-        started = started_at(repo, candidate.sha, token, opener)
+    for candidate in candidates(commits, _recorded):
+        start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
+        started = (
+            _when(str(start_rows[0]["created_at"]))
+            if start_rows
+            else (started_at(repo, candidate.sha, token, opener) if truncated else None)
+        )
         if started is not None and now - started < STARTED_HOLD:
             reasons.append(
                 f"{candidate.service} {candidate.sha[:7]}: its check started at {started:%H:%MZ}"

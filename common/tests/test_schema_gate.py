@@ -1266,3 +1266,27 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         )
         == sg._SCHEMA_CHECK_SPECS["finance_report/app"]
     )
+
+    from infra2_sdk.delivery import RuntimeHooksManifest
+
+    model_manifest = RuntimeHooksManifest.from_dict(
+        {
+            "schema_version": 3,
+            "service": "newapp/app",
+            "inherit": "sdk",
+            "checks": [],
+            "schema_check": {
+                "image_repository": "ghcr.io/wangzitian0/newapp-backend",
+                "metadata": "app.db:Base.metadata",
+                "ignore_tables": ["public.alembic_version"],
+            },
+        }
+    )
+    model_spec = sg.schema_check_spec_from_hooks_manifest(
+        model_manifest, service="newapp/app"
+    )
+    assert model_spec == sg.SchemaCheckSpec(
+        image_repository="ghcr.io/wangzitian0/newapp-backend",
+        metadata="app.db:Base.metadata",
+        ignore_tables=("public.alembic_version",),
+    )

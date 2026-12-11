@@ -900,11 +900,9 @@ signals:
     failure_class: config-drift
     layer: github
     severity: warning
-    cadence: 6h
-    tier: hour
-    type: alert
-    consecutive_failures: 1
-    renotify_window_sec: 21600
+    cadence: 1d
+    tier: day
+    type: report
 
   - signal_id: global.infra2.host-hygiene-schedule
     environment: global

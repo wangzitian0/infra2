@@ -39,6 +39,7 @@ _DEFAULT_URLOPEN = urlopen
 _SKIPPED_RUN_EVENTS = frozenset({"push", "pull_request", "pull_request_target"})
 
 WORKFLOW_FILE = "watchdog.yml"
+OPS_CHECKS_WORKFLOW_FILE = "ops-checks.yml"
 WATCHDOG_JOB_NAME = "Check infra2 host and alert bridge"
 DEFAULT_REPOSITORY = "wangzitian0/infra2"
 DIGEST_WINDOW_DAYS = 7
@@ -234,15 +235,38 @@ def _watchdog_run_jobs(
     job_name: str = WATCHDOG_JOB_NAME,
     opener=None,
 ) -> list[dict[str, Any]] | None:
-    """Return the jobs of a run that includes the watchdog job, else None."""
+    """Return the jobs of a run that includes ``job_name`` (or all jobs when empty), else None."""
     jobs = fetch_run_jobs(repository, token, run_id, opener=opener)
-    if any(
+    if not job_name or any(
         str(job.get("name") or "") == job_name
         and str(job.get("conclusion") or "").lower() != "skipped"
         for job in jobs
     ):
         return jobs
     return None
+
+
+def fetch_ops_checks_runs(
+    repository: str,
+    token: str,
+    *,
+    now: datetime | None = None,
+    window_days: int = DIGEST_WINDOW_DAYS,
+    opener=None,
+) -> list[dict[str, Any]]:
+    """Fetch recent ops-checks.yml runs and their jobs."""
+    return fetch_recent_runs(
+        repository,
+        token,
+        workflow_file=OPS_CHECKS_WORKFLOW_FILE,
+        watchdog_job_name="",
+        now=now,
+        window_days=window_days,
+        opener=opener,
+    )
+
+
+_ORIG_FETCH_RECENT_RUNS = fetch_recent_runs
 
 
 def run_includes_job(
@@ -1281,6 +1305,7 @@ def run_digest_cli(
     argv: list[str] | None = None,
     *,
     runs_fetcher=None,
+    ops_checks_fetcher=None,
     logs_fetcher=None,
     health_fetcher=None,
     stale_fetcher=None,
@@ -1334,8 +1359,18 @@ def run_digest_cli(
     now = datetime.now(UTC)
     runs = active_runs_fetcher(repository, token, now=now, window_days=window_days)
     summary = summarize_weekly_runs(runs, now=now, window_days=window_days)
+    if ops_checks_fetcher is not None:
+        ops_checks_runs = ops_checks_fetcher(
+            repository, token, now=now, window_days=window_days
+        )
+    elif runs_fetcher is None and active_runs_fetcher is _ORIG_FETCH_RECENT_RUNS:
+        ops_checks_runs = fetch_ops_checks_runs(
+            repository, token, now=now, window_days=window_days
+        )
+    else:
+        ops_checks_runs = runs
     summary["ops_checks_jobs"] = summarize_ops_checks_jobs(
-        runs, now=now, window_days=window_days
+        ops_checks_runs, now=now, window_days=window_days
     )
     if _env_enabled(current_env, "WATCHDOG_DIGEST_REVIEW_LOGS"):
         max_logs = (
@@ -1419,6 +1454,7 @@ __all__ = [
     "MAX_STALE_ISSUES_SHOWN",
     "MONTHLY_WINDOW_DAYS",
     "OPENPANEL_URL",
+    "OPS_CHECKS_WORKFLOW_FILE",
     "REPORT_TITLE_PREFIX",
     "SIGNOZ_URL",
     "STALE_ISSUE_DAYS",
@@ -1431,6 +1467,7 @@ __all__ = [
     "collect_weekly_stability_section",
     "deliver_digest",
     "fetch_estate_app_health",
+    "fetch_ops_checks_runs",
     "fetch_recent_run_logs",
     "fetch_recent_runs",
     "fetch_run_jobs",

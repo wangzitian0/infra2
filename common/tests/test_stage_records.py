@@ -18,7 +18,6 @@ from common.deploy.stage_record import StageRecord
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
-from tools import promotion_reminder
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_URL = "https://github.com/o/r/actions/runs/777"
@@ -878,65 +877,14 @@ def test_stage_records_reader_has_no_third_party_import() -> None:
     assert "\t" not in source.split("def main")[1]
 
 
-# -- the daily reminder -------------------------------------------------------------------
-
-
-def _post(tag, verdict="pass"):
-    return {**_record(subject=f"tag:{tag}"), "verdict": verdict}
-
-
-def test_reminder_names_the_newest_green_staging_tag_that_is_not_in_production() -> (
-    None
-):
-    staging = [_post("v1.0.1"), _post("v1.0.2"), _post("v1.0.3", "fail")]
-    record = promotion_reminder.pending_promotion(staging, [], [])
-    assert record["subject"] == "tag:v1.0.2"
-
-
-@pytest.mark.parametrize(
-    ("production", "markers"),
-    [
-        ([_post("v1.0.2")], []),
-        ([], ["production/v1.0.2"]),
-        ([], ["production/v1.0.9"]),
-    ],
-    ids=["prod-record", "marker", "newer-marker"],
-)
-def test_reminder_is_silent_for_a_promoted_tag(production, markers) -> None:
-    assert (
-        promotion_reminder.pending_promotion([_post("v1.0.2")], production, markers)
-        is None
-    )
-
-
-def test_reminder_still_names_a_tag_whose_production_run_failed() -> None:
-    record = promotion_reminder.pending_promotion(
-        [_post("v1.0.2")], [_post("v1.0.2", "fail")], []
-    )
-    assert record["subject"] == "tag:v1.0.2"
-
-
-def test_the_card_holds_the_tag_the_record_and_the_command_and_dispatches_nothing() -> (
-    None
-):
-    card = promotion_reminder.reminder_card(_post("v1.0.2"))
-    blob = json.dumps(card)
-    assert (
-        "v1.0.2 is green in staging and not in production"
-        in card["header"]["title"]["content"]
-    )
-    assert "after=v1.0.2" in blob and RUN_URL in blob
-    source = (ROOT / "tools/promotion_reminder.py").read_text()
-    assert "subprocess" not in source and "workflow_dispatch" not in source
-
-
 def test_the_reminder_job_runs_at_2100_utc_plus_8_and_reads_only() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/watchdog.yml").read_text())
     assert {"cron": "0 13 * * *"} in workflow["on"]["schedule"]
     digest = workflow["jobs"]["digest"]
-    step = next(s for s in digest["steps"] if s["name"].startswith("Remind the owner"))
-    assert step["run"] == "python tools/promotion_reminder.py"
-    assert "0 13 * * *" in step["if"]
+    board_step = next(
+        s for s in digest["steps"] if s["name"] == "Send the delivery board"
+    )
+    assert "0 13 * * *" in board_step["if"]
     assert (
         digest["permissions"]["contents"] == digest["permissions"]["actions"] == "read"
     )
@@ -1338,24 +1286,6 @@ def test_the_proof_scan_reads_at_most_max_proof_tags(monkeypatch) -> None:
     assert gh.run_reads == 0
 
 
-def test_the_reminder_prints_a_warning_and_passes_when_the_records_are_unread(
-    monkeypatch, capsys
-) -> None:
-    """The ``digest`` job runs the probe after the reminder: an unread set must not stop it."""
-
-    def unread(*_args, **_kwargs):
-        raise RuntimeError("stage_records: the artifact listing is unread")
-
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    monkeypatch.setattr(promotion_reminder, "list_records", unread)
-    assert promotion_reminder.main() == 0
-    assert (
-        "::warning::promotion reminder skipped: stage_records: the artifact listing"
-        in capsys.readouterr().out
-    )
-
-
 def test_an_unread_record_stops_the_proof_scan_and_a_404_skips_one_record(
     monkeypatch,
 ) -> None:
@@ -1525,18 +1455,13 @@ def test_a_red_prod_gate_writes_a_red_post_record_and_no_marker(
     assert "production_marker" not in [c.name for c in operation.checks]
 
 
-def test_the_digest_counts_a_passing_production_run_and_the_reminder_stays_silent(
-    monkeypatch, tmp_path
-) -> None:
+def test_the_digest_counts_a_passing_production_run(monkeypatch, tmp_path) -> None:
     from common.observability.delivery_section import summarize_delivery
 
     _, loaded = _prod_run_with_gate(monkeypatch, tmp_path, gate_ok=True)
     dicts = [r.to_dict() for r in loaded]
     assert {d["phase"] for d in dicts} == {"pre", "operation", "post"}
     assert summarize_delivery(dicts)["prod"]["all"]["passed"] == 1
-    # the production post record marks the tag promoted, with or without a marker tag
-    post = [d for d in dicts if d["phase"] == "post"]
-    assert promotion_reminder.pending_promotion([_post("v3.1.23")], post, []) is None
 
 
 def test_hookless_production_promotion_writes_post_record_and_card_passes(

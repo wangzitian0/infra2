@@ -6533,6 +6533,47 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     assert gate(report(sdk=True), green)[0::2] == (False, 1)
     assert gate(report(logs=True), report(logs=True), green)[0::2] == (True, 3)
 
+    # Once llm passes on attempt 1, subsequent retries skip re-spending LLM (require_llm=False).
+    seen_require_llm: list[bool] = []
+    retry_queue = [
+        cv.CanaryRealityReport(
+            environment="staging",
+            all_ok=False,
+            installed_sdk="4.15.1",
+            tracking=cv.PillarResult(True, "tracking"),
+            logs=cv.PillarResult(False, "logs"),
+            monitoring=cv.PillarResult(True, "monitoring"),
+            sdk=cv.PillarResult(True, "sdk"),
+            llm=cv.PillarResult(True, "llm summary ok"),
+        ),
+        cv.CanaryRealityReport(
+            environment="staging",
+            all_ok=True,
+            installed_sdk="4.15.1",
+            tracking=cv.PillarResult(True, "tracking"),
+            logs=cv.PillarResult(True, "logs"),
+            monitoring=cv.PillarResult(True, "monitoring"),
+            sdk=cv.PillarResult(True, "sdk"),
+            llm=cv.PillarResult(True, "LLM summary not sampled"),
+        ),
+    ]
+
+    def tracking_verify(*_a, **kw):
+        seen_require_llm.append(bool(kw.get("require_llm")))
+        return retry_queue.pop(0)
+
+    monkeypatch.setattr(cv, "verify_canary", tracking_verify)
+    ok, detail = reconcile.run_canary_reality_gate(
+        target_env="staging",
+        after="HEAD",
+        repo_root=ROOT,
+        line=canary_lines()[0],
+        sleep_fn=lambda _s: None,
+    )
+    assert ok is True
+    assert seen_require_llm == [True, False]
+    assert "llm summary ok" in detail
+
 
 def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> None:
     """#2194: Staging v3.2.98 spent 113.4 s in canary_verify, and one pass takes about

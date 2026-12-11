@@ -61,6 +61,10 @@ def test_every_registered_layer_is_in_the_ruff_lint_scope() -> None:
         for line in content.splitlines()
         if line.strip().startswith("run: ruff check")
     )
+    if ruff_line.strip() == "run: ruff check .":
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        assert 'extend-exclude = ["repos"]' in pyproject
+        return
     for layer in _LAYERS:
         assert f"{layer}/" in ruff_line, (
             f"layer {layer!r} is registered in service_registry._LAYERS but is "

@@ -6,6 +6,10 @@ inputs:
     description: "Install bun. The truealpha hook slots run `bun install` and `bunx playwright` (#1603)."
     required: false
     default: "false"
+  fetch_main:
+    description: "Fetch origin/main for the release provenance guard (#1646). Set to 'false' when the caller never checks commit lineage."
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -38,5 +42,6 @@ runs:
     # remote-tracking ref. The provenance guard (assert_after_on_main) refuses any tag
     # not reachable from origin/main, so make that ref resolvable here.
     - name: Fetch origin/main for the provenance guard
+      if: ${{ inputs.fetch_main != 'false' }}
       shell: bash
       run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main

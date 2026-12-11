@@ -59,6 +59,8 @@ runs:
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}-fr-${{ steps.keys.outputs.finance }}
+        restore-keys: |
+          playwright-${{ runner.os }}-ta-
 
     - name: Restore bun cache
       id: bun
@@ -66,6 +68,8 @@ runs:
       with:
         path: ~/.bun/install/cache
         key: bun-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}
+        restore-keys: |
+          bun-${{ runner.os }}-ta-
 
     # The same commands as the bootstrap of each App manifest, run in a scratch directory
     # that holds only the manifest and the lockfile.
