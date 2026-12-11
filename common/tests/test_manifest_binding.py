@@ -475,29 +475,31 @@ def test_write_keeps_the_entries_of_a_version_3_app(tmp_path: Path) -> None:
     (tmp_path / service.directory).mkdir(parents=True)
     binding_file = tmp_path / sync.binding_path(service)
     copy_file = tmp_path / service.manifests[0]
-    # The App of version 2 said ``runtime``. infra2 now states another supply.
+    # The App of version 2 said ``runtime``. infra2 now states another supply, plus a
+    # lead-ahead entry for an upcoming App variable not yet in the pinned release.
     kept = {
         "NEXT_PUBLIC_GIT_SHA": _GIT_SHA_ENTRY,
         "SECRET_KEY": {"source": "human", "store_key": "secret_key"},
     }
-    stale = {**kept, "OLD_NAME": {"source": "human"}}
-    binding_file.write_text(render_binding(stale), encoding="utf-8")
+    lead_ahead = {
+        "LEAD_AHEAD_VAR": {"source": "human"},
+        **kept,
+    }
+    binding_file.write_text(render_binding(lead_ahead), encoding="utf-8")
     refs = {"finance_report/app": SHA}
 
     def check() -> list[str]:
         return sync.check(refs, root=tmp_path, services=(service,), fetcher=version_3)
 
-    # No copy yet, and the binding names a variable that no manifest declares.
-    no_copy, unused_entry = check()
+    # No copy yet, while the declared lead-ahead binding entry is preserved.
+    (no_copy,) = check()
     assert service.manifests[0] in no_copy
-    assert sync.binding_path(service) in unused_entry
-    assert '-    "OLD_NAME": {' in unused_entry
 
     changed = sync.write_copies(
         refs, root=tmp_path, services=(service,), fetcher=version_3
     )
-    assert {service.manifests[0], sync.binding_path(service)} <= set(changed)
-    assert binding_file.read_text(encoding="utf-8") == render_binding(kept)
+    assert service.manifests[0] in changed
+    assert binding_file.read_text(encoding="utf-8") == render_binding(lead_ahead)
     copy = EnvironmentManifest.from_file(copy_file)
     assert {f.env: (f.source, f.store_key) for f in copy.fields} == {
         "SECRET_KEY": ("human", "secret_key"),

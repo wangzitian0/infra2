@@ -69,7 +69,6 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 
 - Static secrets: 1Password (`AGENTS.md`, section "Security and hard boundaries"). Runtime secrets: Vault.
 - **滚动重启生效（Rolling Restart）**：密钥轮转不具备进程内存级零停机热加载能力，密码/凭据更新必须通过触发容器重建生效。
-- Environment variable inventory and its guards: `common/core/env_inventory.py` (proof `common/tests/test_env_inventory.py`).
 
 ---
 

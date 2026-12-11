@@ -16,8 +16,9 @@ It is the second output of the projection (``binding_of`` the merged manifest), 
 ``--check`` and ``--write`` treat it as they treat the copy. An App manifest of contract
 version 2 states the supply facts itself: its entries follow the App. An App manifest
 of contract version 3 states the application facts only: the projection joins it with
-the binding file, so its entries stay as infra2 wrote them. ``--write`` removes an entry
-that no manifest at the release declares.
+the binding file, so its entries stay as infra2 wrote them. ``--check`` and ``--write``
+preserve declared lead-ahead entries in ``env.binding.json`` for variables not yet
+declared at the pinned release.
 ``sync_app_releases`` calls ``write_copies`` when it advances a tag, so the train PR
 carries the regenerated copy.
 """
@@ -43,7 +44,7 @@ from common.security.manifest_model import (
 )
 
 from common.core.constants import APP_SOURCES, REPO_ROOT
-from common.core.fetch_app_manifests import http_get
+from common.core.http_transport import http_get
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, parse_manifest
 from common.security.registry import SERVICES, Service
 
@@ -152,6 +153,29 @@ def _copy_path(service: Service) -> str:
     return service.manifests[0]
 
 
+def _expected_binding(
+    service: Service,
+    manifest: EnvironmentManifest,
+    *,
+    root: Path,
+) -> str:
+    """Expected ``env.binding.json`` text, preserving declared lead-ahead entries."""
+    manifest_envs = {field.env for field in manifest.fields}
+    binding = minimal_binding(
+        service.id,
+        binding_of(manifest),
+        manifest=manifest.to_dict(),
+    )
+    rel = binding_path(service)
+    target = root / rel
+    if target.is_file():
+        existing = load_binding(target.read_text(encoding="utf-8"), label=rel)
+        for env, facts in existing.items():
+            if env not in manifest_envs:
+                binding[env] = facts
+    return render_binding(dict(sorted(binding.items())))
+
+
 def check(
     tags: Mapping[str, str],
     *,
@@ -169,16 +193,7 @@ def check(
         manifest = project(service, tag, fetcher=fetcher, root=root)
         pairs = (
             (_copy_path(service), render(manifest)),
-            (
-                binding_path(service),
-                render_binding(
-                    minimal_binding(
-                        service.id,
-                        binding_of(manifest),
-                        manifest=manifest.to_dict(),
-                    )
-                ),
-            ),
+            (binding_path(service), _expected_binding(service, manifest, root=root)),
         )
         for rel, expected in pairs:
             target = root / rel
@@ -221,16 +236,7 @@ def write_copies(
         manifest = project(service, ref, fetcher=fetcher, root=root)
         outputs = (
             (rel, render(manifest)),
-            (
-                binding_path(service),
-                render_binding(
-                    minimal_binding(
-                        service.id,
-                        binding_of(manifest),
-                        manifest=manifest.to_dict(),
-                    )
-                ),
-            ),
+            (binding_path(service), _expected_binding(service, manifest, root=root)),
         )
         for out_rel, text in outputs:
             target = root / out_rel

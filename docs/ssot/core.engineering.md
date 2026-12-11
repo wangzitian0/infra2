@@ -18,7 +18,7 @@
 - `docs/ssot/` holds facts held nowhere else. A layer `README.md` tells what its directory is for. `docs/onboarding/` is the reading path of an App author. `docs/runbooks/` holds on-call steps.
 - Current work is in GitHub issues. Closed projects are in [`docs/project/archive/README.md`](../project/archive/README.md).
 - `tools/gen_ssot_index.py` generates `docs/ssot/README.md` from `docs/ssot/MANIFEST.yaml`. Change MANIFEST, not the README.
-- A doc that a generator reads is configuration: `detect-changes` in `.github/workflows/infra-ci.yml` does not class it as doc-only (proof: `common/tests/test_generated_doc_indexes_are_guarded.py`).
+- A doc that a generator reads is configuration: `detect-changes` in `.github/workflows/infra-ci.yml` does not class it as doc-only.
 - Templates: [`docs/README_template.md`](../README_template.md) and [`template.md`](template.md).
 - Task flow: the `dev_env` flow skills (`init`, `audit`, `ssot`, `auto`, `smoke`, `close`).
 

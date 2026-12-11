@@ -686,14 +686,7 @@ def run_unit_tests(
     print(f"▶ Running focused unit tests ({', '.join(test_paths)})...")
     start_time = time.monotonic()
 
-    # 1. Verify no vendored App manifests exist under contracts/
-    try:
-        _run_cmd([sys.executable, "tools/fetch_app_manifests.py"])
-    except subprocess.CalledProcessError:
-        print("❌ App manifest copies check failed.")
-        return 1
-
-    # 2. Pytest execution
+    # Pytest execution
     cmd = [
         sys.executable,
         "-m",

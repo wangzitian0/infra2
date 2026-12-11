@@ -259,6 +259,7 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
 
     from common.core._sdk_wire import CheckVerdict
     from common.deploy.stage_record import sdk_unit, utc_now, write_stage_record
+    from common.deploy.v2 import BINDING_GAP_EXIT_CODE
 
     if service not in preview_apps() or not re.fullmatch(r"[0-9a-f]{40}", sha):
         print(
@@ -288,13 +289,24 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
         print(f"::add-mask::{walk['TA_PASSWORD']}", flush=True)
     os.environ.update(walk)
     checks: list[CheckVerdict] = []
+    binding_gap = False
     try:
         code, out, seconds = _run(
             [*deploy, "--version-ref", sha, "--timeout", "540", "--walk-env"],
             DEPLOY_SECONDS,
         )
-        image = str((_last_json(out).get("detail") or {}).get("image_ref") or sha[:7])
-        detail = f"image {image}" if code == 0 else out[-300:]
+        marker = _last_json(out)
+        binding_gap = (
+            code == BINDING_GAP_EXIT_CODE or marker.get("error") == "BindingGap"
+        )
+        raw_detail = marker.get("detail")
+        image = str(
+            (raw_detail.get("image_ref") if isinstance(raw_detail, Mapping) else None)
+            or sha[:7]
+        )
+        detail = (
+            f"image {image}" if code == 0 else str(marker.get("message") or out[-300:])
+        )
         checks.append(CheckVerdict("deploy", code == 0, detail, seconds=seconds))
         if code == 0:
             code, detail, seconds = _gate(service, sha, image, domain)
@@ -323,24 +335,32 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
                 "ok" if teardown == 0 else f"exit {teardown}",
             )
         )
-        env = os.environ
-        write_stage_record(
-            env=CELL_POLICIES["preview.post"].stage_id,
-            phase="post",
-            subject=f"sha:{sha}",
-            ref=env.get("GITHUB_REF", "refs/heads/main"),
-            event="dispatch",
-            run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}",
-            started_at=started,
-            checks=checks,
-            units=(f"app:{service.split('/', 1)[0]}@{sha}", sdk_unit()),
-        )
+        if binding_gap:
+            print(
+                f"BindingGap on {service} {sha[:7]}: skipping StageRecord so commit remains retryable",
+                flush=True,
+            )
+        else:
+            env = os.environ
+            write_stage_record(
+                env=CELL_POLICIES["preview.post"].stage_id,
+                phase="post",
+                subject=f"sha:{sha}",
+                ref=env.get("GITHUB_REF", "refs/heads/main"),
+                event="dispatch",
+                run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}",
+                started_at=started,
+                checks=checks,
+                units=(f"app:{service.split('/', 1)[0]}@{sha}", sdk_unit()),
+            )
     for verdict in checks:
         print(f"{'PASS' if verdict.ok else 'FAIL'} {verdict.name}: {verdict.detail}")
     if teardown != 0:
         print(
             f"::error::the teardown of the slot branch-main of {service} failed (exit {teardown})"
         )
+    if binding_gap and teardown == 0:
+        return BINDING_GAP_EXIT_CODE
     return 0 if teardown == 0 and all(v.ok for v in checks) else 1
 
 

@@ -199,3 +199,61 @@ def test_check_of_a_recorded_commit_runs_no_step(monkeypatch):
         )
         == 0
     )
+
+
+def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_record(
+    monkeypatch, tmp_path, capsys
+):
+    from common.deploy import v2 as dv2
+    from common.security.manifest_model import BindingGap
+
+    def raise_gap(**_kwargs):
+        raise BindingGap("NEW_FLAG: is required or has no default, and has no entry")
+
+    monkeypatch.setattr(dv2, "deploy_v2", raise_gap)
+    monkeypatch.setattr(
+        dv2, "service_spec", lambda _s: type("S", (), {"iac_pinned": False})()
+    )
+    monkeypatch.setattr(
+        dv2, "deploy_type_spec", lambda _t: type("T", (), {"env": "preview"})()
+    )
+    monkeypatch.setattr("common.deploy.dokploy_client.get_dokploy", lambda **_k: None)
+
+    rc = dv2.main(
+        [
+            "--service",
+            "finance_report/app",
+            "--type",
+            "preview",
+            "--version-ref",
+            "3" * 40,
+        ]
+    )
+    assert rc == dv2.BINDING_GAP_EXIT_CODE
+    deploy_stdout = capsys.readouterr().out
+    marker = json.loads(deploy_stdout.strip().splitlines()[-1])
+    assert marker["error"] == "BindingGap"
+    assert marker["service"] == "finance_report/app"
+    assert "NEW_FLAG" in marker["message"]
+
+    calls: list[list[str]] = []
+
+    def fake_run(argv, _seconds):
+        calls.append(list(argv))
+        if "--down" in argv:
+            return 0, "", 1.0
+        return dv2.BINDING_GAP_EXIT_CODE, deploy_stdout, 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "9")
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+
+    train_rc = train.check(
+        "finance_report/app", "3" * 40, domain="example.org", repo="o/r", token="t"
+    )
+    assert train_rc == dv2.BINDING_GAP_EXIT_CODE
+    assert calls[-1][-1] == "--down"
+    assert list(tmp_path.glob("*.json")) == []

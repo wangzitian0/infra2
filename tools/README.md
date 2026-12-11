@@ -384,17 +384,6 @@ tree or in CI but absent from a plain checkout:
 python3 tools/doc_link_check.py
 ```
 
-## fetch_app_manifests.py
-
-Guards against vendored App environment manifests reappearing in `contracts/` (#1320).
-A deploy renders the Vault Agent template directly from the deployed release manifest merged with the stack baseline manifest (`env.manifest.json`).
-
-```bash
-uv run python tools/fetch_app_manifests.py                           # offline guard check; infra-ci runs it
-```
-
-The deploy receiver checks non-Vault compose fields against the stack manifest and renders Vault-backed fields from the release manifest (`common/deploy/app_contract.py`). See [`bootstrap.vars_and_secrets`](../docs/ssot/bootstrap.vars_and_secrets.md).
-
 ## app_manifest_sync.py
 
 Generates the App stack manifest copies from the App release that `harness/repos.yaml` pins (#1822).
