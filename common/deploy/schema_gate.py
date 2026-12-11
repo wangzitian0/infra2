@@ -113,6 +113,12 @@ _SCHEMA_CHECK_SPECS: dict[str, SchemaCheckSpec] = {
         imports=(),
         alembic_config="alembic.ini",
     ),
+    "todo_v4_16/app": SchemaCheckSpec(
+        image_repository="ghcr.io/wangzitian0/infra2-canary-todo",
+        metadata="canary_schema:METADATA",
+        imports=(),
+        alembic_config="alembic.ini",
+    ),
 }
 
 # Runs in the target image as ``python3 -c _LAUNCHER <spec options>``. It reads the

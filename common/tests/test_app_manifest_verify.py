@@ -23,6 +23,7 @@ TAGS = {
     "finance_report/app": "v0.2.95",
     "truealpha/app": "v0.2.139",
     "todo_v4_15/app": "v4.15.9",
+    "todo_v4_16/app": "v4.16.0",
 }
 SETS = {"pinned": TAGS, "production": TAGS}
 
@@ -97,6 +98,7 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
             "finance_report/app": "v0.2.80",
             "truealpha/app": "v0.2.120",
             "todo_v4_15/app": "v4.15.8",
+            "todo_v4_16/app": "v4.16.0",
         },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []

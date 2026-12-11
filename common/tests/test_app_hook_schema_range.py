@@ -301,3 +301,51 @@ def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
     assert [r["slot"] for r in results] == ["prod_gate"], results
     assert results[0]["ok"] is False
     assert "0 active checks" in json.dumps(results[0])
+
+
+def test_parse_hooks_manifest_ignores_retired_v4_15_cells_but_rejects_unknown() -> None:
+    """v4.15 app manifests mention retired ci.post/local.post cells; active v4.16 runners ignore them."""
+    from common.deploy.app_contract import parse_hooks_manifest
+
+    v4_15_raw = {
+        "schema_version": 3,
+        "service": "todo/app",
+        "inherit": "sdk",
+        "checks": [
+            {
+                "id": "unit",
+                "argv": ["pytest"],
+                "needs": ["code"],
+                "cells": ["local.pre", "ci.pre", "ci.post"],
+            },
+            {
+                "id": "diff_lint",
+                "argv": ["ruff"],
+                "needs": ["code"],
+                "cells": {
+                    "remove": {
+                        "local.post": {"reason": "v4.15 cell", "issue": "sdk#1"},
+                        "ci.post": {"reason": "v4.15 cell", "issue": "sdk#1"},
+                    }
+                },
+            },
+        ],
+    }
+    manifest = parse_hooks_manifest(v4_15_raw)
+    unit = next(c for c in manifest.checks if c.id == "unit")
+    assert set(unit.resolve_cells()) == {"local.pre", "ci.pre"}
+
+    bad_raw = {
+        "schema_version": 3,
+        "service": "todo/app",
+        "checks": [
+            {
+                "id": "unit",
+                "argv": ["pytest"],
+                "needs": ["code"],
+                "cells": ["local.pre", "bogus.cell"],
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="bogus.cell"):
+        parse_hooks_manifest(bad_raw)

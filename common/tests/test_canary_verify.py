@@ -436,7 +436,9 @@ def test_remote_queries_filter_on_environment_and_window(environment: str) -> No
 
     assert predicate in traces_sql
     assert predicate in logs_sql
-    expected_service = "todo-v4-15-app"
+    expected_service = (
+        "todo-v4-16-app" if environment == "staging" else "todo-v4-15-app"
+    )
     assert f"'{expected_service}'" in traces_sql
     assert f"'{expected_service}'" in logs_sql
     assert "INTERVAL 3600 SECOND" in traces_sql

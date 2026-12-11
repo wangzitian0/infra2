@@ -1068,7 +1068,11 @@ def test_schema_check_specs_name_a_registered_backend_image():
     """Each gated service is a deploy_v2 service, and its image is one it publishes."""
     from common.deploy.contract import SERVICES
 
-    assert set(sg._SCHEMA_CHECK_SPECS) == {"finance_report/app", "todo_v4_15/app"}
+    assert set(sg._SCHEMA_CHECK_SPECS) == {
+        "finance_report/app",
+        "todo_v4_15/app",
+        "todo_v4_16/app",
+    }
     for service, spec in sg._SCHEMA_CHECK_SPECS.items():
         assert spec.image_repository in SERVICES[service].image_repositories
     spec = sg._SCHEMA_CHECK_SPECS["finance_report/app"]

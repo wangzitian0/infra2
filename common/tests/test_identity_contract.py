@@ -52,6 +52,7 @@ CLASS_OF_LAYER = {
     "finance_report": "app",
     "truealpha": "app",
     "todo_v4_15": "app",
+    "todo_v4_16": "app",
 }
 
 SHA40 = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
@@ -209,6 +210,7 @@ def test_guard_covers_both_classes_and_all_four_services() -> None:
         "platform/alerting",
         "finance_report/app",
         "todo_v4_15/app",
+        "todo_v4_16/app",
         "truealpha/app",
         "truealpha/data_engine",
     }
@@ -610,6 +612,7 @@ def test_the_container_values_exist_for_both_classes() -> None:
     assert {service_id for service_id, _, _ in APP_VALUES} == {
         "finance_report/app",
         "todo_v4_15/app",
+        "todo_v4_16/app",
         "truealpha/app",
         "truealpha/data_engine",
     }

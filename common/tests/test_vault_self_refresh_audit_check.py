@@ -121,12 +121,9 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     check.run(env="production")
 
     excluded = check.inventory_ids_not_in_production()
-    # mechanism, not snapshot: whatever the deploy-side facts currently derive
-    # is exactly what the production sweep must exclude (truealpha/app,
-    # /preview and /postgres auto-left this set when prod went live 2026-07-19;
-    # /data_engine graduated 2026-07-27 — the set is empty today, and the next
-    # staging-scoped service must re-populate it HERE, in the same PR).
-    assert excluded == frozenset()
+    # todo_v4_16 is staging-only until promoted to production, so production sweep excludes it.
+    assert excluded == frozenset({"todo_v4_16/app", "todo_v4_16/preview"})
+    assert "todo_v4_16/app" not in captured["ids"]
     assert "finance_report/app" in captured["ids"]  # real prod services untouched
     assert "truealpha/app" in captured["ids"]  # in prod since 2026-07-19 -> now swept
     assert (

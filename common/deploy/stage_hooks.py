@@ -146,13 +146,55 @@ def load(path: str | Path, *, root: Path | None = None) -> EnvironmentManifest:
     return parse_env_manifest_dict(json.loads(target.read_text(encoding="utf-8")))
 
 
+#: Retired hook cells that infra2 never executes (still emitted by older app releases).
+_RETIRED_HOOK_CELLS: frozenset[str] = frozenset({"local.post", "ci.post"})
+
+
+def _strip_retired_hook_cells(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop retired hook cells (``local.post``, ``ci.post``) before SDK validation."""
+    data = dict(raw)
+    checks = data.get("checks")
+    if not isinstance(checks, Sequence) or isinstance(checks, str | bytes):
+        return data
+    cleaned_checks: list[Any] = []
+    for item in checks:
+        if not isinstance(item, Mapping):
+            cleaned_checks.append(item)
+            continue
+        row = dict(item)
+        cells = row.get("cells")
+        if isinstance(cells, Sequence) and not isinstance(cells, str | bytes):
+            row["cells"] = [c for c in cells if c not in _RETIRED_HOOK_CELLS]
+        elif isinstance(cells, Mapping):
+            cleaned_cells = dict(cells)
+            for bucket in ("add", "remove"):
+                bmap = cleaned_cells.get(bucket)
+                if isinstance(bmap, Mapping):
+                    filtered = {
+                        ck: cv
+                        for ck, cv in bmap.items()
+                        if ck not in _RETIRED_HOOK_CELLS
+                    }
+                    if filtered:
+                        cleaned_cells[bucket] = filtered
+                    else:
+                        cleaned_cells.pop(bucket, None)
+            if cleaned_cells:
+                row["cells"] = cleaned_cells
+            else:
+                row.pop("cells", None)
+        cleaned_checks.append(row)
+    data["checks"] = cleaned_checks
+    return data
+
+
 def parse_hooks_manifest(raw: Any) -> RuntimeHooksManifest:
     """Parse ``raw`` JSON dict into a Schema v3 ``RuntimeHooksManifest``."""
     if not isinstance(raw, Mapping):
         raise ValueError("runtime-hooks manifest must be a JSON object")
     if "schema_version" not in raw:
         raise ValueError("runtime hooks manifest requires 'schema_version'")
-    return RuntimeHooksManifest.from_dict(dict(raw))
+    return RuntimeHooksManifest.from_dict(_strip_retired_hook_cells(raw))
 
 
 def load_hooks_manifest(

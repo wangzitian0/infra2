@@ -38,6 +38,7 @@ CANONICAL_SERVICE_ROOTS: tuple[str, ...] = (
     "finance_report",
     "truealpha",
     "todo_v4_15",
+    "todo_v4_16",
     "bootstrap",
 )
 
@@ -46,7 +47,7 @@ def _app_roots() -> tuple[str, ...]:
     from common.deploy.instance_names import app_layers
 
     roots = tuple(sorted(app_layers(_ROOT)))
-    return roots or ("finance_report", "truealpha", "todo_v4_15")
+    return roots or ("finance_report", "truealpha", "todo_v4_15", "todo_v4_16")
 
 
 def _is_ignored_doc_path(file_path: str) -> bool:

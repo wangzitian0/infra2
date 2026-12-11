@@ -24,6 +24,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
         "finance_report/app": "wangzitian0/finance_report",
         "truealpha/app": "wangzitian0/truealpha",
         "todo_v4_15/app": "wangzitian0/infra2-sdk",
+        "todo_v4_16/app": "wangzitian0/infra2-sdk",
     }
     assert constants.APP_REPO_ID_TO_SERVICE == {
         "finance-report": "finance_report/app",
@@ -45,6 +46,7 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
         "finance_report/app": "wangzitian0/finance_report",
         "truealpha/app": "wangzitian0/truealpha",
         "todo_v4_15/app": "wangzitian0/infra2-sdk",
+        "todo_v4_16/app": "wangzitian0/infra2-sdk",
         "alpha_lab/app": "wangzitian0/alpha_lab",
     }
     assert constants._load_app_repo_id_to_service(synthetic_repos_yaml) == {
@@ -94,6 +96,7 @@ def test_app_upstream_manifests_derives_from_service_registry() -> None:
             ("truealpha/data_engine", "apps/data-engine/required-env.generated.json"),
         ),
         "todo_v4_15": (("todo_v4_15/app", "canary/todo/env.manifest.json"),),
+        "todo_v4_16": (("todo_v4_16/app", "canary/todo/env.manifest.json"),),
     }
 
     # Every App project in PROJECT_REPOS is represented in APP_UPSTREAM_MANIFESTS
@@ -132,11 +135,13 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
         "finance_report/finance_report/observability/alert_rules.json",
         "truealpha/truealpha/observability/alert_rules.json",
         "todo_v4_15/todo_v4_15/observability/alert_rules.json",
+        "todo_v4_16/todo_v4_16/observability/alert_rules.json",
     )
     assert tuple(p.relative_to(ROOT).as_posix() for p in obs.DASHBOARD_FILES) == (
         "finance_report/finance_report/observability/dashboard.json",
         "truealpha/truealpha/observability/dashboard.json",
         "todo_v4_15/todo_v4_15/observability/dashboard.json",
+        "todo_v4_16/todo_v4_16/observability/dashboard.json",
         "platform/12.alerting/observability/dashboard.json",
         "platform/12.alerting/dashboard.json",
     )

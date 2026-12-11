@@ -82,6 +82,7 @@ services:
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py
       - todo_v4_15/todo_v4_15/*/deploy.py
+      - todo_v4_16/todo_v4_16/*/deploy.py
       - uv.lock
 
   # platform/signoz renders otel-collector-config.yaml on the host (#1438). The
@@ -112,11 +113,21 @@ services:
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py
       - todo_v4_15/todo_v4_15/*/deploy.py
+      - todo_v4_16/todo_v4_16/*/deploy.py
       - finance_report/finance_report/observability/dashboard.json
       - truealpha/truealpha/observability/dashboard.json
 
   todo_v4_15/app:
     # Canary App v4.15 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).
+    depends_on:
+      - platform/**
+      - common/deploy/**
+      - common/security/**
+      - common/observability/**
+      - uv.lock
+
+  todo_v4_16/app:
+    # Canary App v4.16 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).
     depends_on:
       - platform/**
       - common/deploy/**

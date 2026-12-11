@@ -158,6 +158,7 @@ def test_every_registered_service_declares_its_store_only_keys():
             "S3_BUCKET",
         ),
         "todo_v4_15/app": ("S3_BUCKET",),
+        "todo_v4_16/app": ("S3_BUCKET",),
     }
 
 

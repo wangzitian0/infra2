@@ -489,6 +489,20 @@ signals:
     consecutive_failures: 2
     renotify_window_sec: 0
 
+  - signal_id: staging.todo-v4-16-api.public-route
+    environment: staging
+    component: app
+    signal: todo-v4-16-api-public-route
+    primary_owner: self
+    layer: vps
+    failure_class: service-health
+    severity: warning
+    cadence: 60s
+    tier: minute
+    type: alert
+    consecutive_failures: 2
+    renotify_window_sec: 0
+
   # The production probe-runner heartbeat pages two ways, both from the Worker:
   # stale -> P0 "VPS 或它的出网中断" (host-reachability, also a Cloudflare
   # class), where the staleness threshold is the debounce, so one failing run
