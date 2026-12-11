@@ -2,7 +2,7 @@
 
 > **Purpose**: IaC layer for the TrueAlpha application — deploy config, secrets wiring,
 > and health checks. Application source lives in the separate
-> [`repos/truealpha`](../repos/truealpha) workspace submodule; this directory only
+> [wangzitian0/truealpha](https://github.com/wangzitian0/truealpha) repository; this directory only
 > owns the deploy coordinate, not the app code.
 
 ## Architecture

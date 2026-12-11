@@ -34,12 +34,9 @@ from common.core.harness.status import (
 from common.tests.test_harness_manifest import _workspace
 
 
-def test_workspace_status_exposes_pin_remote_release_and_drift(tmp_path: Path) -> None:
-    app = tmp_path / "repos" / "app"
-    app.mkdir(parents=True)
+def test_workspace_status_reports_root_and_remote_entries(tmp_path: Path) -> None:
     root_sha = "a" * 40
-    app_sha = "b" * 40
-    remote_app_sha = "c" * 40
+    remote_root_sha = "b" * 40
     manifest = {
         "repositories": [
             {
@@ -50,8 +47,7 @@ def test_workspace_status_exposes_pin_remote_release_and_drift(tmp_path: Path) -
             },
             {
                 "id": "app",
-                "path": "repos/app",
-                "checkout": "submodule",
+                "checkout": "remote",
                 "release_identity": "image",
             },
         ]
@@ -59,8 +55,8 @@ def test_workspace_status_exposes_pin_remote_release_and_drift(tmp_path: Path) -
 
     def runner(argv, **_kwargs):
         checkout = Path(argv[2])
+        assert checkout == tmp_path.resolve()
         args = argv[3:]
-        is_app = checkout == app
         if args == ["rev-parse", "--is-inside-work-tree"]:
             output = "true\n"
         elif args == ["rev-parse", "--show-toplevel"]:
@@ -68,13 +64,9 @@ def test_workspace_status_exposes_pin_remote_release_and_drift(tmp_path: Path) -
         elif args == ["fetch", "--prune", "--tags", "origin"]:
             output = ""
         elif args == ["rev-parse", "HEAD^{commit}"]:
-            output = f"{app_sha if is_app else root_sha}\n"
+            output = f"{root_sha}\n"
         elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
-            return (
-                subprocess.CompletedProcess(argv, 1, "", "")
-                if is_app
-                else subprocess.CompletedProcess(argv, 0, "main\n", "")
-            )
+            output = "main\n"
         elif args[:4] == [
             "rev-parse",
             "--abbrev-ref",
@@ -83,30 +75,28 @@ def test_workspace_status_exposes_pin_remote_release_and_drift(tmp_path: Path) -
         ]:
             output = "origin/main\n"
         elif args == ["rev-parse", "origin/main^{commit}"]:
-            output = f"{remote_app_sha if is_app else root_sha}\n"
+            output = f"{remote_root_sha}\n"
         elif args[:3] == ["rev-list", "--left-right", "--count"]:
-            output = "0 1\n" if is_app else "0 0\n"
+            output = "0 1\n"
         elif args == ["status", "--porcelain"]:
-            output = " M local.txt\n" if is_app else ""
+            output = " M local.txt\n"
         elif args == ["describe", "--tags", "--always"]:
-            output = "v2.0.0\n" if is_app else "v1.0.0\n"
-        elif args == ["ls-tree", "HEAD", "--", "repos/app"]:
-            output = f"160000 commit {app_sha}\trepos/app\n"
+            output = "v1.0.0\n"
         else:
             raise AssertionError(f"unexpected git call: {argv}")
         return subprocess.CompletedProcess(argv, 0, output, "")
 
     result = workspace_status(tmp_path, manifest, fetch=True, runner=runner)
 
-    root, app_status = result.repositories
-    assert root.current is True
-    assert app_status.parent_pin == app_sha
-    assert app_status.pin_matches is True
-    assert app_status.remote_head == remote_app_sha
-    assert app_status.behind == 1
-    assert app_status.dirty_paths == 1
-    assert app_status.checkout_release == "v2.0.0"
-    assert app_status.current is False
+    root_status, app_status = result.repositories
+    assert root_status.remote_head == remote_root_sha
+    assert root_status.behind == 1
+    assert root_status.dirty_paths == 1
+    assert root_status.checkout_release == "v1.0.0"
+    assert root_status.current is False
+    assert app_status.initialized is False
+    assert app_status.error == ""
+    assert app_status.current is True
     assert result.ok is True
     assert result.current is False
 
@@ -160,37 +150,33 @@ def test_workspace_status_never_reports_clean_when_git_status_fails(
     assert result.ok is False
 
 
-@pytest.mark.parametrize(
-    ("option", "expected"), [(None, True), ("--no-submodules-expected", False)]
-)
-def test_status_passes_submodule_expectation_to_manifest_validation(
-    monkeypatch, tmp_path: Path, option: str | None, expected: bool
-) -> None:
-    import common.core.harness_cli as harness
+def test_remote_repository_status_runs_no_git_and_is_current(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
 
-    observed = []
+    def runner(argv, **_kwargs):
+        calls.append(list(argv))
+        raise AssertionError(f"unexpected git call for remote repository: {argv}")
 
-    def check_workspace(_root, _manifest, *, submodules_expected=True):
-        observed.append(submodules_expected)
-        return SimpleNamespace(ok=True)
-
-    monkeypatch.setattr(harness, "check_workspace", check_workspace)
-    monkeypatch.setattr(harness, "load_manifest", lambda _path: {"repositories": []})
-    monkeypatch.setattr(
-        harness,
-        "workspace_status",
-        lambda *_args, **_kwargs: SimpleNamespace(ok=True, current=False),
+    result = repository_status(
+        tmp_path,
+        {
+            "id": "app",
+            "checkout": "remote",
+            "release_identity": "image",
+        },
+        fetch=True,
+        runner=runner,
     )
-    monkeypatch.setattr(harness, "_print_status", lambda _result: None)
-    argv = ["status", "--root", str(tmp_path)]
-    if option:
-        argv.append(option)
-
-    assert harness.main(argv) == 0
-    assert observed == [expected]
+    assert not result.initialized
+    assert result.error == ""
+    assert result.current is True
+    assert calls == []
+    assert WorkspaceStatus((result,)).ok is True
 
 
-def test_empty_optional_submodule_is_not_reported_as_its_parent(tmp_path: Path) -> None:
+def test_uninitialized_root_directory_reports_error_without_fetching(
+    tmp_path: Path,
+) -> None:
     subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
     (tmp_path / "tooling").mkdir()
     calls = []
@@ -204,7 +190,7 @@ def test_empty_optional_submodule_is_not_reported_as_its_parent(tmp_path: Path) 
         {
             "id": "tooling",
             "path": "tooling",
-            "checkout": "submodule",
+            "checkout": "root",
             "release_identity": "tag",
         },
         fetch=True,
@@ -213,55 +199,8 @@ def test_empty_optional_submodule_is_not_reported_as_its_parent(tmp_path: Path) 
     assert not result.initialized
     assert result.checkout_head is None
     assert str(tmp_path.resolve()) in result.error
-    assert "git submodule update --init" in result.error
+    assert "not a repository root" in result.error
     assert not any(call[0] == "fetch" for call in calls)
-
-
-def test_linked_git_worktree_auto_disables_submodules_expected(
-    monkeypatch, tmp_path: Path
-) -> None:
-    import common.core.harness_cli as harness
-
-    (tmp_path / ".git").write_text("gitdir: /tmp/parent/.git/worktrees/wt\n")
-    observed: list[bool] = []
-
-    def check_workspace(_root, _manifest, *, submodules_expected=True):
-        observed.append(submodules_expected)
-        return SimpleNamespace(ok=True)
-
-    monkeypatch.setattr(harness, "check_workspace", check_workspace)
-    monkeypatch.setattr(harness, "load_manifest", lambda _path: {"repositories": []})
-    monkeypatch.setattr(
-        harness,
-        "workspace_status",
-        lambda *_args, **kwargs: (
-            observed.append(kwargs.get("submodules_expected", True))
-            or SimpleNamespace(ok=True, current=True)
-        ),
-    )
-    monkeypatch.setattr(harness, "_print_status", lambda _result: None)
-
-    assert harness.main(["status", "--root", str(tmp_path)]) == 0
-    assert observed == [False, False]
-
-    uninit = repository_status(
-        tmp_path,
-        {
-            "id": "tooling",
-            "path": "tooling",
-            "checkout": "submodule",
-            "release_identity": "tag",
-        },
-        submodules_expected=False,
-        runner=lambda argv, **_kw: subprocess.CompletedProcess(
-            argv, 0, "160000 commit " + "b" * 40 + "\ttooling\n", ""
-        ),
-    )
-    assert not uninit.initialized
-    assert uninit.error == ""
-    assert uninit.parent_pin == "b" * 40
-    assert uninit.current is True
-    assert WorkspaceStatus((uninit,)).ok is True
 
 
 def test_repository_status_contract_snapshot_allows_pin_drift() -> None:
@@ -296,86 +235,6 @@ def test_repository_status_contract_snapshot_allows_pin_drift() -> None:
     )
     assert snapshot.contract == "snapshot"
     assert snapshot.current is True
-
-
-def test_workspace_status_propagates_contract_and_respects_snapshot_pin_drift(
-    tmp_path: Path,
-) -> None:
-    app = tmp_path / "repos" / "app"
-    app.mkdir(parents=True)
-    root_sha = "a" * 40
-    app_sha = "b" * 40
-    remote_app_sha = "b" * 40
-    parent_pin_sha = "c" * 40
-    manifest = {
-        "repositories": [
-            {
-                "id": "root",
-                "path": ".",
-                "checkout": "root",
-                "release_identity": "tag",
-                "contract": "pinned",
-            },
-            {
-                "id": "app",
-                "path": "repos/app",
-                "checkout": "submodule",
-                "release_identity": "image",
-                "contract": "snapshot",
-            },
-        ]
-    }
-
-    def runner(argv, **_kwargs):
-        checkout = Path(argv[2])
-        args = argv[3:]
-        is_app = checkout == app
-        if args == ["rev-parse", "--is-inside-work-tree"]:
-            return subprocess.CompletedProcess(argv, 0, "true\n", "")
-        if args == ["rev-parse", "--show-toplevel"]:
-            return subprocess.CompletedProcess(argv, 0, str(checkout) + "\n", "")
-        if args == ["rev-parse", "HEAD^{commit}"]:
-            return subprocess.CompletedProcess(
-                argv, 0, f"{app_sha if is_app else root_sha}\n", ""
-            )
-        if args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
-            return subprocess.CompletedProcess(argv, 0, "main\n", "")
-        if args[:4] == [
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ]:
-            return subprocess.CompletedProcess(argv, 0, "origin/main\n", "")
-        if args == ["rev-parse", "origin/main^{commit}"]:
-            return subprocess.CompletedProcess(
-                argv, 0, f"{remote_app_sha if is_app else root_sha}\n", ""
-            )
-        if args[:3] == ["rev-list", "--left-right", "--count"]:
-            return subprocess.CompletedProcess(argv, 0, "0 0\n", "")
-        if args == ["status", "--porcelain"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if args == ["describe", "--tags", "--always"]:
-            return subprocess.CompletedProcess(argv, 0, "v1.0.0\n", "")
-        if args == ["ls-tree", "HEAD", "--", "repos/app"]:
-            return subprocess.CompletedProcess(
-                argv, 0, f"160000 commit {parent_pin_sha}\trepos/app\n", ""
-            )
-        raise AssertionError(f"unexpected git call: {argv}")
-
-    result = workspace_status(tmp_path, manifest, runner=runner)
-    root_status, app_status = result.repositories
-
-    assert root_status.contract == "pinned"
-    assert root_status.current is True
-
-    assert app_status.contract == "snapshot"
-    assert app_status.parent_pin == parent_pin_sha
-    assert app_status.checkout_head == app_sha
-    assert app_status.pin_matches is False
-    assert app_status.current is True
-    assert result.ok is True
-    assert result.current is True
 
 
 # --- `harness status --online`: the release each App serves -----------------------------
@@ -428,7 +287,7 @@ def _markers(outcome):
 
 def _manifest() -> dict:
     root = {"id": "infra2", "path": ".", "checkout": "root"}
-    sdk = {"id": "infra2-sdk", "path": "repos/infra2-sdk", "checkout": "submodule"}
+    sdk = {"id": "infra2-sdk", "path": "repos/infra2-sdk", "checkout": "remote"}
     apps = [
         {
             **sdk,
@@ -612,7 +471,7 @@ def test_default_commands_open_no_socket(monkeypatch, tmp_path, capsys, argv):
     monkeypatch.setattr(socket, "getaddrinfo", _no_network)
     monkeypatch.setattr(socket.socket, "connect", _no_network)
 
-    main([*argv, "--root", str(tmp_path), "--no-submodules-expected"])
+    main([*argv, "--root", str(tmp_path)])
 
     output = capsys.readouterr().out
     assert output.strip()
@@ -1184,3 +1043,101 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
     ) in rendered
     payload = observed.to_dict()
     assert payload["app_releases"][0]["service"] == "todo_v4_15/app"
+
+
+def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> None:
+    """With checkout: remote and no path:, sdk_locks and contract_lock resolve via id + gh api."""
+    (tmp_path / "uv.lock").write_text("# root", encoding="utf-8")
+    _write_lock(
+        tmp_path,
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: infra2\n"
+        "    path: .\n"
+        "    checkout: root\n"
+        "    release_identity: tag\n"
+        "  - id: infra2-sdk\n"
+        "    checkout: remote\n"
+        "    release_identity: sdk-semver\n"
+        "    app_releases:\n"
+        "      todo_v4_15/app:\n"
+        "        release_tag: v4.15.9\n"
+        "  - id: finance-report\n"
+        "    checkout: remote\n"
+        "    role: external-application\n"
+        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    release_identity: image\n"
+        "    release_tag: v0.3.25\n"
+        "    sdk_lock: apps/backend/uv.lock\n"
+        "  - id: truealpha\n"
+        "    checkout: remote\n"
+        "    role: external-application\n"
+        "    source: https://github.com/wangzitian0/truealpha\n"
+        "    release_identity: image\n"
+        "    release_tag: v0.3.51\n"
+        "    sdk_lock: uv.lock\n",
+    )
+    manifest = yaml.safe_load((tmp_path / "harness" / "repos.yaml").read_text())
+    manifest["repositories"][2]["health"] = {
+        env: _url("finance-report", env) for env in ("staging", "production")
+    }
+    manifest["repositories"][3]["health"] = {
+        env: _url("truealpha", env) for env in ("staging", "production")
+    }
+    status = WorkspaceStatus(
+        (
+            RepositoryStatus(
+                "infra2",
+                ".",
+                "tag",
+                True,
+                checkout_head="a" * 40,
+                ahead=0,
+                behind=0,
+                dirty_paths=0,
+            ),
+            RepositoryStatus("infra2-sdk", "", "sdk-semver", False),
+            RepositoryStatus("finance-report", "", "image", False, contract="snapshot"),
+            RepositoryStatus("truealpha", "", "image", False, contract="snapshot"),
+        )
+    )
+
+    def runner(argv, **_kwargs):
+        if argv[:2] == ["gh", "api"]:
+            if "finance_report/contents/apps/backend/uv.lock?ref=v0.3.25" in argv[2]:
+                return SimpleNamespace(
+                    returncode=0, stdout=_fake_lock_toml("4.15.8"), stderr=""
+                )
+            if "truealpha/contents/uv.lock?ref=v0.3.51" in argv[2]:
+                return SimpleNamespace(
+                    returncode=0, stdout=_fake_lock_toml("4.15.7"), stderr=""
+                )
+        return SimpleNamespace(returncode=1, stdout="", stderr="unused")
+
+    bodies = {
+        _url("finance-report", "staging"): {"version": "v0.3.25"},
+        _url("finance-report", "production"): {"version": "v0.3.24"},
+        _url("truealpha", "staging"): {"version": "v0.3.51"},
+        _url("truealpha", "production"): {"version": "v0.3.50"},
+    }
+    observed = observe_online(
+        status,
+        tmp_path,
+        manifest,
+        fetcher=FakeFetcher(bodies),
+        marker_status=_markers(BEHIND),
+        runner=runner,
+        sdk_lock_reader=lambda _p: "4.15.5",
+    )
+    assert [item.contract_lock for item in observed.repositories] == [
+        None,
+        None,
+        "v0.3.25",
+        "v0.3.51",
+    ]
+    assert observed.sdk_locks == {
+        "infra2": "v4.15.5",
+        "finance_report/app": "v4.15.8",
+        "truealpha/app": "v4.15.7",
+        "todo_v4_15/app": "v4.15.9",
+    }

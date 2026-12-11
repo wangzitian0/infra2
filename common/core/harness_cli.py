@@ -112,13 +112,6 @@ def _shared_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--json", action="store_true", dest="json_output")
-    parser.add_argument(
-        "--no-submodules-expected",
-        action="store_false",
-        dest="submodules_expected",
-        help="this environment never checks out submodules (e.g. CI) — validate "
-        "their absence as expected before reporting status",
-    )
 
 
 PROD_QUEUE_DESCRIPTION = """Print the active production promotion runs of
@@ -153,6 +146,10 @@ def _manifest_path(root: Path, requested: Path | None) -> Path:
 def _print_status(result: WorkspaceStatus) -> None:
     print(f"harness status: {'CURRENT' if result.current else 'DRIFT'}")
     for item in result.repositories:
+        state = "CURRENT" if item.current else "DRIFT"
+        if not item.initialized and not item.error:
+            print(f"{state:7} {item.repository_id:18} remote")
+            continue
         pin = (
             "root"
             if item.pin_matches is None
@@ -167,7 +164,6 @@ def _print_status(result: WorkspaceStatus) -> None:
             f"dirty={item.dirty_paths}" if item.dirty_paths is not None else "dirty=?"
         )
         release = item.checkout_release or "unknown"
-        state = "CURRENT" if item.current else "DRIFT"
         print(
             f"{state:7} {item.repository_id:18} {pin:9} {relation:18} "
             f"{clean:9} release={release}"
@@ -235,13 +231,8 @@ def main(argv: list[str] | None = None) -> int:
 
     root = args.root.resolve()
     manifest_path = _manifest_path(root, args.manifest)
-    submodules_expected = bool(
-        args.submodules_expected and not (root / ".git").is_file()
-    )
     if args.command == "check":
-        result = check_workspace(
-            root, manifest_path, submodules_expected=submodules_expected
-        )
+        result = check_workspace(root, manifest_path)
         if args.json_output:
             print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
         else:
@@ -254,9 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{finding.level}: [{finding.code}] {finding.message}")
         return 0 if result.ok else 1
 
-    manifest_check = check_workspace(
-        root, manifest_path, submodules_expected=submodules_expected
-    )
+    manifest_check = check_workspace(root, manifest_path)
     if not manifest_check.ok:
         if args.json_output:
             print(json.dumps(manifest_check.to_dict(), indent=2, ensure_ascii=False))
@@ -266,9 +255,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: [{finding.code}] {finding.message}")
         return 1
     manifest = load_manifest(manifest_path)
-    result = workspace_status(
-        root, manifest, fetch=args.fetch, submodules_expected=submodules_expected
-    )
+    result = workspace_status(root, manifest, fetch=args.fetch)
     if args.online:
         runner_cfg = manifest.get("iac_runner") if isinstance(manifest, dict) else None
         runner_domain = os.environ.get("INTERNAL_DOMAIN", "").strip() or "zitian.party"

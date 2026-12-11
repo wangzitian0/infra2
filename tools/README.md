@@ -73,7 +73,7 @@ or application source checkout participates in the audit.
 `harness/repos.yaml`, referenced authority files, the infra2/infra2-sdk focus, and the
 autonomous App boundary. `status` reports parent pin, checkout/remote heads,
 ahead/behind, dirty paths, and release identity; optional `--fetch` refreshes origin
-metadata but never checks out/pulls submodules or changes application policy. `sweep`
+metadata but never checks out/pulls external repositories or changes application policy. `sweep`
 classifies every item on the orchestrator's watch list (agents, PRs, release logs,
 workflow runs, worktrees) into one state; logic in `common/core/harness/sweep.py`. It only
 prints, so it registers no alert signal.
@@ -123,9 +123,8 @@ The layer definition is in [`docs/ssot/core.harness.md` §5.3](../docs/ssot/core
 ## harness.py
 
 Repository-specific architecture and verification entries are mapped in
-[`harness/README.md`](../harness/README.md). Status verifies each checkout is its own
-Git root before fetching; an empty optional submodule cannot refresh or report the
-parent repository by accident.
+[`harness/README.md`](../harness/README.md). Status verifies each local checkout is its own
+Git root before fetching.
 
 ```bash
 # Human-readable result
@@ -366,13 +365,9 @@ AGENTS.md builds the wiki on cross-references (the 0/1 級 entry map, the 互引
 every SSOT citation) and nothing verified them: 29 were dead when the check was
 written. Run by [`docs.yml`](../.github/workflows/docs.yml) before the mkdocs build.
 
-Three things are deliberately not failures, because each is real in a working
+Two things are deliberately not failures, because each is real in a working
 tree or in CI but absent from a plain checkout:
 
-- **Submodules** — skipped by the paths `.gitmodules` registers, not by directory
-  name. CI checks out non-recursively, so those directories are empty; name
-  matching would also wrongly exclude this repository's own top-level
-  `truealpha/` and `finance_report/`.
 - **Generated, gitignored targets** — reported as an informational line. A
   sibling repository links at a generated `db-schema.md` from 13 places; every
   link is correct and a checker without this concept calls all 13 broken.

@@ -29,17 +29,12 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
         "finance-report": "finance_report/app",
         "truealpha": "truealpha/app",
     }
-    assert constants.SERVICE_TO_SUBMODULE_PATH == {
-        "finance_report/app": "repos/finance_report",
-        "truealpha/app": "repos/truealpha",
-        "todo_v4_15/app": "repos/infra2-sdk",
-    }
 
     synthetic_repos_yaml = tmp_path / "repos.yaml"
     synthetic_repos_yaml.write_text(
         (ROOT / "harness" / "repos.yaml").read_text(encoding="utf-8")
         + "\n  - id: alpha-lab\n"
-        + "    path: repos/alpha_lab\n"
+        + "    checkout: remote\n"
         + "    role: external-application\n"
         + "    source: https://github.com/wangzitian0/alpha_lab\n"
         + "    release_tag: v0.1.0\n",
@@ -56,12 +51,6 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
         "finance-report": "finance_report/app",
         "truealpha": "truealpha/app",
         "alpha-lab": "alpha_lab/app",
-    }
-    assert constants._load_service_to_submodule_path(synthetic_repos_yaml) == {
-        "finance_report/app": "repos/finance_report",
-        "truealpha/app": "repos/truealpha",
-        "todo_v4_15/app": "repos/infra2-sdk",
-        "alpha_lab/app": "repos/alpha_lab",
     }
 
     # Also supports the compact `repos:` mapping shape
@@ -199,7 +188,6 @@ def test_ast_guard_no_hardcoded_observability_file_tuples() -> None:
     derived_constants = {
         "APP_SOURCES",
         "APP_REPO_ID_TO_SERVICE",
-        "SERVICE_TO_SUBMODULE_PATH",
     }
     seen_derived: set[str] = set()
     for node in const_tree.body:
@@ -228,7 +216,7 @@ def test_ast_guard_no_hardcoded_observability_file_tuples() -> None:
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             target_names = [node.target.id]
             val = node.value
-        for forbidden in ("APP_REPO_ID_TO_SERVICE", "SERVICE_TO_SUBMODULE_PATH"):
+        for forbidden in ("APP_REPO_ID_TO_SERVICE",):
             assert forbidden not in target_names, (
                 f"{forbidden} must be imported from common.core.constants, not redefined in reconcile_iac_inputs.py"
             )

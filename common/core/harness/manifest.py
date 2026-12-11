@@ -15,7 +15,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 SCHEMA_VERSION = 1
 RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
-ALLOWED_CHECKOUTS = {"root", "submodule"}
+ALLOWED_CHECKOUTS = {"root", "remote"}
 ALLOWED_ROLES = {
     "infrastructure-control-plane",
     "cross-repository-contract",
@@ -55,16 +55,6 @@ def _value(
         return None
     value = completed.stdout.strip()
     return value or None
-
-
-def _parent_pin(
-    root: Path, relative: str, *, runner: Runner = subprocess.run
-) -> str | None:
-    value = _value(root, "ls-tree", "HEAD", "--", relative, runner=runner)
-    if not value:
-        return None
-    metadata = value.split("\t", 1)[0].split()
-    return metadata[2].lower() if len(metadata) >= 3 else None
 
 
 class HarnessManifestError(ValueError):
@@ -254,7 +244,8 @@ def _validate_external_app_registry_binding(
     from common.core.registry import service_attrs
     from common.observability.probe_specs import render_public_route_spec_text
 
-    service_id = f"{Path(relative).name.replace('-', '_')}/app"
+    app_name = Path(relative).name if relative else repository_id
+    service_id = f"{app_name.replace('-', '_')}/app"
     attrs = service_attrs()
     if service_id not in attrs:
         _error(
@@ -309,8 +300,6 @@ def _validate_repository_entry(
     repository: Any,
     index: int,
     findings: list[Finding],
-    submodules_expected: bool,
-    runner: Runner,
 ) -> tuple[str, str, str, str] | None:
     label = f"repositories[{index}]"
     if not isinstance(repository, dict):
@@ -319,7 +308,6 @@ def _validate_repository_entry(
 
     required_strings = (
         "id",
-        "path",
         "checkout",
         "role",
         "governance",
@@ -336,25 +324,47 @@ def _validate_repository_entry(
         return None
 
     repository_id = repository["id"]
-    relative = repository["path"]
     checkout = repository["checkout"]
     role = repository["role"]
     governance = repository["governance"]
+    raw_path = repository.get("path")
+    relative = ""
 
     if checkout not in ALLOWED_CHECKOUTS:
         _error(findings, "checkout", f"{repository_id} has unsupported checkout")
-    elif checkout == "root" and relative != ".":
-        _error(
-            findings,
-            "root-checkout",
-            f"{repository_id} root checkout must use path '.'",
-        )
-    elif checkout == "submodule" and relative == ".":
-        _error(
-            findings,
-            "submodule-checkout",
-            f"{repository_id} submodule checkout cannot use path '.'",
-        )
+        if isinstance(raw_path, str):
+            relative = raw_path
+    elif checkout == "root":
+        if not isinstance(raw_path, str) or raw_path != ".":
+            _error(
+                findings,
+                "root-checkout",
+                f"{repository_id} root checkout must use path '.'",
+            )
+        relative = raw_path if isinstance(raw_path, str) else ""
+    elif checkout == "remote":
+        if raw_path is not None:
+            if not isinstance(raw_path, str) or not raw_path:
+                _error(
+                    findings,
+                    "repository-path",
+                    f"{repository_id} path must be a non-empty string when provided",
+                )
+            elif raw_path == ".":
+                _error(
+                    findings,
+                    "remote-checkout",
+                    f"{repository_id} remote checkout cannot use path '.'",
+                )
+                relative = raw_path
+            else:
+                relative = raw_path
+                if _inside(root, relative) is None:
+                    _error(
+                        findings,
+                        "repository-path",
+                        f"{repository_id} escapes workspace root",
+                    )
 
     if role not in ALLOWED_ROLES:
         _error(findings, "role", f"{repository_id} has unsupported role: {role}")
@@ -376,16 +386,14 @@ def _validate_repository_entry(
         )
 
     contract = repository.get("contract")
-    if contract is not None:
-        if not isinstance(contract, str) or contract not in ALLOWED_CONTRACTS:
-            _error(
-                findings,
-                "contract",
-                f"{repository_id} has unsupported contract: {contract!r}",
-            )
-            contract = "snapshot" if role == "external-application" else "pinned"
-    else:
-        contract = "snapshot" if role == "external-application" else "pinned"
+    if contract is not None and (
+        not isinstance(contract, str) or contract not in ALLOWED_CONTRACTS
+    ):
+        _error(
+            findings,
+            "contract",
+            f"{repository_id} has unsupported contract: {contract!r}",
+        )
 
     _validate_health(repository_id, checkout, repository.get("health"), findings)
     _validate_release_tag(repository_id, role, repository.get("release_tag"), findings)
@@ -421,62 +429,24 @@ def _validate_repository_entry(
         )
         authority = []
 
-    is_optional = bool(repository.get("optional", False))
-    uninitialized_level = (
-        "warning"
-        if is_optional or (checkout == "submodule" and not submodules_expected)
-        else "error"
-    )
+    if checkout != "root":
+        return repository_id, relative, checkout, role
 
-    checkout_path = _inside(root, relative)
+    checkout_path = _inside(root, relative) if relative else None
     if checkout_path is None:
-        _error(findings, "repository-path", f"{repository_id} escapes workspace root")
+        if relative:
+            _error(
+                findings, "repository-path", f"{repository_id} escapes workspace root"
+            )
         return repository_id, relative, checkout, role
 
     if not checkout_path.is_dir():
-        findings.append(
-            Finding(
-                uninitialized_level,
-                "checkout-missing",
-                f"{repository_id} checkout is not initialized: {relative}",
-            )
+        _error(
+            findings,
+            "checkout-missing",
+            f"{repository_id} checkout is not initialized: {relative}",
         )
         return repository_id, relative, checkout, role
-
-    if checkout == "submodule" and not (checkout_path / ".git").exists():
-        findings.append(
-            Finding(
-                uninitialized_level,
-                "checkout-uninitialized",
-                f"{repository_id} submodule is not initialized: {relative}",
-            )
-        )
-        return repository_id, relative, checkout, role
-
-    if (
-        checkout == "submodule"
-        and (checkout_path / ".git").exists()
-        and submodules_expected
-    ):
-        parent_pin = _parent_pin(root, relative, runner=runner)
-        head = _value(checkout_path, "rev-parse", "HEAD^{commit}", runner=runner)
-        if parent_pin and head and parent_pin != head.lower():
-            if contract == "pinned":
-                findings.append(
-                    Finding(
-                        "error",
-                        "pin-drift",
-                        f"{repository_id} pinned submodule has drifted: checkout={head[:12]} parent={parent_pin[:12]}",
-                    )
-                )
-            elif contract == "snapshot":
-                findings.append(
-                    Finding(
-                        "warning",
-                        "pin-drift",
-                        f"{repository_id} snapshot submodule has advanced: checkout={head[:12]} parent={parent_pin[:12]}",
-                    )
-                )
 
     for authority_path in authority:
         resolved = _inside(checkout_path, authority_path)
@@ -524,9 +494,6 @@ def _validate_workspace_focus(
 def validate_manifest(
     root: Path,
     manifest: dict[str, Any],
-    *,
-    submodules_expected: bool = True,
-    runner: Runner = subprocess.run,
 ) -> CheckResult:
     findings: list[Finding] = []
     if manifest.get("schema_version") != SCHEMA_VERSION:
@@ -556,8 +523,6 @@ def validate_manifest(
             repository=repository,
             index=index,
             findings=findings,
-            submodules_expected=submodules_expected,
-            runner=runner,
         )
         if res is None:
             continue
@@ -572,10 +537,11 @@ def validate_manifest(
             _error(
                 findings, "duplicate-id", f"duplicate repository id: {repository_id}"
             )
-        if relative in seen_paths:
+        if relative and relative in seen_paths:
             _error(findings, "duplicate-path", f"duplicate repository path: {relative}")
         seen_ids.add(repository_id)
-        seen_paths.add(relative)
+        if relative:
+            seen_paths.add(relative)
 
     if len(root_checkouts) != 1:
         _error(
@@ -594,18 +560,13 @@ def validate_manifest(
 def check_workspace(
     root: Path,
     manifest_path: Path | None = None,
-    *,
-    submodules_expected: bool = True,
-    runner: Runner = subprocess.run,
 ) -> CheckResult:
     path = manifest_path or root / "harness" / "repos.yaml"
     try:
         manifest = load_manifest(path)
     except HarnessManifestError as exc:
         return CheckResult(0, (Finding("error", "manifest-read", str(exc)),))
-    return validate_manifest(
-        root, manifest, submodules_expected=submodules_expected, runner=runner
-    )
+    return validate_manifest(root, manifest)
 
 
 __all__ = [

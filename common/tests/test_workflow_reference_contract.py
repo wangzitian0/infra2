@@ -110,9 +110,8 @@ def test_workflow_reference_matcher_accepts_relative_markdown_targets() -> None:
 
 
 def test_workspace_submodules_are_outside_infra_workflow_discovery() -> None:
-    workspace_readme = ROOT / "repos" / "README.md"
-    assert workspace_readme.is_file()
-    assert not _is_scanned(workspace_readme)
+    assert "repos" in IGNORED_TOP_LEVEL_DIRS
+    assert not _is_scanned(ROOT / "repos" / "README.md")
 
 
 def test_official_action_guard_rejects_stale_unversioned_and_unknown_actions() -> None:

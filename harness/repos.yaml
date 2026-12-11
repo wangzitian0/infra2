@@ -25,17 +25,15 @@ repositories:
       - docs/ssot/core.harness.md
 
   - id: infra2-sdk
-    path: repos/infra2-sdk
-    checkout: submodule
+    checkout: remote
     role: cross-repository-contract
     governance: coordinated
     contract: pinned
     source: https://github.com/wangzitian0/infra2-sdk
     release_identity: sdk-semver
-    # Nested submodule. It carries its own Repo-layer AGENTS.md, so no
-    # rules_layer declaration applies. Its public contract still travels
-    # through the published SDK artifact, per
-    # core.harness.md §1 ("SDK 公共契约 | 已发布的 infra2-sdk SemVer artifact").
+    # Carries its own Repo-layer AGENTS.md, so no rules_layer declaration
+    # applies. Its public contract travels through the published SDK artifact,
+    # per core.harness.md §1 ("SDK 公共契约 | 已发布的 infra2-sdk SemVer artifact").
     authority:
       - AGENTS.md
       - init.md
@@ -49,8 +47,7 @@ repositories:
           production: https://todo-v4-15.zitian.party/api/health
 
   - id: finance-report
-    path: repos/finance_report
-    checkout: submodule
+    checkout: remote
     role: external-application
     governance: autonomous
     contract: snapshot
@@ -70,8 +67,7 @@ repositories:
       - docs/agents/orchestration.md
 
   - id: truealpha
-    path: repos/truealpha
-    checkout: submodule
+    checkout: remote
     role: external-application
     governance: autonomous
     contract: snapshot

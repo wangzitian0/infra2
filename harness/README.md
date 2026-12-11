@@ -21,8 +21,8 @@ uv run python -m tools.harness status --fetch
 uv run python -m tools.harness sweep /abs/path/to/watch.json [--watch]
 ```
 
-The command is read-only. It validates inventory structure and referenced authority
-files; it does not update submodules, copy policy, publish packages, or deploy services.
+The command is read-only. It validates inventory structure and does not clone
+external repositories, copy policy, publish packages, or deploy services.
 `status` reports parent pins, checkout/remote heads, ahead/behind, dirty paths, and
 release identity. Its optional `--fetch` refreshes origin metadata only; it never checks
 out or pulls a repository. Add `--require-current` when drift should make CI/scripting fail.

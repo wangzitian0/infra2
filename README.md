@@ -9,7 +9,6 @@ App 的统一开发 workspace。Harness 只拥有 infra2、SDK 协作边界和 w
 ## Workspace Harness
 
 ```bash
-git submodule update --init --recursive
 uv run python -m tools.harness check
 uv run python -m tools.harness status --fetch
 ```
@@ -46,10 +45,9 @@ Commands: `invoke --list`. Deploy: `python -m tools.deploy_v2 --help`. Secrets: 
 ## Repository boundary
 
 跨仓库稳定契约由固定版本
-[`infra2-sdk`](https://github.com/wangzitian0/infra2-sdk/releases) 提供。`repos/`
-submodules 只作为统一开发 workspace；生产部署仍由 infra tag、SDK SemVer 和 App image
-版本独立确定。App 的本地规范、CI 与发布流程保持自治。详见 [Workspace Harness](harness/README.md)、
-[Workspace repositories](repos/README.md) 和
+[`infra2-sdk`](https://github.com/wangzitian0/infra2-sdk/releases) 提供。生产部署由
+infra tag、SDK SemVer 和 App image 版本独立确定。App 的本地规范、CI 与发布流程保持自治。
+详见 [Workspace Harness](harness/README.md) 和
 [Core repository boundary](docs/ssot/core.md#31-repository-dependency-boundary)。
 
 ## 📚 文档入口
