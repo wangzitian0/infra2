@@ -6,7 +6,7 @@ a copy of the contract version 2 ``EnvironmentManifest`` of the infra2-sdk 4.x l
 same fields, defaults, validators and ``to_dict`` key order). infra2 owns it from here:
 it does not follow a later SDK model. ``validate_offline`` reads the shared variable
 table of the installed SDK. An entry holds the application facts (``field``, ``env``,
-``required``, ``has_default``, ``sensitive``, ``empty_ok``, ``group``, ``description``)
+``required``, ``has_default``, ``sensitive``, ``empty_ok``, ``preview_exclude``, ``group``, ``description``)
 and the supply facts of infra2 (``source``, ``provided_by``, ``composed_from``,
 ``store_key``, ``scope``, ``ci``, ``injected``, ``aliases``).
 """
@@ -27,6 +27,7 @@ from pydantic import (
     ConfigDict,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -135,11 +136,19 @@ class EnvironmentField(_ContractModel):
         "code"
     )
     empty_ok: bool = False
+    preview_exclude: bool = False
     scope: str = "env"
     provided_by: str = ""
     composed_from: str = ""
     store_key: str = ""
     ci: str = "forbidden"
+
+    @model_serializer(mode="wrap")
+    def _serialize_field(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if not self.preview_exclude:
+            data.pop("preview_exclude", None)
+        return data
 
     @model_validator(mode="after")
     def _validate_field(self) -> EnvironmentField:
@@ -322,6 +331,7 @@ APPLICATION_KEYS: Final[tuple[str, ...]] = (
     "has_default",
     "sensitive",
     "empty_ok",
+    "preview_exclude",
     "group",
     "description",
 )
