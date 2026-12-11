@@ -6959,10 +6959,11 @@ def test_run_deploy_commands_keeps_prod_apps_sequential_on_failure() -> None:
 def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batch() -> (
     None
 ):
-    """Staging app-artifact services (including truealpha/data_engine) run concurrently after infra2 platform units."""
+    """Distinct staging apps run concurrently, while an App and its companion run sequentially (#2394)."""
     import threading
     from common.deploy.reconcile_iac_inputs import (
         DeployCommand,
+        _can_parallelize_batch,
         _is_platform_unit,
     )
 
@@ -6980,24 +6981,40 @@ def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batc
     )
     assert _is_platform_unit(platform_cmd) is True
     assert _is_platform_unit(de_cmd) is True
+    assert _can_parallelize_batch([fr_cmd, ta_cmd]) is True
+    assert _can_parallelize_batch([fr_cmd, de_cmd]) is True
+    assert _can_parallelize_batch([ta_cmd, de_cmd]) is False
+    assert _can_parallelize_batch([fr_cmd, ta_cmd, de_cmd]) is False
 
-    barrier = threading.Barrier(3, timeout=2.0)
+    barrier = threading.Barrier(2, timeout=2.0)
     seen_order: list[str] = []
 
-    def runner(argv, **_kwargs):
+    def parallel_runner(argv, **_kwargs):
         seen_order.append(argv[1])
         if argv[1] != "alerting":
             barrier.wait()
         return subprocess.CompletedProcess(argv, 0, '{"ok": true}', "")
 
-    results = run_deploy_commands([platform_cmd, fr_cmd, ta_cmd, de_cmd], runner=runner)
+    results = run_deploy_commands(
+        [platform_cmd, fr_cmd, ta_cmd], runner=parallel_runner
+    )
     assert seen_order[0] == "alerting"
     assert [r["service"] for r in results] == [
         "platform/alerting",
         "finance_report/app",
         "truealpha/app",
-        "truealpha/data_engine",
     ]
+
+    # When truealpha/app and truealpha/data_engine share a batch, they run sequentially (fail-fast).
+    seq_calls: list[str] = []
+
+    def seq_fail_runner(argv, **_kwargs):
+        seq_calls.append(argv[1])
+        return subprocess.CompletedProcess(argv, 1, "", "boom")
+
+    seq_results = run_deploy_commands([ta_cmd, de_cmd], runner=seq_fail_runner)
+    assert seq_calls == ["ta"]
+    assert len(seq_results) == 1
 
     # Prod remains strictly sequential even across apps and truealpha/data_engine.
     prod_calls: list[str] = []
@@ -7644,3 +7661,62 @@ def test_staging_run_operation_two_wave_barrier_aborts_before_wave2_apps(
     cv_indices = [i for i, ev in enumerate(events) if ev.startswith("canary_verify:")]
     w2_deploy_idx = events.index("deploy:finance_report/app")
     assert w1_deploy_idx < min(cv_indices) <= max(cv_indices) < w2_deploy_idx, events
+
+
+def test_run_hook_slot_preview_gate_sets_environment_preview(
+    monkeypatch, tmp_path
+) -> None:
+    """#2394: preview_gate receives ENVIRONMENT=preview."""
+    manifest_file = tmp_path / "runtime-hooks.manifest.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "service": "finance_report/app",
+                "checks": [
+                    {
+                        "id": "preview_check",
+                        "argv": ["true"],
+                        "cells": {"add": ["preview.post"]},
+                        "needs": ["running_service"],
+                        "writes": False,
+                        "accepts_scale": False,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    seen_env: list[str] = []
+
+    def fake_execute(manifest, slot, *, environment, **_kw):
+        seen_env.append(environment)
+        return reconcile.HookRunResult(
+            service="finance_report/app",
+            slot=slot,
+            environment=environment,
+            app_url="https://preview.example",
+            version_ref="abc",
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.1,
+        )
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", fake_execute)
+    rc = reconcile.main(
+        [
+            "--run-hook-slot",
+            "preview_gate",
+            "--env",
+            "preview",
+            "--hooks-manifest",
+            str(manifest_file),
+            "--target-url",
+            "https://preview.example",
+        ]
+    )
+    assert rc == 0
+    assert seen_env == ["preview"]
+
+    with pytest.raises(SystemExit, match="--env preview requires --run-hook-slot"):
+        reconcile.main(["--env", "preview", "--dry-run"])

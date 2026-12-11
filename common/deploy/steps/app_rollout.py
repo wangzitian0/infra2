@@ -509,6 +509,7 @@ def evaluate_schema_gate(
     force_promote: bool = False,
     environment: str | None = None,
     pull_timeout: float | None = None,
+    source_sha: str = "",
 ) -> str | None:
     """Run pre-deploy schema gate when applicable to ``service``.
 
@@ -516,7 +517,8 @@ def evaluate_schema_gate(
     deploy. Without it, a service with no sidecar stops at the gate. ``pull_timeout``
     bounds the pull of the new image (the rollout timeout).
     """
-    if not schema_gate.gate_applies(service):
+    spec = schema_gate.resolve_schema_check_spec(service, source_sha=source_sha)
+    if spec is None:
         return None
     meta = _registry.service_attrs().get(service)
     if meta is None or not meta.compose_path:
@@ -539,6 +541,7 @@ def evaluate_schema_gate(
                 else None
             ),
             pull_timeout=pull_timeout,
+            spec=spec,
         )
     except schema_gate.SchemaGateError as exc:
         if not force_promote:
@@ -873,6 +876,7 @@ def execute_fixed_rollout(
         force_promote=opt.force_promote,
         environment=deploy_environment,
         pull_timeout=opt.timeout,
+        source_sha=sha,
     )
 
     source_fields = rollout_source_fields(

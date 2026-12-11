@@ -30,4 +30,4 @@ apps:
     path: canary/todo
     stores: {postgres: shared, redis: shared}
     images: [infra2-canary-todo]
-    release_line: v4.15
+    release_line: v4

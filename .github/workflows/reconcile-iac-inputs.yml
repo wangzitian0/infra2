@@ -157,7 +157,7 @@ jobs:
 
       - name: Sync App releases and SDK pins
         env:
-          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN || github.token }}
+          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
@@ -165,6 +165,7 @@ jobs:
           if [[ "$INPUT_DRY_RUN" == "true" ]]; then
             sync_args+=(--dry-run)
           else
+            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to create sync PRs"; exit 1; }
             sync_args+=(--create-pr)
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"

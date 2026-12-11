@@ -91,9 +91,9 @@ from common.deploy.stage_record import (
 from common.deploy.canary_lines import (
     APP_SDK_RANGE,
     CanaryLine,
+    canary_line_for_version,
     canary_lines,
     in_app_sdk_range,
-    line_of,
     read_sdk_pin_prior_proofs,
     read_sdk_pin_verdicts,
 )
@@ -862,14 +862,12 @@ def _staging_defer_red_canary_reproof(
         lines_at_after = deployed_canary_lines(after, repo_root)
     except (ValueError, OSError, subprocess.SubprocessError) as line_exc:
         raise exc from line_exc
-    served_by_line = {item.line: item for item in lines_at_after}
     locked: dict[tuple[str, str], str] = {}
     for svc, tag in non_canary:
         sdk_ver = locked_sdk_version_for_app_ref(svc, tag, repo_root=repo_root)
         if not in_app_sdk_range(sdk_ver):
             raise exc
-        line_key = line_of(sdk_ver)
-        served = served_by_line.get(line_key)
+        served = canary_line_for_version(sdk_ver, lines_at_after)
         if served is None or version_key(sdk_ver) > version_key(served.version):
             raise exc
         locked[(svc, tag)] = sdk_ver
@@ -2281,7 +2279,7 @@ def _is_app_artifact_command(command: DeployCommand) -> bool:
 
 
 def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
-    """True when contiguous staging app-artifact commands share no infra2 companion dependency."""
+    """True when contiguous staging app-artifact commands share no companion dependency."""
     if len(batch) <= 1:
         return False
     if any(
@@ -2297,11 +2295,7 @@ def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
             companions = service_spec(name).companions
         except Exception:  # noqa: BLE001 - unknown services remain sequential
             return False
-        if any(
-            companion in batch_services
-            and service_spec(companion).artifact_source != "app"
-            for companion in companions
-        ):
+        if any(companion in batch_services for companion in companions):
             return False
     return True
 
@@ -4564,9 +4558,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--env",
         dest="target_env",
-        choices=("staging", "prod", "production"),
+        choices=("staging", "prod", "production", "preview"),
         default=None,
-        help="target environment to reconcile ('staging' or 'prod'); default is staging (#940)",
+        help="target environment to reconcile ('staging' or 'prod', or 'preview' for --run-hook-slot); default is staging (#940)",
     )
     parser.add_argument(
         "--promote-prod",
@@ -4708,6 +4702,8 @@ def main(argv: list[str] | None = None) -> int:
         help="optional persistent directory for --run-scheduled-audit hook artifacts",
     )
     args = parser.parse_args(argv)
+    if args.target_env == "preview" and not args.run_hook_slot:
+        raise SystemExit("::error::--env preview requires --run-hook-slot")
     promote_prod = bool(args.promote_prod or args.target_env in ("prod", "production"))
     target_env = "prod" if promote_prod else "staging"
 
@@ -4856,12 +4852,21 @@ def main(argv: list[str] | None = None) -> int:
             if args.hook_service in _canary_app_services(repo_root)
             else {}
         )
+        hook_env = (
+            "production"
+            if promote_prod
+            else (
+                "preview"
+                if args.target_env == "preview" or args.run_hook_slot == "preview_gate"
+                else "staging"
+            )
+        )
         try:
             hook_res = execute_app_hook_slot(
                 manifest_or_path,
                 args.run_hook_slot,
                 app_url=app_url,
-                environment="production" if promote_prod else "staging",
+                environment=hook_env,
                 version_ref=version_ref,
                 cwd=hook_cwd,
                 service_id=args.hook_service,

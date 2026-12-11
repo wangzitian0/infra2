@@ -20,6 +20,7 @@ from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
+from common.deploy.canary_lines import _line_matches
 from common.deploy.git_refs import next_patch_tag
 from common.deploy.preflight import assert_app_version_ref_on_main
 from common.deploy.reconcile_iac_inputs import (
@@ -192,6 +193,29 @@ def _query_remote_app_refs(
     return main_sha, tag_shas
 
 
+_PYPROJECT_SDK_WHEEL_RE = re.compile(
+    r"(https://github\.com/wangzitian0/infra2-sdk/releases/download/)"
+    r"v\d+\.\d+\.\d+/infra2_sdk-\d+\.\d+\.\d+(-py3-none-any\.whl)"
+)
+
+
+def _update_pyproject_sdk_pin(repo_root: Path, target_sdk: str) -> bool:
+    """Update the ``infra2-sdk`` release wheel URL in ``pyproject.toml``."""
+    pyproject_path = Path(repo_root) / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return False
+    text = pyproject_path.read_text(encoding="utf-8")
+    updated, count = _PYPROJECT_SDK_WHEEL_RE.subn(
+        rf"\g<1>v{target_sdk}/infra2_sdk-{target_sdk}\g<2>",
+        text,
+        count=1,
+    )
+    if count != 1 or updated == text:
+        return False
+    pyproject_path.write_text(updated, encoding="utf-8")
+    return True
+
+
 def _open_or_update_pr(
     repo_root: Path,
     *,
@@ -238,19 +262,52 @@ def _open_or_update_pr(
         text=True,
         check=True,
     )
-    runner(
+    local_tree = (
+        runner(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        or ""
+    ).strip()
+    fetch_proc = runner(
         [
             "git",
-            "push",
-            "--force-with-lease",
+            "fetch",
             "origin",
-            f"HEAD:refs/heads/{pr_branch}",
+            f"refs/heads/{pr_branch}:refs/remotes/origin/{pr_branch}",
         ],
         cwd=repo_root,
         capture_output=True,
         text=True,
-        check=True,
     )
+    remote_tree = ""
+    if getattr(fetch_proc, "returncode", 1) == 0:
+        tree_proc = runner(
+            ["git", "rev-parse", f"origin/{pr_branch}^{{tree}}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        if getattr(tree_proc, "returncode", 1) == 0:
+            remote_tree = (tree_proc.stdout or "").strip()
+    pushed = not (local_tree and remote_tree and local_tree == remote_tree)
+    if pushed:
+        runner(
+            [
+                "git",
+                "push",
+                "--force-with-lease",
+                "origin",
+                f"HEAD:refs/heads/{pr_branch}",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     runner(
         ["git", "reset", "--hard", orig_head],
         cwd=repo_root,
@@ -289,29 +346,30 @@ def _open_or_update_pr(
         if isinstance(raw_num, int):
             pr_number = raw_num
         pr_url = str(existing_prs[0].get("url") or "")
-        try:
-            runner(
-                [
-                    "gh",
-                    "pr",
-                    "edit",
-                    str(pr_number or pr_branch),
-                    "--title",
-                    commit_msg,
-                    "--body",
-                    pr_body,
-                ],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        except subprocess.CalledProcessError as exc:
-            sys.stderr.write(
-                f"gh pr command failed (exit {exc.returncode}): {(exc.stderr or exc.stdout or '').strip()}\n"
-            )
-            raise
-        pr_updated = True
+        if pushed:
+            try:
+                runner(
+                    [
+                        "gh",
+                        "pr",
+                        "edit",
+                        str(pr_number or pr_branch),
+                        "--title",
+                        commit_msg,
+                        "--body",
+                        pr_body,
+                    ],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                sys.stderr.write(
+                    f"gh pr command failed (exit {exc.returncode}): {(exc.stderr or exc.stdout or '').strip()}\n"
+                )
+                raise
+            pr_updated = True
     else:
         try:
             created_pr = runner(
@@ -379,6 +437,7 @@ def sync_app_releases(
     entries: dict[str, dict[str, object]] = {}
     updates: dict[str, str] = {}
     target_shas: dict[str, str] = {}
+    sdk_lock_paths: list[str] = []
 
     for service in target_services:
         repo_slug = APP_SOURCES.get(service)
@@ -396,9 +455,11 @@ def sync_app_releases(
         repo_url = git_url(repo_slug)
         main_sha, tag_shas = _query_remote_app_refs(repo_url, runner=runner)
         if release_line:
-            line_prefix = f"{release_line}."
+            expected_line = release_line.removeprefix("v")
             tag_shas = {
-                t: sha for t, sha in tag_shas.items() if t.startswith(line_prefix)
+                t: sha
+                for t, sha in tag_shas.items()
+                if _line_matches(t.removeprefix("v"), expected_line)
             }
         sorted_tags = sorted(tag_shas, key=version_key)
         latest_tag = sorted_tags[-1] if sorted_tags else ""
@@ -417,6 +478,7 @@ def sync_app_releases(
         drifted = bool(target_tag and target_tag != pinned_tag)
         reverted_held_reason = ""
         sdk_held_reason = ""
+        needs_sdk_lock_bump = False
         if drifted and target_tag in reverted_tags.get(service, set()):
             reverted_held_reason = (
                 f"{service}={target_tag} was previously pinned and reverted to "
@@ -425,24 +487,67 @@ def sync_app_releases(
             sys.stderr.write(f"::warning::{reverted_held_reason}\n")
             drifted = False
         if drifted:
-            if not dry_run and release_line:
+            if release_line:
                 lock_path = Path(repo_root) / "uv.lock"
-                if lock_path.is_file():
-                    locked_sdk = read_locked_sdk_version(lock_path)
-                    if version_key(target_tag) > version_key(f"v{locked_sdk}"):
-                        sdk_held_reason = (
-                            f"{service}={target_tag} is newer than uv.lock "
-                            f"infra2-sdk {locked_sdk}; holding until uv.lock advances"
-                        )
-                        sys.stderr.write(f"::warning::{sdk_held_reason}\n")
-                        drifted = False
-            if drifted and (apply_repos_yaml or create_pr) and not dry_run:
+                locked_sdk = (
+                    read_locked_sdk_version(lock_path) if lock_path.is_file() else ""
+                )
+                needs_sdk_lock_bump = bool(
+                    locked_sdk
+                    and version_key(target_tag) > version_key(f"v{locked_sdk}")
+                )
+            if (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(
                     target_tag,
                     "staging",
                     service=service,
                     repo=repo_url,
                 )
+            if (
+                drifted
+                and release_line
+                and needs_sdk_lock_bump
+                and apply_repos_yaml
+                and not dry_run
+            ):
+                target_sdk = target_tag.removeprefix("v")
+                pyproject_path = Path(repo_root) / "pyproject.toml"
+                orig_pyproject = (
+                    pyproject_path.read_text(encoding="utf-8")
+                    if pyproject_path.is_file()
+                    else None
+                )
+                pyproject_changed = _update_pyproject_sdk_pin(repo_root, target_sdk)
+                try:
+                    runner(
+                        [
+                            "uv",
+                            "lock",
+                            "--upgrade-package",
+                            f"infra2-sdk=={target_sdk}",
+                        ],
+                        cwd=repo_root,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                except subprocess.CalledProcessError as exc:
+                    if pyproject_changed and orig_pyproject is not None:
+                        pyproject_path.write_text(orig_pyproject, encoding="utf-8")
+                    sdk_held_reason = (
+                        f"{service}={target_tag} uv lock failed for "
+                        f"infra2-sdk=={target_sdk} (exit {exc.returncode}); "
+                        "holding until wheel resolves"
+                    )
+                    sys.stderr.write(f"::warning::{sdk_held_reason}\n")
+                    drifted = False
+                else:
+                    if pyproject_changed and "pyproject.toml" not in sdk_lock_paths:
+                        sdk_lock_paths.append("pyproject.toml")
+                    if (
+                        Path(repo_root) / "uv.lock"
+                    ).is_file() and "uv.lock" not in sdk_lock_paths:
+                        sdk_lock_paths.append("uv.lock")
             if drifted and not dry_run and not release_line:
                 try:
                     assert_app_sdk_version_verified(
@@ -474,6 +579,7 @@ def sync_app_releases(
             "target_sha": target_sha,
             "reverted_held_reason": reverted_held_reason,
             "sdk_held_reason": sdk_held_reason,
+            "needs_sdk_lock_bump": needs_sdk_lock_bump,
             "needs_update": drifted,
         }
 
@@ -507,7 +613,9 @@ def sync_app_releases(
             + ", ".join(f"{svc}={tag}" for svc, tag in sorted(updates.items()))
             + ")"
         )
-        paths_to_add = [HARNESS_REPOS_PATH, *manifests_updated]
+        paths_to_add = list(
+            dict.fromkeys([*sdk_lock_paths, HARNESS_REPOS_PATH, *manifests_updated])
+        )
         if create_pr and repos_yaml_updated and not dry_run:
             body_lines = [
                 "Automated pull-based App release train sync (#1416).",

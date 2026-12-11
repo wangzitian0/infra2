@@ -275,19 +275,40 @@ def _attribute(field: EnvironmentField, name: str) -> object:
     return tuple(sorted(value)) if name == "aliases" else value
 
 
+def _attr_differs(
+    name: str, wanted: Mapping[str, object], have: Mapping[str, object]
+) -> bool:
+    """Compare one contract attribute; ``required`` uses one-way supply implication."""
+    if name == "required":
+        if not bool(wanted.get("required")):
+            return False
+        supplied = (
+            bool(have.get("required"))
+            or bool(have.get("injected"))
+            or have.get("source") not in ("", "code", None)
+        )
+        return not supplied
+    return wanted[name] != have[name]
+
+
+def _contract_matches(wanted: Mapping[str, object], have: Mapping[str, object]) -> bool:
+    return not any(_attr_differs(name, wanted, have) for name in CONTRACT_ATTRIBUTES)
+
+
 def unmet(release: Contract, provided: Sequence[Contract]) -> list[Gap]:
     """What ``release`` needs and none of the ``provided`` contracts supplies.
 
     ``provided`` holds one contract per manifest of the stack. A variable is met when one of
-    them declares it with the same attributes. ``provided`` may supply more than the release
-    needs. The App stack copies are projections of the pinned release (#1822): a field
-    that a newer release dropped leaves the copy when the pin advances, so an older
-    release can show a gap on a newer infra2 and the deploy fails closed.
+    them declares it with matching attributes (using one-way supply implication for
+    ``required``). ``provided`` may supply more than the release needs. The App stack copies
+    are projections of the pinned release (#1822): a field that a newer release dropped leaves
+    the copy when the pin advances, so an older release can show a gap on a newer infra2 and
+    the deploy fails closed.
     """
     gaps = []
     for env, wanted in sorted(release.items()):
         declared = [contract[env] for contract in provided if env in contract]
-        if wanted in declared:
+        if any(_contract_matches(wanted, have) for have in declared):
             continue
         if not declared:
             gaps.append(Gap(env, f"missing (source {wanted['source']})"))
@@ -296,7 +317,7 @@ def unmet(release: Contract, provided: Sequence[Contract]) -> list[Gap]:
         changes = "; ".join(
             f"{name}: release {wanted[name]!r}, infra2 {have[name]!r}"
             for name in CONTRACT_ATTRIBUTES
-            if wanted[name] != have[name]
+            if _attr_differs(name, wanted, have)
         )
         gaps.append(Gap(env, f"differs ({changes})"))
     return gaps

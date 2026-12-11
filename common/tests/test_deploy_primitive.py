@@ -165,6 +165,11 @@ def _stub_schema_gate(monkeypatch):
     monkeypatch on the schema_gate module itself.
     """
     monkeypatch.setattr(dp.schema_gate, "run_schema_gate", lambda *a, **k: "A")
+    monkeypatch.setattr(
+        dp.schema_gate,
+        "resolve_schema_check_spec",
+        lambda service, **_k: dp.schema_gate._SCHEMA_CHECK_SPECS.get(service),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -1476,11 +1481,15 @@ def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
     assert env["OPENPANEL_API_URL"] == "https://openpanel.zitian.party/api"
     assert env["OPENPANEL_SCRIPT_URL"] == "https://openpanel.zitian.party/op1.js"
 
-    from common.observability.openpanel import OPENPANEL_CLIENTS, openpanel_env
+    from common.observability.openpanel import openpanel_env
 
     todo_preview = openpanel_env("preview", app="todo_v4_15/app", domain="zitian.party")
-    assert todo_preview["OPENPANEL_CLIENT_ID"] == OPENPANEL_CLIENTS["preview"]
-    assert todo_preview["OPENPANEL_ENVIRONMENT"] == "preview"
+    assert todo_preview["OPENPANEL_CLIENT_ID"] == ""
+    assert todo_preview["OPENPANEL_ENVIRONMENT"] == ""
+
+    todo_app_staging = openpanel_env("staging", app="todo_v4_15", domain="zitian.party")
+    assert todo_app_staging["OPENPANEL_CLIENT_ID"] == ""
+    assert todo_app_staging["OPENPANEL_ENVIRONMENT"] == ""
 
 
 def test_deploy_emits_platform_snapshot_on_failure(monkeypatch):

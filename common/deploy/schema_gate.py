@@ -46,13 +46,17 @@ timeout, an unparseable pass -- raise :class:`SchemaGateError`.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
+from common.core.constants import APP_SOURCES
+from common.core.http_transport import http_get
 from common.deploy.in_service import container_names
 
 # The SDK schema check exit codes (infra2_sdk.delivery check-schema). 2 is argparse's
@@ -81,6 +85,7 @@ class SchemaCheckSpec:
     metadata: str
     imports: tuple[str, ...] = ()
     alembic_config: str | None = None
+    ignore_tables: tuple[str, ...] = ()
 
 
 # The single declaration of the gated services. The finance_report image ships no file
@@ -242,13 +247,135 @@ def verdict_for_exit(returncode: int) -> str:
     return VERDICT_NO_VERDICT
 
 
-def gate_applies(service: str) -> bool:
-    """Whether this service declares a ``SchemaCheckSpec`` in ``_SCHEMA_CHECK_SPECS``.
+def _require_str_tuple(value: object, *, field: str, service: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(item, str) and item.strip() for item in value
+    ):
+        raise SchemaGateError(
+            f"{service}: runtime-hooks.manifest.json schema_check.{field} "
+            "must be a list of non-empty strings"
+        )
+    return tuple(item.strip() for item in value)
+
+
+def schema_check_spec_from_hooks_manifest(
+    raw: Mapping[str, Any], *, service: str = "<manifest>"
+) -> SchemaCheckSpec | None:
+    """Parse an optional ``schema_check`` declaration from ``runtime-hooks.manifest.json``."""
+    block = raw.get("schema_check")
+    if block is None:
+        return None
+    if not isinstance(block, Mapping):
+        raise SchemaGateError(
+            f"{service}: runtime-hooks.manifest.json schema_check must be a JSON object"
+        )
+    image_repository = block.get("image_repository")
+    metadata = block.get("metadata")
+    if not isinstance(image_repository, str) or not image_repository.strip():
+        raise SchemaGateError(
+            f"{service}: runtime-hooks.manifest.json schema_check.image_repository "
+            "must be a non-empty string"
+        )
+    if not isinstance(metadata, str) or not metadata.strip():
+        raise SchemaGateError(
+            f"{service}: runtime-hooks.manifest.json schema_check.metadata "
+            "must be a non-empty string"
+        )
+    alembic_config = block.get("alembic_config")
+    if alembic_config is not None and (
+        not isinstance(alembic_config, str) or not alembic_config.strip()
+    ):
+        raise SchemaGateError(
+            f"{service}: runtime-hooks.manifest.json schema_check.alembic_config "
+            "must be a non-empty string when set"
+        )
+    return SchemaCheckSpec(
+        image_repository=image_repository.strip(),
+        metadata=metadata.strip(),
+        imports=_require_str_tuple(
+            block.get("imports"), field="imports", service=service
+        ),
+        alembic_config=alembic_config.strip()
+        if isinstance(alembic_config, str)
+        else None,
+        ignore_tables=_require_str_tuple(
+            block.get("ignore_tables"), field="ignore_tables", service=service
+        ),
+    )
+
+
+def resolve_schema_check_spec(
+    service: str,
+    *,
+    source_sha: str = "",
+    manifest_fetcher: Callable[[str], bytes] | None = None,
+) -> SchemaCheckSpec | None:
+    """Resolve ``SchemaCheckSpec`` from ``runtime-hooks.manifest.json`` at ``source_sha``,
+    falling back to ``_SCHEMA_CHECK_SPECS`` when ``schema_check`` is absent."""
+    if source_sha and (service in APP_SOURCES or manifest_fetcher is not None):
+        from common.deploy.app_contract import app_hooks_manifest_path
+
+        repo_slug = APP_SOURCES.get(service, "")
+        if not repo_slug:
+            app_prefix = service.split("/", 1)[0]
+            repo_slug = APP_SOURCES.get(f"{app_prefix}/app", "")
+        if repo_slug or manifest_fetcher is not None:
+            hooks_path = app_hooks_manifest_path(service)
+            url = (
+                f"https://raw.githubusercontent.com/{repo_slug}/{source_sha}/{hooks_path}"
+                if repo_slug
+                else hooks_path
+            )
+            fetch = manifest_fetcher or http_get
+            try:
+                body = fetch(url)
+            except SystemExit as exc:
+                msg = str(exc)
+                _, _, err_tail = msg.partition(" failed: ")
+                if not re.search(r"\bHTTP(?:\s+Error)?\s+404\b", err_tail or msg):
+                    raise SchemaGateError(
+                        f"{service}: failed to fetch {hooks_path} at {source_sha}: {exc}"
+                    ) from None
+            else:
+                try:
+                    raw = json.loads(
+                        body.decode("utf-8") if isinstance(body, bytes) else body
+                    )
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise SchemaGateError(
+                        f"{service}: {hooks_path} at {source_sha} is not valid JSON: {exc}"
+                    ) from None
+                if not isinstance(raw, Mapping):
+                    raise SchemaGateError(
+                        f"{service}: {hooks_path} at {source_sha} must be a JSON object"
+                    )
+                declared = schema_check_spec_from_hooks_manifest(raw, service=service)
+                if declared is not None:
+                    return declared
+    return _SCHEMA_CHECK_SPECS.get(service)
+
+
+def gate_applies(
+    service: str,
+    *,
+    source_sha: str = "",
+    manifest_fetcher: Callable[[str], bytes] | None = None,
+) -> bool:
+    """Whether this service declares a ``SchemaCheckSpec`` via ``runtime-hooks.manifest.json``
+    or the legacy ``_SCHEMA_CHECK_SPECS`` fallback.
 
     Every other service is not gated. A service with persistent enums needs a
-    ``_SCHEMA_CHECK_SPECS`` entry first (``docs/onboarding/07.new-service-sop.md``).
+    ``schema_check`` block in ``runtime-hooks.manifest.json`` (or a legacy
+    ``_SCHEMA_CHECK_SPECS`` entry, ``docs/onboarding/07.new-service-sop.md``).
     """
-    return service in _SCHEMA_CHECK_SPECS
+    return (
+        resolve_schema_check_spec(
+            service, source_sha=source_sha, manifest_fetcher=manifest_fetcher
+        )
+        is not None
+    )
 
 
 _SCHEMA_CHECK_TIMEOUT_SECONDS = "30"
@@ -261,6 +388,8 @@ def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
         argv += ["--import", module]
     if spec.alembic_config:
         argv += ["--alembic-config", spec.alembic_config]
+    for table in spec.ignore_tables:
+        argv += ["--ignore-table", table]
     return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]
 
 
@@ -598,6 +727,9 @@ def run_schema_gate(
     timeout: float = 300,
     store_url: Callable[[], str] | None = None,
     pull_timeout: float | None = None,
+    source_sha: str = "",
+    manifest_fetcher: Callable[[str], bytes] | None = None,
+    spec: SchemaCheckSpec | None = None,
 ) -> str:
     """Fail-closed pre-deploy schema gate; returns the ``ROLLBACK_CLASS`` on a pass.
 
@@ -614,13 +746,16 @@ def run_schema_gate(
     SDK ``schema_check``) from a transport failure (``NO VERDICT``). Every one of them
     means "do not proceed". Callers only invoke this when :func:`gate_applies` is true.
     """
-    spec = _SCHEMA_CHECK_SPECS.get(service)
-    if spec is None:
+    resolved_spec = spec or resolve_schema_check_spec(
+        service, source_sha=source_sha, manifest_fetcher=manifest_fetcher
+    )
+    if resolved_spec is None:
         raise SchemaGateError(
             f"{service}: pre-deploy schema gate has no registered backend image "
             "repository to run the check inside "
-            "(common.deploy.schema_gate._SCHEMA_CHECK_SPECS)"
+            "(runtime-hooks.manifest.json schema_check or common.deploy.schema_gate._SCHEMA_CHECK_SPECS)"
         )
+    spec = resolved_spec
     resolved_host = host or _ssh_host()
     vault_agent = _vault_agent_container(service, compose_path, env_suffix)
     try:

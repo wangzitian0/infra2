@@ -120,6 +120,7 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
         assert (
             gate_calls
             and gate_calls[0][gate_calls[0].index("--version-ref") + 1] == "abcdef1"
+            and gate_calls[0][gate_calls[0].index("--env") + 1] == "preview"
         )
         assert [c["name"] for c in record["checks"]] == [
             "deploy",

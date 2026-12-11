@@ -52,6 +52,37 @@ def line_of(version: str) -> str:
     return f"{major}.{minor}"
 
 
+def major_of(version: str) -> str:
+    """The major SDK line ``X`` of release ``X.Y.Z``."""
+    major, _, _ = version_key(version)
+    return str(major)
+
+
+def _is_major_line(line: str) -> bool:
+    return "." not in line and line.isdigit()
+
+
+def _line_matches(version: str, line: str) -> bool:
+    """True when ``version`` belongs to Canary line ``line`` (``X`` or ``X.Y``)."""
+    return (
+        major_of(version) == line if _is_major_line(line) else line_of(version) == line
+    )
+
+
+def canary_line_for_version(
+    version: str, lines: Iterable[CanaryLine]
+) -> CanaryLine | None:
+    """Return the Canary line governing ``version``: exact ``X.Y`` first, else major ``X``."""
+    by_line = {item.line: item for item in lines}
+    minor = line_of(version)
+    if minor in by_line:
+        return by_line[minor]
+    major = major_of(version)
+    if major in by_line:
+        return by_line[major]
+    return None
+
+
 def in_app_sdk_range(version: str) -> bool:
     """True when ``version`` is inside ``APP_SDK_RANGE``."""
     low, high = APP_SDK_RANGE
@@ -143,13 +174,13 @@ def line_for_app(
 
     version = tag.strip().removeprefix("v")
     expected_line = str(row.release_line or "").strip().removeprefix("v")
-    if line_of(version) != expected_line:
+    if not expected_line or not _line_matches(version, expected_line):
         raise ValueError(
             f"Canary App {row.id!r} pins version {version!r} outside release_line {row.release_line!r}"
         )
     names = instance_names(row, "production", platform_domain=platform_domain)
     return CanaryLine(
-        line=line_of(version),
+        line=expected_line,
         version=version,
         service=names.service_key("app"),
         instance=row.id,
@@ -284,6 +315,49 @@ def _line_decision(
     return True, f"Canary line {line} proved {proved} in {subject}", proved
 
 
+def _wanted_lines(
+    versions: Iterable[str], lines: Iterable[CanaryLine]
+) -> tuple[dict[str, CanaryLine], dict[str, str]]:
+    """Map each requested SDK version to its governing Canary line id (or ``""`` if out of range)."""
+    by_line = {item.line: item for item in lines}
+    wanted: dict[str, str] = {}
+    for version in dict.fromkeys(versions):
+        minor = line_of(version)
+        if minor in by_line:
+            wanted[version] = minor
+        elif (major := major_of(version)) in by_line:
+            wanted[version] = major if in_app_sdk_range(version) else ""
+        else:
+            wanted[version] = minor
+    return by_line, wanted
+
+
+def _record_checks_for_lines(
+    record: Mapping, by_line: Mapping[str, CanaryLine]
+) -> dict[str, list[tuple[str, str, bool]]]:
+    """Group a stage record's Canary line checks by the governing ``CanaryLine.line``."""
+    found: dict[str, list[tuple[str, str, bool]]] = {}
+    for chk in record.get("checks") or ():
+        if not isinstance(chk, Mapping):
+            continue
+        name = str(chk.get("name") or "")
+        ok = chk.get("ok") is True
+        if match := _LINE_CHECK.fullmatch(name):
+            if match["check"] in LINE_CHECKS:
+                version = match["version"]
+                minor = line_of(version)
+                if minor in by_line:
+                    target_line = minor
+                elif (major := major_of(version)) in by_line and by_line[
+                    major
+                ].service == match["service"]:
+                    target_line = major
+                else:
+                    target_line = minor
+                found.setdefault(target_line, []).append((match["check"], version, ok))
+    return found
+
+
 def sdk_pin_verdicts(
     versions: Iterable[str],
     records: Iterable[Mapping],
@@ -304,15 +378,15 @@ def sdk_pin_verdicts(
     proof covers (#2239), no pin passes on a proof that a newer record made red, and the scan
     of a line ends at its newest proof.
     """
-    supported = {item.line for item in lines}
-    wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
+    by_line, wanted = _wanted_lines(versions, lines)
+    supported = set(by_line)
     open_pins = {v for v, line in wanted.items() if line in supported}
     verdicts: dict[str, tuple[bool, str]] = {}
     #: line -> (the oldest red version of the records read, the reason of that record).
     red_seen: dict[str, tuple[str, str]] = {}
     for record in records if open_pins else ():
         subject = str(record.get("subject") or "?")
-        for line, checks in record_line_checks(record).items():
+        for line, checks in _record_checks_for_lines(record, by_line).items():
             pins = sorted(v for v in open_pins if wanted[v] == line)
             decision = _line_decision(line, checks, subject) if pins else None
             if not decision:
@@ -343,7 +417,13 @@ def sdk_pin_verdicts(
         if not open_pins:
             break
     for version, line in wanted.items():
-        if line not in supported:
+        if not line:
+            low, high = APP_SDK_RANGE
+            verdicts[version] = (
+                False,
+                f"SDK version {version} is outside APP_SDK_RANGE [{low}, {high})",
+            )
+        elif line not in supported:
             verdicts[version] = (
                 False,
                 f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",
@@ -442,14 +522,14 @@ def sdk_pin_prior_proofs(
     Unlike ``sdk_pin_verdicts``, newer red checks do not mask an older green proof: this
     answers whether a pin was previously proved before a red Canary check revoked it.
     """
-    supported = {item.line for item in lines}
-    wanted = {v: line_of(v) for v in dict.fromkeys(versions)}
+    by_line, wanted = _wanted_lines(versions, lines)
+    supported = set(by_line)
     open_pins = {v for v, line in wanted.items() if line in supported}
     verdicts: dict[str, tuple[bool, str]] = {}
     best_proof: dict[str, tuple[str, str]] = {}
     for record in records if open_pins else ():
         subject = str(record.get("subject") or "?")
-        for line, checks in record_line_checks(record).items():
+        for line, checks in _record_checks_for_lines(record, by_line).items():
             pins = [v for v in open_pins if wanted[v] == line]
             if not pins:
                 continue
@@ -473,7 +553,13 @@ def sdk_pin_prior_proofs(
         if not open_pins:
             break
     for version, line in wanted.items():
-        if line not in supported:
+        if not line:
+            low, high = APP_SDK_RANGE
+            verdicts[version] = (
+                False,
+                f"SDK version {version} is outside APP_SDK_RANGE [{low}, {high})",
+            )
+        elif line not in supported:
             verdicts[version] = (
                 False,
                 f"no Canary serves SDK line {line} (lines: {', '.join(sorted(supported))})",

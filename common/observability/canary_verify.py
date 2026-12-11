@@ -997,6 +997,7 @@ def _openpanel_probe_command(
     """Build remote shell block probing Canary HTML injection + OpenPanel ClickHouse."""
     py_script = f"""import json, os, urllib.request
 out = {{
+    "openpanel_disabled": False,
     "html_ok": False,
     "has_set_global": False,
     "has_op1": False,
@@ -1009,36 +1010,39 @@ out = {{
 }}
 try:
     cid = (os.environ.get("OPENPANEL_CLIENT_ID") or "").strip()
-    html = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=10).read().decode("utf-8", "replace")
-    out["html_ok"] = True
-    out["has_set_global"] = "window.op('setGlobalProperties'" in html or 'window.op("setGlobalProperties"' in html
-    out["has_op1"] = "/op1.js" in html
-    out["has_client_id"] = bool(cid) and cid in html
-    out["has_legacy_init_global"] = '"globalProperties"' in html
-    out["has_legacy_args_push"] = "push(arguments)" in html
-    if {environment == "staging"!r} and out["has_set_global"]:
-        req = urllib.request.Request(
-            "http://127.0.0.1:8000/api/todos",
-            data=json.dumps({{"title": {_CANARY_TODO_OPENPANEL_TITLE!r}, "capability": "general"}}).encode(),
-            headers={{
-                "Content-Type": "application/json",
-                "X-Authentik-Username": "canary-verify",
-                "X-Authentik-Email": "canary-verify@zitian.party",
-            }},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            out["todo_post_status"] = int(resp.status)
-            body = json.loads(resp.read().decode())
-        tid = body.get("id")
-        if tid is not None:
-            dreq = urllib.request.Request(
-                f"http://127.0.0.1:8000/api/todos/{{tid}}",
-                headers={{"X-Authentik-Username": "canary-verify"}},
-                method="DELETE",
+    if not cid:
+        out["openpanel_disabled"] = True
+    else:
+        html = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=10).read().decode("utf-8", "replace")
+        out["html_ok"] = True
+        out["has_set_global"] = "window.op('setGlobalProperties'" in html or 'window.op("setGlobalProperties"' in html
+        out["has_op1"] = "/op1.js" in html
+        out["has_client_id"] = cid in html
+        out["has_legacy_init_global"] = '"globalProperties"' in html
+        out["has_legacy_args_push"] = "push(arguments)" in html
+        if {environment == "staging"!r} and out["has_set_global"]:
+            req = urllib.request.Request(
+                "http://127.0.0.1:8000/api/todos",
+                data=json.dumps({{"title": {_CANARY_TODO_OPENPANEL_TITLE!r}, "capability": "general"}}).encode(),
+                headers={{
+                    "Content-Type": "application/json",
+                    "X-Authentik-Username": "canary-verify",
+                    "X-Authentik-Email": "canary-verify@zitian.party",
+                }},
+                method="POST",
             )
-            with urllib.request.urlopen(dreq, timeout=10) as dresp:
-                out["todo_delete_status"] = int(dresp.status)
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                out["todo_post_status"] = int(resp.status)
+                body = json.loads(resp.read().decode())
+            tid = body.get("id")
+            if tid is not None:
+                dreq = urllib.request.Request(
+                    f"http://127.0.0.1:8000/api/todos/{{tid}}",
+                    headers={{"X-Authentik-Username": "canary-verify"}},
+                    method="DELETE",
+                )
+                with urllib.request.urlopen(dreq, timeout=10) as dresp:
+                    out["todo_delete_status"] = int(dresp.status)
 except Exception as exc:
     out["error"] = str(exc)
 print(json.dumps(out))
@@ -1069,8 +1073,10 @@ print(json.dumps(out))
             "AND created_at >= now() - INTERVAL 15 MINUTE"
         )
         ch_cmd = (
+            f'case "$op_json" in *\'"openpanel_disabled": true\'*|*\'"openpanel_disabled":true\'*) '
+            f'printf "CH_ROUNDTRIP_COUNT=0\\n" ;; *) '
             f"op_rt=$(docker exec platform-openpanel-ch clickhouse-client --query {rt_sql} 2>/dev/null | tr -dc '0-9'); "
-            f'printf "CH_ROUNDTRIP_COUNT=%s\\n" "${{op_rt:-0}}"'
+            f'printf "CH_ROUNDTRIP_COUNT=%s\\n" "${{op_rt:-0}}" ;; esac'
         )
     return (
         f'op_json=$(docker exec {container} python3 -c "import base64; exec(base64.b64decode(\'{encoded}\').decode())" 2>&1 || printf \'{{"error":"exec failed"}}\'); '
@@ -1084,6 +1090,7 @@ def _evaluate_openpanel_pillar(
     sections: dict[str, str],
     installed_sdk: str = "",
     environment: str,
+    client_id: str | None = None,
 ) -> PillarResult:
     del installed_sdk
     raw = sections.get("OPENPANEL", "").strip()
@@ -1116,6 +1123,16 @@ def _evaluate_openpanel_pillar(
         return PillarResult(
             ok=False,
             summary="OpenPanel probe returned invalid JSON",
+            details=details,
+        )
+    if (
+        not client_id
+        and (data.get("openpanel_disabled") is True or not data.get("has_client_id"))
+        and not data.get("error")
+    ):
+        return PillarResult(
+            ok=True,
+            summary="OpenPanel disabled (empty client_id)",
             details=details,
         )
     problems: list[str] = []
@@ -1556,10 +1573,20 @@ def verify_canary(
         domain=domain,
         require_llm=require_llm,
     )
+    from common.observability.openpanel import openpanel_env
+
+    openpanel_app = (
+        "platform/todo"
+        if container.startswith("platform-todo")
+        else container.removesuffix("-app-staging").removesuffix("-app")
+    )
     openpanel_pillar = _evaluate_openpanel_pillar(
         sections=sections,
         installed_sdk=installed_sdk,
         environment=environment,
+        client_id=openpanel_env(environment, app=openpanel_app).get(
+            "OPENPANEL_CLIENT_ID", ""
+        ),
     )
 
     all_ok = (
