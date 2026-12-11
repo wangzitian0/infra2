@@ -241,6 +241,14 @@ def staging_vault_env(prod_details):
         f"https://vault.{internal_domain}" if internal_domain else "http://vault:8200"
     )
     vault_env = {**os.environ, "VAULT_ADDR": vault_addr, "VAULT_TOKEN": root_token}
+    return vault_addr, vault_env
+
+
+def copy_staging_runner_secret_if_missing(vault_env):
+    """First provisioning only: seed secret/bootstrap/staging/iac_runner from production.
+
+    It treats any failed staging read as missing, so it never runs on a routine update.
+    """
     # Copy bootstrap iac_runner secret to staging if missing.
     existing = subprocess.run(
         ["vault", "kv", "get", "-format=json", "secret/bootstrap/staging/iac_runner"],
@@ -264,7 +272,6 @@ def staging_vault_env(prod_details):
             env=vault_env,
             check=True,
         )
-    return vault_addr, vault_env
 
 
 def write_staging_runner_policy(vault_env):
@@ -419,6 +426,7 @@ if target_env == "staging":
     if not get_env_value(current_env, "VAULT_ROLE_ID") or not get_env_value(
         current_env, "VAULT_SECRET_ID"
     ):
+        copy_staging_runner_secret_if_missing(vault_env)
         role_id, secret_id = issue_staging_approle(vault_env, role)
         current_env = set_env_value(current_env, "VAULT_ADDR", vault_addr)
         current_env = set_env_value(current_env, "VAULT_ROLE_ID", role_id)
