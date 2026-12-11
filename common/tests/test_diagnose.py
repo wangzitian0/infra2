@@ -104,3 +104,75 @@ def test_error_log_levels_have_one_definition() -> None:
     assert "'ERROR', 'CRITICAL', 'FATAL'" in q.error_logs_query(
         service_name="svc", environment="staging"
     )
+
+
+def test_resolve_services_expands_app_aliases_and_lists() -> None:
+    from common.core.registry import service_attrs
+
+    attrs = service_attrs()
+    assert diagnose.resolve_services("finance_report") == (
+        "finance-report-backend",
+        "finance-report-worker",
+    )
+    assert diagnose.resolve_services("truealpha") == (
+        "truealpha-app",
+        "truealpha-data-engine",
+    )
+    assert diagnose.resolve_services("todo_v4_15") == ("todo-v4-15-app",)
+    assert diagnose.resolve_services("todo_v4_16") == ("todo-v4-16-app",)
+    assert diagnose.resolve_services("svc-a, svc-b+svc-a") == ("svc-a", "svc-b")
+    for app_key, service_key in (
+        ("finance_report", "finance_report/app"),
+        ("truealpha", "truealpha/app"),
+        ("truealpha", "truealpha/data_engine"),
+        ("todo_v4_15", "todo_v4_15/app"),
+        ("todo_v4_16", "todo_v4_16/app"),
+    ):
+        expected_otel = attrs[service_key].telemetry_service_name
+        assert expected_otel in diagnose.resolve_services(app_key)
+    with pytest.raises(ValueError):
+        diagnose.resolve_services("  ")
+
+
+def test_diagnose_multi_component_app_queries_each_service_and_shared_deploys(
+    tmp_path,
+) -> None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    repo = _git_repo(tmp_path, {"v4.10.14": now})
+    queried: list[str] = []
+
+    def recording_run(query: str) -> str:
+        queried.append(query)
+        return _fake_run(query)
+
+    out = diagnose.diagnose(
+        "finance_report", "production", 3600, run=recording_run, repo_root=repo
+    )
+    assert "== Error logs (finance-report-backend, production, last 3600s)" in out
+    assert "== Error logs (finance-report-worker, production, last 3600s)" in out
+    assert out.count("== Deploys in window (tag, time, commit)") == 1
+    assert "v4.10.14" in out
+    assert any("finance-report-backend" in sql for sql in queried)
+    assert any("finance-report-worker" in sql for sql in queried)
+
+
+def test_deploys_in_window_fetches_remote_tags_when_requested(
+    tmp_path, monkeypatch
+) -> None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    repo = _git_repo(tmp_path, {"v4.10.15": now})
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def tracking_run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[:4] == ["git", "fetch", "--quiet", "--tags"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(diagnose.subprocess, "run", tracking_run)
+    deploys = diagnose.deploys_in_window(
+        window_seconds=3600, repo_root=repo, fetch_remote=True
+    )
+    assert calls[0] == ["git", "fetch", "--quiet", "--tags", "origin"]
+    assert [tag for tag, _when, _sha in deploys] == ["v4.10.15"]

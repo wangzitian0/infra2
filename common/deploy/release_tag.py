@@ -258,6 +258,70 @@ def cut(decision: Decision, message: str, root: Path, runner: Runner) -> None:
         raise
 
 
+def revert_app_pins(
+    target_tag: str,
+    *,
+    root: Path = REPO_ROOT,
+    runner: Runner = subprocess.run,
+    write: bool = False,
+) -> tuple[dict[str, tuple[str, str]], str]:
+    """Compute (and optionally write) a forward-revert of App pins to a prod-verified tag.
+
+    Verifies that both ``refs/tags/<target_tag>`` and ``refs/tags/production/<target_tag>``
+    exist on ``origin`` before reading ``harness/repos.yaml`` from the target release tag.
+    """
+    if not RELEASE_TAG_RE.fullmatch(target_tag):
+        raise ValueError(f"invalid release tag {target_tag!r} (expected vX.Y.Z)")
+    marker_ref = f"refs/tags/production/{target_tag}"
+    release_ref = f"refs/tags/{target_tag}"
+    out = _git(
+        runner,
+        root,
+        "ls-remote",
+        ORIGIN,
+        release_ref,
+        f"{release_ref}^{{}}",
+        marker_ref,
+    )
+    found_refs = {line.split()[1]: line.split()[0] for line in out.splitlines() if line}
+    if release_ref not in found_refs:
+        raise ValueError(f"{target_tag} does not exist on {ORIGIN}")
+    if marker_ref not in found_refs:
+        raise ValueError(
+            f"{target_tag} lacks {marker_ref}; only production-verified releases may be revert targets"
+        )
+    _git(runner, root, "fetch", "--quiet", "--no-tags", ORIGIN, release_ref)
+    target_rev = found_refs.get(f"{release_ref}^{{}}", found_refs[release_ref])
+    target_pins = _app_pins(runner, root, target_rev)
+    import yaml
+
+    from common.deploy.yaml_text import safe_load_text
+
+    rel_path = HARNESS_REPOS_YAML.relative_to(REPO_ROOT).as_posix()
+    current_data = safe_load_text(
+        yaml, (Path(root) / rel_path).read_text(encoding="utf-8")
+    )
+    current_pins = parse_repos_yaml_release_tags(
+        current_data if isinstance(current_data, Mapping) else None
+    )
+    diff = {
+        svc: (cur_pin, target_pins[svc])
+        for svc, cur_pin in sorted(current_pins.items())
+        if svc in target_pins and cur_pin != target_pins[svc]
+    }
+    if not diff:
+        return {}, f"release tag: revert-none: {rel_path} already matches {target_tag}"
+    summary = ", ".join(f"{svc} {cur} -> {tgt}" for svc, (cur, tgt) in diff.items())
+    if write:
+        from common.deploy.pin_sync_bot import update_repos_yaml_release_tags
+
+        update_repos_yaml_release_tags(
+            Path(root), {svc: tgt for svc, (_cur, tgt) in diff.items()}
+        )
+        return diff, f"release tag: reverted {rel_path} to {target_tag}: {summary}"
+    return diff, f"release tag: revert-plan to {target_tag}: {summary}"
+
+
 def _terminate(signum: int, _frame: object) -> None:
     """SIGTERM as an exception, so ``cut`` deletes the tag of this run before the exit."""
     raise SystemExit(128 + signum)
@@ -280,7 +344,28 @@ def main(
         action="store_true",
         help="hold with exit 3 if a production operation job is in progress",
     )
+    parser.add_argument(
+        "--revert-to",
+        default="",
+        metavar="TAG",
+        help="plan (or with --write apply) a forward-revert of App release pins to production-verified TAG",
+    )
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="with --revert-to, write the reverted App release pins into harness/repos.yaml",
+    )
     args = parser.parse_args(argv)
+    if args.revert_to:
+        try:
+            _diff, msg = revert_app_pins(
+                args.revert_to, root=root, runner=runner, write=args.write
+            )
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            print(f"release tag: revert failed: {exc}")
+            return EXIT_UNREADABLE
+        print(msg)
+        return EXIT_OK
     moment = now()
     try:
         if args.skip_if_prod_active or prod_active is not None:

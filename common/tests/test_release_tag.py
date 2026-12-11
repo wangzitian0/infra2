@@ -348,3 +348,89 @@ def test_skip_if_prod_active_flag_uses_runner_and_handles_timeout(
     )
     assert rc_exc == 4
     assert "release tag: unreadable:" in capsys.readouterr().out
+
+
+def _seed_repos_yaml(root) -> str:
+    content = (
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    # comment kept\n"
+        "    release_tag: v0.3.39\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.3.58\n"
+    )
+    path = root / "harness" / "repos.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return content
+
+
+def test_revert_app_pins_refuses_tag_without_production_marker(
+    tmp_path, capsys
+) -> None:
+    _seed_repos_yaml(tmp_path)
+
+    def runner(argv, **_kwargs):
+        assert argv[:3] == ["git", "ls-remote", "origin"]
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            f"{TAG_OBJECT}\trefs/tags/v4.10.14\n{OLD}\trefs/tags/v4.10.14^{{}}\n",
+            "",
+        )
+
+    rc = release_tag.main(["--revert-to", "v4.10.14"], root=tmp_path, runner=runner)
+    assert rc == 4
+    assert "lacks refs/tags/production/v4.10.14" in capsys.readouterr().out
+
+
+def test_revert_app_pins_dry_run_and_write_preserves_comments(tmp_path, capsys) -> None:
+    original = _seed_repos_yaml(tmp_path)
+    target_yaml = (
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.3.35\n"
+        "  - id: truealpha\n"
+        "    role: external-application\n"
+        "    release_tag: v0.3.56\n"
+    )
+
+    def runner(argv, **_kwargs):
+        if argv[1] == "ls-remote":
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                (
+                    f"{TAG_OBJECT}\trefs/tags/v4.10.6\n"
+                    f"{OLD}\trefs/tags/v4.10.6^{{}}\n"
+                    f"{OLD}\trefs/tags/production/v4.10.6\n"
+                ),
+                "",
+            )
+        if argv[1] == "fetch":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1] == "show":
+            assert argv[2] == f"{OLD}:harness/repos.yaml"
+            return subprocess.CompletedProcess(argv, 0, target_yaml, "")
+        raise AssertionError(f"unexpected git call: {argv}")
+
+    rc_dry = release_tag.main(["--revert-to", "v4.10.6"], root=tmp_path, runner=runner)
+    assert rc_dry == 0
+    dry_out = capsys.readouterr().out
+    assert "revert-plan to v4.10.6" in dry_out
+    assert "finance_report/app v0.3.39 -> v0.3.35" in dry_out
+    assert (tmp_path / "harness/repos.yaml").read_text(encoding="utf-8") == original
+
+    rc_write = release_tag.main(
+        ["--revert-to", "v4.10.6", "--write"], root=tmp_path, runner=runner
+    )
+    assert rc_write == 0
+    write_out = capsys.readouterr().out
+    assert "reverted harness/repos.yaml to v4.10.6" in write_out
+    updated = (tmp_path / "harness/repos.yaml").read_text(encoding="utf-8")
+    assert "# comment kept" in updated
+    assert "release_tag: v0.3.35" in updated
+    assert "release_tag: v0.3.56" in updated
