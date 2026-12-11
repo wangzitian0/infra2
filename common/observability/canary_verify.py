@@ -503,32 +503,12 @@ def _status_probe_command(container: str) -> str:
     return _container_python(container, script)
 
 
-def _lines_for_environment(lines: tuple[Any, ...], environment: str) -> tuple[Any, ...]:
-    """Filter out ``not_yet_in_production`` Canary Apps when checking production."""
-    if environment not in ("prod", "production"):
-        return lines
-    from common.core.registry import service_attrs
-
-    attrs = service_attrs()
-    return tuple(
-        item
-        for item in lines
-        if not (
-            getattr(item, "is_app_path", False)
-            and (meta := attrs.get(item.service)) is not None
-            and meta.not_yet_in_production
-        )
-    )
-
-
-def _sdk_version_of_checkout(
-    root: Path, slot: str | None = None, *, environment: str = "staging"
-) -> str:
+def _sdk_version_of_checkout(root: Path, slot: str | None = None) -> str:
     """The Canary SDK of a checkout from ``canary_lines()``."""
     from common.deploy.canary_lines import canary_lines
 
     try:
-        lines = _lines_for_environment(canary_lines(root), environment)
+        lines = canary_lines(root)
     except ValueError:
         lines = ()
     if not lines:
@@ -546,15 +526,13 @@ def _sdk_version_at_ref(
     ref: str,
     runner,
     slot: str | None = None,
-    *,
-    environment: str = "staging",
 ) -> tuple[bool, str]:
     """``(found, version)`` of the Canary SDK at ``ref`` via ``canary_lines()``."""
     if not _git_commit_exists(root, ref, runner):
         return False, ""
     from common.deploy.canary_lines import canary_lines
 
-    lines = _lines_for_environment(canary_lines(root, ref=ref), environment)
+    lines = canary_lines(root, ref=ref)
     if not lines:
         return False, ""
     if slot:
@@ -647,16 +625,14 @@ def _resolve_locked_sdk_version(
         environment=environment, repo_root=root, runner=runner
     )
     if ref:
-        found, version_str = _sdk_version_at_ref(
-            root, ref, runner, slot=slot, environment=environment
-        )
+        found, version_str = _sdk_version_at_ref(root, ref, runner, slot=slot)
         if found and version_str:
             return version_str
     # Production never falls back to the checkout: its pin can be newer than the release
     # that production serves. An empty expected version fails the SDK check.
     if environment == "production":
         return ""
-    version_str = _sdk_version_of_checkout(root, slot=slot, environment=environment)
+    version_str = _sdk_version_of_checkout(root, slot=slot)
     if version_str:
         return version_str
     try:
@@ -1208,20 +1184,13 @@ def _evaluate_platform_deps(
 def _format_line_runtime_target(
     line: Any, environment: str
 ) -> tuple[str, str, str, str, str, str]:
-    if getattr(line, "is_app_path", False):
-        pg_role = f"{line.instance}_app"
-        pg_db = line.instance
-    else:
-        slot_suffix = line.instance.replace("-", "_")
-        pg_role = f"todo_{slot_suffix}_app"
-        pg_db = f"todo_{slot_suffix}"
     return (
         line.container(environment),
-        line.effective_telemetry_service,
-        line.public_host(environment),
+        line.telemetry_service,
+        line.host(environment),
         f"{environment}:{line.signal}",
-        pg_role,
-        pg_db,
+        f"{line.instance}_app",
+        line.instance,
     )
 
 
@@ -1252,9 +1221,9 @@ def _slot_runtime_target(
     if release_ref:
         if not _git_commit_exists(root, release_ref, subprocess.run):
             raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
-        lines = _lines_for_environment(canary_lines(root, ref=release_ref), environment)
+        lines = canary_lines(root, ref=release_ref)
     else:
-        lines = _lines_for_environment(canary_lines(root), environment)
+        lines = canary_lines(root)
     return _format_line_runtime_target(_select_line(lines, slot), environment)
 
 
@@ -1280,7 +1249,7 @@ def verify_canary(
     if expected_sdk is None:
         if effective_ref is not None:
             found_sdk, ref_sdk = _sdk_version_at_ref(
-                root, effective_ref, subprocess.run, slot=slot, environment=environment
+                root, effective_ref, subprocess.run, slot=slot
             )
             if not found_sdk or not ref_sdk:
                 raise ValueError(
@@ -1575,11 +1544,7 @@ def verify_canary(
     )
     from common.observability.openpanel import openpanel_env
 
-    openpanel_app = (
-        "platform/todo"
-        if container.startswith("platform-todo")
-        else container.removesuffix("-app-staging").removesuffix("-app")
-    )
+    openpanel_app = container.removesuffix("-app-staging").removesuffix("-app")
     openpanel_pillar = _evaluate_openpanel_pillar(
         sections=sections,
         installed_sdk=installed_sdk,
@@ -1649,7 +1614,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--slot",
         default=None,
-        help="Canary minor slot id (e.g. v4-14, v4-15; default: the slot of the newest SDK line)",
+        help="Canary App id (e.g. todo_v4_15; default: the Canary of the newest SDK line)",
     )
     parser.add_argument(
         "--all-slots",
@@ -1752,11 +1717,9 @@ def main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                     return 1
-                lines = _lines_for_environment(
-                    canary_lines(root, ref=effective_cli_ref), args.env
-                )
+                lines = canary_lines(root, ref=effective_cli_ref)
             else:
-                lines = _lines_for_environment(canary_lines(root), args.env)
+                lines = canary_lines(root)
 
             default_line = _select_line(lines, None).instance
             for item in lines:

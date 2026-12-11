@@ -162,10 +162,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [c.name for c in verify] == [line.check("canary_verify") for line in lines]
     assert all(c.ok for c in verify)
     # the result of the deploy on the public path comes last (#2194)
-    sso_lines = [line for line in lines if line.sso_host("staging")] or lines
-    assert (
-        loaded["operation"].checks[-1].name == f"{sso_lines[0].service}:public_ingress"
-    )
+    assert loaded["operation"].checks[-1].name == f"{lines[0].service}:public_ingress"
     assert loaded["operation"].checks[-1].ok is True
     assert loaded["operation"].checks[0].name == "hook_env"
     # the runner SDK check runs before the first deploy unit (#1822)
@@ -1234,8 +1231,12 @@ def _lines():
     from common.deploy.canary_lines import CanaryLine
 
     return (
-        CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "p-v4-15", "s15"),
-        CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "p-v4-14", "s14"),
+        CanaryLine(
+            "4.15", "4.15.5", "platform/todo", "v4-15", "p-v4-15", "s15", "t15", "d"
+        ),
+        CanaryLine(
+            "4.14", "4.14.4", "platform/todo", "v4-14", "p-v4-14", "s14", "t14", "d"
+        ),
     )
 
 
@@ -1874,8 +1875,7 @@ def test_a_red_public_ingress_after_the_deploy_fails_the_operation(
     loaded = StageRecord.from_dict(json.loads(operation.read_text()))
     last = loaded.checks[-1]
     lines = canary_lines()
-    sso_lines = [line for line in lines if line.sso_host("staging")] or lines
-    assert (last.name, last.ok) == (f"{sso_lines[0].service}:public_ingress", False)
+    assert (last.name, last.ok) == (f"{lines[0].service}:public_ingress", False)
     assert "502" in last.detail
     # The ingress check reads the lines of the release that the run deployed (#2239).
     assert seen_after == ["v3.1.23"]

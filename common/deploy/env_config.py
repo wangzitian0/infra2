@@ -468,12 +468,10 @@ def cors_allowed_origins(domain: str) -> list[str]:
             _append_origin(origins, f"https://{host}")
     for line in canary_lines():
         for env_name in ("staging", "production"):
-            for host in (line.host(env_name), line.sso_host(env_name)):
-                if not host:
-                    continue
-                if domain != "zitian.party" and host.endswith(".zitian.party"):
-                    host = host.removesuffix(".zitian.party") + f".{domain}"
-                _append_origin(origins, f"https://{host}")
+            host = line.host(env_name)
+            if domain != "zitian.party" and host.endswith(".zitian.party"):
+                host = host.removesuffix(".zitian.party") + f".{domain}"
+            _append_origin(origins, f"https://{host}")
     _append_origin(origins, _LOCAL_DEV_ORIGIN)
     return origins
 
