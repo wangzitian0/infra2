@@ -569,8 +569,6 @@ def staging_gates_verdict(
         skip_found = [
             check
             for record in records
-            if svc != "platform/todo"
-            or (bool(record.get("subject")) and record.get("subject") == f"tag:{ver}")
             for check in record.get("checks", ())
             if check.get("name") == f"{svc}:hash_skip"
             and str(check.get("detail") or "").startswith(f"[{ver}]")

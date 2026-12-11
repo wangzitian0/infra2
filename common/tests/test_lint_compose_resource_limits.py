@@ -150,7 +150,7 @@ def test_every_compose_spelling_is_discovered():
         "docker-compose.yml",
         "preview.compose.yaml",
     }
-    assert "platform/30.todo/preview.compose.yaml" in lint._tracked_composes()
+    assert "todo_v4_15/todo_v4_15/10.app/compose.yaml" in lint._tracked_composes()
 
 
 def test_the_real_repository_is_compliant_against_its_baseline():

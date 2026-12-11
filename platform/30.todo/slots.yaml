@@ -1,7 +1,0 @@
-slots:
-- slot: v4-14
-  version: 4.14.4
-  digest: sha256:f2f5cf2d98d43d260a81adda96573fce521fd580882ec325d6950678573465bd
-  database: todo_4_14
-  pg_role: todo_4_14_app
-  primary: false

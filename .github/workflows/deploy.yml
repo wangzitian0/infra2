@@ -8,7 +8,7 @@ name: Deploy (deploy_v2)
 #
 # This replaces the per-env App-repo bash (tools/dokploy_deploy.sh).
 #
-# No pre-deploy App canary (#1477): the Canary Todo (platform/30.todo) is the one Canary.
+# No pre-deploy App canary (#1477): the Canary App (todo_v4_15/app) is the one Canary.
 #
 # `check` runs the Preview check of one App main commit (`common/deploy/preview_train.py`, #2321).
 # `preview-train.yml` dispatches it.

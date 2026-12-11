@@ -20,7 +20,6 @@ from common.core._sdk_wire import sdk_version_from_lock_text
 from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
 from common.deploy.canary_lines import (
     APP_SDK_RANGE,
-    CANARY_SLOT_SERVICE,
     canary_lines,
     in_app_sdk_range,
     read_sdk_pin_verdicts,
@@ -49,8 +48,8 @@ STAGING_NIGHTLY_VERDICT_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
 
 
 def _canary_services_in_checkout(repo_root: Path | None = None) -> set[str]:
-    """Canary services defined in this checkout (`platform/todo` plus any Canary App rows)."""
-    services = {CANARY_SLOT_SERVICE}
+    """Canary App services defined in this checkout (``harness/apps.yaml``)."""
+    services: set[str] = set()
     root = repo_root or Path(__file__).resolve().parents[2]
     apps_yaml = root / "harness" / "apps.yaml"
     if apps_yaml.is_file():

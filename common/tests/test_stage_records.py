@@ -102,7 +102,7 @@ def _drive_staging_reconcile(
             for svc in (
                 sorted(services)
                 if services is not None
-                else ("platform/alerting", "platform/todo", "todo_v4_15/app")
+                else ("platform/alerting", "todo_v4_15/app")
             )
         ],
     )
@@ -153,9 +153,8 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     lines = canary_lines()
     tail = len(lines) + 1
     assert [(c.name, c.seconds) for c in loaded["operation"].checks][3:-tail] == [
-        ("staging:platform/alerting,platform/todo", 12.5),
+        ("staging:platform/alerting", 12.5),
         ("platform/alerting:smoke", 3.0),
-        ("platform/todo:smoke", 3.0),
         ("todo_v4_15/app:smoke", 3.0),
     ]
     # Each Canary line gets its own canary_verify check (#2239).
@@ -175,7 +174,6 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert loaded["operation"].checks[2].name == "canary_lines"
     assert [(c.name, c.seconds) for c in loaded["post"].checks] == [
         ("platform/alerting:staging_gate", 3.0),
-        ("platform/todo:staging_gate", 3.0),
         ("todo_v4_15/app:staging_gate", 3.0),
     ]
     # the gate hook records the version it checked: the production guard reads it back (#1563)
@@ -967,8 +965,7 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
     - `check_public_edge` of `pre` with no `after=` fails this test.
     - A `canary_verify` loop that reads the lines of the checkout fails this test.
     """
-    lines = canary_lines()
-    assert len(lines) >= 2, "the checkout must hold two Canary lines for this test"
+    lines = _lines()
     asked: list[str] = []
     edge: list[str] = []
     ingress: list[str] = []
@@ -977,6 +974,7 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
         asked.append(after)
         return lines[:1]  # the release holds one line; the checkout holds more
 
+    monkeypatch.setattr(reconcile, "canary_lines", lambda *_a, **_k: lines)
     monkeypatch.setattr(reconcile, "deployed_canary_lines", _release_lines)
     monkeypatch.setattr(
         reconcile,
@@ -1007,11 +1005,11 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
 @pytest.mark.parametrize(
     ("changed_file", "error"),
     [
-        ("platform/12.alerting/compose.yaml", ValueError("no slots.yaml")),
+        ("platform/12.alerting/compose.yaml", ValueError("no harness/apps.yaml")),
         # No Canary deploy: `public_ingress` still reads the lines after this deploy.
         (
             "finance_report/finance_report/01.postgres/compose.yaml",
-            ValueError("no slots.yaml"),
+            ValueError("no harness/apps.yaml"),
         ),
         # A git read that does not end is an unreadable manifest too.
         ("platform/12.alerting/compose.yaml", subprocess.TimeoutExpired("git", 30)),
@@ -1021,10 +1019,10 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
 def test_an_unreadable_slot_manifest_stops_the_operation_before_the_deploy(
     monkeypatch, tmp_path, changed_file, error
 ) -> None:
-    """A release with no readable slot manifest fails `canary_lines` and deploys nothing (#2239).
+    """A release with no readable Canary manifest fails `canary_lines` and deploys nothing (#2239).
 
     ### Mutation evidence
-    - A `canary_lines` check that runs only when `platform/todo` deploys fails the second case.
+    - A `canary_lines` check that runs only when Canary deploys fails the second case.
     - A deploy command before the checks fails `deployed == []`.
     - A check that catches only `ValueError` raises the git error, not `SystemExit`, in the last two cases.
     """
@@ -1303,21 +1301,6 @@ def test_a_tag_with_a_post_record_gets_no_operation_read() -> None:
     )
     assert _proof(gh, ["4.15.5"])["4.15.5"][0] is True
     assert gh.run_reads == 1
-
-
-def test_records_before_the_line_checks_map_through_their_sdk_unit() -> None:
-    """Records written before #2239 slice 4 name no line; their ``sdk:`` unit names it."""
-    gh = _CountingGitHub()
-    legacy = _line_record("v1.0.4", {"platform/todo:staging_gate": True}, run=104)
-    legacy["units"] = ["platform/todo", "sdk:4.14.4"]
-    gh.add(legacy, run=104)
-    found = _proof(gh, ["4.14.4", "4.15.5"])
-    assert found["4.14.4"][0] is True, found
-    assert found["4.15.5"][0] is False, found
-    assert (
-        "no Staging record holds a staging_gate of Canary line 4.15"
-        in (found["4.15.5"][1])
-    )
 
 
 def test_a_fork_record_and_a_schedule_record_never_decide() -> None:
@@ -1927,13 +1910,13 @@ def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
     outcomes = reconcile.deploy_outcomes_from_results(
         [
             {
-                "service": "platform/alerting,platform/todo",
+                "service": "platform/alerting,platform/portal",
                 "returncode": 0,
                 "stdout": json.dumps(
                     {
                         "results": [
                             {"service": "platform/alerting", "action": "deployed"},
-                            {"service": "platform/todo", "action": "skipped"},
+                            {"service": "platform/portal", "action": "skipped"},
                         ]
                     }
                 ),
@@ -1952,7 +1935,7 @@ def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
     )
     assert outcomes == {
         "platform/alerting": "deployed",
-        "platform/todo": "skipped",
+        "platform/portal": "skipped",
         "truealpha/app": "skipped",
         "finance_report/app": "failed",
     }
@@ -1961,7 +1944,7 @@ def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
 def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#2193/#2262/#2265: an App with unchanged pin hash-skips in post, while platform/todo never skips."""
+    """#2193/#2262/#2265: an App with unchanged pin hash-skips in post, while Canary never skips."""
     records = tmp_path / "records"
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
@@ -2014,13 +1997,13 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         "run_canary_reality_gate",
         lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.8)"),
     )
-    hook_calls: list[tuple[list[str], str, bool]] = []
+    hook_calls: list[tuple[list[str], str]] = []
 
-    def _post_hook(_plan, applied, *, slot, services=None, canary_deployed=True, **_kw):
+    def _post_hook(_plan, applied, *, slot, services=None, **_kw):
         target_svcs = sorted(
             services if services is not None else reconcile.applied_services(applied)
         )
-        hook_calls.append((target_svcs, slot, canary_deployed))
+        hook_calls.append((target_svcs, slot))
         return [
             {
                 "service": svc,
@@ -2048,8 +2031,8 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     hook_calls.clear()
     assert reconcile.main(["--phase", "post", *common_argv]) == 0
 
-    # finance_report/app was hash-skipped in post, while both Canary lines still ran staging_gate (#2265/#2239).
-    assert hook_calls == [(["platform/todo", "todo_v4_15/app"], "staging_gate", False)]
+    # finance_report/app was hash-skipped in post, while Canary still ran staging_gate (#2265/#2239).
+    assert hook_calls == [(["todo_v4_15/app"], "staging_gate")]
 
     op_rec = StageRecord.from_dict(
         json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
@@ -2067,7 +2050,6 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         by_name["finance_report/app:hash_skip"].detail
         == "[v0.3.25] unchanged config/image hash; deploy and gate skipped"
     )
-    assert by_name["platform/todo:staging_gate"].ok is True
     assert by_name["todo_v4_15/app:staging_gate"].ok is True
     assert post_rec.uncovered == ()
 
@@ -2100,8 +2082,8 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
     )
     assert (
         reconcile._service_hash_skip_allowed(
-            "platform/todo",
-            outcomes={"platform/todo": "skipped"},
+            "todo_v4_15/app",
+            outcomes={"todo_v4_15/app": "skipped"},
             train=train,
             after="v0.0.1-nonexistent-tag",
             repo_root=ROOT,
@@ -2140,8 +2122,8 @@ def test_canary_never_hash_skips_even_when_manifests_match(monkeypatch) -> None:
     )
     assert (
         reconcile._service_hash_skip_allowed(
-            "platform/todo",
-            outcomes={"platform/todo": "skipped"},
+            "todo_v4_15/app",
+            outcomes={"todo_v4_15/app": "skipped"},
             train=train,
             after="v9.9.2",
             repo_root=ROOT,
@@ -2265,70 +2247,17 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     )
     assert ok_match is True and "truealpha/app@v0.3.20" in detail_match
 
-    # 1c. platform/todo requires BOTH subject == tag:<ver> (non-empty) AND detail starting with [<ver>]
-    for bad_todo_rec in (
-        {
-            "subject": "",
-            "checks": [
-                {
-                    "name": "platform/todo:hash_skip",
-                    "ok": True,
-                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
-                }
-            ],
-        },
-        {
-            "subject": "tag:v3.2.99",
-            "checks": [
-                {
-                    "name": "platform/todo:hash_skip",
-                    "ok": True,
-                    "detail": f"[v3.2.99] {reconcile.HASH_SKIP_DETAIL}",
-                }
-            ],
-        },
-        {
-            "subject": "tag:v3.2.100",
-            "checks": [
-                {
-                    "name": "platform/todo:hash_skip",
-                    "ok": True,
-                    "detail": reconcile.HASH_SKIP_DETAIL,
-                }
-            ],
-        },
-    ):
-        ok_bad, _ = stage_records.staging_gates_verdict(
-            [bad_todo_rec], {"platform/todo": "v3.2.100"}
-        )
-        assert ok_bad is False
-
-    good_todo_rec = {
-        "subject": "tag:v3.2.100",
-        "checks": [
-            {
-                "name": "platform/todo:hash_skip",
-                "ok": True,
-                "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
-            }
-        ],
-    }
-    ok_todo, detail_todo = stage_records.staging_gates_verdict(
-        [good_todo_rec], {"platform/todo": "v3.2.100"}
-    )
-    assert ok_todo is True and "platform/todo@v3.2.100" in detail_todo
-
     # 2. The proof scan reads past the hash_skip of v3.2.100 to the gate of v3.2.98
     gh = FakeGitHub()
     gh.add(
         {
             **_record(subject="tag:v3.2.98", run=98),
-            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "units": ["infra:todo_v4_15/app"],
             "checks": [
                 {
-                    "name": "platform/todo:staging_gate",
+                    "name": "todo_v4_15/app:staging_gate#4.15.2",
                     "ok": True,
-                    "detail": "[v3.2.98] ok",
+                    "detail": "[v4.15.2] ok",
                     "seconds": 12.0,
                 }
             ],
@@ -2339,12 +2268,12 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     gh.add(
         {
             **_record(subject="tag:v3.2.100", run=100),
-            "units": ["infra:platform/todo", "sdk:4.15.2"],
+            "units": ["infra:todo_v4_15/app"],
             "checks": [
                 {
-                    "name": "platform/todo:hash_skip",
+                    "name": "todo_v4_15/app:hash_skip",
                     "ok": True,
-                    "detail": f"[v3.2.100] {reconcile.HASH_SKIP_DETAIL}",
+                    "detail": f"[v4.15.2] {reconcile.HASH_SKIP_DETAIL}",
                     "seconds": 0.0,
                 }
             ],

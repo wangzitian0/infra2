@@ -2086,27 +2086,26 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
 def test_legacy_public_ingress_service_resolves_newest_canary_without_deploy_import(
     tmp_path: Path,
 ) -> None:
-    """Resolve newest Canary service from harness/apps.yaml + repos.yaml + slots.yaml."""
+    """Resolve newest Canary service from harness/apps.yaml + repos.yaml."""
     from common.observability import page_dedup
 
-    assert page_dedup._legacy_public_ingress_service(tmp_path) == "platform/todo"
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_15/app"
 
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness" / "apps.yaml").write_text(
-        "schema_version: 1\napps:\n  - id: todo_v4_15\n    release_line: v4.15\n",
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_14\n    release_line: v4.14\n"
+        "  - id: todo_v4_15\n    release_line: v4.15\n",
         encoding="utf-8",
     )
     (tmp_path / "harness" / "repos.yaml").write_text(
         "repositories:\n"
         "  - id: infra2-sdk\n"
         "    app_releases:\n"
+        "      todo_v4_14/app:\n"
+        "        release_tag: v4.14.4\n"
         "      todo_v4_15/app:\n"
         "        release_tag: v4.15.1\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "platform" / "30.todo").mkdir(parents=True)
-    (tmp_path / "platform" / "30.todo" / "slots.yaml").write_text(
-        "slots:\n  - slot: v4-14\n    version: 4.14.4\n",
         encoding="utf-8",
     )
     assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_15/app"

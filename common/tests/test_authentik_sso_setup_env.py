@@ -675,7 +675,7 @@ def test_create_proxy_app_exits_nonzero_when_a_final_step_fails(
 
 
 @pytest.mark.parametrize(
-    "rel", ["platform/30.todo/deploy.py", "platform/21.portal/deploy.py"]
+    "rel", ["todo_v4_15/todo_v4_15/10.app/deploy.py", "platform/21.portal/deploy.py"]
 )
 @pytest.mark.parametrize("failing_step", [0, 1, 2])
 def test_sso_setup_stops_and_exits_nonzero_on_failed_step(
@@ -706,9 +706,7 @@ def test_sso_setup_stops_and_exits_nonzero_on_failed_step(
     assert commands == steps[: failing_step + 1]
 
 
-@pytest.mark.parametrize(
-    "rel", ["platform/30.todo/deploy.py", "platform/21.portal/deploy.py"]
-)
+@pytest.mark.parametrize("rel", ["platform/21.portal/deploy.py"])
 def test_sso_setup_exits_nonzero_without_internal_domain(rel, monkeypatch):
     mod = _load("sso_nodomain_" + rel.split("/")[1].replace(".", "_"), rel)
     commands = []

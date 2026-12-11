@@ -79,7 +79,6 @@ services:
       - tools/sdk_requirement.py
       - harness/apps.yaml
       - platform/*/deploy.py
-      - platform/30.todo/slots.yaml
       - finance_report/finance_report/*/deploy.py
       - truealpha/truealpha/*/deploy.py
       - todo_v4_15/todo_v4_15/*/deploy.py
@@ -115,15 +114,6 @@ services:
       - todo_v4_15/todo_v4_15/*/deploy.py
       - finance_report/finance_report/observability/dashboard.json
       - truealpha/truealpha/observability/dashboard.json
-
-  platform/todo:
-    # Canary Todo gates platform/, shared deploy/security/observability modules, and uv.lock (#1647).
-    depends_on:
-      - platform/**
-      - common/deploy/**
-      - common/security/**
-      - common/observability/**
-      - uv.lock
 
   todo_v4_15/app:
     # Canary App v4.15 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).

@@ -3,7 +3,7 @@ name: Apply Observability (alerts + dashboard) IaC
 run-name: Apply Observability (${{ inputs.mode }} ${{ github.ref_name }})
 
 # Manual workflow_dispatch apply for SigNoz alert/dashboard definitions across
-# registered catalogs (finance_report, truealpha, platform/30.todo, standard rules).
+# registered catalogs (finance_report, truealpha, todo_v4_15, standard rules).
 # Idempotent (apply tasks look up by name/title), so re-runs are safe.
 #
 # Required secret: SIGNOZ_API_KEY (a SigNoz ADMIN api key; read by the apply path
@@ -74,7 +74,7 @@ jobs:
               exit 1
             fi
             prod_tag="${marker#production/}"
-            if ! git diff --quiet "${prod_tag}" HEAD -- platform/12.alerting common/alerting common/observability_dashboards.py common/observability/apply_tasks.py common/signoz_alert_rule_probe.py tools/signoz_alert_rule_probe.py platform/30.todo/alert_rules.json platform/30.todo/dashboard.json harness/apps.yaml ':(glob)*/*/observability/**'; then
+            if ! git diff --quiet "${prod_tag}" HEAD -- platform/12.alerting common/alerting common/observability_dashboards.py common/observability/apply_tasks.py common/signoz_alert_rule_probe.py tools/signoz_alert_rule_probe.py harness/apps.yaml ':(glob)*/*/observability/**'; then
               echo "::error::Alerting/observability code changed since ${prod_tag}; promote platform-alerting to production before applying observability rules."
               exit 1
             fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Canary Todo Multi-Pillar Touch Reality Physical Verification Tool.
 
-Verifies the physical execution state of Canary Todo (platform/30.todo) across:
+Verifies the physical execution state of Canary Todo (todo_v4_15/app) across:
   1. SDK Version & Endpoints: /api/health sdk_version and /api/canary/status
   2. Telemetry (Tracking): SigNoz ClickHouse traces and custom metrics, scoped to env
   3. Logs: SigNoz ClickHouse structured logs, scoped to the environment
@@ -503,31 +503,6 @@ def _status_probe_command(container: str) -> str:
     return _container_python(container, script)
 
 
-def _parse_canary_sdk_version_from_compose_text(
-    compose_text: str, slot: str | None = None
-) -> str:
-    """SDK version of the Canary image pin (common/deploy/canary_pin.py), or "" (infra2-sdk#247)."""
-    from common.deploy.canary_pin import (
-        _PIN_RE,
-        CanaryPinError,
-        canary_image_from_compose_text,
-    )
-
-    if slot:
-        import yaml
-
-        data = yaml.safe_load(compose_text) or {}
-        service = (data.get("services") or {}).get(f"todo-{slot}")
-        if not isinstance(service, dict):
-            return ""
-        match = _PIN_RE.match(str(service.get("image") or ""))
-        return match["version"] if match else ""
-    try:
-        return canary_image_from_compose_text(compose_text)[1]
-    except (CanaryPinError, AttributeError, TypeError):
-        return ""
-
-
 def _lines_for_environment(lines: tuple[Any, ...], environment: str) -> tuple[Any, ...]:
     """Filter out ``not_yet_in_production`` Canary Apps when checking production."""
     if environment not in ("prod", "production"):
@@ -549,26 +524,21 @@ def _lines_for_environment(lines: tuple[Any, ...], environment: str) -> tuple[An
 def _sdk_version_of_checkout(
     root: Path, slot: str | None = None, *, environment: str = "staging"
 ) -> str:
-    """The Canary SDK of a checkout: canary_lines() first, then compose image pin fallback."""
+    """The Canary SDK of a checkout from ``canary_lines()``."""
     from common.deploy.canary_lines import canary_lines
 
     try:
         lines = _lines_for_environment(canary_lines(root), environment)
     except ValueError:
         lines = ()
-    if lines:
-        if slot:
-            for item in lines:
-                if item.instance == slot:
-                    return item.version
-            return ""
-        return lines[0].version
-    compose = root / "platform/30.todo/compose.yaml"
-    if not compose.exists():
+    if not lines:
         return ""
-    return _parse_canary_sdk_version_from_compose_text(
-        compose.read_text(encoding="utf-8"), slot=slot
-    )
+    if slot:
+        for item in lines:
+            if item.instance == slot:
+                return item.version
+        return ""
+    return lines[0].version
 
 
 def _sdk_version_at_ref(
@@ -579,47 +549,20 @@ def _sdk_version_at_ref(
     *,
     environment: str = "staging",
 ) -> tuple[bool, str]:
-    """``(found, version)`` of the Canary SDK at ``ref``: canary_lines() or compose pin."""
-    if runner is subprocess.run and _git_commit_exists(root, ref, runner):
-        from common.deploy.canary_lines import canary_lines
-
-        try:
-            lines = _lines_for_environment(canary_lines(root, ref=ref), environment)
-        except ValueError:
-            lines = ()
-        if lines:
-            if slot:
-                for item in lines:
-                    if item.instance == slot:
-                        return True, item.version
-                return False, ""
-            return True, lines[0].version
-    if slot:
-        slots_blob = runner(
-            ["git", "-C", str(root), "show", f"{ref}:platform/30.todo/slots.yaml"],
-            capture_output=True,
-            text=True,
-        )
-        if slots_blob.returncode == 0:
-            import yaml
-
-            doc = yaml.safe_load(slots_blob.stdout) or {}
-            for entry in doc.get("slots") or ():
-                if (
-                    isinstance(entry, dict)
-                    and entry.get("slot") == slot
-                    and entry.get("version")
-                ):
-                    return True, str(entry["version"])
-    compose = runner(
-        ["git", "-C", str(root), "show", f"{ref}:platform/30.todo/compose.yaml"],
-        capture_output=True,
-        text=True,
-    )
-    if compose.returncode != 0:
+    """``(found, version)`` of the Canary SDK at ``ref`` via ``canary_lines()``."""
+    if not _git_commit_exists(root, ref, runner):
         return False, ""
-    version = _parse_canary_sdk_version_from_compose_text(compose.stdout, slot=slot)
-    return (bool(version) if slot else True), version
+    from common.deploy.canary_lines import canary_lines
+
+    lines = _lines_for_environment(canary_lines(root, ref=ref), environment)
+    if not lines:
+        return False, ""
+    if slot:
+        for item in lines:
+            if item.instance == slot:
+                return True, item.version
+        return False, ""
+    return True, lines[0].version
 
 
 def _git_commit_exists(root: Path, ref: str, runner) -> bool:
@@ -638,76 +581,6 @@ def _git_commit_exists(root: Path, ref: str, runner) -> bool:
         text=True,
     )
     return res.returncode == 0
-
-
-def _slots_at_ref(
-    root: Path, ref: str, runner=subprocess.run
-) -> tuple[bool, tuple[Any, ...]]:
-    """Return ``(ref_exists, slots)`` loaded from ``platform/30.todo/slots.yaml`` at ``ref``."""
-    from common.deploy.canary_pin import (
-        CANARY_COMPOSE_REL,
-        CANARY_SLOTS_REL,
-        CanaryPinError,
-        slots_from_yaml_text,
-    )
-
-    if not _git_commit_exists(root, ref, runner):
-        return False, ()
-    has_slots = runner(
-        ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{CANARY_SLOTS_REL}"],
-        capture_output=True,
-        text=True,
-    )
-    if has_slots.returncode != 0:
-        return True, ()
-    blob = runner(
-        ["git", "-C", str(root), "show", f"{ref}:{CANARY_SLOTS_REL}"],
-        capture_output=True,
-        text=True,
-    )
-    if blob.returncode != 0:
-        raise CanaryPinError(f"failed reading {CANARY_SLOTS_REL} at {ref}")
-    slots = slots_from_yaml_text(blob.stdout)
-    has_compose = runner(
-        ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{CANARY_COMPOSE_REL}"],
-        capture_output=True,
-        text=True,
-    )
-    if has_compose.returncode == 0:
-        cblob = runner(
-            ["git", "-C", str(root), "show", f"{ref}:{CANARY_COMPOSE_REL}"],
-            capture_output=True,
-            text=True,
-        )
-        if cblob.returncode != 0:
-            raise CanaryPinError(f"failed reading {CANARY_COMPOSE_REL} at {ref}")
-        try:
-            compose_data = safe_load_text(yaml, cblob.stdout) or {}
-        except yaml.YAMLError as exc:
-            raise CanaryPinError(
-                f"{CANARY_COMPOSE_REL} at {ref} invalid YAML: {exc}"
-            ) from exc
-        if not isinstance(compose_data, dict):
-            raise CanaryPinError(
-                f"{CANARY_COMPOSE_REL} at {ref} must be a YAML mapping"
-            )
-        services = compose_data.get("services") or {}
-        if not isinstance(services, dict):
-            raise CanaryPinError(
-                f"{CANARY_COMPOSE_REL} at {ref} invalid services mapping"
-            )
-        for item in slots:
-            svc = services.get(item.compose_service)
-            if not isinstance(svc, dict):
-                raise CanaryPinError(
-                    f"{CANARY_COMPOSE_REL} at {ref} missing slot service {item.compose_service!r}"
-                )
-            if str(svc.get("image") or "") != item.image:
-                raise CanaryPinError(
-                    f"{CANARY_COMPOSE_REL} at {ref} service {item.compose_service!r} "
-                    f"image {svc.get('image')!r} != {item.image!r} from {CANARY_SLOTS_REL}"
-                )
-    return True, slots
 
 
 def _resolve_served_release_ref(
@@ -766,9 +639,8 @@ def _resolve_locked_sdk_version(
 ) -> str:
     """The SDK version the deployed Canary must run (#1289, infra2-sdk#247).
 
-    It reads the release that the environment serves: the Canary image pin of
-    ``platform/30.todo/compose.yaml`` (or the selected ``slot`` in
-    ``platform/30.todo/slots.yaml``). Every release since #247 pins the image there.
+    It reads the release that the environment serves from ``harness/apps.yaml`` and
+    ``harness/repos.yaml`` via ``canary_lines()``.
     """
     root = repo_root or Path(__file__).resolve().parents[2]
     ref = _resolve_served_release_ref(
@@ -1361,8 +1233,7 @@ def _slot_runtime_target(
     from common.deploy.canary_lines import canary_lines
 
     if release_ref:
-        found_ref, _ = _slots_at_ref(root, release_ref)
-        if not found_ref:
+        if not _git_commit_exists(root, release_ref, subprocess.run):
             raise ValueError(f"Cannot resolve canary release_ref {release_ref!r}")
         lines = _lines_for_environment(canary_lines(root, ref=release_ref), environment)
     else:
@@ -1456,14 +1327,12 @@ def verify_canary(
                 f"are not {want!r}"
             )
 
-    from common.deploy.canary_pin import slot_service_version
-
     # Without an observed version, the first safe fallback scopes the queries. The slot of
     # `expected_sdk` writes `v<version>`; the commit SHA that the train gives as
     # `expected_version` is on no Canary metric or GenAI span (#2218).
     observed = observed_version.strip() if isinstance(observed_version, str) else ""
     candidates = ([observed] if health_ok and observed != "unknown" else []) + [
-        slot_service_version(expected_sdk) if expected_sdk else "",
+        f"v{expected_sdk}" if expected_sdk else "",
         (expected_version or "").strip(),
     ]
     telemetry_version: str | None = next(
@@ -1782,7 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--release-ref",
         default=None,
-        help="Git ref whose platform/30.todo/slots.yaml defines expected slots",
+        help="Git ref whose harness/apps.yaml and harness/repos.yaml define expected Canary lines",
     )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -1850,8 +1719,7 @@ def main(argv: list[str] | None = None) -> int:
 
             root = Path(__file__).resolve().parents[2]
             if effective_cli_ref is not None:
-                found_ref, _ = _slots_at_ref(root, effective_cli_ref)
-                if not found_ref:
+                if not _git_commit_exists(root, effective_cli_ref, subprocess.run):
                     print(
                         f"ERROR: cannot resolve release_ref {effective_cli_ref!r}",
                         file=sys.stderr,

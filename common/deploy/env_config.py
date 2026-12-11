@@ -315,22 +315,6 @@ def _app_preview_configs() -> dict[str, PreviewServiceConfig]:
 
 _PREVIEW_SERVICE_CONFIGS: dict[str, PreviewServiceConfig] = {
     **_app_preview_configs(),
-    # T3a (#1647): the Canary Todo carries its own Redis, Postgres and S3 in the slot.
-    # The Preview reads no Vault: the render generates each secret below for the slot.
-    "platform/todo": PreviewServiceConfig(
-        project="platform",
-        slug_prefix="platform-todo-preview",
-        compose_path="platform/30.todo/preview.compose.yaml",
-        db_name="",
-        base_subdomain="todo",
-        throwaway_secrets=(
-            "REDIS_PASSWORD",
-            "POSTGRES_ADMIN_PASSWORD",
-            "TODO_POSTGRES_PASSWORD",
-            "S3_ACCESS_KEY",
-            "S3_SECRET_KEY",
-        ),
-    ),
 }
 
 

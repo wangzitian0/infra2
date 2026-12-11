@@ -59,7 +59,7 @@ _COMPOSE_GLOB = "*compose*.y*ml"
 # Prevents silent drop when a service directory is renamed without a dot,
 # `_SERVICE_ROOTS` is truncated, or bind mounts/contexts are rewritten to bare `${VAR}`.
 _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
-    "platform": (13, 120),
+    "platform": (11, 120),
     # finance_report and truealpha use x-infra2 + prebuilt GHCR images across all
     # stacks (including mode="preview" off 10.app/compose.yaml), leaving 3 compose
     # files per root and 0 local Dockerfile/template bind-mount inputs.

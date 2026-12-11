@@ -174,25 +174,6 @@ def test_vault_token_targets_includes_alerting_bridge(monkeypatch) -> None:
     )
 
 
-def test_vault_token_targets_includes_the_canary_todo(monkeypatch) -> None:
-    """#991: the canary renders its secrets through a vault-agent, so `setup-approle`
-    must find it. A service missing from this map answers "No matching AppRole targets"
-    (data_engine hit exactly that)."""
-    tasks, _exit_cls = _load_vault_tasks(monkeypatch)
-    targets = tasks._vault_token_targets(str(ROOT))
-
-    (todo,) = [
-        target
-        for target in targets
-        if target.project == "platform" and target.service == "todo"
-    ]
-    assert todo.service_dir == "30.todo"
-    assert todo.dokploy_project == "platform"
-    selected = tasks._select_token_targets(targets, "platform", "todo")
-    assert selected == [todo]
-    assert (ROOT / "platform" / todo.service_dir / "vault-policy.hcl").exists()
-
-
 @pytest.mark.parametrize(
     "source",
     [
@@ -424,7 +405,7 @@ def test_configure_dokploy_approle_makes_no_compose_for_a_service_that_is_not_an
 class FakeApproleVault:
     """A `c` for setup_approle. It records each Vault step in a shared event list."""
 
-    ROLE = "platform-production-todo"
+    ROLE = "todo_v4_15-production-app"
 
     def __init__(
         self,
@@ -512,7 +493,7 @@ def _run_setup_approle(
     refresh_ok: bool = True,
     deploy: bool = True,
 ):
-    """Run setup_approle for platform/todo against the fakes. Returns the Exit or None."""
+    """Run setup_approle for todo_v4_15/app against the fakes. Returns the Exit or None."""
     tasks, exit_cls = _load_vault_tasks(monkeypatch)
     monkeypatch.setenv("VAULT_ROOT_TOKEN", "root-token")
     monkeypatch.setattr(
@@ -533,7 +514,7 @@ def _run_setup_approle(
     monkeypatch.setattr(tasks, "_refresh_role_consumers", refresh)
     try:
         tasks.setup_approle.body(
-            vault, project="platform", service="todo", deploy=deploy
+            vault, project="todo_v4_15", service="app", deploy=deploy
         )
     except exit_cls as exc:
         return exc
@@ -553,7 +534,7 @@ def test_reissue_destroys_earlier_secret_ids_after_every_consumer_runs_the_new_o
     assert events == [
         "list",
         "issue",
-        "configure:todo:role-1:secret-new:platform",
+        "configure:app:role-1:secret-new:todo_v4_15",
         "refresh:role-1:secret-new",
         "destroy:secret_id_accessor=acc-old-1",
         "destroy:secret_id_accessor=acc-old-2",
@@ -625,7 +606,7 @@ def test_a_failed_destroy_exits_one_and_names_the_role(monkeypatch, capsys) -> N
     assert failure is not None and failure.code == 1
     assert "destroy:secret_id_accessor=acc-old-1" in events
     out = capsys.readouterr().out
-    assert "platform/todo: secret_id_destroy_failed" in out
+    assert "todo_v4_15/app: secret_id_destroy_failed" in out
     assert (
         f"{FakeApproleVault.ROLE}: failed to destroy secret id accessor acc-old-1"
         in out

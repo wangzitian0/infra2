@@ -1116,19 +1116,19 @@ def test_a_failed_deploy_restores_the_whole_compose_source():
         "composeId": "cmp-todo",
         "sourceType": "github",
         "composeFile": "",
-        "composePath": "platform/30.todo/compose.yaml",
+        "composePath": "platform/12.alerting/compose.yaml",
         "githubId": "gh-1",
         "repository": "infra2",
         "owner": "wangzitian0",
         "branch": "old_sha",
         "env": "IAC_DEPLOY_REF=old_sha\n",
-        "name": "todo",
+        "name": "alerting",
     }
     snapshot = source_snapshot(github_record)
     assert snapshot == {
         "source_type": "github",
         "compose_file": "",
-        "composePath": "platform/30.todo/compose.yaml",
+        "composePath": "platform/12.alerting/compose.yaml",
         "githubId": "gh-1",
         "repository": "infra2",
         "owner": "wangzitian0",
@@ -1290,8 +1290,8 @@ def test_verify_checkout_identity_routes_a_raw_stack_and_keeps_head_for_github(
 
 
 def test_the_real_todo_stack_is_raw_with_both_identity_labels() -> None:
-    """The real platform/30.todo deployer takes the raw proof, with both labels."""
-    todo = deployer_module.load_deployer_class("platform/todo")
+    """The real todo_v4_15/app deployer takes the raw proof, with both labels."""
+    todo = deployer_module.load_deployer_class("todo_v4_15/app")
     labels = todo._raw_identity_labels()
     assert labels is not None and len(labels) == 2
     assert {label.split("=")[0] for label in labels} == {
@@ -1491,8 +1491,8 @@ def test_the_real_todo_containers_set_configuration_sha256() -> None:
 
     from common.deploy.compose_compile import load_stack
 
-    todo = deployer_module.load_deployer_class("platform/todo")
-    platform_services = yaml.safe_load(load_stack(todo.compose_path).compiled)[
+    alerting = deployer_module.load_deployer_class("platform/alerting")
+    platform_services = yaml.safe_load(load_stack(alerting.compose_path).compiled)[
         "services"
     ]
     platform_carriers = {
@@ -1500,7 +1500,10 @@ def test_the_real_todo_containers_set_configuration_sha256() -> None:
         for name, spec in platform_services.items()
         if "CONFIGURATION_SHA256" in (spec.get("environment") or {})
     }
-    assert platform_carriers == {"todo-v4-14", "vault-agent"}
+    assert platform_carriers == {
+        "feishu-alert-bridge",
+        "vault-agent",
+    }
 
     app_todo = deployer_module.load_deployer_class("todo_v4_15/app")
     app_services = yaml.safe_load(load_stack(app_todo.compose_path).compiled)[

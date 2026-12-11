@@ -5,28 +5,15 @@ from __future__ import annotations
 import ast
 import json
 import re
-import shutil
 import subprocess
-import urllib.error
 from pathlib import Path
 
 import pytest
 
 import common.deploy.pin_sync_bot as pin_sync_bot
 import common.deploy.reconcile_iac_inputs as reconcile
-from common.deploy.canary_lines import canary_lines
-from common.deploy.canary_pin import (
-    CANARY_COMPOSE_RELS,
-    CANARY_SLOTS_REL,
-    CanaryImageMissing,
-)
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _newest_line_version(root: Path) -> str:
-    """The pin of the newest Canary line: the one pin that the SDK bot moves."""
-    return canary_lines(root)[0].version
 
 
 SHA = "a" * 40
@@ -423,221 +410,19 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
         )
 
 
-def test_sync_sdk_pins_never_moves_the_pin_down_and_skips_an_unpublished_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep current Canary SDK pin on older versions or unpublished images; raise on HTTP 5xx."""
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = _newest_line_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {})
-
-    def no_runner(*_a, **_k):
-        raise AssertionError("no git or gh call expected")
-
-    older = f"{major}.{minor - 1 if minor else 0}.{patch}" if minor else "0.0.1"
-    res = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=older,
-        verified_versions=set(),
-        digest_resolver=lambda _v: pytest.fail("no lookup for an older release"),
-        runner=no_runner,
-    )
-    assert res["needs_canary_bump"] is False
-
-    def not_yet(version: str) -> str:
-        raise CanaryImageMissing(version)
-
-    res = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=f"{major}.{minor}.{patch + 1}",
-        verified_versions=set(),
-        digest_resolver=not_yet,
-        runner=no_runner,
-    )
-    assert res["needs_canary_bump"] is True
-    assert res["canary_image_published"] is False and res["pr_created"] is False
-    assert _newest_line_version(tmp_path) == current
-
-    def server_error(version: str) -> str:
-        raise urllib.error.HTTPError("u", 503, "unavailable", None, None)
-
-    with pytest.raises(urllib.error.HTTPError):
-        pin_sync_bot.sync_sdk_pins(
-            tmp_path,
-            create_pr=True,
-            latest_sdk=f"{major}.{minor}.{patch + 1}",
-            verified_versions=set(),
-            digest_resolver=server_error,
-            runner=no_runner,
-        )
-
-
-def test_sync_sdk_pins_skips_scan_when_bumping_and_passes_wanted_when_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Read no stage record during a Canary bump; read the verdict of the target when current."""
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = _newest_line_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    newer = f"{major}.{minor}.{patch + 1}"
-    monkeypatch.setattr(
-        pin_sync_bot,
-        "APP_SOURCES",
-        {"finance_report/app": "w/f", "truealpha/app": "w/t"},
-    )
-    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
-
-    def fail_if_scanned(*_a, **_kw):
-        raise AssertionError("read_sdk_pin_verdicts must not be called during bump")
-
-    monkeypatch.setattr(pin_sync_bot, "read_sdk_pin_verdicts", fail_if_scanned)
-    res_bump = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=newer,
-        verified_versions=None,
-    )
-    assert res_bump["needs_canary_bump"] is True
-    assert res_bump["canary_verified"] is False
-    assert res_bump["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_bump["eligible_apps"] == []
-
-    calls: list[tuple[list[str], dict[str, object]]] = []
-
-    def fake_verdicts(versions, **kw):
-        calls.append((list(versions), kw))
-        return {current: (True, "proved")}
-
-    monkeypatch.setattr(pin_sync_bot, "read_sdk_pin_verdicts", fake_verdicts)
-    res_match = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=current,
-        verified_versions=None,
-    )
-    wanted = ([current], {"repo": "wangzitian0/infra2", "repo_root": tmp_path})
-    assert calls == [wanted]
-    assert res_match["needs_canary_bump"] is False
-    assert res_match["canary_verified"] is True
-    assert res_match["held_apps"] == []
-    assert res_match["eligible_apps"] == ["finance_report/app", "truealpha/app"]
-
-    monkeypatch.setattr(
-        pin_sync_bot,
-        "read_sdk_pin_verdicts",
-        lambda versions, **kw: (
-            calls.append((list(versions), kw)) or {current: (False, "red")}
-        ),
-    )
-    res_unverified = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=False,
-        latest_sdk=current,
-        verified_versions=None,
-    )
-    assert calls[-1] == wanted
-    assert res_unverified["canary_verified"] is False
-    assert res_unverified["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_unverified["eligible_apps"] == []
-
-
-def test_sync_sdk_pins_holds_app_prs_until_canary_verified(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Advance Canary image pin first and hold App bumps until Staging verifies the SDK."""
-    for rel in (CANARY_SLOTS_REL, *CANARY_COMPOSE_RELS):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    current = _newest_line_version(tmp_path)
-    major, minor, patch = (int(part) for part in current.split("."))
-    target = f"{major}.{minor}.{patch + 1}"
-    digest = "sha256:" + "b" * 64
-
-    calls: list[list[str]] = []
-
-    def _runner(cmd, **_kw):
-        argv = [str(item) for item in cmd]
-        calls.append(argv)
-        if argv == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
-        if argv[:3] == ["gh", "pr", "list"]:
-            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
-        if argv[:3] == ["gh", "pr", "create"]:
-            return subprocess.CompletedProcess(
-                argv,
-                0,
-                stdout="https://github.com/wangzitian0/infra2/pull/1800\n",
-                stderr="",
-            )
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        pin_sync_bot,
-        "APP_SOURCES",
-        {"finance_report/app": "w/f", "truealpha/app": "w/t"},
-    )
-    resolved: list[str] = []
-    res_held = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=f"v{target}",
-        verified_versions={current},
-        digest_resolver=lambda version: resolved.append(version) or digest,
-        runner=_runner,
-    )
-    assert res_held["needs_canary_bump"] is True
-    assert res_held["current_canary_sdk"] == current
-    assert res_held["canary_digest"] == digest
-    assert res_held["canary_verified"] is False
-    assert res_held["held_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_held["pr_created"] is True and res_held["pr_number"] == 1800
-    assert resolved == [target]
-    for rel in CANARY_COMPOSE_RELS:
-        assert f"infra2-canary-todo:v{target}@{digest}" in (tmp_path / rel).read_text()
-    assert _newest_line_version(tmp_path) == target
-    assert ["uv", "lock"] not in calls
-    added = [argv for argv in calls if argv[:2] == ["git", "add"]]
-    assert added and all(rel in added[0] for rel in CANARY_COMPOSE_RELS)
-
-    res_ready = pin_sync_bot.sync_sdk_pins(
-        tmp_path,
-        create_pr=True,
-        latest_sdk=target,
-        verified_versions={current, target},
-        digest_resolver=lambda _v: pytest.fail("no bump: no digest lookup"),
-        runner=_runner,
-    )
-    assert res_ready["needs_canary_bump"] is False
-    assert res_ready["canary_verified"] is True
-    assert res_ready["held_apps"] == []
-    assert res_ready["eligible_apps"] == ["finance_report/app", "truealpha/app"]
-    assert res_ready["pr_created"] is False
-
-
-def test_open_or_update_pr_shared_by_app_and_sdk_sync() -> None:
-    """Verify both sync_app_releases and sync_sdk_pins delegate PR creation to _open_or_update_pr."""
+def test_open_or_update_pr_used_by_app_sync() -> None:
+    """Verify sync_app_releases delegates PR creation to _open_or_update_pr."""
     source_path = ROOT / "common" / "deploy" / "pin_sync_bot.py"
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
     callees: dict[str, set[str]] = {}
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in (
-            "sync_app_releases",
-            "sync_sdk_pins",
-        ):
+        if isinstance(node, ast.FunctionDef) and node.name == "sync_app_releases":
             callees[node.name] = {
                 sub.func.id
                 for sub in ast.walk(node)
                 if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
             }
     assert "_open_or_update_pr" in callees["sync_app_releases"]
-    assert "_open_or_update_pr" in callees["sync_sdk_pins"]
 
 
 def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
@@ -762,7 +547,7 @@ def test_update_repos_yaml_release_tags_never_reads_a_tag_of_the_next_entry(
 def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """#2239 Slice 5: app_releases updates, release_line filtering, and sync_sdk_pins guard."""
+    """#2239 Slice 5: app_releases updates and release_line filtering."""
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
@@ -825,28 +610,6 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
         repo_root=tmp_path, services=("todo_v4_15/app",)
     )
     assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
-
-    from common.deploy.canary_lines import CanaryLine
-
-    monkeypatch.setattr(
-        pin_sync_bot,
-        "canary_lines",
-        lambda *_a, **_k: (
-            CanaryLine(
-                line="4.15",
-                version="4.15.10",
-                service="todo_v4_15/app",
-                instance="todo_v4_15",
-                container_prefix="todo_v4_15-app",
-                signal="todo-v4-15-app-http",
-                is_app_path=True,
-            ),
-        ),
-    )
-    sdk_res = pin_sync_bot.sync_sdk_pins(
-        repo_root=tmp_path, latest_sdk="v4.15.11", verified_versions={"4.15.11"}
-    )
-    assert sdk_res["needs_canary_bump"] is False
 
 
 def test_sync_app_releases_holds_canary_tag_newer_than_uv_lock(

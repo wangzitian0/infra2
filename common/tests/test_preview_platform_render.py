@@ -12,8 +12,6 @@ import re
 from pathlib import Path
 
 import pytest
-
-from common.deploy import canary_pin
 import yaml
 
 from common.deploy.steps import preview_slot as pl
@@ -21,17 +19,76 @@ from common.deploy.steps.preview_slot import (
     PreviewSlotDeps as PreviewDeps,
     PreviewSlotOptions as PreviewOptions,
 )
-from common.deploy.env_config import preview_service_config
-from common.deploy.platform_images import PLATFORM_IMAGES
+from common.deploy.env_config import PreviewServiceConfig, preview_service_config
 from common.tests.test_preview_lifecycle import FakeDokploy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FULL_SHA = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
-SERVICE = "platform/todo"
+SERVICE = "platform/demo"
+
+_SYNTHETIC_PREVIEW_COMPOSE = """\
+services:
+  todo:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.0
+    environment:
+      DATABASE_URL: postgresql://todo_app:${TODO_POSTGRES_PASSWORD}@platform-postgres${ENV_SUFFIX}:5432/postgres
+      REDIS_URL: redis://:${REDIS_PASSWORD}@platform-redis${ENV_SUFFIX}:6379/0
+      S3_ENDPOINT: http://platform-s3${ENV_SUFFIX}:9000
+"""
 
 
 @pytest.fixture(autouse=True)
-def _stub_resolver(monkeypatch):
+def _stub_resolver(request, monkeypatch, tmp_path: Path):
+    from common.deploy import deployer as deployer_mod, env_config
+
+    if "app_preview" not in request.node.name:
+        compose_rel = "platform/99.demo/preview.compose.yaml"
+        compose_file = tmp_path / compose_rel
+        compose_file.parent.mkdir(parents=True, exist_ok=True)
+        compose_file.write_text(_SYNTHETIC_PREVIEW_COMPOSE, encoding="utf-8")
+        monkeypatch.setattr("common.deploy.compose_compile.REPO_ROOT", tmp_path)
+        monkeypatch.setitem(
+            env_config._PREVIEW_SERVICE_CONFIGS,
+            SERVICE,
+            PreviewServiceConfig(
+                project="platform",
+                slug_prefix="platform-demo-preview",
+                compose_path=compose_rel,
+                db_name="",
+                base_subdomain="demo",
+                throwaway_secrets=(
+                    "REDIS_PASSWORD",
+                    "POSTGRES_ADMIN_PASSWORD",
+                    "TODO_POSTGRES_PASSWORD",
+                    "S3_ACCESS_KEY",
+                    "S3_SECRET_KEY",
+                ),
+            ),
+        )
+        orig_service_spec = pl.service_spec
+        monkeypatch.setattr(
+            pl,
+            "service_spec",
+            lambda s: (
+                orig_service_spec("platform/alerting")
+                if s == SERVICE
+                else orig_service_spec(s)
+            ),
+        )
+        orig_load_deployer = deployer_mod.load_deployer_class
+        monkeypatch.setattr(
+            deployer_mod,
+            "load_deployer_class",
+            lambda s: (
+                type(
+                    "StubDeployer",
+                    (),
+                    {"compose_env_overrides": staticmethod(lambda **_k: {})},
+                )
+                if s == SERVICE
+                else orig_load_deployer(s)
+            ),
+        )
     monkeypatch.setattr(pl, "resolve_to_sha", lambda code, repo=None: FULL_SHA)
     # Teardown always polls the inventory twice; no test waits for the backoff.
     monkeypatch.setattr(pl.time, "sleep", lambda _s: None)
@@ -68,7 +125,7 @@ def _render() -> tuple[NoVaultDokploy, dict[str, str]]:
 
 
 def _compose_text() -> str:
-    return (REPO_ROOT / preview_service_config(SERVICE).compose_path).read_text()
+    return _SYNTHETIC_PREVIEW_COMPOSE
 
 
 def test_todo_preview_render_holds_no_vault_path_no_approle_no_production_host():
@@ -86,7 +143,7 @@ def test_todo_preview_render_holds_no_vault_path_no_approle_no_production_host()
     text = yaml.safe_dump(parsed)
     assert not re.search(r"vault|approle|secret/data|ROLE_ID", text, re.IGNORECASE)
     services = parsed["services"]
-    assert {"todo", "redis", "postgres", "s3"} <= set(services)
+    assert "todo" in services
 
     # Every data host of the slot carries the slot suffix: none is a production or
     # staging container.
@@ -173,63 +230,3 @@ def test_teardown_reports_survivors_of_the_slot():
     )
     assert client.deleted == [("cmp-1", True)]
     assert result.containers_cleared is False
-
-
-def _services(path: str) -> dict:
-    """The deployed services: an x-infra2 file is compiled first (#1822 Slice 2)."""
-    from common.deploy.compose_compile import load_stack
-
-    return yaml.safe_load(load_stack(path).compiled)["services"]
-
-
-def test_slot_backing_services_use_the_platform_unit_images():
-    slot = _services("platform/30.todo/preview.compose.yaml")
-    assert (
-        slot["redis"]["image"]
-        == _services("platform/02.redis/compose.yaml")["redis"]["image"]
-    )
-    assert (
-        slot["postgres"]["image"]
-        == _services("platform/01.postgres/compose.yaml")["postgres"]["image"]
-    )
-    # The unit runs the GHCR image that CI builds from platform/03.s3/Dockerfile (#1822).
-    # The slot pins that same published image with no local Docker build context.
-    s3 = _services("platform/03.s3/compose.yaml")["s3"]
-    published = PLATFORM_IMAGES["s3"]
-    assert published.pin_re.match(s3["image"]), s3["image"]
-    assert "build" not in slot["s3"]
-    assert slot["s3"]["image"] == s3["image"]
-
-
-def test_slot_postgres_keeps_no_data_across_up():
-    postgres = _services("platform/30.todo/preview.compose.yaml")["postgres"]
-    assert "/var/lib/postgresql/data" in postgres["tmpfs"]
-    assert not postgres.get("volumes")
-
-
-def test_todo_template_composes_database_url_from_the_todo_password():
-    # One login: the URL in the template and in the slot names the role that the slot's
-    # Postgres creates and the host of that container.
-    slot_services = _services("platform/30.todo/preview.compose.yaml")
-    postgres = slot_services["postgres"]
-    (init,) = [part for part in postgres["command"] if "CREATE ROLE" in part]
-    # The image owns its schema: the init makes the login only, and the app migrates.
-    assert "CREATE TYPE" not in init and "CREATE TABLE" not in init
-    assert f"{canary_pin.SCHEMA_MIGRATION_STEP} && {canary_pin.APP_START}" in " ".join(
-        slot_services["todo"]["command"]
-    )
-    role = init.split("CREATE ROLE ", 1)[1].split(" ", 1)[0]
-    host = postgres["container_name"]
-    assert (role, host) == ("todo_app", "platform-postgres${ENV_SUFFIX}")
-    assert slot_services["todo"]["environment"]["DATABASE_URL"] == (
-        f"postgresql://{role}:${{TODO_POSTGRES_PASSWORD}}@{host}:5432/postgres"
-    )
-    agent = _services("platform/30.todo/compose.yaml")["vault-agent"]
-    # The template that the compiled sidecar ships (Compose `$$` is one `$`).
-    template = agent["environment"]["VAULT_SECRETS_TEMPLATE"].replace("$$", "$")
-    assert (
-        'DATABASE_URL={{ printf "%q" (printf '
-        f'"postgresql://{role}:%s@{host.replace("${ENV_SUFFIX}", "%s")}:5432/postgres" '
-        '(urlquery .Data.data.TODO_POSTGRES_PASSWORD) (env "ENV_SUFFIX")) }}'
-    ) in template
-    assert agent["environment"]["ENV_SUFFIX"] == "${ENV_SUFFIX:-}"

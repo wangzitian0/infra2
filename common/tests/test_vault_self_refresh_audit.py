@@ -69,8 +69,8 @@ def _token_service():
 def test_inventory_covers_every_active_vault_agent_compose() -> None:
     """#166: every active vault-agent compose path must have an audit inventory row."""
     assert discover_vault_agent_compose_paths() == inventory_compose_paths()
-    # The x-infra2 todo has no `vault-agent:` text; the compiler adds the sidecar.
-    assert "platform/30.todo/compose.yaml" in inventory_compose_paths()
+    # The x-infra2 todo App has no `vault-agent:` text; the compiler adds the sidecar.
+    assert "todo_v4_15/todo_v4_15/10.app/compose.yaml" in inventory_compose_paths()
 
 
 def test_discovery_finds_an_x_infra2_sidecar_by_its_vault_block(tmp_path) -> None:
