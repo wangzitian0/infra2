@@ -32,6 +32,7 @@ from common.core.harness.manifest import (
     _value,
     load_manifest,
 )
+from common.deploy.train_queue import summarize_queue
 
 Runner = Callable[..., subprocess.CompletedProcess]
 # fetcher(url, timeout) returns the decoded JSON body. It raises OSError when nothing
@@ -516,14 +517,15 @@ def _unpromoted_metrics(
     )
     if proc.returncode != 0:
         return None
-    timestamps = [
-        int(line.strip()) for line in proc.stdout.splitlines() if line.strip().isdigit()
+    commit_times = [
+        datetime.fromtimestamp(int(line.strip()), tz=timezone.utc)
+        for line in proc.stdout.splitlines()
+        if line.strip().isdigit()
     ]
-    if not timestamps:
+    if not commit_times:
         return (0, 0.0)
-    oldest_ts = min(timestamps)
-    age_hours = max(0.0, round((observed_dt.timestamp() - oldest_ts) / 3600.0, 1))
-    return (len(timestamps), age_hours)
+    summary = summarize_queue(commit_times, now=observed_dt)
+    return (summary.count, summary.oldest_age_hours)
 
 
 def _verified_after_production(

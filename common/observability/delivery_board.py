@@ -31,6 +31,7 @@ import re
 import subprocess
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -46,6 +47,7 @@ from common.core.service_identity import ServiceIdentity
 from common.deploy.github_api import API, get_json, github_headers, with_retry
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX, RELEASE_TAG_RE
 from common.deploy.stage_record_reader import open_url
+from common.deploy.train_queue import parse_iso_timestamp, summarize_queue
 from common.observability.delivery_section import percentile
 from common.observability.digest import DEFAULT_INTERNAL_DOMAIN, SIGNOZ_URL
 
@@ -103,11 +105,12 @@ WINDOW_DAYS = _window_days("merge_to_production_p90_hours", _DEFAULT_WINDOW_DAYS
 LOOKBACK_DAYS = 14
 #: Pages of 100 runs for one event.
 MAX_PAGES = 20
-#: Pages of 50 PRs: 3,000 PRs updated in the lookback (about 450 measured on 2026-11-27).
-MAX_PR_PAGES = 60
+#: Pages of 100 PRs: 3,000 PRs updated in the lookback (about 450 measured on 2026-11-27).
+_PR_PAGE_SIZE = 100
+MAX_PR_PAGES = 30
 PIN_PATHS = frozenset({"harness/repos.yaml", "pyproject.toml", "uv.lock"})
 PIN_PREFIX = "repos/"
-#: Set by the PR that records the first timed run of a new App (#1644 Q4).
+#: Deprecated placeholder kept for Board constructor backward compatibility.
 NEW_APP_HOURS: float | None = None
 BOARD_SERVICE_ID = "harness/delivery_board"
 BOARD_SERVICE_NAME = "infra2-delivery-board"
@@ -121,7 +124,7 @@ _TEST_PATH = re.compile(
 _PRS_QUERY = (
     "query($owner:String!,$name:String!,$after:String){"
     "repository(owner:$owner,name:$name){"
-    "pullRequests(states:MERGED,first:50,after:$after,"
+    f"pullRequests(states:MERGED,first:{_PR_PAGE_SIZE},after:$after,"
     "orderBy:{field:UPDATED_AT,direction:DESC}){"
     "pageInfo{hasNextPage endCursor} "
     "nodes{mergedAt updatedAt mergeCommit{committedDate} "
@@ -174,7 +177,7 @@ class Board:
 
 
 def _time(value: str) -> datetime:
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return parse_iso_timestamp(value)
 
 
 def is_version_only(paths: Sequence[str] | None) -> bool:
@@ -248,14 +251,13 @@ def lead_times(
             waiting.append(at)
         elif hit[1] >= since:
             hours.append((hit[1] - at).total_seconds() / 3600)
+    queue = summarize_queue(waiting, now=now)
     return {
         "lead_p50_hours": round(percentile(hours, 0.5), 1) if hours else None,
         "lead_p90_hours": round(percentile(hours, 0.9), 1) if hours else None,
         "lead_prs": len(hours),
-        "queue_prs": len(waiting),
-        "queue_oldest_hours": round(
-            max(((now - at).total_seconds() / 3600 for at in waiting), default=0.0), 1
-        ),
+        "queue_prs": queue.count,
+        "queue_oldest_hours": queue.oldest_age_hours,
     }
 
 
@@ -372,7 +374,9 @@ def fetch_merged_prs(
         if not page["pageInfo"]["hasNextPage"]:
             return found
         after = page["pageInfo"]["endCursor"]
-    raise RuntimeError(f"more than {MAX_PR_PAGES * 50} PRs since {since:%Y-%m-%d}")
+    raise RuntimeError(
+        f"more than {MAX_PR_PAGES * _PR_PAGE_SIZE} PRs since {since:%Y-%m-%d}"
+    )
 
 
 def collect_board(
@@ -386,28 +390,87 @@ def collect_board(
     """Read the train runs, the markers, the merged PRs and the tree; compute the board."""
     now = now or datetime.now(timezone.utc)
     lookback = now - timedelta(days=LOOKBACK_DAYS)
-    passed, finished = staging_trains(
-        fetch_train_runs(repo, token, event="push", opener=opener)
-    )
-    markers = get_json(
-        f"/repos/{repo}/git/matching-refs/tags/{PRODUCTION_MARKER_PREFIX}",
-        token,
-        opener,
-        AGENT,
-    )
-    promoted = promotions(
-        fetch_train_runs(
+    parallel = opener is open_url
+    if parallel:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            push_fut = pool.submit(
+                fetch_train_runs, repo, token, event="push", opener=opener
+            )
+            markers_fut = pool.submit(
+                get_json,
+                f"/repos/{repo}/git/matching-refs/tags/{PRODUCTION_MARKER_PREFIX}",
+                token,
+                opener,
+                AGENT,
+            )
+            dispatch_fut = pool.submit(
+                fetch_train_runs,
+                repo,
+                token,
+                event="workflow_dispatch",
+                since=lookback,
+                opener=opener,
+            )
+            prs_fut = pool.submit(
+                fetch_merged_prs, repo, token, since=lookback, opener=opener
+            )
+            lines_fut = pool.submit(python_lines, root)
+
+            markers = markers_fut.result()
+            dispatch_runs = dispatch_fut.result()
+            promoted = promotions(
+                dispatch_runs,
+                [ref["ref"].removeprefix("refs/tags/") for ref in markers],
+            )
+            tag_futs = [
+                pool.submit(
+                    lambda item=item: (
+                        _time(
+                            get_json(
+                                f"/repos/{repo}/commits/{item[0]}", token, opener, AGENT
+                            )["commit"]["committer"]["date"]
+                        ),
+                        item[1],
+                    )
+                )
+                for item in promoted.items()
+            ]
+            push_runs = push_fut.result()
+            prs = prs_fut.result()
+            test, code = lines_fut.result()
+            released = [f.result() for f in tag_futs]
+    else:
+        push_runs = fetch_train_runs(repo, token, event="push", opener=opener)
+        markers = get_json(
+            f"/repos/{repo}/git/matching-refs/tags/{PRODUCTION_MARKER_PREFIX}",
+            token,
+            opener,
+            AGENT,
+        )
+        dispatch_runs = fetch_train_runs(
             repo, token, event="workflow_dispatch", since=lookback, opener=opener
-        ),
-        [ref["ref"].removeprefix("refs/tags/") for ref in markers],
-    )
-    released = []
-    for tag, at in promoted.items():
-        commit = get_json(f"/repos/{repo}/commits/{tag}", token, opener, AGENT)
-        released.append((_time(commit["commit"]["committer"]["date"]), at))
-    prs = fetch_merged_prs(repo, token, since=lookback, opener=opener)
+        )
+        prs = fetch_merged_prs(repo, token, since=lookback, opener=opener)
+        test, code = python_lines(root)
+        promoted = promotions(
+            dispatch_runs,
+            [ref["ref"].removeprefix("refs/tags/") for ref in markers],
+        )
+        released = [
+            (
+                _time(
+                    get_json(f"/repos/{repo}/commits/{tag}", token, opener, AGENT)[
+                        "commit"
+                    ]["committer"]["date"]
+                ),
+                at,
+            )
+            for tag, at in promoted.items()
+        ]
+
+    passed, finished = staging_trains(push_runs)
+
     window = [paths for at, paths in prs if at >= now - timedelta(days=WINDOW_DAYS)]
-    test, code = python_lines(root)
     return Board(
         at=now,
         staging_passed=passed,
@@ -463,11 +526,6 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
         if share is not None
         else "没有合并的 PR"
     )
-    new_app = (
-        f"{board.new_app_hours:.1f} 小时"
-        if board.new_app_hours is not None
-        else "未实测"
-    )
     return [
         (
             f"Staging 通过率（近 {LAST_TRAINS} 趟）",
@@ -493,10 +551,6 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
                 f"{f'{ratio:.2f}' if ratio is not None else '无代码'}"
                 f"（{board.test_lines}/{board.code_lines}）",
             ),
-        ),
-        (
-            "新应用从零到 Staging 绿",
-            _row("new_app_hours", board.new_app_hours, new_app),
         ),
     ]
 

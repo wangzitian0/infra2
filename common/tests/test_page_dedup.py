@@ -1374,8 +1374,16 @@ def _steps(job: str) -> dict[str, dict]:
 
 
 def _script(job: str, step: str) -> str:
-    """The Python heredoc of a workflow step, as the runner would execute it."""
-    run = _steps(job)[step]["run"]
+    """The Python heredoc or CLI module call of a workflow step."""
+    run = _steps(job)[step]["run"].strip()
+    if run.startswith("python -m common.observability.page_dedup "):
+        import shlex
+
+        argv = shlex.split(run)[3:]
+        return (
+            "from common.observability import page_dedup\n"
+            f"raise SystemExit(page_dedup.main({argv!r}))\n"
+        )
     return run.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 
 
@@ -1422,15 +1430,19 @@ def test_each_deduplicated_job_is_wired_through_page_dedup(job) -> None:
     assert steps[alert]["if"] == f"failure() && {dry_run}"
     assert steps[resolve]["if"] == f"success() && {dry_run}"
     assert names.index(alert) < names.index(resolve)
-    assert (
-        f'job="{job}"' in steps[alert]["run"] and "dedup_page(" in steps[alert]["run"]
-    )
-    assert "deliver_page=deliver_out_of_band_alert" in steps[alert]["run"]
-    assert f'job="{job}"' in steps[resolve]["run"]
-    assert "resolve_page_state(" in steps[resolve]["run"]
+    alert_run = steps[alert]["run"].strip()
+    resolve_run = steps[resolve]["run"].strip()
+    if alert_run.startswith("python -m common.observability.page_dedup "):
+        assert "common.observability.page_dedup alert" in alert_run
+        assert "common.observability.page_dedup resolve" in resolve_run
+    else:
+        assert f'job="{job}"' in alert_run and "dedup_page(" in alert_run
+        assert "deliver_page=deliver_out_of_band_alert" in alert_run
+        assert f'job="{job}"' in resolve_run
+        assert "resolve_page_state(" in resolve_run
     # the pager is never called directly any more: that was the daily re-page
-    assert "deliver_out_of_band_alert(" not in steps[alert]["run"]
-    assert "deliver_out_of_band_alert(" not in steps[resolve]["run"]
+    assert "deliver_out_of_band_alert(" not in alert_run
+    assert "deliver_out_of_band_alert(" not in resolve_run
     # the "still unresolved" report needs the reports chat in the alert step
     reports = {
         "INFRA2_REPORTS_FEISHU_APP_ID",
@@ -1448,6 +1460,7 @@ def step_env(monkeypatch):
 
     monkeypatch.setattr(pd, "_api_from_env", lambda _env: api)
     monkeypatch.setattr(pd, "deliver_infra2_report", channels.report)
+    monkeypatch.setattr(pd._alert_delivery, "deliver_out_of_band_alert", channels.page)
     monkeypatch.setattr(watchdog, "deliver_out_of_band_alert", channels.page)
     for name, value in SCHEDULED.items():
         monkeypatch.setenv(name, value)
@@ -2013,22 +2026,19 @@ def test_page_dedup_cli_alert_resolve_and_stage_bus(
     assert api.open_titles() == []
 
 
-def test_hook_duration_report_steps_page_report_and_resolve(step_env, capsys) -> None:
+def test_e2e_regressions_smoke_steps_page_report_and_resolve(step_env, capsys) -> None:
     api, ch, _ = step_env
-    alert, resolve = "Alert on failure", "Resolve alert on recovery"
+    alert, resolve = "Alert on confirmed failure", "Resolve the paged failures"
 
-    assert _execute("hook-duration-report", alert) == 0
+    assert _execute("e2e-regressions-smoke", alert) == 0
     assert ch.pages == []  # GitHub-issue-only: no Feishu secrets
-    assert api.open_titles() == ["ops-checks paged: ops-checks.hook-duration-report"]
+    assert api.open_titles() == ["ops-checks paged: e2e-regressions-smoke"]
 
-    age_state(api, "ops-checks.hook-duration-report", 1)
-    assert _execute("hook-duration-report", alert) == 0
-    assert (
-        "仍未恢复 · 第 2 天 · ops-checks.hook-duration-report"
-        in capsys.readouterr().out
-    )
+    age_state(api, "e2e-regressions-smoke", 1)
+    assert _execute("e2e-regressions-smoke", alert) == 0
+    assert "仍未恢复 · 第 2 天 · e2e-regressions-smoke" in capsys.readouterr().out
 
-    assert _execute("hook-duration-report", resolve) == 0
+    assert _execute("e2e-regressions-smoke", resolve) == 0
     assert api.open_titles() == []
 
 

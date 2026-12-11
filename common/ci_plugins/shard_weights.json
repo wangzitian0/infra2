@@ -87,7 +87,6 @@
   "common/tests/test_harness_status.py": 0.8,
   "common/tests/test_harness_sweep.py": 0.3,
   "common/tests/test_heartbeat_contract.py": 0.49,
-  "common/tests/test_hook_duration_report.py": 0.34,
   "common/tests/test_host_backup_script.py": 19.04,
   "common/tests/test_host_firewall.py": 0.08,
   "common/tests/test_host_guard_scripts.py": 0.54,

@@ -34,7 +34,6 @@ push failed.
 from __future__ import annotations
 
 import argparse
-import json
 import signal
 import subprocess
 import sys
@@ -53,6 +52,7 @@ from common.core.constants import (
 )
 from common.core.harness.prod_queue import has_active_production_operation
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
+from common.deploy.train_queue import compare_commits_gh, summarize_queue
 
 MIN_INTERVAL = timedelta(minutes=30)
 #: A tagger time later than the local clock by more than this is a wrong clock.
@@ -168,26 +168,7 @@ def _compare(
     runner: Runner, root: Path, repo: str, base: str, head: str
 ) -> tuple[int, list[datetime]]:
     """``(commits, committer times)`` of ``base...head`` in the GitHub repository ``repo``."""
-    done = runner(
-        [
-            "gh",
-            "api",
-            f"repos/{repo}/compare/{base}...{head}",
-            "--jq",
-            "[.total_commits, [.commits[].commit.committer.date]]",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if done.returncode != 0:
-        raise RuntimeError(
-            f"gh api compare {repo} {base[:12]}...{head[:12]} failed: "
-            f"{(done.stderr or '').strip()}"
-        )
-    total, dates = json.loads(done.stdout)
-    return int(total), [datetime.fromisoformat(date) for date in dates]
+    return compare_commits_gh(runner, root, repo, base, head)
 
 
 def _app_pins(runner: Runner, root: Path, rev: str) -> dict[str, str]:
@@ -220,7 +201,8 @@ def waiting_prs(
             count, _ = _compare(runner, root, APP_SOURCES[service], old, tag)
             prs += count
             parts.append(f"{service} {old}..{tag} {count}")
-    return Waiting(prs, min(times, default=None), ", ".join(parts))
+    summary = summarize_queue(times, now=datetime.now(timezone.utc))
+    return Waiting(prs, summary.oldest_at, ", ".join(parts))
 
 
 def _header_time(text: str, key: str) -> datetime | None:

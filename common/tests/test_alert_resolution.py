@@ -186,7 +186,18 @@ class World:
             code = exit_.code or 0
         return code
 
-    def step(self, workflow, job, name, *, ok, event="schedule", **env) -> bool:
+    def step(
+        self,
+        workflow,
+        job,
+        name,
+        *,
+        ok,
+        event="schedule",
+        schedule: str = "",
+        task: str = "",
+        **env,
+    ) -> bool:
         """Run a step the way the workflow gates it; True when GitHub would run it."""
         data = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
         job_body = data["jobs"][job]
@@ -210,7 +221,9 @@ class World:
             self.monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         self.set(GITHUB_EVENT_NAME=event, **env)
         merged = {**os.environ}
-        if not _runs(step, ok=ok, env=merged, event=event):
+        if not _runs(
+            step, ok=ok, env=merged, event=event, schedule=schedule, task=task
+        ):
             return False
         self.run(_script(workflow, job, name))
         return True
@@ -471,6 +484,7 @@ DIGEST_STEPS = (
     "Send the delivery board",
     "Probe the next production promotion",
     "Alert on failure",
+    "Resolve the delivery board failure alert",
     "Resolve the digest failure alert",
 )
 
@@ -478,18 +492,19 @@ DIGEST_STEPS = (
 @pytest.mark.parametrize(
     ("event", "schedule", "task", "expected"),
     [
-        ("schedule", "0 13 * * *", "", {"Send the delivery board", "Probe the next production promotion"}),
-        ("workflow_dispatch", "", "promotion-reminder", {"Send the delivery board", "Probe the next production promotion"}),
+        ("schedule", "0 13 * * *", "", {"Send the delivery board", "Probe the next production promotion", "Resolve the delivery board failure alert"}),
+        ("workflow_dispatch", "", "promotion-reminder", {"Send the delivery board", "Probe the next production promotion", "Resolve the delivery board failure alert"}),
+        ("workflow_dispatch", "", "all", {"Configure SSH key", "Build and send digest", "Send the delivery board", "Probe the next production promotion", "Resolve the delivery board failure alert", "Resolve the digest failure alert"}),
         ("schedule", "0 1 * * 1", "", {"Configure SSH key", "Build and send digest", "Resolve the digest failure alert"}),
         ("workflow_dispatch", "", "watchdog-weekly-digest", {"Configure SSH key", "Build and send digest", "Resolve the digest failure alert"}),
     ],
-    ids=["cron-reminder", "task-reminder", "cron-digest", "task-digest"],
+    ids=["cron-reminder", "task-reminder", "task-all", "cron-digest", "task-digest"],
 )  # fmt: skip
 def test_a_reminder_run_runs_only_the_board_the_reminder_and_the_probe(
     event, schedule, task, expected
 ) -> None:
-    """The reminder (cron or task=promotion-reminder) sends the delivery board and builds no digest, so it neither pages nor
-    resolves the digest alert; a digest run does not send the reminder."""
+    """The daily run (cron or task=promotion-reminder) runs the board and probe and resolves only daily-delivery-board;
+    a digest run resolves only weekly-digest."""
     ran = {
         name
         for name in DIGEST_STEPS
@@ -512,6 +527,37 @@ def test_a_reminder_run_runs_only_the_board_the_reminder_and_the_probe(
         task=task,
     )
     assert paged is True
+
+
+def test_daily_delivery_board_and_weekly_digest_do_not_cross_resolve(
+    monkeypatch, tmp_path
+) -> None:
+    w = World(monkeypatch, tmp_path)
+    assert w.step(
+        "watchdog.yml",
+        "digest",
+        "Alert on failure",
+        ok=False,
+        WATCHDOG_SCHEDULE="0 13 * * *",
+        WATCHDOG_TASK="",
+    )
+    assert w.api.open_titles() == ["ops-checks paged: daily-delivery-board"]
+    assert w.step(
+        "watchdog.yml",
+        "digest",
+        "Resolve the digest failure alert",
+        ok=True,
+        event="schedule",
+    )
+    assert w.api.open_titles() == ["ops-checks paged: daily-delivery-board"]
+    assert w.step(
+        "watchdog.yml",
+        "digest",
+        "Resolve the delivery board failure alert",
+        ok=True,
+        schedule="0 13 * * *",
+    )
+    assert w.api.open_titles() == []
 
 
 def test_the_promotion_reminder_task_is_a_dispatch_choice_that_selects_the_digest_job() -> (

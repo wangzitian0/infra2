@@ -285,46 +285,18 @@ jobs:
         if: failure() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import dedup_page, run_url_from_env
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
+          WATCHDOG_SCHEDULE: ${{ github.event.schedule }}
+          WATCHDOG_TASK: ${{ inputs.task }}
+        run: python -m common.observability.page_dedup alert --preset watchdog-digest
 
-          outcome = dedup_page(
-              os.environ,
-              job="weekly-digest",
-              label="每周 watchdog 摘要",
-              findings=[("weekly-digest", "the digest or the stability report was not delivered")],
-              detail="the digest or the stability report was not delivered",
-              page_message=(
-                  "🚨 Weekly watchdog digest / stability report FAILED.\n"
-                  "The week's digest or the positive availability report was not delivered. "
-                  "Broken is one of: the production availability ledger read over SSH "
-                  "(missing, empty or stale), the Worker /outages fetch, or the Feishu "
-                  "delivery -- not necessarily the estate.\n"
-                  f"Run: {run_url_from_env(os.environ)}"
-              ),
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+      - name: Resolve the delivery board failure alert
+        if: success() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1' && (github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m common.observability.page_dedup resolve --job daily-delivery-board --label "每日交付看板与晋升探针"
 
       - name: Resolve the digest failure alert
         if: success() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1' && github.event.schedule != '0 13 * * *' && inputs.task != 'promotion-reminder'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os
-          from common.observability.page_dedup import resolve_page_state
-          from tools.out_of_band_watchdog import deliver_out_of_band_alert
-
-          outcome = resolve_page_state(
-              os.environ,
-              job="weekly-digest",
-              label="每周 watchdog 摘要",
-              deliver_page=deliver_out_of_band_alert,
-          )
-          raise SystemExit(outcome.exit_code)
-          PY
+        run: python -m common.observability.page_dedup resolve --job weekly-digest --label "每周 watchdog 摘要"

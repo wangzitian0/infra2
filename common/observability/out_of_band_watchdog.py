@@ -1590,7 +1590,9 @@ def load_report_only_checks(path: Path = SIGNAL_REGISTRY) -> frozenset[str]:
         if signal.get("primary_owner") == "github"
     ]
     report_only = frozenset(
-        str(signal["signal"]) for signal in github if signal.get("type") == "report"
+        str(signal["signal"])
+        for signal in github
+        if signal.get("type") == "report" and not signal.get("pages", False)
     )
     if len(report_only) == len(github):
         raise ValueError(f"{path.name} registers no paging GitHub signal")

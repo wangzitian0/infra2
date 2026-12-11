@@ -287,7 +287,7 @@ def _validate_layers(
                 errors.append(
                     f"{signal_id}: layer follows primary_owner {owner!r}; drop the field"
                 )
-        if signal.get("type") == "report":
+        if signal.get("type") == "report" and not signal.get("pages", False):
             continue
         pager = classes[failure_class]["pager"]
         if layer != pager:
@@ -332,6 +332,7 @@ def _condition_errors(
                 errors.append(f"condition {name}: unknown signal {signal_id}")
             elif signal.get("primary_owner") != "excluded" and (
                 signal.get("type") == "alert"
+                or (signal.get("type") == "report" and signal.get("pages", False))
             ):
                 pagers.append(signal_id)
         if len(pagers) > 1:

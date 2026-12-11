@@ -132,6 +132,29 @@ def test_records_of_other_envs_are_left_out() -> None:
     )
 
 
+def test_staging_provider_regression_is_tracked_separately_from_release_validation() -> (
+    None
+):
+    summary = summarize_delivery(
+        [
+            _rec(STAGING, "post", 1, ("app:x",), 10),
+            _rec(
+                "staging.provider_regression",
+                "post",
+                2,
+                ("app:y",),
+                20,
+                failed=("probe",),
+            ),
+        ]
+    )
+    assert list(summary) == ["staging", "staging.provider_regression"]
+    assert summary["staging"]["all"]["passed"] == 1
+    assert summary["staging"]["all"]["runs"] == 1
+    assert summary["staging.provider_regression"]["all"]["passed"] == 0
+    assert summary["staging.provider_regression"]["all"]["runs"] == 1
+
+
 # -- the weekly digest builder calls the section (the end-to-end test of #1433) -------------
 
 

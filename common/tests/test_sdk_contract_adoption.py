@@ -484,10 +484,9 @@ def test_python_embedded_in_workflows_and_shell_uses_only_the_published_contract
 ):
     workflow_blocks, workflow_found = _scan_workflow_python()
     shell_blocks, shell_found = _scan_shell_python(_tracked_sources("*.sh"))
-    # ops-checks.yml alone holds a dozen heredocs. wait_for_idle.sh holds one heredoc and
-    # host_backup.sh holds one `-c` program. A scan that finds fewer reads nothing, and
-    # the check below would pass on an empty set.
-    assert workflow_blocks >= 12, f"the scan found {workflow_blocks} workflow blocks"
+    # #2394 migrated ops-checks/watchdog page_dedup heredocs to CLI calls; remaining
+    # workflow python blocks + wait_for_idle.sh/host_backup.sh must stay covered.
+    assert workflow_blocks >= 7, f"the scan found {workflow_blocks} workflow blocks"
     assert shell_blocks >= 2, f"the scan found {shell_blocks} shell blocks"
     assert {**workflow_found, **shell_found} == {}
 

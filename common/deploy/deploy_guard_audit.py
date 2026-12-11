@@ -28,11 +28,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from common.core._sdk_wire import (  # noqa: E402
-    APP_HOOK_KEY_PREFIX,
-    StageRecord,
-    failed_hook_line,
-)
 from common.deploy.config_hash import (  # noqa: E402
     _compose_artifact_files,
     _compose_has_build,
@@ -47,7 +42,37 @@ from common.deploy.dependencies import (  # noqa: E402
     fanout_coverage_violations,
     service_key_from_path,
 )
-from common.deploy.stage_record import RECORD_DIR, SCHEDULED_AUDIT_ENV  # noqa: E402
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    ALL_GUARD_KEYS,
+    RUNTIME_GUARD_KEYS,
+    SCHEDULED_AUDIT_STEP_KEY,
+    STATIC_GUARD_KEYS,
+    _hook_items_from_stage_record,
+    _load_hook_results,
+    _split_version_prefix,
+    app_hook_pair,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    DEPLOY_GUARD_DEFAULT_REPORT_PATH as DEFAULT_REPORT_PATH,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    DEPLOY_GUARD_REPORT_ENV as REPORT_ENV,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    deploy_guard_confirmed_finding_pairs as confirmed_finding_pairs,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    deploy_guard_observed_all_clean as observed_all_clean,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    deploy_guard_report_path as report_path,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    deploy_guard_unevaluated_prefixes as unevaluated_prefixes,
+)
+from common.observability.ops_report_readers import (  # noqa: E402, F401
+    load_deploy_guard_report as load_report,
+)
 
 # Canonical service roots whose layout service_key_from_path understands.
 _CANONICAL_SERVICE_ROOTS = CANONICAL_SERVICE_ROOTS
@@ -318,36 +343,6 @@ def main(root: Path = ROOT) -> int:
     return 1
 
 
-REPORT_ENV = "DEPLOY_GUARD_AUDIT_REPORT"
-DEFAULT_REPORT_PATH = "deploy-guard-audit-report.json"
-STATIC_GUARD_KEYS = (
-    "guard:fanout-sufficiency",
-    "guard:webhook-delivery",
-    "guard:production-marker-lag",
-    "guard:app-hooks-manifest",
-    "guard:dokploy-autodeploy",
-)
-RUNTIME_GUARD_KEYS = ("guard:canary-verify-staging",)
-ALL_GUARD_KEYS = (*STATIC_GUARD_KEYS, *RUNTIME_GUARD_KEYS)
-SCHEDULED_AUDIT_STEP_KEY = "guard:scheduled-app-audit"
-
-
-def report_path(env: Mapping[str, str] | None = None) -> Path:
-    current = os.environ if env is None else env
-    return Path(current.get(REPORT_ENV) or DEFAULT_REPORT_PATH)
-
-
-def load_report(env: Mapping[str, str] | None = None) -> dict[str, Any]:
-    path = report_path(env)
-    if not path.exists():
-        return {"checks": {}}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"checks": {}}
-    return data if isinstance(data, dict) else {"checks": {}}
-
-
 #: A recorded check can write its findings to the file that this variable names.
 FINDINGS_ENV = "RECORDED_CHECK_FINDINGS"
 
@@ -465,231 +460,6 @@ def run_recorded_check(
     first = combined.splitlines()[-1][:200] if combined else f"exited {returncode}"
     record_check(key, "fail", f"{label}: {first}", findings=findings, env=env)
     return returncode
-
-
-def _split_version_prefix(detail: str) -> tuple[str, str]:
-    text = detail.strip()
-    if text.startswith("["):
-        end = text.find("]")
-        if end > 1:
-            return text[1:end].strip(), text[end + 1 :].strip()
-    return "", text
-
-
-def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    versions: dict[str, str] = {}
-    items: list[dict[str, Any]] = []
-    for chk in record.checks:
-        if ":" not in chk.name:
-            items.append(
-                {
-                    "service": chk.name,
-                    "slot": "scheduled_audit",
-                    "environment": "staging",
-                    "version_ref": "?",
-                    "status": "pass" if chk.ok else "fail",
-                    "summary": chk.detail or "scheduled_audit failed",
-                }
-            )
-            continue
-        svc, raw_sub = chk.name.split(":", 1)
-        sub_name = raw_sub.split("#", 1)[0]
-        vref, clean_detail = _split_version_prefix(chk.detail)
-        if vref and svc not in versions:
-            versions[svc] = vref
-        grouped.setdefault(svc, []).append(
-            {
-                "name": sub_name,
-                "ok": chk.ok,
-                "skipped": chk.skipped,
-                "detail": clean_detail,
-            }
-        )
-    for svc, entries in grouped.items():
-        active = [e for e in entries if not e["skipped"]]
-        svc_ok = bool(active) and all(bool(e["ok"]) for e in active)
-        vref = versions.get(svc, "?")
-        if len(entries) == 1 and entries[0]["name"] == "scheduled_audit":
-            summary = str(entries[0]["detail"] or ("ok" if svc_ok else "hook failed"))
-            items.append(
-                {
-                    "service": svc,
-                    "slot": "scheduled_audit",
-                    "environment": "staging",
-                    "version_ref": vref,
-                    "status": "pass" if svc_ok else "fail",
-                    "summary": summary,
-                }
-            )
-            continue
-        failed_details = [
-            str(e["detail"])
-            for e in entries
-            if not e["skipped"] and not e["ok"] and e["detail"]
-        ]
-        summary = (
-            failed_details[0]
-            if failed_details
-            else ("ok" if svc_ok else "scheduled_audit failed")
-        )
-        items.append(
-            {
-                "service": svc,
-                "slot": "scheduled_audit",
-                "environment": "staging",
-                "version_ref": vref,
-                "status": "pass" if svc_ok else "fail",
-                "summary": summary,
-                "checks": entries,
-            }
-        )
-    return items
-
-
-def _load_hook_results(
-    env: Mapping[str, str] | None = None,
-    *,
-    hook_result_path: Path | None = None,
-) -> list[dict[str, Any]] | None:
-    current = os.environ if env is None else env
-    base = (
-        hook_result_path
-        if hook_result_path is not None
-        else Path(current.get("STAGE_RECORD_DIR") or RECORD_DIR)
-    )
-    if base.is_dir():
-        candidates = sorted(base.glob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
-        if not candidates:
-            return None
-        target = candidates[-1]
-    elif base.is_file():
-        target = base
-    else:
-        return None
-    try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-        record = StageRecord.from_dict(raw)
-    except (OSError, ValueError):
-        return None
-    if record.env != SCHEDULED_AUDIT_ENV:
-        return None
-    return _hook_items_from_stage_record(record)
-
-
-def app_hook_pair(item: Mapping[str, Any]) -> tuple[str, str]:
-    """The ``(identity_key, detail_line)`` of one App hook result: the one spelling of the key."""
-    svc = str(item.get("service") or "?")
-    slot = str(item.get("slot") or "scheduled_audit")
-    norm_env = (
-        "production"
-        if str(item.get("environment") or "staging") in ("prod", "production")
-        else "staging"
-    )
-    return (
-        f"{APP_HOOK_KEY_PREFIX}{svc}:{slot}:{norm_env}",
-        failed_hook_line(item, default_slot="scheduled_audit"),
-    )
-
-
-def confirmed_finding_pairs(
-    env: Mapping[str, str] | None = None,
-    *,
-    hook_result_path: Path | None = None,
-    keys: Sequence[str] = ALL_GUARD_KEYS,
-    include_hooks: bool = True,
-) -> list[tuple[str, str]]:
-    """Return ``(identity_key, detail_line)`` pairs for confirmed deploy-guard and App hook failures."""
-    report = load_report(env)
-    checks = report.get("checks") if isinstance(report.get("checks"), Mapping) else {}
-    pairs: list[tuple[str, str]] = []
-    for key in keys:
-        entry = checks.get(key)
-        if isinstance(entry, Mapping) and entry.get("status") == "fail":
-            findings = entry.get("findings")
-            red = (
-                {f"{key}:{name}": text for name, text in findings.items()}
-                if isinstance(findings, Mapping) and findings
-                else {key: entry.get("summary")}
-            )
-            for finding, text in red.items():
-                summary = (str(text or "").splitlines() or [finding])[0][:200]
-                pairs.append((finding, f"- {finding}: {summary or finding}"))
-    if not include_hooks:
-        return pairs
-    hook_items = _load_hook_results(env, hook_result_path=hook_result_path) or []
-    hook_pairs: list[tuple[str, str]] = []
-    for item in sorted(hook_items, key=lambda r: str(r.get("service") or "")):
-        if item.get("status") == "pass":
-            continue
-        hook_pairs.append(app_hook_pair(item))
-    if hook_pairs:
-        pairs.extend(hook_pairs)
-    else:
-        sched_entry = checks.get(SCHEDULED_AUDIT_STEP_KEY)
-        if isinstance(sched_entry, Mapping) and sched_entry.get("status") == "fail":
-            summary = str(
-                sched_entry.get("summary") or SCHEDULED_AUDIT_STEP_KEY
-            ).splitlines()[0][:200]
-            pairs.append(
-                (SCHEDULED_AUDIT_STEP_KEY, f"- {SCHEDULED_AUDIT_STEP_KEY}: {summary}")
-            )
-    return pairs
-
-
-def unevaluated_prefixes(
-    env: Mapping[str, str] | None = None,
-    *,
-    hook_result_path: Path | None = None,
-    keys: Sequence[str] = ALL_GUARD_KEYS,
-    include_hooks: bool = True,
-) -> list[str]:
-    """Return finding key prefixes that this audit run did not evaluate."""
-    report = load_report(env)
-    checks = report.get("checks") if isinstance(report.get("checks"), Mapping) else {}
-    hook_items = (
-        _load_hook_results(env, hook_result_path=hook_result_path)
-        if include_hooks
-        else None
-    )
-    relevant = any(isinstance(checks.get(key), Mapping) for key in keys)
-    if not relevant and hook_items is None:
-        return [""]
-    prefixes = [
-        key
-        for key in keys
-        if not isinstance(checks.get(key), Mapping)
-        or checks[key].get("status") not in ("pass", "fail")
-    ]
-    if include_hooks and hook_items is None:
-        prefixes.append(APP_HOOK_KEY_PREFIX)
-    return prefixes
-
-
-def observed_all_clean(
-    env: Mapping[str, str] | None = None,
-    *,
-    hook_result_path: Path | None = None,
-    keys: Sequence[str] = ALL_GUARD_KEYS,
-    include_hooks: bool = True,
-) -> bool:
-    """True when every evaluated check passed and at least one check ran."""
-    report = load_report(env)
-    checks = report.get("checks") if isinstance(report.get("checks"), Mapping) else {}
-    hook_items = (
-        _load_hook_results(env, hook_result_path=hook_result_path)
-        if include_hooks
-        else None
-    )
-    relevant = any(isinstance(checks.get(key), Mapping) for key in keys)
-    if not relevant and hook_items is None:
-        return False
-    return not confirmed_finding_pairs(
-        env,
-        hook_result_path=hook_result_path,
-        keys=keys,
-        include_hooks=include_hooks,
-    )
 
 
 def cli(argv: list[str] | None = None) -> int:

@@ -29,6 +29,7 @@ from common.core._sdk_wire import (
     canonical_json_bytes,
 )
 from common.core.constants import REPO_ROOT, parse_repos_yaml_release_tags
+from common.observability import ops_report_readers as _ops_reports
 from common.observability.estate_scheduler_liveness import BOUND_CAP_ENV
 from common.observability.issue_trail import GitHubIssues, issue_trail_mode, scrub
 
@@ -1238,6 +1239,195 @@ def _stdout_report(text: str, _env: Mapping[str, str]) -> bool:
     return True
 
 
+def _stdout_page(_env: Mapping[str, str], text: str) -> None:
+    print(text)
+
+
+_PRESET_CHOICES = (
+    "deploy-guard-static",
+    "deploy-guard-runtime",
+    "vault-self-refresh",
+    "secrets-reconcile",
+    "watchdog-digest",
+)
+
+
+def _is_daily_board_run(env: Mapping[str, str]) -> bool:
+    return (
+        env.get("WATCHDOG_SCHEDULE") == "0 13 * * *"
+        or env.get("WATCHDOG_TASK") == "promotion-reminder"
+        or env.get("INPUT_TASK") == "promotion-reminder"
+    )
+
+
+def _preset_alert_params(
+    preset: str,
+    eff_env: Mapping[str, str],
+    run_url: str,
+) -> dict[str, object]:
+    """Build keyword arguments for ``dedup_page`` from a workflow alert preset."""
+    if preset in ("deploy-guard-static", "deploy-guard-runtime"):
+        static = preset == "deploy-guard-static"
+        job = "audit" if static else "scheduled-app-audit"
+        label = "部署守卫审计" if static else "应用运行态与 Canary 定时审计"
+        keys = (
+            _ops_reports.STATIC_GUARD_KEYS
+            if static
+            else _ops_reports.RUNTIME_GUARD_KEYS
+        )
+        include_hooks = not static
+        pairs = _ops_reports.deploy_guard_confirmed_finding_pairs(
+            eff_env, keys=keys, include_hooks=include_hooks
+        )
+        if not pairs:
+            record_unconfirmed_failure(eff_env, job=job, label=label)
+        detail = "\n".join(line for _key, line in pairs)
+        heading = "Deploy-guard audit" if static else "Scheduled App runtime audit"
+        return {
+            "job": job,
+            "label": label,
+            "findings": pairs,
+            "observed_clean": _ops_reports.deploy_guard_observed_all_clean(
+                eff_env, keys=keys, include_hooks=include_hooks
+            ),
+            "unevaluated": _ops_reports.deploy_guard_unevaluated_prefixes(
+                eff_env, keys=keys, include_hooks=include_hooks
+            ),
+            "detail": detail,
+            "page_message": (
+                f"🚨 {heading} found {len(pairs)} failing check(s).\n"
+                f"{detail}\n"
+                f"Run: {run_url}"
+            ),
+        }
+    if preset == "vault-self-refresh":
+        report = _ops_reports.load_vault_report(eff_env)
+        if report is None:
+            pairs: list[tuple[str, str]] = []
+            observed_clean = False
+            unevaluated = [""]
+        else:
+            pairs = _ops_reports.vault_confirmed_finding_pairs(report)
+            observed_clean = report.get("status") == "pass"
+            unevaluated = _ops_reports.vault_unevaluated_keys(report)
+        if not pairs:
+            print(
+                "vault self-refresh audit step failed without a confirmed fail "
+                "result -- not paging."
+            )
+        detail = "\n".join(line for _key, line in pairs)
+        return {
+            "job": "vault-self-refresh-audit",
+            "label": "Vault self-refresh 审计",
+            "findings": pairs,
+            "observed_clean": observed_clean,
+            "unevaluated": unevaluated,
+            "detail": detail,
+            "page_message": (
+                f"🚨 Vault self-refresh audit found {len(pairs)} confirmed failing "
+                "check(s).\n"
+                f"{detail}\n"
+                "Read-only findings — investigate the named service's vault-agent/app "
+                "containers on the VPS.\n"
+                f"Run: {run_url}"
+            ),
+        }
+    if preset == "secrets-reconcile":
+        report = _ops_reports.load_secrets_report(eff_env)
+        summary = _ops_reports.secrets_page_worthy_summary(report)
+        if not summary:
+            record_unconfirmed_failure(
+                eff_env, job="secrets-reconcile", label="密钥对账与容量"
+            )
+        return {
+            "job": "secrets-reconcile",
+            "label": "密钥对账与容量",
+            "findings": _ops_reports.secrets_page_worthy_keys(report),
+            "observed_clean": True,
+            "unevaluated": _ops_reports.secrets_unevaluated_prefixes(report),
+            "detail": summary,
+            "page_message": (
+                "🚨 Secrets reconcile found drift or a quota over budget.\n"
+                f"{summary}\n"
+                "Names only; fix the 1Password item or rerun the deploy, never type into Vault.\n"
+                f"Run: {run_url}"
+            ),
+        }
+    if preset == "watchdog-digest":
+        if _is_daily_board_run(eff_env):
+            detail = "the delivery board or promotion probe failed"
+            return {
+                "job": "daily-delivery-board",
+                "label": "每日交付看板与晋升探针",
+                "findings": [Finding("daily-delivery-board", detail)],
+                "detail": detail,
+                "page_message": (
+                    f"🚨 Daily delivery board / promotion probe FAILED.\nRun: {run_url}"
+                ),
+            }
+        detail = "the digest or the stability report was not delivered"
+        return {
+            "job": "weekly-digest",
+            "label": "每周 watchdog 摘要",
+            "findings": [Finding("weekly-digest", detail)],
+            "detail": detail,
+            "page_message": (
+                "🚨 Weekly watchdog digest / stability report FAILED.\n"
+                "The week's digest or the positive availability report was not delivered. "
+                "Broken is one of: the production availability ledger read over SSH "
+                "(missing, empty or stale), the Worker /outages fetch, or the Feishu "
+                "delivery -- not necessarily the estate.\n"
+                f"Run: {run_url}"
+            ),
+        }
+    raise ValueError(f"unknown preset: {preset}")
+
+
+def _preset_resolve_params(
+    preset: str, eff_env: Mapping[str, str]
+) -> dict[str, object]:
+    """Build keyword arguments for ``resolve_page_state`` from a workflow preset."""
+    if preset in ("deploy-guard-static", "deploy-guard-runtime"):
+        static = preset == "deploy-guard-static"
+        return {
+            "job": "audit" if static else "scheduled-app-audit",
+            "label": "部署守卫审计" if static else "应用运行态与 Canary 定时审计",
+            "unevaluated": _ops_reports.deploy_guard_unevaluated_prefixes(
+                eff_env,
+                keys=(
+                    _ops_reports.STATIC_GUARD_KEYS
+                    if static
+                    else _ops_reports.RUNTIME_GUARD_KEYS
+                ),
+                include_hooks=not static,
+            ),
+        }
+    if preset == "vault-self-refresh":
+        return {
+            "job": "vault-self-refresh-audit",
+            "label": "Vault self-refresh 审计",
+            "unevaluated": _ops_reports.read_vault_unevaluated(eff_env),
+        }
+    if preset == "secrets-reconcile":
+        report = _ops_reports.load_secrets_report(eff_env)
+        return {
+            "job": "secrets-reconcile",
+            "label": "密钥对账与容量",
+            "unevaluated": _ops_reports.secrets_unevaluated_prefixes(report),
+        }
+    if preset == "watchdog-digest":
+        if _is_daily_board_run(eff_env):
+            return {
+                "job": "daily-delivery-board",
+                "label": "每日交付看板与晋升探针",
+            }
+        return {
+            "job": "weekly-digest",
+            "label": "每周 watchdog 摘要",
+        }
+    raise ValueError(f"unknown preset: {preset}")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1251,7 +1441,8 @@ def main(
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_alert = sub.add_parser("alert", help="deduplicate and deliver a failure alert")
-    p_alert.add_argument("--job", required=True)
+    p_alert.add_argument("--job", default="")
+    p_alert.add_argument("--preset", choices=_PRESET_CHOICES, default=None)
     p_alert.add_argument("--label", default="")
     p_alert.add_argument("--finding", action="append", default=[])
     p_alert.add_argument("--message", default="")
@@ -1264,7 +1455,8 @@ def main(
     p_alert.add_argument("--mode", choices=(FULL, OPEN_ONLY, OFF), default=None)
 
     p_resolve = sub.add_parser("resolve", help="resolve an open deduplicated alert")
-    p_resolve.add_argument("--job", required=True)
+    p_resolve.add_argument("--job", default="")
+    p_resolve.add_argument("--preset", choices=_PRESET_CHOICES, default=None)
     p_resolve.add_argument("--label", default="")
     p_resolve.add_argument("--sticky-prefix", default="")
     p_resolve.add_argument("--green", action="append", default=[])
@@ -1293,8 +1485,33 @@ def main(
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     if args.command == "alert":
+        if not args.preset and not args.job:
+            parser.error("--job is required unless --preset is given")
         run_url = run_url_from_env(eff_env)
-        message = args.message or f"🚨 {args.label or args.job} failed.\nRun: {run_url}"
+        deliver_page = (
+            _stdout_page
+            if args.no_feishu
+            else _alert_delivery.deliver_out_of_band_alert
+        )
+        deliver_rep = _stdout_report if args.no_feishu else None
+        if args.preset:
+            params = _preset_alert_params(args.preset, eff_env, run_url)
+            outcome = dedup_page(
+                eff_env,
+                deliver_page=deliver_page,
+                deliver_report=deliver_rep,
+                mode=args.mode,
+                **params,  # type: ignore[arg-type]
+            )
+            return outcome.exit_code
+        if args.message:
+            message = (
+                args.message
+                if "Run:" in args.message
+                else f"{args.message}\nRun: {run_url}"
+            )
+        else:
+            message = f"🚨 {args.label or args.job} failed.\nRun: {run_url}"
         findings = (
             [_parse_finding_arg(item) for item in args.finding]
             if args.finding
@@ -1304,12 +1521,6 @@ def main(
                 else [Finding(args.job, message.splitlines()[0])]
             )
         )
-        deliver_page = (
-            (lambda _e, _t: None)
-            if args.no_feishu
-            else _alert_delivery.deliver_out_of_band_alert
-        )
-        deliver_rep = _stdout_report if args.no_feishu else None
         outcome = dedup_page(
             eff_env,
             job=args.job,
@@ -1328,11 +1539,22 @@ def main(
         return outcome.exit_code
 
     if args.command == "resolve":
+        if not args.preset and not args.job:
+            parser.error("--job is required unless --preset is given")
         deliver_page = (
-            (lambda _e, _t: None)
+            _stdout_page
             if args.no_feishu
             else _alert_delivery.deliver_out_of_band_alert
         )
+        if args.preset:
+            params = _preset_resolve_params(args.preset, eff_env)
+            outcome = resolve_page_state(
+                eff_env,
+                deliver_page=deliver_page,
+                mode=args.mode,
+                **params,  # type: ignore[arg-type]
+            )
+            return outcome.exit_code
         outcome = resolve_page_state(
             eff_env,
             job=args.job,
