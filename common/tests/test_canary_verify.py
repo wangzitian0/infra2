@@ -1759,7 +1759,7 @@ def _synthetic_two_lines():
             container_prefix="todo_v4_14-app",
             signal="todo-v4-14-app-http",
             telemetry_service="todo-v4-14-app",
-            is_app_path=True,
+            domain="zitian.party",
         ),
         CanaryLine(
             line="4.13",
@@ -1769,7 +1769,7 @@ def _synthetic_two_lines():
             container_prefix="todo_v4_13-app",
             signal="todo-v4-13-app-http",
             telemetry_service="todo-v4-13-app",
-            is_app_path=True,
+            domain="zitian.party",
         ),
     )
 
@@ -2602,26 +2602,3 @@ def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
         None,
         None,
     ]
-
-
-def test_resolve_locked_sdk_version_production_skips_unreleased_app_line(
-    monkeypatch,
-) -> None:
-    """PR #2293: _resolve_locked_sdk_version forwards environment='production' so
-    _sdk_version_at_ref skips not_yet_in_production Canary Apps."""
-    from common.observability import canary_verify
-
-    seen: list[str] = []
-
-    def _fake_at_ref(root, ref, runner, slot=None, *, environment="staging"):
-        seen.append(environment)
-        return (True, "4.14.4" if environment == "production" else "4.15.9")
-
-    monkeypatch.setattr(
-        canary_verify, "_resolve_served_release_ref", lambda **_k: "v3.2.125"
-    )
-    monkeypatch.setattr(canary_verify, "_sdk_version_at_ref", _fake_at_ref)
-    assert (
-        canary_verify._resolve_locked_sdk_version(environment="production") == "4.14.4"
-    )
-    assert seen == ["production"]

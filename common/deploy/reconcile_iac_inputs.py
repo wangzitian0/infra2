@@ -1485,15 +1485,10 @@ def hook_prover(service: str, *, target_env: str = "staging") -> str:
     app = f"{service.split('/', 1)[0]}/app"
     if app in APP_SOURCES:
         return app
-    env_name = _env_name(target_env)
     canary_svcs = sorted(_canary_app_services())
     fallback = canary_svcs[0] if canary_svcs else "todo_v4_15/app"
     try:
-        lines = [
-            line
-            for line in canary_lines()
-            if not (env_name == "production" and not _canary_line_in_production(line))
-        ]
+        lines = canary_lines()
         return lines[0].service if lines else fallback
     except ValueError:
         return fallback
@@ -3320,7 +3315,7 @@ def _manual_canary_line_env(
     except ValueError:
         return {}
     for line in lines:
-        if host in (line.host(env_name), line.sso_host(env_name)):
+        if host == line.host(env_name):
             return {"CANARY_LINE_VERSION": line.version}
     return {}
 
@@ -3338,8 +3333,6 @@ def check_public_edge(
     env_name = _env_name(target_env)
     details = []
     for line in deployed_canary_lines(after, repo_root):
-        if env_name == "production" and not _canary_line_in_production(line):
-            continue
         ok, detail = probe_public_edge(line.host(env_name))
         if not ok:
             raise SystemExit(f"::error::public edge check failed: {detail}")
@@ -3347,45 +3340,17 @@ def check_public_edge(
     return "; ".join(details)
 
 
-def _canary_line_in_production(line: CanaryLine) -> bool:
-    if not line.is_app_path:
-        return True
-    try:
-        return not service_spec(line.service).not_yet_in_production
-    except (KeyError, ValueError):
-        return True
-
-
 def check_public_ingress(
     target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
 ) -> str:
-    """Raise when the public SSO path of a Canary line is red (`probe_public_ingress`).
-
-    Only a line with an SSO host is probed (``CanaryLine.sso_host``); a slot host with no
-    login route answers 404 by design.
-    """
+    """Raise when the public SSO path of a Canary line is red (`probe_public_ingress`)."""
     from common.observability.canary_verify import probe_public_ingress
 
     env_name = _env_name(target_env)
     details = []
-    all_lines = deployed_canary_lines(after, repo_root)
-    hosts = [
-        h
-        for line in all_lines
-        if not (env_name == "production" and not _canary_line_in_production(line))
-        if (h := line.sso_host(env_name))
-    ]
+    hosts = [line.host(env_name) for line in deployed_canary_lines(after, repo_root)]
     if not hosts:
-        if env_name == "production" and any(
-            line.is_app_path
-            and not _canary_line_in_production(line)
-            and line.sso_host("production")
-            for line in all_lines
-        ):
-            return "public ingress skipped: SSO Canary not yet in production"
-        raise SystemExit(
-            "::error::public ingress check failed: no Canary line has an SSO host"
-        )
+        raise SystemExit("::error::public ingress check failed: no Canary line")
     for host in hosts:
         ok, detail = probe_public_ingress(host)
         if not ok:
@@ -3400,26 +3365,12 @@ def run_canary_reality_gate(
     after: str,
     repo_root: Path,
     line: CanaryLine,
-    check_git_sha: bool = True,
     sleep_fn=time.sleep,
 ) -> tuple[bool, str]:
     """Run ``tools.canary_verify`` reality checks on the Canary of one line after its deploy."""
     from common.observability.canary_verify import verify_canary
 
     env_name = _env_name(target_env)
-    expected_sha = ""
-    if line.is_app_path:
-        expected_ver: str | None = f"v{line.version}"
-    else:
-        if check_git_sha:
-            shown = subprocess.run(
-                ["git", "-C", str(repo_root), "rev-parse", f"{after}^{{commit}}"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            expected_sha = shown.stdout.strip().lower() if shown.returncode == 0 else ""
-        expected_ver = expected_sha or None
 
     max_attempts = 4
     report = None
@@ -3430,13 +3381,11 @@ def run_canary_reality_gate(
                 environment=env_name,
                 expected_sdk=line.version,
                 repo_root=repo_root,
-                # Staging proves the line of the SSO host with a real LLM call; the
-                # call needs the login route of that host. The other lines get the
-                # checks without the LLM, as `--all-slots` does. Production does not
+                # Staging proves the line with a real LLM call. Production does not
                 # spend on one: the same release passed Staging (#2181, #2239).
-                require_llm=env_name == "staging" and bool(line.sso_host(env_name)),
+                require_llm=env_name == "staging",
                 require_platform_deps=True,
-                expected_version=expected_ver,
+                expected_version=f"v{line.version}",
                 slot=line.instance,
                 release_ref=after,
             )
@@ -3871,8 +3820,6 @@ def _run_canary_verify_lines(
     repo_root: Path,
     promote_prod: bool,
     target_env: str,
-    all_op_applied: set[str],
-    deploy_outcomes: Mapping[str, str],
     hook_results: list[dict[str, object]],
     green_results: list[dict[str, object]],
     canary_verify_checks: list[CheckVerdict],
@@ -3881,19 +3828,12 @@ def _run_canary_verify_lines(
     all_ok = True
     # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
     for line in deployed_canary_lines(args.after, repo_root):
-        if promote_prod and not _canary_line_in_production(line):
-            continue
-        line_deployed = promote_prod or (
-            line.service in all_op_applied
-            and deploy_outcomes.get(line.service) != "skipped"
-        )
         cv_began = time.monotonic()
         cv_ok, cv_detail = run_canary_reality_gate(
             target_env=target_env,
             after=args.after,
             repo_root=repo_root,
             line=line,
-            check_git_sha=line_deployed,
         )
         cv_duration = round(time.monotonic() - cv_began, 3)
         canary_verify_checks.append(
@@ -4057,8 +3997,6 @@ def run_operation(
                 repo_root=repo_root,
                 promote_prod=False,
                 target_env=target_env,
-                all_op_applied=w1_applied,
-                deploy_outcomes=deploy_outcomes,
                 hook_results=hook_results,
                 green_results=green_results,
                 canary_verify_checks=canary_verify_checks,
@@ -4169,8 +4107,6 @@ def run_operation(
                 repo_root=repo_root,
                 promote_prod=promote_prod,
                 target_env=target_env,
-                all_op_applied=all_op_applied,
-                deploy_outcomes=deploy_outcomes,
                 hook_results=hook_results,
                 green_results=green_results,
                 canary_verify_checks=canary_verify_checks,
@@ -4189,18 +4125,12 @@ def run_operation(
             ingress_detail, ingress_ok = str(exc), False
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
         # As a hook result, the alert names it, and a green run clears its page key.
-        ingress_env = "production" if promote_prod else "staging"
         fallback_ingress = next(iter(sorted(canary_services)), "todo_v4_15/app")
         try:
-            active_lines = [
-                line
-                for line in deployed_canary_lines(args.after, repo_root)
-                if not (promote_prod and not _canary_line_in_production(line))
-            ]
-            sso_lines = [
-                line for line in active_lines if line.sso_host(ingress_env)
-            ] or active_lines
-            ingress_service = sso_lines[0].service if sso_lines else fallback_ingress
+            active_lines = deployed_canary_lines(args.after, repo_root)
+            ingress_service = (
+                active_lines[0].service if active_lines else fallback_ingress
+            )
         except ValueError:
             ingress_service = fallback_ingress
         canary_verify_checks.append(

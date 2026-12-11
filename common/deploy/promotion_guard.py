@@ -93,60 +93,10 @@ def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str
             else canary_lines(repo_root, ref=canary_ref)
         )
         for line in lines:
-            expected_tag = (
-                (plan.app_release_tags.get(line.service) or f"v{line.version}")
-                if line.is_app_path
-                else canary_ref
+            required[line.check("staging_gate")] = (
+                plan.app_release_tags.get(line.service) or f"v{line.version}"
             )
-            required[line.check("staging_gate")] = expected_tag
     return required
-
-
-def _not_yet_in_production_at_ref(
-    service: str, repo_root: Path | None, ref: str
-) -> bool:
-    """Read ``not_yet_in_production`` for ``service`` from ``ref``'s deploy.py via AST.
-
-    Falls back to ``service_spec(service).not_yet_in_production`` only when the git ref
-    cannot be read or carries no deploy.py for ``service`` (e.g. minimal test repos).
-    """
-    import ast
-
-    from common.core.registry import _class_attr
-    from common.deploy.contract import service_spec
-
-    root = repo_root or Path(__file__).resolve().parents[2]
-    layer, _, svc_name = service.partition("/")
-    if ref and layer and svc_name:
-        ls = subprocess.run(
-            ["git", "-C", str(root), "ls-tree", "-r", "--name-only", ref, f"{layer}/"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if ls.returncode == 0:
-            suffix = f".{svc_name}/deploy.py"
-            deploy_rel = next(
-                (p for p in sorted(ls.stdout.splitlines()) if p.endswith(suffix)),
-                None,
-            )
-            if deploy_rel:
-                shown = subprocess.run(
-                    ["git", "-C", str(root), "show", f"{ref}:{deploy_rel}"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if shown.returncode == 0:
-                    try:
-                        tree = ast.parse(shown.stdout)
-                        return bool(_class_attr(tree, "not_yet_in_production") or False)
-                    except SyntaxError:
-                        pass
-    try:
-        return service_spec(service).not_yet_in_production
-    except (KeyError, ValueError):
-        return False
 
 
 def check_prod_canary_health(
@@ -165,10 +115,6 @@ def check_prod_canary_health(
         else canary_lines(repo_root, ref=served_ref)
     )
     for line in lines:
-        if line.is_app_path and _not_yet_in_production_at_ref(
-            line.service, repo_root, served_ref
-        ):
-            continue
         _check_prod_canary_url(
             f"https://{line.host('production')}{APP_HEALTH_PATH}", http_get=http_get
         )

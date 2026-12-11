@@ -6424,10 +6424,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     assert rc_prod_fail == 1
     assert marker_calls == []
     # Each in-production Canary line gets its own gate, also after a red line (#2239).
-    n_prod_lines = sum(
-        1 for line in canary_lines() if reconcile._canary_line_in_production(line)
-    )
-    assert seen == [production] * n_prod_lines
+    assert seen == [production] * len(canary_lines())
 
     # 2. Failing canary_verify in staging fails operation and exits 1.
     seen.clear()
@@ -6445,12 +6442,8 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
         ]
     )
     assert rc_stg_fail == 1
-    # Only the line of the SSO host makes the LLM call; the call needs its login route.
-    assert seen == [
-        ("staging", bool(line.sso_host("staging")), True, "v3.2.11")
-        for line in canary_lines()
-    ]
-    assert [entry[1] for entry in seen].count(True) == 1
+    # Each line makes the LLM call on Staging.
+    assert seen == [("staging", True, True, "v3.2.11") for line in canary_lines()]
     # One red check for each line in the operation record: the red hook entry of the
     # alert does not add a second check of the same name (#2239).
     operation = json.loads(
@@ -6482,7 +6475,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_prod_ok == 0
     assert marker_calls == ["v3.2.11"]
-    assert seen == [production] * n_prod_lines
+    assert seen == [production] * len(canary_lines())
 
     # 4. Batched platform commands ("platform/alerting") with Canary App still trigger canary_verify.
     fail_mode[0] = True
@@ -6504,7 +6497,7 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     )
     assert rc_batch_fail == 1
     assert marker_calls == []
-    assert seen == [production] * n_prod_lines
+    assert seen == [production] * len(canary_lines())
 
 
 def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
@@ -6623,9 +6616,7 @@ def test_canary_gate_result_clears_its_page_key_in_production(
     names = [check["name"] for check in json.loads(record.read_text())["checks"]]
     # One canary_verify check of each in-production Canary line (#2239).
     assert [n for n in names if "canary_verify" in n] == [
-        line.check("canary_verify")
-        for line in canary_lines()
-        if reconcile._canary_line_in_production(line)
+        line.check("canary_verify") for line in canary_lines()
     ]
 
 
@@ -7075,14 +7066,9 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
         reconcile.check_public_edge("prod")
     with pytest.raises(SystemExit, match="public ingress check failed"):
         reconcile.check_public_ingress("staging")
-    # The edge check probes the host of each active line; the ingress check only an SSO host.
-    prod_hosts = [
-        line.host("production")
-        for line in lines
-        if reconcile._canary_line_in_production(line)
-    ]
-    sso = [h for line in lines if (h := line.sso_host("staging"))]
-    assert seen == [prod_hosts[0], sso[0]]
+    # The edge and the ingress checks probe the host of each line.
+    sso = [line.host("staging") for line in lines]
+    assert seen == [lines[0].host("production"), sso[0]]
     monkeypatch.setattr(cv, "probe_public_edge", lambda host, **_k: (True, host))
     monkeypatch.setattr(cv, "probe_public_ingress", lambda host, **_k: (True, host))
     assert reconcile.check_public_edge("staging") == "; ".join(
@@ -7096,7 +7082,7 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
 def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
     monkeypatch, tmp_path
 ) -> None:
-    """#2265: Staging runs canary_verify (check_git_sha=False) and staging_gate
+    """#2265: Staging runs canary_verify and staging_gate
     even when Canary was not deployed; Prod skips
     unconditional canary_verify when Canary was not deployed."""
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
@@ -7150,11 +7136,11 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
             for c in cmds
         ],
     )
-    gate_calls: list[bool] = []
+    gate_calls: list[str] = []
     monkeypatch.setattr(
         reconcile,
         "run_canary_reality_gate",
-        lambda **kw: (gate_calls.append(bool(kw["check_git_sha"])), (True, "ok"))[1],
+        lambda **kw: (gate_calls.append(kw["line"].service), (True, "ok"))[1],
     )
     hook_calls: list[tuple[str, tuple[str, ...] | None]] = []
 
@@ -7177,7 +7163,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
         args, ROOT, stage, train, promote_prod=False, target_env="staging"
     )
     assert op.ok is True
-    assert gate_calls == [False] * len(canary_lines())
+    assert gate_calls == [line.service for line in canary_lines()]
 
     post = reconcile.run_post(
         args, ROOT, stage, train, promote_prod=False, target_env="staging"
@@ -7252,11 +7238,11 @@ def test_staging_canary_hash_skip_keeps_gates(monkeypatch, tmp_path) -> None:
             for c in cmds
         ],
     )
-    gate_calls: list[bool] = []
+    gate_calls: list[str] = []
     monkeypatch.setattr(
         reconcile,
         "run_canary_reality_gate",
-        lambda **kw: (gate_calls.append(bool(kw["check_git_sha"])), (True, "ok"))[1],
+        lambda **kw: (gate_calls.append(kw["line"].service), (True, "ok"))[1],
     )
     hook_calls: list[tuple[str, tuple[str, ...] | None]] = []
 
@@ -7282,7 +7268,7 @@ def test_staging_canary_hash_skip_keeps_gates(monkeypatch, tmp_path) -> None:
         args, ROOT, stage, train, promote_prod=False, target_env="staging"
     )
     assert op.ok is True
-    assert gate_calls == [False] * len(canary_lines())
+    assert gate_calls == [line.service for line in canary_lines()]
 
     post = reconcile.run_post(
         args, ROOT, stage, train, promote_prod=False, target_env="staging"
@@ -7358,7 +7344,8 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
             instance="todo_v4_15",
             container_prefix="todo_v4_15-app",
             signal="todo-v4-15-app-http",
-            is_app_path=True,
+            telemetry_service="todo-v4-15-app",
+            domain="zitian.party",
         ),
     )
     assert ok is True
@@ -7380,7 +7367,8 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
                 instance="todo_v4_15",
                 container_prefix="todo_v4_15-app",
                 signal="todo-v4-15-app-http",
-                is_app_path=True,
+                telemetry_service="todo-v4-15-app",
+                domain="zitian.party",
             ),
         ),
     )

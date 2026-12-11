@@ -71,7 +71,7 @@ _LINE_CHECK = re.compile(
 
 @dataclass(frozen=True)
 class CanaryLine:
-    """The Canary of one SDK line: what it deploys, where it answers, how its checks are named."""
+    """The Canary App of one SDK line: what it deploys, where it answers, how its checks are named."""
 
     line: str
     version: str
@@ -79,40 +79,14 @@ class CanaryLine:
     instance: str
     container_prefix: str
     signal: str
-    alias: str = ""
-    telemetry_service: str = ""
-    is_app_path: bool = False
-    domain: str = ""
+    telemetry_service: str
+    domain: str
     public_host_label: str = ""
 
-    @property
-    def effective_telemetry_service(self) -> str:
-        """Return telemetry service.name for ClickHouse queries."""
-        return self.telemetry_service or f"platform-todo-{self.instance}"
-
     def host(self, environment: str) -> str:
-        """The public host of the line in ``staging`` or ``production``."""
-        if self.is_app_path:
-            label = self.public_host_label or self.instance.replace("_", "-")
-            dom = self.domain or "zitian.party"
-            return f"{label}{_env_suffix(environment)}.{dom}"
-        return f"todo-{self.instance}{_env_suffix(environment)}.zitian.party"
-
-    def sso_host(self, environment: str) -> str:
-        """The host where the routes of the line need a login, or ``""``.
-
-        Measured 2026-12-07: the slot hosts answer 404 to a request with no login; only the
-        alias ``todo`` (or an App-path Canary on its own host) serves SSO routes (#2239).
-        """
-        if self.is_app_path:
-            return self.host(environment)
-        if not self.alias:
-            return ""
-        return f"{self.alias}{_env_suffix(environment)}.zitian.party"
-
-    def public_host(self, environment: str) -> str:
-        """The host that people and the public probes use: the SSO host, else the line host."""
-        return self.sso_host(environment) or self.host(environment)
+        """The public SSO host of the line in ``staging`` or ``production``."""
+        label = self.public_host_label or self.instance.replace("_", "-")
+        return f"{label}{_env_suffix(environment)}.{self.domain}"
 
     def container(self, environment: str) -> str:
         return f"{self.container_prefix}{_env_suffix(environment)}"
@@ -155,9 +129,7 @@ def line_for_app(
         instance=row.id,
         container_prefix=f"{row.id}-app",
         signal=names.probe("app", "http"),
-        alias="",
         telemetry_service=names.telemetry_name("app"),
-        is_app_path=True,
         domain=row.domain or platform_domain,
         public_host_label=row.label,
     )

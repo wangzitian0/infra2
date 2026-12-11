@@ -20,18 +20,18 @@
 
 Division of work: the Canary publishes its facts in its SDK manifest (`infra2-sdk` `canary/todo/`), and `infra2` projects derived files into `todo_v4_15/todo_v4_15/10.app/` (Standing decisions D1, Workspace tier).
 
-## 1A. Target: one Canary App for each SDK line (#2239)
+## 1A. One Canary App, SDK line 4.15 (#2239)
 
-Plan, slices and state: issue #2239.
+The Canary is one App row with a `release_line` in `harness/apps.yaml` (`todo_v4_15`), deployed on the App path like every App. No other Canary shape exists: no slot, no alias host, no skip for a Canary that is not in production.
 
-Canary of each SDK line (service key, hosts, check names) and proof rule for an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
+Service key, host, check names and the proof rule of an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
 
 ## 2. What Each Check Proves
 
 - Checks, states (`pass`, `fail`, `unconfigured`) and HTTP answers of `GET /api/canary/status`: infra2-sdk `canary/todo/app.py` and `canary/todo/README.md`.
-- Probe, severity and signal of each slot: `AppDeployer.probes` and `AppDeployer.signals` (`todo_v4_15/todo_v4_15/10.app/deploy.py`).
+- Probe, severity and signal: `AppDeployer.probes` and `AppDeployer.signals` (`todo_v4_15/todo_v4_15/10.app/deploy.py`).
 - Telemetry alert: `todo_v4_15/todo_v4_15/observability/alert_rules.json`.
-- OpenPanel: the probe sends no OpenPanel event ([`platform.openpanel.md`](./platform.openpanel.md) §3). The `openpanel` check of `tools/canary_verify.py` checks the OpenPanel path of each slot ([`platform.openpanel.md`](./platform.openpanel.md) §5).
+- OpenPanel: the probe sends no OpenPanel event ([`platform.openpanel.md`](./platform.openpanel.md) §3). The `openpanel` check of `tools/canary_verify.py` checks the OpenPanel path of the Canary ([`platform.openpanel.md`](./platform.openpanel.md) §5).
 
 ## 4. Credentials
 
@@ -39,7 +39,7 @@ Secrets for `todo_v4_15/app` follow the App Vault contract (`todo_v4_15/todo_v4_
 
 ## 5. Telemetry
 
-Service name and resource attributes of each slot: `AppDeployer` (`todo_v4_15/todo_v4_15/10.app/deploy.py`) with `x-capabilities.otel` in `todo_v4_15/todo_v4_15/10.app/compose.yaml`. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release in each line.
+Service name and resource attributes: `AppDeployer` (`todo_v4_15/todo_v4_15/10.app/deploy.py`) with `x-capabilities.otel` in `todo_v4_15/todo_v4_15/10.app/compose.yaml`. Export rules, and when an endpoint is active: `infra2_sdk.service.init_service` of the SDK release of the Canary.
 
 ## 6. Constraints
 

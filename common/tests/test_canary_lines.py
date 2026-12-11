@@ -21,8 +21,8 @@ from common.deploy.canary_lines import (
 from common.deploy.instance_names import AppRow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "platform-todo-v4-15", "s")
-OLD = CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "platform-todo-v4-14", "s")
+NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "c-v4-15", "s", "t", "d")
+OLD = CanaryLine("4.14", "4.14.4", "platform/todo", "v4-14", "c-v4-14", "s", "t", "d")
 LINES = (NEW, OLD)
 
 
@@ -50,7 +50,6 @@ def test_canary_lines_reads_each_app_canary_of_the_checkout_newest_line_first() 
     )
     assert len({line.line for line in lines}) == len(lines)
     for line in lines:
-        assert line.is_app_path is True
         assert line.line == line_of(line.version)
         assert (
             line.check("staging_gate") == f"{line.service}:staging_gate#{line.version}"
@@ -72,11 +71,7 @@ def test_line_for_app_gives_the_names_of_one_canary_app() -> None:
     older = line_for_app(row("todo_v4_14", "v4.14"), "v4.14.4")
     assert newest.host("staging") == "todo-v4-15-staging.zitian.party"
     assert newest.host("production") == "todo-v4-15.zitian.party"
-    assert newest.sso_host("staging") == "todo-v4-15-staging.zitian.party"
-    assert newest.public_host("production") == "todo-v4-15.zitian.party"
     assert newest.signal == "todo-v4-15-app-http"
-    assert older.sso_host("staging") == "todo-v4-14-staging.zitian.party"
-    assert older.public_host("staging") == "todo-v4-14-staging.zitian.party"
     assert older.signal == "todo-v4-14-app-http"
     assert older.container("staging") == "todo_v4_14-app-staging"
     assert older.container("prod") == "todo_v4_14-app"
@@ -468,15 +463,12 @@ def test_canary_lines_reads_app_path_rows_and_rejects_duplicate_lines(tmp_path) 
     lines = canary_lines(tmp_path)
     assert [item.line for item in lines] == ["4.15", "4.14"]
     app_line, older_line = lines
-    assert app_line.is_app_path is True
     assert app_line.service == "todo_v4_15/app"
     assert app_line.host("staging") == "todo-v4-15-staging.zitian.party"
-    assert app_line.sso_host("staging") == "todo-v4-15-staging.zitian.party"
     assert app_line.container("staging") == "todo_v4_15-app-staging"
-    assert app_line.effective_telemetry_service == "todo-v4-15-app"
+    assert app_line.telemetry_service == "todo-v4-15-app"
     assert app_line.check("staging_gate") == "todo_v4_15/app:staging_gate#4.15.8"
-    assert older_line.is_app_path is True
-    assert older_line.sso_host("staging") == "todo-v4-14-staging.zitian.party"
+    assert older_line.host("staging") == "todo-v4-14-staging.zitian.party"
 
     (harness / "apps.yaml").write_text(
         _apps_yaml(("todo_v4_14", "4.15"), ("todo_v4_15", "4.15")),
