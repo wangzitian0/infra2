@@ -69,6 +69,8 @@ def test_the_frontend_group_is_the_frontend_manifest() -> None:
         "NEXT_PUBLIC_GIT_SHA",
         "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT",
         "OPENPANEL_SCRIPT_URL",
+        "EXTRA_CSP_SCRIPT_SRC",
+        "EXTRA_CSP_CONNECT_SRC",
     ]
 
 
