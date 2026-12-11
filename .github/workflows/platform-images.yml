@@ -10,6 +10,11 @@ name: Platform Images
 # A manual run with `ref` publishes the commit tag of that ref: the matrix comes from the
 # workflow ref (this table), and only the build source is the checkout of `ref`.
 # A tag that is on GHCR is not pushed again, so a tag holds one image.
+# BuildKit keeps a layer cache in the GitHub Actions cache. A layer whose inputs did not
+# change keeps its digest, so the VPS does not download it again. Without the cache, each
+# build wrote a new 48 MB pip layer with the same files, and a cold GHCR blob reached the
+# VPS at 0.04-7 MB/s (#2400). The cache scope changes each ISO week, so the pip layer
+# takes new releases once a week.
 # This workflow writes images only. It deploys nothing and changes no environment.
 on:
   pull_request:
@@ -131,6 +136,7 @@ jobs:
       COMPOSE: ${{ matrix.compose }}
       PINNED_DIGEST: ${{ matrix.pinned_digest }}
       KIND: ${{ matrix.kind }}
+      KEY: ${{ matrix.key }}
       SHA: ${{ needs.matrix.outputs.sha }}
     steps:
       # The workflow ref: scripts/ghcr_tag_state.sh.
@@ -140,10 +146,16 @@ jobs:
         with:
           ref: ${{ needs.matrix.outputs.sha }}
           path: src
+      - uses: docker/setup-buildx-action@v4
+      # Gives `docker buildx` in a run step the token of the GitHub Actions cache.
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: The layer cache scope of this ISO week
+        run: echo "CACHE_SCOPE=platform-image-$KEY-$(date -u +%G-W%V)" >> "$GITHUB_ENV"
       - name: Build the changed commit image without a push
         if: matrix.kind == 'check'
         run: |
-          docker build --platform linux/amd64 \
+          docker buildx build --platform linux/amd64 \
+            --cache-from "type=gha,scope=$CACHE_SCOPE" \
             -f "src/$DOCKERFILE" -t "$IMAGE" "src/$CONTEXT"
           echo "built $IMAGE from $SHA; no push" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build and push the tag when it is not on GHCR
@@ -159,11 +171,13 @@ jobs:
             echo "$IMAGE is on GHCR; no build and no push" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          docker build --platform linux/amd64 \
+          # --provenance=false keeps one image manifest per tag, as `docker build` wrote.
+          docker buildx build --platform linux/amd64 --provenance=false --push \
+            --cache-from "type=gha,scope=$CACHE_SCOPE" \
+            --cache-to "type=gha,scope=$CACHE_SCOPE,mode=max" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${SHA}" \
             -f "src/$DOCKERFILE" -t "$IMAGE" "src/$CONTEXT"
-          docker push "$IMAGE"
       - name: The compose pins the GHCR digest of the tag
         if: matrix.kind != 'check'
         run: |
