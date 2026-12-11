@@ -655,3 +655,32 @@ def test_app_patch_pin_passes_when_canary_proved_patch_and_uv_lock_stays_on_line
     )
     assert refusals == []
     assert unread == []
+
+
+def test_repo_dual_canary_lines_4_15_and_4_16_resolve_independently() -> None:
+    """Repo config runs both v4.15 (todo_v4_15) and v4.16 (todo_v4_16) Canaries in parallel."""
+    from common.deploy.canary_lines import canary_line_for_version
+
+    lines = canary_lines()
+    by_line = {line.line: line for line in lines}
+    assert set(by_line) == {"4.15", "4.16"}
+    assert by_line["4.15"].service == "todo_v4_15/app"
+    assert by_line["4.15"].version == "4.15.16"
+    assert by_line["4.16"].service == "todo_v4_16/app"
+    assert by_line["4.16"].version == "4.16.1"
+
+    assert canary_line_for_version("4.15.11", lines) == by_line["4.15"]
+    assert canary_line_for_version("4.16.1", lines) == by_line["4.16"]
+
+    records = [
+        _record(
+            "tag:v4.10.99",
+            {
+                "todo_v4_15/app:staging_gate#4.15.16": True,
+                "todo_v4_16/app:staging_gate#4.16.1": False,
+            },
+        ),
+    ]
+    verdicts = sdk_pin_verdicts(["4.15.11", "4.16.1"], records, lines)
+    assert verdicts["4.15.11"][0] is True
+    assert verdicts["4.16.1"][0] is False

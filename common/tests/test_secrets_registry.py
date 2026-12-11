@@ -136,4 +136,4 @@ def test_the_registry_table_is_readable_without_the_sdk() -> None:
         env={**os.environ, "PYTHONPATH": str(root)},
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [str(len(SERVICES)), "3"]
+    assert result.stdout.split() == [str(len(SERVICES)), "4"]

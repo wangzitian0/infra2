@@ -270,10 +270,12 @@ path "secret/data/platform/staging/*" { capabilities = ["create", "read", "updat
 path "secret/data/finance_report/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
 path "secret/data/truealpha/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
 path "secret/data/todo_v4_15/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
+path "secret/data/todo_v4_16/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
 path "secret/metadata/platform/staging/*" { capabilities = ["read", "list"] }
 path "secret/metadata/finance_report/staging/*" { capabilities = ["read", "list"] }
 path "secret/metadata/truealpha/staging/*" { capabilities = ["read", "list"] }
 path "secret/metadata/todo_v4_15/staging/*" { capabilities = ["read", "list"] }
+path "secret/metadata/todo_v4_16/staging/*" { capabilities = ["read", "list"] }
 """
     role = "bootstrap-staging-iac_runner"
     subprocess.run(

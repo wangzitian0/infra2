@@ -1,13 +1,13 @@
 # Canary Todo SSOT
 
 > **SSOT Key**: `platform.canary_todo`
-> **Definition**: Canary Todo (`todo_v4_15/app`) runs the infra2-sdk App `canary/todo`. It proves the real runtime paths of the platform: Redis writes, Postgres logins, S3 writes and telemetry export. Its role in infra2: `AGENTS.md` section `Harness scope and precedence`, item 6.
+> **Definition**: Canary Todo (`todo_v4_15/app` for `v4.15`, `todo_v4_16/app` for `v4.16`) runs the infra2-sdk App `canary/todo`. It proves the real runtime paths of the platform: Redis writes, Postgres logins, S3 writes and telemetry export. Its role in infra2: `AGENTS.md` section `Harness scope and precedence`, item 6.
 
 ## 1. Source of Truth
 
 | Fact | Upstream |
 |---|---|
-| Canary App row (`todo_v4_15`, line `v4.15`), pin, and compose | `harness/apps.yaml`, `harness/repos.yaml`, `todo_v4_15/todo_v4_15/10.app/` (`deploy.py`, `compose.yaml`, `env.manifest.json`, `env.binding.json`) |
+| Canary App rows (`todo_v4_15` line `v4.15`, `todo_v4_16` line `v4.16`), pins, and compose | `harness/apps.yaml`, `harness/repos.yaml`, `todo_v4_15/todo_v4_15/10.app/`, `todo_v4_16/todo_v4_16/10.app/` (`deploy.py`, `compose.yaml`, `env.manifest.json`, `env.binding.json`) |
 | App code, checks and status document | infra2-sdk `canary/todo/` (`app.py`, `README.md`) |
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
 | Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `todo_v4_15/todo_v4_15/10.app/deploy.py` (`AppDeployer`) |
@@ -20,9 +20,9 @@
 
 Division of work: the Canary publishes its facts in its SDK manifest (`infra2-sdk` `canary/todo/`), and `infra2` projects derived files into `todo_v4_15/todo_v4_15/10.app/` (Standing decisions D1, Workspace tier).
 
-## 1A. One Canary App, SDK line 4.15 (#2239)
+## 1A. One Canary App per SDK minor line (#2239)
 
-The Canary is one App row with a `release_line` in `harness/apps.yaml` (`todo_v4_15`), deployed on the App path like every App. No other Canary shape exists: no slot, no alias host, no skip for a Canary that is not in production.
+Each supported SDK minor line is one App row with a `release_line` in `harness/apps.yaml` (`todo_v4_15` for `v4.15`, `todo_v4_16` for `v4.16`), deployed on the App path like every App. No slot shape or alias host exists; a newly added Canary line with `not_yet_in_production = True` runs in Staging and skips Production probes/checks until promoted.
 
 Service key, host, check names and the proof rule of an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
 

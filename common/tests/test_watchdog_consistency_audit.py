@@ -567,7 +567,7 @@ def test_vps_public_route_signals_registered_with_minute_tier_and_debounce() -> 
         and s.get("layer") == "vps"
         and str(s.get("signal", "")).endswith("-public-route")
     ]
-    assert len(vps_route_signals) == 17
+    assert len(vps_route_signals) == 18
 
     audit = _load_audit()
     for entry in vps_route_signals:

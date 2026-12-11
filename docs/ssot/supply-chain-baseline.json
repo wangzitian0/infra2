@@ -33,6 +33,8 @@
     "platform/25.free/compose.yaml::free",
     "todo_v4_15/todo_v4_15/10.app/compose.yaml::app",
     "todo_v4_15/todo_v4_15/10.app/compose.yaml::vault-agent",
+    "todo_v4_16/todo_v4_16/10.app/compose.yaml::app",
+    "todo_v4_16/todo_v4_16/10.app/compose.yaml::vault-agent",
     "truealpha/truealpha/01.postgres/compose.yaml::postgres",
     "truealpha/truealpha/01.postgres/compose.yaml::vault-agent",
     "truealpha/truealpha/10.app/compose.yaml::llm",

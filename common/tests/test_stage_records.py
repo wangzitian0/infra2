@@ -171,6 +171,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [(c.name, c.seconds) for c in loaded["post"].checks] == [
         ("platform/alerting:staging_gate", 3.0),
         ("todo_v4_15/app:staging_gate", 3.0),
+        ("todo_v4_16/app:staging_gate", 3.0),
     ]
     # the gate hook records the version it checked: the production guard reads it back (#1563)
     assert loaded["post"].checks[0].detail == "[v3.1.23] ok"
@@ -1966,8 +1967,8 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     hook_calls.clear()
     assert reconcile.main(["--phase", "post", *common_argv]) == 0
 
-    # finance_report/app was hash-skipped in post, while Canary still ran staging_gate (#2265/#2239).
-    assert hook_calls == [(["todo_v4_15/app"], "staging_gate")]
+    # finance_report/app was hash-skipped in post, while Canaries still ran staging_gate (#2265/#2239).
+    assert hook_calls == [(["todo_v4_15/app", "todo_v4_16/app"], "staging_gate")]
 
     op_rec = StageRecord.from_dict(
         json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))

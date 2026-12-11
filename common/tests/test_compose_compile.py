@@ -36,6 +36,7 @@ X_INFRA2_FILES = {
     "truealpha/truealpha/10.app/compose.yaml",
     "truealpha/truealpha/20.data_engine/compose.yaml",
     "todo_v4_15/todo_v4_15/10.app/compose.yaml",
+    "todo_v4_16/todo_v4_16/10.app/compose.yaml",
     # Platform Redis, Postgres, Prefect, S3, Authentik and Alerting moved to x-infra2 in
     # #1822 step B.
     "platform/02.redis/compose.yaml",

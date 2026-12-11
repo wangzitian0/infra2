@@ -66,6 +66,7 @@ _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
     "finance_report": (3, 0),
     "truealpha": (3, 0),
     "todo_v4_15": (1, 0),
+    "todo_v4_16": (1, 0),
     "bootstrap": (4, 12),
 }
 

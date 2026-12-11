@@ -1474,19 +1474,24 @@ def applied_services(applied: Sequence[DeployCommand]) -> set[str]:
     }
 
 
-def hook_prover(service: str) -> str:
+def hook_prover(service: str, *, target_env: str = "staging") -> str:
     """The service whose ``smoke`` hook runs after a deploy of a service with no hooks.
 
-    The App of a companion, else the Canary App: its health is green only when its
+    The App of a companion, else the newest in-env Canary App: its health is green only when its
     writes to Postgres, Redis and S3 pass. It does not test the deployed service itself (#2181).
     """
     app = f"{service.split('/', 1)[0]}/app"
     if app in APP_SOURCES:
         return app
+    env_name = _env_name(target_env)
     canary_svcs = sorted(_canary_app_services())
     fallback = canary_svcs[0] if canary_svcs else "todo_v4_15/app"
     try:
-        lines = canary_lines()
+        lines = [
+            line
+            for line in canary_lines()
+            if not (env_name == "production" and not _canary_line_in_production(line))
+        ]
         return lines[0].service if lines else fallback
     except ValueError:
         return fallback
@@ -3318,6 +3323,13 @@ def _env_name(target_env: str) -> str:
     return "production" if target_env in ("prod", "production") else "staging"
 
 
+def _canary_line_in_production(line: CanaryLine) -> bool:
+    try:
+        return not service_spec(line.service).not_yet_in_production
+    except (KeyError, ValueError):
+        return True
+
+
 def check_public_edge(
     target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
 ) -> str:
@@ -3327,6 +3339,8 @@ def check_public_edge(
     env_name = _env_name(target_env)
     details = []
     for line in deployed_canary_lines(after, repo_root):
+        if env_name == "production" and not _canary_line_in_production(line):
+            continue
         ok, detail = probe_public_edge(line.host(env_name))
         if not ok:
             raise SystemExit(f"::error::public edge check failed: {detail}")
@@ -3342,8 +3356,17 @@ def check_public_ingress(
 
     env_name = _env_name(target_env)
     details = []
-    hosts = [line.host(env_name) for line in deployed_canary_lines(after, repo_root)]
+    all_lines = deployed_canary_lines(after, repo_root)
+    hosts = [
+        line.host(env_name)
+        for line in all_lines
+        if not (env_name == "production" and not _canary_line_in_production(line))
+    ]
     if not hosts:
+        if env_name == "production" and any(
+            not _canary_line_in_production(line) for line in all_lines
+        ):
+            return "public ingress skipped: SSO Canary not yet in production"
         raise SystemExit("::error::public ingress check failed: no Canary line")
     for host in hosts:
         ok, detail = probe_public_ingress(host)
@@ -3828,6 +3851,8 @@ def _run_canary_verify_lines(
     all_ok = True
     # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
     for line in deployed_canary_lines(args.after, repo_root):
+        if promote_prod and not _canary_line_in_production(line):
+            continue
         cv_began = time.monotonic()
         cv_ok, cv_detail = run_canary_reality_gate(
             target_env=target_env,
@@ -4123,7 +4148,11 @@ def run_operation(
         # As a hook result, the alert names it, and a green run clears its page key.
         fallback_ingress = next(iter(sorted(canary_services)), "todo_v4_15/app")
         try:
-            active_lines = deployed_canary_lines(args.after, repo_root)
+            active_lines = [
+                line
+                for line in deployed_canary_lines(args.after, repo_root)
+                if not (promote_prod and not _canary_line_in_production(line))
+            ]
             ingress_service = (
                 active_lines[0].service if active_lines else fallback_ingress
             )
@@ -4336,7 +4365,9 @@ def run_post(
             hook_results = run_hooks(slot=post_slots, services=active_services)
         hooked = {str(item["service"]) for item in hook_results}
         unhooked = active_services - hooked
-        provers = {hook_prover(service) for service in unhooked} - hooked
+        provers = {
+            hook_prover(service, target_env=target_env) for service in unhooked
+        } - hooked
         if provers:
             smoke = stage_hook_plan(target_env).operation_slot
             reason = f"no {smoke} hook"

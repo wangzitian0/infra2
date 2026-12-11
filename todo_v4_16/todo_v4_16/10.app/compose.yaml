@@ -1,0 +1,77 @@
+x-infra2:
+  vault:
+    name: todo_v4_16-app
+  preview:
+    db_container: todo_v4_16-preview-db${ENV_SUFFIX}
+    redis_container: todo_v4_16-preview-redis${ENV_SUFFIX}
+
+services:
+  app:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:${IMAGE_TAG:?IMAGE_TAG must be set}
+    pull_policy: always
+    container_name: todo_v4_16-app${ENV_SUFFIX}
+    user: 65532:65532
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpu_shares: 512
+    command:
+      - sh
+      - -c
+      - '{ [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py'
+    x-vault: {}
+    x-preview:
+      database_url: postgresql
+      redis_url: true
+    x-capabilities:
+      s3:
+        public: true
+      otel:
+        service_name: todo-v4-16-app
+      openpanel:
+        script: true
+      browser_otel: {}
+    environment:
+      PORT: "8000"
+      ENVIRONMENT: ${ENV}
+      S3_BUCKET: ${S3_BUCKET:-todo-v4-16}
+      S3_KEY_PREFIX: todo_v4_16/
+      REDIS_KEY_PREFIX: "todo_v4_16:"
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
+      CANARY_SERVICE_NAME: todo-v4-16-app
+      CANARY_DOMAIN: todo-v4-16${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
+      STATUS_CACHE_TTL_SECONDS: ${STATUS_CACHE_TTL_SECONDS:-30}
+      SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
+      OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
+      AUTHENTIK_ENDPOINT: ${AUTHENTIK_ENDPOINT:-http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/}
+      GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-zai}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_SMALL_MODEL: ${LLM_SMALL_MODEL:-glm-5.3-flash}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'python -c "import urllib.request; urllib.request.urlopen(''http://127.0.0.1:8000/health'', timeout=8).read()"'
+      interval: 60s
+      start_interval: 5s
+      timeout: 10s
+      retries: 2
+      start_period: 45s
+    x-routes:
+      service: todo-v4-16-app
+      port: 8000
+      routes:
+        - name: todo-v4-16-public
+          rule: Host(`todo-v4-16${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && (Path(`/health`) || Path(`/api/health`))
+          tls: true
+          priority: 100
+        - name: todo-v4-16-app
+          rule: Host(`todo-v4-16${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+          tls: true
+          priority: 10
+          sso: todo-v4-16-auth
+          preview: false
