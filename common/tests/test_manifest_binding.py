@@ -88,9 +88,19 @@ def _copy(service) -> dict[str, object]:
     return json.loads((REPO_ROOT / service.manifests[0]).read_text(encoding="utf-8"))
 
 
-def test_the_two_key_sets_are_the_16_fields_of_an_entry() -> None:
+def test_the_two_key_sets_partition_the_entry_fields() -> None:
     assert len(PROJECTED) >= 3
-    assert len(APPLICATION_KEYS) == 8
+    assert {
+        "field",
+        "env",
+        "required",
+        "has_default",
+        "sensitive",
+        "empty_ok",
+        "group",
+        "description",
+    } <= set(APPLICATION_KEYS)
+    assert set(APPLICATION_KEYS).isdisjoint(BINDING_KEYS)
     assert BINDING_KEYS == (
         "aliases",
         "injected",
@@ -150,7 +160,7 @@ def test_a_manifest_that_the_sdk_writes_joins_with_the_binding() -> None:
     raw = json.loads(_SDK_MANIFEST)
     assert is_application_manifest(_SDK_MANIFEST)
     assert sorted(raw) == ["contract_version", "fields", "source"]
-    assert all(sorted(entry) == sorted(APPLICATION_KEYS) for entry in raw["fields"])
+    assert all(set(APPLICATION_KEYS) <= set(entry) for entry in raw["fields"])
 
     binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
     joined = parse_env_manifest_dict(raw, binding=binding)
@@ -205,7 +215,7 @@ def _one(**entry: object) -> dict[str, object]:
         (
             _one(source="human"),
             {},
-            "key\\(s\\) that infra2 owns or does not know: \\['source'\\]",
+            "key\\(s\\) that infra2 owns: \\['source'\\]",
         ),
         (
             {"contract_version": 3, "source": "app", "fields": [], "extra": 1},
@@ -718,3 +728,27 @@ def test_v3_manifest_accepts_optional_preview_exclude() -> None:
     bad["fields"][0]["preview_exclude"] = "yes"
     with pytest.raises(ValueError, match="'preview_exclude' must be a bool"):
         parse_env_manifest_dict(bad, binding=binding)
+
+
+def test_v3_manifest_ignores_unknown_non_infra_fields_and_rejects_reserved() -> None:
+    """Consumer v3 parsing ignores unknown non-infra App fields while rejecting infra-owned keys."""
+    raw = json.loads(_SDK_MANIFEST)
+    raw["fields"][0]["future_attr"] = "x"
+    raw["fields"][1]["required_in"] = ["staging", "production"]
+
+    binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
+    joined = parse_env_manifest_dict(raw, binding=binding)
+    expected = parse_env_manifest_dict(json.loads(_SDK_MANIFEST), binding=binding)
+    assert joined == expected
+    assert joined.to_dict() == expected.to_dict()
+
+    for reserved_key, reserved_val in (
+        ("store_key", "override"),
+        ("mirror_to_1password", True),
+    ):
+        colliding = json.loads(_SDK_MANIFEST)
+        colliding["fields"][0][reserved_key] = reserved_val
+        with pytest.raises(
+            ValueError, match=f"that infra2 owns: \\['{reserved_key}'\\]"
+        ):
+            parse_env_manifest_dict(colliding, binding=binding)

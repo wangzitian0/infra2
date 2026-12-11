@@ -27,8 +27,9 @@ from common.core._sdk_wire import (
 )
 
 RECORD_DIR = "stage-records"
-#: The stage id (the ``env`` of a record) of each record writer. The SDK cells define them.
-CI_ENV = CELL_POLICIES["ci.post"].stage_id
+#: The stage id (the ``env`` of a record) of each record writer.
+#: CI_ENV is kept as a literal so importing stage_record never fails if SDK retires ci.post.
+CI_ENV = "github_ci.merge_authority"
 STAGING_ENV = CELL_POLICIES["staging.post"].stage_id
 PROD_ENV = CELL_POLICIES["prod.post"].stage_id
 SCHEDULED_AUDIT_ENV = CELL_POLICIES["scheduled_audit"].stage_id

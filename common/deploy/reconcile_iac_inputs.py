@@ -556,10 +556,15 @@ def record_production_marker(
     if pushed.returncode != 0:
         detail = pushed.stderr.strip()
         # Measured in #1511: the Actions token cannot create a ref at a commit whose
-        # workflow files differ from main via git push; fall back to Git Data API.
+        # workflow files differ from main via git push; fall back to Git Data API
+        # using INFRA2_RELEASE_BOT_TOKEN when present (#2294).
         if "refusing to allow a GitHub App" in pushed.stderr:
+            print(f"::warning::cannot push production marker {marker}: {detail}")
             token = (
-                os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+                os.environ.get("INFRA2_RELEASE_BOT_TOKEN")
+                or os.environ.get("GITHUB_TOKEN")
+                or os.environ.get("GH_TOKEN")
+                or ""
             ).strip()
             repo = _resolve_github_repo(repo_root, runner)
             if token and repo:
@@ -578,6 +583,10 @@ def record_production_marker(
                     OSError,
                     ValueError,
                 ) as api_exc:
+                    print(
+                        f"::error::GitHub API fallback failed for production marker "
+                        f"{marker}: {api_exc}"
+                    )
                     raise ProductionMarkerRejected(
                         f"cannot push production marker {marker}: {detail} "
                         f"(GitHub API fallback failed: {api_exc})"
@@ -3208,14 +3217,6 @@ RUNNER_HEALTH_ATTEMPTS = 3
 RUNNER_TASK_SDK_REF_LOCK = "ref_lock"
 
 
-def _sdk_version_key(version: str) -> tuple[int, ...]:
-    """``X.Y.Z`` as a tuple of ints, so ``4.10.0`` sorts after ``4.7.0``."""
-    parts = version.strip().split(".")
-    if not parts or not all(part.isdigit() for part in parts):
-        raise ValueError(f"infra2-sdk version {version!r} is not X.Y.Z")
-    return tuple(int(part) for part in parts)
-
-
 def locked_sdk_version_at_ref(ref: str, repo_root: Path) -> str:
     """The infra2-sdk version that ``<ref>:uv.lock`` of this repository locks."""
     res = subprocess.run(
@@ -3282,28 +3283,13 @@ def assert_runner_sdk_covers_ref(
         # The runner builds a venv from <after>:uv.lock for each deploy and fails the
         # deploy when that sync fails, so the task imports ref_version (#1822).
         return f"runner task SDK = {after} uv.lock (infra2-sdk {ref_version})"
-    runner_version = str(health.get("sdk_version") or "").strip()
-    if runner_version in ("", "unknown"):
-        detail = (
-            f"runner SDK unknown: {url}/health reports no sdk_version (git_sha="
-            f"{health.get('git_sha', 'unknown')}); {after} locks infra2-sdk "
-            f"{ref_version}. The check starts after the next runner rebuild."
-        )
-        print(f"::warning::{detail}")
-        return detail
-    try:
-        runner_older = _sdk_version_key(runner_version) < _sdk_version_key(ref_version)
-    except ValueError as exc:
-        raise SystemExit(f"::error::runner SDK check failed: {exc}") from exc
-    if runner_older:
-        raise SystemExit(
-            f"::error::{after} locks infra2-sdk {ref_version} in uv.lock, but the IaC "
-            f"runner has infra2-sdk {runner_version}. The runner compiles the composes "
-            "with its own SDK, so the deploy would fail midway. The runner is rebuilt "
-            "only in a production promotion (the bootstrap step of "
-            "reconcile-iac-inputs.yml). Keep the old SDK pin until the runner is rebuilt."
-        )
-    return f"runner infra2-sdk {runner_version} >= {after} locked {ref_version}"
+    raise SystemExit(
+        f"::error::runner SDK check failed: {url}/health reports "
+        f"task_sdk={health.get('task_sdk')!r} (expected {RUNNER_TASK_SDK_REF_LOCK!r}; "
+        f"sdk_version={health.get('sdk_version', 'unknown')!r}, "
+        f"{after} locks infra2-sdk {ref_version}). "
+        "The runner must run tasks under <after>:uv.lock before deploying."
+    )
 
 
 @functools.lru_cache(maxsize=8)
@@ -3629,11 +3615,11 @@ def _finalize_production_operation(
             detail = production_marker
         except ProductionMarkerRejected as exc:
             marker_pending = production_marker_tag(args.after)
+            marker_error = exc
             detail = f"pending: {exc}"
             print(
-                f"::warning::production marker {marker_pending} is pending: GitHub "
-                "rejects a GitHub App push for a commit whose workflow files differ "
-                "from main (#1511). Record it by hand: see docs/ssot/ops.pipeline.md, "
+                f"::error::production marker {marker_pending} was rejected: {exc}. "
+                "Record it by hand: see docs/ssot/ops.pipeline.md, "
                 "section on the production marker."
             )
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - record_production_marker fails with SystemExit; the record is written first, then it re-raises
@@ -3717,6 +3703,7 @@ def _finalize_production_operation(
                 args,
                 "operation",
                 promote_prod=promote_prod,
+                failed_checks=[*checks, *canary_verify_checks, *extra_checks],
                 results=results,
                 hook_results=hook_results,
             )

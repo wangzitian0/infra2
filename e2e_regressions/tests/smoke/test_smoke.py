@@ -4,10 +4,33 @@ End-to-end smoke tests covering deployment completion scenarios.
 These tests verify the complete deployment stack is operational.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import pytest
 import httpx
 from playwright.async_api import Page
 from conftest import TestConfig
+
+_HEALTHY_CHECK_STATUSES = frozenset({"present", "healthy", "ok"})
+
+
+def _is_check_healthy(value: object) -> bool:
+    """Accept legacy bool True, K4 structured check dicts (`status`), and SDK v4.15 `ok` dicts."""
+    if value is True:
+        return True
+    if isinstance(value, dict):
+        has_ok = "ok" in value
+        has_status = "status" in value
+        ok_healthy = value.get("ok") is True
+        status_healthy = str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
+        if has_ok and has_status:
+            return ok_healthy and status_healthy
+        if has_ok:
+            return ok_healthy
+        if has_status:
+            return status_healthy
+    return False
 
 
 def _core_services(config: TestConfig):
@@ -15,7 +38,7 @@ def _core_services(config: TestConfig):
         "Dokploy": config.DOKPLOY_URL,
         "Vault": f"{config.VAULT_URL}/v1/sys/health",
         "SSO": config.SSO_URL,
-        "1Password": config.OP_URL,
+        "1Password": f"{config.OP_URL}/heartbeat",
         "S3 Console": config.S3_CONSOLE_URL,
     }
     if config.PORTAL_URL:
@@ -23,12 +46,50 @@ def _core_services(config: TestConfig):
     return services
 
 
+@dataclass(frozen=True)
+class _SmokeTarget:
+    name: str
+    url_fn: Callable[[TestConfig], str]
+    allowed_statuses: frozenset[int]
+    follow_redirects: bool = False
+    optional: bool = False
+    check_health_json: bool = False
+
+
+_SMOKE_TARGETS: tuple[_SmokeTarget, ...] = (
+    _SmokeTarget("Dokploy", lambda c: c.DOKPLOY_URL, frozenset({200})),
+    _SmokeTarget(
+        "Vault", lambda c: f"{c.VAULT_URL}/v1/sys/health", frozenset({200, 429})
+    ),
+    _SmokeTarget("SSO", lambda c: c.SSO_URL, frozenset({200, 302})),
+    _SmokeTarget("1Password", lambda c: f"{c.OP_URL}/heartbeat", frozenset({200})),
+    _SmokeTarget(
+        "S3 Console",
+        lambda c: c.S3_CONSOLE_URL,
+        frozenset({200}),
+        follow_redirects=True,
+    ),
+    _SmokeTarget(
+        "Portal",
+        lambda c: c.PORTAL_URL,
+        frozenset({200, 302}),
+        optional=True,
+    ),
+    _SmokeTarget(
+        "Finance Report",
+        lambda c: f"{c.FINANCE_REPORT_API_URL.rstrip('/')}/health",
+        frozenset({200}),
+        check_health_json=True,
+    ),
+)
+
+
 @pytest.mark.smoke
 @pytest.mark.e2e
 async def test_s3_health(config: TestConfig):
     """Verify the S3 Console and S3 API are accessible."""
     async with httpx.AsyncClient(
-        verify=False, timeout=10.0, follow_redirects=True
+        verify=True, timeout=10.0, follow_redirects=True
     ) as client:
         # Console should return 200 (HTML login page)
         console_resp = await client.get(config.S3_CONSOLE_URL)
@@ -46,20 +107,37 @@ async def test_s3_health(config: TestConfig):
 
 @pytest.mark.smoke
 @pytest.mark.e2e
-async def test_deployment_complete_smoke(config: TestConfig):
-    """Smoke test: Verify all critical services are responding."""
-    failed_services = {}
+@pytest.mark.parametrize("target", _SMOKE_TARGETS, ids=lambda t: t.name)
+async def test_deployment_complete_smoke(config: TestConfig, target: _SmokeTarget):
+    """Smoke test: verify each endpoint with strict TLS and exact allowed statuses."""
+    url = target.url_fn(config)
+    if target.optional and not url:
+        pytest.skip(f"{target.name} URL not configured")
 
-    async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
-        for name, url in _core_services(config).items():
-            try:
-                response = await client.get(url)
-                if response.status_code >= 500:
-                    failed_services[name] = response.status_code
-            except Exception as e:
-                failed_services[name] = str(e)
+    async with httpx.AsyncClient(
+        verify=True, timeout=15.0, follow_redirects=target.follow_redirects
+    ) as client:
+        response = await client.get(url)
 
-    assert not failed_services, f"Critical services failed: {failed_services}"
+    assert response.status_code in target.allowed_statuses, (
+        f"{target.name} ({url}) returned {response.status_code}, "
+        f"expected one of {sorted(target.allowed_statuses)}"
+    )
+    if target.check_health_json:
+        data = response.json()
+        assert data.get("status") == "healthy", (
+            f"{target.name} health status is not healthy: {data}"
+        )
+        checks = data.get("checks")
+        assert isinstance(checks, dict) and checks, (
+            f"{target.name} health response missing checks"
+        )
+        unhealthy = sorted(
+            name for name, ok in checks.items() if not _is_check_healthy(ok)
+        )
+        assert not unhealthy, (
+            f"{target.name} health response contains unhealthy checks: {unhealthy}"
+        )
 
 
 @pytest.mark.e2e
@@ -70,7 +148,7 @@ async def test_deployment_routing(config: TestConfig):
     services_domains = [(url, name) for name, url in _core_services(config).items()]
     internal_domain = config.INTERNAL_DOMAIN
 
-    async with httpx.AsyncClient(verify=False) as client:
+    async with httpx.AsyncClient(verify=True) as client:
         for url, name in services_domains:
             service_domain = urlparse(url).hostname
             assert service_domain.endswith(internal_domain), (
@@ -136,7 +214,7 @@ async def test_deployment_performance_baseline(config: TestConfig):
     """Establish performance baseline for monitoring."""
     import time
 
-    async with httpx.AsyncClient(verify=False) as client:
+    async with httpx.AsyncClient(verify=True) as client:
         metrics = {}
 
         services = [

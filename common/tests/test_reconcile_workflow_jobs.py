@@ -370,7 +370,7 @@ def test_the_contract_gates_a_production_run_through_the_same_single_job() -> No
         assert not DEPLOY_SECRETS & reads[name], name
         assert not contract._writes_contents(workflow, jobs[name]), name
     assert contract._writes_contents(workflow, jobs["operation"])
-    assert not (ALLOWED_POST_SPLIT_OPERATION_SECRETS & reads["operation"])
+    assert ALLOWED_POST_SPLIT_OPERATION_SECRETS <= reads["operation"]
     # every ungated job reads only what its limit names, and nothing is unclassified
     for name in ("post", "alert", "sync-inputs"):
         assert reads[name] <= contract.UNGATED_SECRET_LIMITS[(NAME, name)], name
@@ -554,8 +554,29 @@ def _sync_token_violations(workflow: dict) -> list[str]:
             "sync_args invocation must override GITHUB_TOKEN and GH_TOKEN with SYNC_PR_TOKEN"
         )
     op = workflow["jobs"]["operation"]
-    if "INFRA2_RELEASE_BOT_TOKEN" in yaml.safe_dump(op):
-        found.append("operation must not read INFRA2_RELEASE_BOT_TOKEN after split")
+    marker_step = next(
+        (
+            s
+            for s in op["steps"]
+            if s.get("name") == "Record production marker and stage records"
+        ),
+        None,
+    )
+    if (
+        marker_step is None
+        or (marker_step.get("env") or {}).get("INFRA2_RELEASE_BOT_TOKEN")
+        != "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+    ):
+        found.append("operation marker step must read INFRA2_RELEASE_BOT_TOKEN (#2294)")
+    other_op_steps = [
+        s
+        for s in op["steps"]
+        if s.get("name") != "Record production marker and stage records"
+    ]
+    if "INFRA2_RELEASE_BOT_TOKEN" in yaml.safe_dump(other_op_steps):
+        found.append(
+            "operation steps other than marker step must not read INFRA2_RELEASE_BOT_TOKEN"
+        )
     return found
 
 

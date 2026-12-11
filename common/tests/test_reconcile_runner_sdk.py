@@ -43,37 +43,39 @@ def _check(runner: dict, ref_version: str) -> str:
     )
 
 
-def test_runner_sdk_older_than_ref_refuses() -> None:
-    with pytest.raises(SystemExit) as exc:
-        _check({"sdk_version": "8.5.0", "git_sha": "52bb8bb"}, "8.7.0")
-    message = str(exc.value)
-    assert f"{SDK} 8.7.0" in message
-    assert f"{SDK} 8.5.0" in message
-    assert "production promotion" in message
-
-
 def test_runner_sdk_ref_lock_runner_passes() -> None:
     """A rebuilt runner imports the ref lock SDK, whatever its image SDK is."""
     detail = _check({"sdk_version": "8.5.0", "task_sdk": "ref_lock"}, "8.7.0")
     assert detail == f"runner task SDK = v3.1.174 uv.lock ({SDK} 8.7.0)"
 
 
-def test_runner_sdk_equal_passes() -> None:
-    detail = _check({"sdk_version": "8.7.0"}, "8.7.0")
-    assert detail == f"runner {SDK} 8.7.0 >= v3.1.174 locked 8.7.0"
-
-
-def test_runner_sdk_newer_passes() -> None:
-    detail = _check({"sdk_version": "8.10.0"}, "8.7.0")
-    assert detail == f"runner {SDK} 8.10.0 >= v3.1.174 locked 8.7.0"
-
-
-@pytest.mark.parametrize("health", [{"git_sha": "52bb8bb"}, {"sdk_version": "unknown"}])
-def test_runner_sdk_unknown_warns_and_passes(health, capsys) -> None:
-    detail = _check(health, "8.7.0")
-    assert detail.startswith("runner SDK unknown")
-    assert "8.7.0" in detail
-    assert "::warning::runner SDK unknown" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    "health",
+    [
+        {"sdk_version": "8.5.0", "git_sha": "52bb8bb"},
+        {"sdk_version": "8.7.0"},
+        {"sdk_version": "8.10.0"},
+        {"git_sha": "52bb8bb"},
+        {"sdk_version": "unknown"},
+        {"sdk_version": "8.7.0", "task_sdk": "legacy"},
+    ],
+    ids=[
+        "older-without-ref-lock",
+        "equal-without-ref-lock",
+        "newer-without-ref-lock",
+        "missing-sdk-version",
+        "unknown-sdk-version",
+        "non-ref-lock-task-sdk",
+    ],
+)
+def test_runner_sdk_without_ref_lock_fails_closed(health) -> None:
+    """#2376: fail closed whenever /health does not report task_sdk=ref_lock."""
+    with pytest.raises(SystemExit) as exc:
+        _check(health, "8.7.0")
+    message = str(exc.value)
+    assert "runner SDK check failed" in message
+    assert "expected 'ref_lock'" in message
+    assert f"{SDK} 8.7.0" in message
 
 
 def test_runner_sdk_unreadable_health_fails_closed() -> None:
@@ -180,7 +182,7 @@ def test_runner_sdk_refusal_stops_before_any_deploy_unit(monkeypatch, tmp_path) 
         env="staging.release_validation", subject="tag:v3.1.174", dry_run=False
     )
 
-    with pytest.raises(SystemExit, match="8.7.0.*8.5.0"):
+    with pytest.raises(SystemExit, match="expected 'ref_lock'.*8\\.7\\.0"):
         reconcile.run_operation(
             args, ROOT, stage, train, promote_prod=False, target_env="staging"
         )

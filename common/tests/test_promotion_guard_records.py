@@ -615,10 +615,12 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
     """App-only promotions fail closed on unhealthy prod Canary; Canary recovery itself is not deadlocked."""
     gh = FakeGitHub()
     commit = _git(repo, "rev-parse", f"{TAG}^{{commit}}")
-    gh.add(
-        _record(subject=f"tag:{TAG}", run=1),
-        run=1,
-    )
+    canary_gate = canary_lines(repo)[0].check("staging_gate")
+    staging = _record(subject=f"tag:{TAG}", run=1)
+    staging["checks"] = [
+        {"name": canary_gate, "ok": True, "detail": f"[{TAG}] ok", "seconds": 1.0}
+    ]
+    gh.add(staging, run=1)
     ci = _record(env=writer.CI_ENV, subject=f"sha:{commit}", run=2)
     gh.add(ci, run=2, path=CI, event="push")
     monkeypatch.setattr(
@@ -634,6 +636,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
 
     monkeypatch.setattr(guard, "check_prod_canary_health", _down)
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
+    monkeypatch.setattr(guard, "check_staging_nightly_verdicts", lambda *_a, **_k: [])
 
     # App-only promotion (no platform/todo in required) must refuse when prod canary is down.
     with pytest.raises(SystemExit, match="live prod todo canary unhealthy"):
@@ -650,11 +653,23 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
     guard.require_upstream_post(
         TAG,
         repo,
-        before="",
-        required={canary_lines(repo)[0].check("staging_gate"): TAG},
-        releases=lambda *_a, **_k: [],
+        before="v0.0.1",
+        required={canary_gate: TAG},
+        releases=lambda *_a, **_k: [TAG],
         env=env,
     )
+
+    # Even when prod canary is healthy, missing `before` with non-empty `required` fails closed.
+    monkeypatch.setattr(guard, "check_prod_canary_health", lambda **_k: None)
+    with pytest.raises(SystemExit, match="no production marker \\(before\\)"):
+        guard.require_upstream_post(
+            TAG,
+            repo,
+            before="",
+            required={"finance_report/app": "v0.2.61"},
+            releases=lambda *_a, **_k: [],
+            env=env,
+        )
 
 
 def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(

@@ -133,14 +133,45 @@ def test_a_checkout_with_no_release_tag_fails_and_is_not_skipped(
         ("on_main", RuntimeError("the GitHub compare API failed")),
     ],
 )
-def test_an_unreadable_source_prints_skipped_and_passes(
+def test_an_unreadable_source_retries_then_fails_closed(
     checkout, train, capsys, check, error
 ) -> None:
-    """The ``pre`` phase stays the gate; a source that is not readable is not a refusal."""
-    train[1][check] = error
-    assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 0
+    """#2376: unreadable sources retry boundedly and fail closed with exit 1."""
+    calls, answers = train
+    answers[check] = error
+    sleeps: list[float] = []
+    assert (
+        app_pin_check.main(["--base", "HEAD"], root=checkout, sleep=sleeps.append) == 1
+    )
     out = capsys.readouterr().out
-    assert "::warning::app pin check: SKIPPED, a source is not readable:" in out
+    assert "::error::app pin check: failed, a source is not readable:" in out
     assert str(error) in out
-    assert "app pin check: SKIPPED (truealpha/app@ta-2)" in out
+    assert "SKIPPED" not in out
     assert "app pin check: ok" not in out
+    assert len(sleeps) == app_pin_check.MAX_READ_ATTEMPTS - 1
+
+
+def test_transient_unreadable_source_recovers_on_retry(
+    checkout, monkeypatch, capsys
+) -> None:
+    """A transient API error recovers within the bounded retry window and passes."""
+    attempts = {"on_main": 0}
+
+    def flaky_on_main(tag, deploy_type, *, service, **_kwargs):
+        attempts["on_main"] += 1
+        if attempts["on_main"] == 1:
+            raise RuntimeError("transient 502")
+
+    monkeypatch.setattr(preflight, "assert_app_version_ref_on_main", flaky_on_main)
+    monkeypatch.setattr(
+        reconcile_iac_inputs,
+        "assert_app_sdk_versions_verified",
+        lambda *_a, **_k: None,
+    )
+    sleeps: list[float] = []
+    assert (
+        app_pin_check.main(["--base", "HEAD"], root=checkout, sleep=sleeps.append) == 0
+    )
+    assert attempts["on_main"] == 2
+    assert sleeps == [app_pin_check.RETRY_BACKOFF_SECONDS]
+    assert "app pin check: ok (truealpha/app@ta-2)" in capsys.readouterr().out

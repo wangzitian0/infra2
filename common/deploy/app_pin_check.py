@@ -5,20 +5,24 @@ not on the ``main`` of its App, or it locks an infra2-sdk version that the Canar
 in Staging. Both facts exist when a pull request moves the pin in ``harness/repos.yaml``. This
 check calls the same two functions at that time, so the refusal comes before the merge.
 
-Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, or a moved pin
-needs the proof scan and the checkout holds no release tag (#2276). Exit code 0 with
-``SKIPPED``: a remote source is not readable; the ``pre`` phase stays the gate. Exit code 0 with
-``ok``: each moved pin passes, or the pull request moves no pin.
+Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, a moved pin
+needs the proof scan and the checkout holds no release tag (#2276), or a remote source
+remains unreadable after bounded retries. Exit code 0 with ``ok``: each moved pin passes,
+or the pull request moves no pin.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from common.core.constants import REPO_ROOT
+
+MAX_READ_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 2.0
 
 #: What to do about a pin that locks an infra2-sdk version without a Canary pass.
 CANARY_FIRST = (
@@ -84,7 +88,13 @@ def check_pins(
     return refusals, unread
 
 
-def main(argv: list[str] | None = None, *, root: Path = REPO_ROOT) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path = REPO_ROOT,
+    max_attempts: int = MAX_READ_ATTEMPTS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="the commit before the change")
     args = parser.parse_args(argv)
@@ -96,15 +106,23 @@ def main(argv: list[str] | None = None, *, root: Path = REPO_ROOT) -> int:
     if not pins:
         print("app pin check: ok, no App pin moves")
         return 0
-    refusals, unread = check_pins(pins, root=root)
+    attempts = max(max_attempts, 1)
+    refusals: list[str] = []
+    unread: list[str] = []
+    for attempt in range(1, attempts + 1):
+        refusals, unread = check_pins(pins, root=root)
+        if refusals or not unread:
+            break
+        if attempt < attempts:
+            sleep(RETRY_BACKOFF_SECONDS * attempt)
     for line in refusals:
         print(f"::error::app pin check: {line}")
     for line in unread:
-        print(f"::warning::app pin check: SKIPPED, a source is not readable: {line}")
-    if refusals:
+        print(f"::error::app pin check: failed, a source is not readable: {line}")
+    if refusals or unread:
         return 1
     moved = ", ".join(f"{svc}@{tag}" for svc, tag in pins.items())
-    print(f"app pin check: {'SKIPPED' if unread else 'ok'} ({moved})")
+    print(f"app pin check: ok ({moved})")
     return 0
 
 

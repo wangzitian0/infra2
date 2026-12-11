@@ -1205,7 +1205,12 @@ def test_reconcile_workflow_pages_on_failure_with_the_runner_diagnostics() -> No
         for step in workflow["jobs"][name]["steps"]
         if step.get("name", "").startswith("Upload stage record ")
     }
-    assert uploads == {f"Upload stage record {n}" for n in ("pre", "operation", "post")}
+    assert uploads == {
+        "Upload stage record pre",
+        "Upload stage record operation",
+        "Upload stage record post",
+        "Upload stage record post (prod)",
+    }
 
 
 def test_github_run_url_is_real_or_clearly_absent() -> None:
@@ -1850,28 +1855,54 @@ def _run_promotion_main(monkeypatch, capsys, record, returncode=0, extra_args=()
     return rc, warnings, json.loads(lines[-1])
 
 
-def test_main_stays_green_and_reports_pending_marker_when_github_rejects_push(
-    monkeypatch, capsys
+def test_production_marker_api_fallback_prefers_release_bot_token(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """#2294: API fallback prefers INFRA2_RELEASE_BOT_TOKEN over GITHUB_TOKEN."""
+    monkeypatch.setenv("INFRA2_RELEASE_BOT_TOKEN", "bot_pat_token")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_app_token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
+    auth_headers: list[str] = []
+
+    def opener(req, timeout=20):  # noqa: ARG001
+        auth_headers.append(req.headers.get("Authorization", ""))
+        if req.get_method() == "GET":
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "Not Found", Message(), io.BytesIO(b"")
+            )
+        return _FakeApiResponse(
+            {
+                "ref": "refs/tags/production/v1.2.3",
+                "object": {"type": "commit", "sha": "b" * 40},
+            }
+        )
+
+    marker = record_production_marker(
+        "v1.2.3", ROOT, runner=_marker_runner(1, APP_REJECTION), opener=opener
+    )
+    assert marker == "production/v1.2.3"
+    assert auth_headers == ["Bearer bot_pat_token", "Bearer bot_pat_token"]
+
+
+def test_main_fails_closed_when_github_rejects_marker_push(monkeypatch, capsys) -> None:
     def rejected(tag, *_a, **_kw):
         raise reconcile.ProductionMarkerRejected(
             f"cannot push production marker production/{tag}: {APP_REJECTION}"
         )
 
-    rc, warnings, out = _run_promotion_main(monkeypatch, capsys, rejected)
+    with pytest.raises(reconcile.ProductionMarkerRejected, match=APP_REJECTION):
+        _run_promotion_main(monkeypatch, capsys, rejected)
 
-    assert rc == 0
-    assert warnings == [
-        "::warning::production marker production/v3.1.23 is pending: GitHub rejects "
-        "a GitHub App push for a commit whose workflow files differ from main "
-        "(#1511). Record it by hand: see docs/ssot/ops.pipeline.md, section on "
-        "the production marker."
-    ]
+    lines = capsys.readouterr().out.splitlines()
+    errors = [line for line in lines if line.startswith("::error::")]
+    assert errors and "production/v3.1.23" in errors[0]
+    out = json.loads(lines[-1])
     assert out["marker_pending"] == "production/v3.1.23"
     assert out["production_marker"] == ""
     assert out["applied"] != []
     assert len(out["results"]) == len(out["applied"])
     assert {item["returncode"] for item in out["results"]} == {0}
+    assert out["alert_text"]
 
 
 def test_main_reports_no_pending_marker_when_marker_is_recorded(

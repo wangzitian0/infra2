@@ -478,9 +478,10 @@ def _split_version_prefix(detail: str) -> tuple[str, str]:
 def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     versions: dict[str, str] = {}
+    items: list[dict[str, Any]] = []
     for chk in record.checks:
         if ":" not in chk.name:
-            return [
+            items.append(
                 {
                     "service": chk.name,
                     "slot": "scheduled_audit",
@@ -489,7 +490,8 @@ def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
                     "status": "pass" if chk.ok else "fail",
                     "summary": chk.detail or "scheduled_audit failed",
                 }
-            ]
+            )
+            continue
         svc, raw_sub = chk.name.split(":", 1)
         sub_name = raw_sub.split("#", 1)[0]
         vref, clean_detail = _split_version_prefix(chk.detail)
@@ -503,7 +505,6 @@ def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
                 "detail": clean_detail,
             }
         )
-    items: list[dict[str, Any]] = []
     for svc, entries in grouped.items():
         active = [e for e in entries if not e["skipped"]]
         svc_ok = bool(active) and all(bool(e["ok"]) for e in active)

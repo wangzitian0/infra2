@@ -1210,19 +1210,13 @@ print(json.dumps(out))
 def _evaluate_openpanel_pillar(
     *,
     sections: dict[str, str],
-    installed_sdk: str,
+    installed_sdk: str = "",
     environment: str,
 ) -> PillarResult:
+    del installed_sdk
     raw = sections.get("OPENPANEL", "").strip()
     if not raw:
-        return PillarResult(ok=True, summary="OpenPanel check not sampled")
-    ver_match = re.match(r"^\s*(\d+)\.(\d+)\.(\d+)", installed_sdk)
-    parsed_ver = tuple(int(g) for g in ver_match.groups()) if ver_match else ()
-    if parsed_ver and parsed_ver < (4, 15, 7):
-        return PillarResult(
-            ok=True,
-            summary=f"OpenPanel check skipped for legacy SDK {installed_sdk}",
-        )
+        return PillarResult(ok=False, summary="OpenPanel probe output missing")
 
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
     data: dict[str, Any] = {}
