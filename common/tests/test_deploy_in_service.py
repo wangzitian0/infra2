@@ -1032,9 +1032,9 @@ def test_composing_restores_existing_env_when_deploy_fails(monkeypatch):
 
     class FailingDeployer(d.Deployer):
         service = "authentik"
-        # A plain (github) compose: platform/10.authentik is x-infra2 since #1822 step B,
-        # and this test writes the github upsert first.
-        compose_path = "platform/24.openpanel/compose.yaml"
+        # A plain (github) compose: platform/10.authentik and platform/24.openpanel
+        # are x-infra2, and this test writes the github upsert first.
+        compose_path = "platform/21.portal/compose.yaml"
 
         @classmethod
         def env(cls):
@@ -1078,6 +1078,9 @@ def test_composing_restores_existing_env_when_deploy_fails(monkeypatch):
             updates.append({"compose_id": compose_id, **kwargs})
             return {}
 
+    monkeypatch.setattr(
+        "common.deploy.deployer.missing_mount_fingerprints", lambda *_: []
+    )
     monkeypatch.setattr(
         "common.deploy.dokploy_client.get_dokploy", lambda host=None: FakeClient()
     )
