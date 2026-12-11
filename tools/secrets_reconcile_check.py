@@ -26,20 +26,47 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.security.secrets_reconcile import (  # noqa: E402
+    merge_remote_reports,
+    remote_script_for_env,
+)
+
 RUNNER_CONTAINER = "iac-runner"
-REMOTE_SCRIPT = (
-    "set -a; . /secrets/.env; set +a; "
-    "cd /workspace/infra2 && python3 tools/secrets_reconcile.py --json"
+STAGING_RUNNER_CONTAINER = "iac-runner-staging"
+ENV_TARGETS: tuple[tuple[str, str, bool], ...] = (
+    ("production", RUNNER_CONTAINER, True),
+    ("staging", STAGING_RUNNER_CONTAINER, False),
 )
 DEFAULT_REPORT_PATH = "secrets-reconcile-report.json"
 PAGING_FINDINGS = ("missing", "empty", "stale", "over_privileged")
+REMOTE_SCRIPT = remote_script_for_env("production", with_capacity=True)
 
 
-def remote_command() -> str:
-    return f"docker exec {RUNNER_CONTAINER} sh -c {shlex.quote(REMOTE_SCRIPT)}"
+def remote_command(
+    *,
+    container: str = RUNNER_CONTAINER,
+    target_env: str = "production",
+    with_capacity: bool = True,
+) -> str:
+    script = (
+        REMOTE_SCRIPT
+        if (
+            container == RUNNER_CONTAINER
+            and target_env == "production"
+            and with_capacity
+        )
+        else remote_script_for_env(target_env, with_capacity=with_capacity)
+    )
+    return f"docker exec {shlex.quote(container)} sh -c {shlex.quote(script)}"
 
 
-def ssh_args(env: Mapping[str, str]) -> list[str]:
+def ssh_args(
+    env: Mapping[str, str],
+    *,
+    container: str = RUNNER_CONTAINER,
+    target_env: str = "production",
+    with_capacity: bool = True,
+) -> list[str]:
     """The watchdog SSH convention (see common/security/vault_self_refresh_audit._ssh)."""
     args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     if key_path := env.get("INFRA2_WATCHDOG_SSH_KEY_PATH", "").strip():
@@ -60,30 +87,46 @@ def ssh_args(env: Mapping[str, str]) -> list[str]:
     )
     if not host:
         raise SystemExit("INFRA2_WATCHDOG_SSH_HOST (or VPS_HOST) is required")
-    return [*args, f"{user}@{host}", remote_command()]
+    return [
+        *args,
+        f"{user}@{host}",
+        remote_command(
+            container=container, target_env=target_env, with_capacity=with_capacity
+        ),
+    ]
 
 
 def run(
     env: Mapping[str, str] | None = None, *, runner=subprocess.run
 ) -> dict[str, Any]:
     env = os.environ if env is None else env
-    result = runner(
-        ssh_args(env), text=True, capture_output=True, check=False, timeout=600
-    )
-    stdout = (result.stdout or "").strip()
-    try:
-        report = json.loads(stdout[stdout.index("{") :]) if "{" in stdout else None
-    except json.JSONDecodeError:
-        report = None
-    if not isinstance(report, dict):
-        return {
-            "ok": False,
-            "transport_error": (
-                f"ssh/docker exec exited {result.returncode}: "
-                f"{(result.stderr or stdout or 'no output').strip()[-800:]}"
+    reports: list[tuple[str, dict[str, Any]]] = []
+    for target_env, container, with_capacity in ENV_TARGETS:
+        res = runner(
+            ssh_args(
+                env,
+                container=container,
+                target_env=target_env,
+                with_capacity=with_capacity,
             ),
-        }
-    return report
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=600,
+        )
+        out = (res.stdout or "").strip()
+        try:
+            rep = json.loads(out[out.index("{") :]) if "{" in out else None
+        except json.JSONDecodeError:
+            rep = None
+        if not isinstance(rep, dict):
+            tail = (res.stderr or out or "no output").strip()[-800:]
+            rep = {
+                "ok": False,
+                "transport_error": f"{container} ({target_env}) ssh/docker exec exited {res.returncode}: {tail}",
+            }
+        reports.append((target_env, rep))
+    return merge_remote_reports(reports)
 
 
 def _page_worthy(report: Mapping[str, Any]) -> list[tuple[tuple[str, ...], str]]:
