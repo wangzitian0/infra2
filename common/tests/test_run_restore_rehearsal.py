@@ -737,3 +737,52 @@ def test_main_writes_failed_status_file_when_one_service_fails(tmp_path: Path) -
     assert data["ok"] is False
     assert data["failed_services"] == ["finance_report/postgres"]
     assert data["passed_services"] == ["truealpha/postgres"]
+
+
+def test_main_default_status_file_only_written_for_production_all(
+    tmp_path: Path,
+) -> None:
+    import common.backup.restore_rehearsal_cli as rrr
+
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    default_status = tmp_path / "infra2-status" / "restore-rehearsal-latest.json"
+    with (
+        patch.object(rrr, "HOST_BACKUP_DIR", backup_dir),
+        patch.object(rrr, "RESTORE_REHEARSAL_STATUS_PATH", default_status),
+        patch.object(rrr, "run_rehearsal", return_value={"status": "PASS"}),
+        patch.object(
+            sys,
+            "argv",
+            [
+                "run_restore_rehearsal",
+                "--environment",
+                "staging",
+                "--service-id",
+                "all",
+            ],
+        ),
+    ):
+        assert rrr.main() == 0
+        assert not default_status.exists()
+
+    with (
+        patch.object(rrr, "HOST_BACKUP_DIR", backup_dir),
+        patch.object(rrr, "RESTORE_REHEARSAL_STATUS_PATH", default_status),
+        patch.object(rrr, "run_rehearsal", return_value={"status": "PASS"}),
+        patch.object(
+            sys,
+            "argv",
+            [
+                "run_restore_rehearsal",
+                "--environment",
+                "production",
+                "--service-id",
+                "all",
+            ],
+        ),
+    ):
+        assert rrr.main() == 0
+        assert default_status.is_file()
+        assert (default_status.parent.stat().st_mode & 0o777) == 0o755
+        assert json.loads(default_status.read_text(encoding="utf-8"))["ok"] is True

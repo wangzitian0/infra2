@@ -35,8 +35,9 @@ from common.backup.verification import (
 )
 
 RESTORE_REHEARSAL_STATUS_PATH = Path(
-    "/data/backups/infra2/restore-rehearsal-latest.json"
+    "/data/infra2-status/restore-rehearsal-latest.json"
 )
+HOST_BACKUP_DIR = Path("/data/backups/infra2")
 
 
 def wait_for_postgres(container: str, user: str, timeout: int = 30) -> None:
@@ -359,13 +360,16 @@ def run_rehearsal(
 def _infra2_head_sha() -> str:
     """Return the current infra2 short commit SHA, or '' if unavailable (#2250)."""
     repo_root = Path(__file__).resolve().parents[2]
-    res = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--short=12", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
     return res.stdout.strip() if res.returncode == 0 else ""
 
 
@@ -379,6 +383,7 @@ def _write_rehearsal_status(
 ) -> None:
     """Atomically write world-readable structured rehearsal status JSON (#2250)."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.chmod(0o755)
     payload = {
         "schema_version": 1,
         "checked_at_epoch": int(time.time()),
@@ -466,8 +471,9 @@ def main() -> int:
     status_target: Path | None = args.status_file
     if (
         status_target is None
+        and args.environment == "production"
         and args.service_id == "all"
-        and RESTORE_REHEARSAL_STATUS_PATH.parent.is_dir()
+        and (RESTORE_REHEARSAL_STATUS_PATH.parent.is_dir() or HOST_BACKUP_DIR.is_dir())
     ):
         status_target = RESTORE_REHEARSAL_STATUS_PATH
     if status_target is not None:

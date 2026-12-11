@@ -79,7 +79,7 @@ services:
       timeout: 5s
     volumes:
       - secrets:/secrets:ro
-      - /data/backups/infra2:/data/backups/infra2:ro
+      - /data/infra2-status:/data/infra2-status:ro
     networks:
       - dokploy-network
     x-routes:

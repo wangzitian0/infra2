@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import shlex
@@ -147,7 +148,7 @@ BACKUP_CHECKS = (
 )
 RESTORE_REHEARSAL_CHECK = "infra2-restore-rehearsal"
 #: Structured atomic status JSON written by `restore_rehearsal_cli.py` (#2250).
-RESTORE_REHEARSAL_STATUS_PATH = "/data/backups/infra2/restore-rehearsal-latest.json"
+RESTORE_REHEARSAL_STATUS_PATH = "/data/infra2-status/restore-rehearsal-latest.json"
 #: Where the rehearsal cron appends its output (crontab in ops.recovery.md SOP-006A).
 RESTORE_REHEARSAL_LOG = "/var/log/infra2-backup-restore-rehearsal.log"
 #: The crontab that holds that cron (root's). Read only while the log is missing
@@ -688,6 +689,7 @@ def run_backup_checks(
     status_path = shlex.quote(RESTORE_REHEARSAL_STATUS_PATH)
     log = shlex.quote(RESTORE_REHEARSAL_LOG)
     crontab = shlex.quote(RESTORE_REHEARSAL_CRONTAB)
+    checked_path = RESTORE_REHEARSAL_STATUS_PATH
     try:
         status_completed = run(f"cat {status_path}")
         if status_completed[0] == SSH_TRANSPORT_FAILURE:
@@ -713,6 +715,7 @@ def run_backup_checks(
                 )
             )
             return results
+        checked_path = RESTORE_REHEARSAL_LOG
         completed = run(f"date -r {log} +%s && tail -n 5 {log}")
         schedule = None
         if completed[0] not in (0, SSH_TRANSPORT_FAILURE):
@@ -733,7 +736,7 @@ def run_backup_checks(
                 RESTORE_REHEARSAL_CHECK,
                 False,
                 f"rehearsal check raised {type(exc).__name__} on "
-                f"{RESTORE_REHEARSAL_LOG}: {_one_line(str(exc))}",
+                f"{checked_path}: {_one_line(str(exc))}",
                 "restore-rehearsal",
             )
         )
@@ -843,7 +846,14 @@ def _restore_rehearsal_status_result(
             f"rehearsal status JSON at {RESTORE_REHEARSAL_STATUS_PATH} is not an object",
             "restore-rehearsal",
         )
-    if data.get("environment") not in (None, "production"):
+    if data.get("schema_version") != 1:
+        return CheckResult(
+            RESTORE_REHEARSAL_CHECK,
+            False,
+            f"rehearsal status schema_version is {data.get('schema_version')!r}, expected 1",
+            "restore-rehearsal",
+        )
+    if data.get("environment") != "production":
         return CheckResult(
             RESTORE_REHEARSAL_CHECK,
             False,
@@ -851,7 +861,11 @@ def _restore_rehearsal_status_result(
             "restore-rehearsal",
         )
     checked_epoch = data.get("checked_at_epoch")
-    if not isinstance(checked_epoch, (int, float)) or isinstance(checked_epoch, bool):
+    if (
+        not isinstance(checked_epoch, (int, float))
+        or isinstance(checked_epoch, bool)
+        or not math.isfinite(float(checked_epoch))
+    ):
         return CheckResult(
             RESTORE_REHEARSAL_CHECK,
             False,

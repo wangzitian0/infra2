@@ -753,3 +753,92 @@ def test_run_backup_checks_prefers_status_json_over_legacy_log() -> None:
     assert res.ok, res.detail
     assert "deadbeef1234" in res.detail
     assert not any(watchdog.RESTORE_REHEARSAL_LOG in c for c in seen_commands)
+
+
+@pytest.mark.parametrize(
+    ("raw_payload", "needle"),
+    [
+        ("{bad", "invalid"),
+        ("[]", "not an object"),
+        (
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS,
+                }
+            ),
+            "schema_version",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "staging",
+                    "checked_at_epoch": NOW_TS,
+                }
+            ),
+            "environment",
+        ),
+        (
+            json.dumps({"schema_version": 1, "environment": "production"}),
+            "checked_at_epoch",
+        ),
+        (
+            '{"schema_version": 1, "environment": "production", "checked_at_epoch": NaN}',
+            "checked_at_epoch",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS + 7200,
+                    "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+                    "failed_services": [],
+                    "ok": True,
+                }
+            ),
+            "in the future",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS - 60,
+                    "passed_services": ["finance_report/postgres"],
+                    "failed_services": [],
+                    "ok": True,
+                }
+            ),
+            "missing=truealpha/postgres",
+        ),
+        (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "environment": "production",
+                    "checked_at_epoch": NOW_TS - 60,
+                    "passed_services": list(run_restore_rehearsal.ALL_SERVICES),
+                    "failed_services": [],
+                    "ok": False,
+                }
+            ),
+            "ok!=true",
+        ),
+    ],
+)
+def test_restore_rehearsal_status_json_fails_closed_on_malformed_inputs(
+    raw_payload: str, needle: str
+) -> None:
+    res = watchdog._restore_rehearsal_status_result(
+        (0, raw_payload, ""),
+        now_ts=NOW_TS,
+        max_age_hours=180,
+        future_tolerance_hours=1,
+        expected_services=run_restore_rehearsal.ALL_SERVICES,
+        pass_summary_prefix=run_restore_rehearsal.PASS_SUMMARY_PREFIX,
+    )
+    assert not res.ok
+    assert needle in res.detail
