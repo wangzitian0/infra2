@@ -1,9 +1,9 @@
 """e2e_regressions/ must actually be wired into CI, and its SSOT proof links
 must point at real files.
 
-Six SSOT docs (`docs/ssot/ops.e2e-regressions.md`, `core.md`,
-`bootstrap.dns_and_cert.md`, `platform.domain.md`,
-`MANIFEST.yaml`) cite `e2e_regressions/` test files as "Proof" anchors, and
+Five SSOT docs (`docs/ssot/ops.e2e-regressions.md`, `core.md`,
+`bootstrap.dns_and_cert.md`, `platform.domain.md`, `MANIFEST.yaml`) cite
+`e2e_regressions/` test files as "Proof" anchors, and
 `ops.e2e-regressions.md`'s own architecture diagram declares
 `CI[GitHub Actions] -> Trigger -> Runner -> Pytest -> Suite`. Until the
 `e2e-regressions-smoke` job landed in `ops-checks.yml`, no workflow in this

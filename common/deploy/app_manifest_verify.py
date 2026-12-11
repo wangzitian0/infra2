@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from common.core.constants import REPO_ROOT
-from common.core.fetch_app_manifests import http_get
+from common.core.http_transport import http_get
 from common.deploy.app_contract import verify_app_manifests
 from common.deploy.app_manifest_sync import app_service_for
 from common.deploy.instance_names import load_app_rows

@@ -61,7 +61,7 @@ from common.security.secrets_render import escape_composed_url_secrets
 
 from common.core._sdk_wire import sdk_requirement_from_lock_text
 from common.core.constants import APP_SDK_LOCKS, APP_SOURCES, REPO_ROOT
-from common.core.fetch_app_manifests import http_get
+from common.core.http_transport import http_get
 from common.core.registry import ServiceMeta, service_attrs
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX
 from common.security.registry import Service
@@ -636,7 +636,7 @@ def verify_app_manifests(
                 body, label=label, binding=binding_for(service_id, body)
             )
         except BindingGap as exc:
-            raise ValueError(
+            raise BindingGap(
                 f"{exc} (the binding is {service_binding_path(service_id)} "
                 f"at infra2 {iac_ref})"
             ) from None

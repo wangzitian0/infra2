@@ -27,7 +27,7 @@
 - A contract version 3 App manifest states application facts only (`infra2_sdk.config.EnvironmentManifest`). `env.binding.json` states the supply facts of infra2 (`common/security/manifest_model.py`).
 - An App release needs a new compose variable or Vault policy path: add it to the stack `compose.yaml`, run `uv run python tools/app_manifest_sync.py --write`, then cut an infra2 release.
 - For another stack, edit its `env.manifest.json`, then run `uv run python -m common.security.secrets_render --write`.
-- Add the binding entry of a new variable in the change that advances the App tag. `--write` removes an entry that no manifest at the pinned release declares.
+- Add the binding entry of a new variable in `env.binding.json` before or when advancing the App tag. `--check` and `--write` preserve declared lead-ahead entries that no manifest at the pinned release declares yet.
 
 ## 2. 1Password Vault 结构
 

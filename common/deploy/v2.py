@@ -73,6 +73,7 @@ from common.deploy.app_contract import (
     encode_rendered_templates,
     verify_app_manifests,
 )
+from common.security.manifest_model import BindingGap
 from common.deploy.steps.app_rollout import AppRolloutDeps, AppRolloutOptions
 from common.deploy.steps.preview_slot import (
     PreviewSlotDeps,
@@ -89,6 +90,7 @@ from common.deploy.git_refs import (
 )
 
 _APP_SERVICE = "finance_report/app"
+BINDING_GAP_EXIT_CODE = 3
 _SERVICE_REPOS: dict[str, str] = {
     service: f"https://github.com/{repo}.git" for service, repo in APP_SOURCES.items()
 }
@@ -1527,6 +1529,18 @@ def main(argv: list[str] | None = None) -> int:
             options=options,
             deps=deps,
         )
+    except BindingGap as exc:
+        print(
+            json.dumps(
+                {
+                    "error": "BindingGap",
+                    "service": args.service,
+                    "message": str(exc),
+                }
+            )
+        )
+        print(f"deploy_v2 failed (BindingGap): {exc}", file=sys.stderr)
+        return BINDING_GAP_EXIT_CODE
     except (ValueError, RuntimeError, TimeoutError, httpx.HTTPError) as exc:
         print(f"deploy_v2 failed: {exc}", file=sys.stderr)
         return 1

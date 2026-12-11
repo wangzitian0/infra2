@@ -301,11 +301,13 @@ def test_resolve_changed_test_targets_maps_source_and_service_paths() -> None:
     targets = _resolve_changed_test_targets(
         [
             "tools/ci_runner.py",
+            "common/alerting.py",
             "truealpha/truealpha/20.data_engine/compose.yaml",
             "docs/project/README.md",
         ]
     )
     assert "common/tests/test_ci_runner.py" in targets
+    assert "common/tests/test_alerting.py" in targets
     assert "common/tests/test_truealpha_data_engine.py" in targets
     assert "common/tests/test_deployer_contract_light.py" in targets
     assert _resolve_changed_test_targets(["docs/project/README.md"]) == []

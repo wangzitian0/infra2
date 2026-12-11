@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
+import ssl
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -131,4 +134,25 @@ def urllib_transport(*, timeout: float = 30.0) -> HttpTransport:
     return send
 
 
-__all__ = ["HttpTransport", "urllib_transport"]
+def http_get(
+    url: str,
+    retries: int = 2,
+    sleep: Callable[[float], object] = time.sleep,
+    opener: Callable[..., object] = urllib.request.urlopen,
+) -> bytes:
+    """GET ``url``. Retry a connection error, 5xx, 408, 429 (#824). Other errors fail at once."""
+    for attempt in range(retries + 1):
+        try:
+            with opener(url, timeout=30) as response:  # type: ignore[attr-defined]
+                return response.read()
+        except (OSError, http.client.HTTPException) as exc:
+            code = exc.code if isinstance(exc, urllib.error.HTTPError) else 0
+            cert = isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError)
+            permanent = cert or (400 <= code < 500 and code not in (408, 429))
+            if attempt == retries or permanent:
+                raise SystemExit(f"fetching {url} failed: {exc}") from exc
+            sleep(2 ** (attempt + 1))
+    raise AssertionError("unreachable")
+
+
+__all__ = ["HttpTransport", "http_get", "urllib_transport"]

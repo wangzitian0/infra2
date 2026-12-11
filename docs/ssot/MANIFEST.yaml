@@ -48,7 +48,6 @@ entries:
       rules, and operating rules of this repository. AGENTS.md keeps the invariants
       and points here.
     proofs:
-      - common/tests/test_generated_doc_indexes_are_guarded.py
       - common/tests/test_docs_lint.py
   core.environments:
     owner: docs/ssot/core.environments.md
@@ -108,10 +107,6 @@ entries:
     description: Variable and secret source-of-truth contract.
     proofs:
       - common/tests/test_env.py
-      - common/tests/test_env_inventory.py
-      - common/tests/test_fetch_app_manifests.py
-      - common/core/env_inventory.py
-      - tools/fetch_app_manifests.py
   bootstrap.dns_and_cert:
     owner: docs/ssot/bootstrap.dns_and_cert.md
     summary: DNS 与证书自动化
