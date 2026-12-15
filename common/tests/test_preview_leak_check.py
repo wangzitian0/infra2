@@ -535,3 +535,79 @@ def test_detect_flags_orphan_preview_containers_via_dokploy_http_only(
     monkeypatch.setattr(dokploy_module, "get_dokploy", lambda *a, **k: client)
     assert plc.main(["--token", ""]) == 1
     assert client.deleted == []
+
+
+def test_main_remediate_orphan_containers_fails_closed_without_ssh_host(
+    monkeypatch, capsys
+) -> None:
+    from common.deploy import dokploy_client as dokploy_module
+
+    class _ContainerClient(_FakeClient):
+        def get_containers(self):
+            return [{"name": "/finance_report-backend-pr-999"}]
+
+    client = _ContainerClient(
+        [
+            {
+                "name": "finance_report",
+                "environments": [{"name": "preview", "compose": []}],
+            }
+        ]
+    )
+    monkeypatch.setattr(dokploy_module, "get_dokploy", lambda *a, **k: client)
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_HOST", raising=False)
+    monkeypatch.delenv("VPS_HOST", raising=False)
+
+    rc = plc.main(["--remediate", "--token", ""])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "remediation failed: host cleanup incomplete" in out
+    summary = json.loads(out.strip().splitlines()[-1])
+    assert summary["remediated"] is False
+
+
+def test_main_remediate_orphan_containers_removes_via_ssh_and_exits_zero(
+    monkeypatch, capsys
+) -> None:
+    import shlex
+    from types import SimpleNamespace
+    from common.deploy import dokploy_client as dokploy_module
+
+    class _ContainerClient(_FakeClient):
+        def get_containers(self):
+            return [{"name": "/finance_report-backend-pr-999"}]
+
+    client = _ContainerClient(
+        [
+            {
+                "name": "finance_report",
+                "environments": [{"name": "preview", "compose": []}],
+            }
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(argv, **_kwargs):
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(dokploy_module, "get_dokploy", lambda *a, **k: client)
+    monkeypatch.setenv("INFRA2_WATCHDOG_SSH_HOST", "vps.example")
+    monkeypatch.setattr(plc.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        plc.schema_gate, "_ssh_args", lambda host: ["ssh", f"root@{host}"]
+    )
+
+    rc = plc.main(["--remediate", "--token", ""])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "REMOVED_ORPHAN_CONTAINER finance_report-backend-pr-999" in out
+    summary = json.loads(out.strip().splitlines()[-1])
+    assert summary["remediated"] is True
+    assert len(calls) == 1
+    assert shlex.split(calls[0][-1]) == [
+        "docker",
+        "rm",
+        "-f",
+        "finance_report-backend-pr-999",
+    ]

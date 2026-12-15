@@ -495,6 +495,9 @@ def execute_preview_up(
         dep.client.update_compose(compose_id, **source_fields)
         dep.client.update_compose_env(compose_id, env_vars=env_vars, replace=True)
 
+        if not had_existing_compose:
+            cleanup_orphan_preview_containers(opt.service, alias)
+
         trigger_epoch = dep.now()
         dep.client.deploy_compose(compose_id)
         if opt.wait:
@@ -509,10 +512,7 @@ def execute_preview_up(
                     min_started_at=trigger_epoch,
                 )
             except RuntimeError as exc:
-                if (
-                    not had_existing_compose
-                    or "deploy rollout entered error" not in str(exc)
-                ):
+                if "deploy rollout entered error" not in str(exc):
                     raise
                 dep.client.delete_compose(compose_id, delete_volumes=True)
                 if callable(getattr(dep.client, "get_containers", None)):
@@ -522,6 +522,7 @@ def execute_preview_up(
                         alias.env_suffix,
                         _sleep=dep.sleep,
                     )
+                cleanup_orphan_preview_containers(opt.service, alias)
                 compose_id = _ensure_preview_compose(
                     client=dep.client,
                     config=config,
@@ -669,11 +670,12 @@ def execute_preview_down(
     cleared = wait_for_containers_absent(
         client, service, f"-{alias.alias}", attempts=attempts, _sleep=_sleep
     )
-    removed_orphans = cleanup_orphan_preview_containers(service, alias)
-    if not cleared and removed_orphans:
-        cleared = wait_for_containers_absent(
-            client, service, f"-{alias.alias}", attempts=2, _sleep=_sleep
-        )
+    if not cleared:
+        removed_orphans = cleanup_orphan_preview_containers(service, alias)
+        if removed_orphans:
+            cleared = wait_for_containers_absent(
+                client, service, f"-{alias.alias}", attempts=2, _sleep=_sleep
+            )
     return PreviewSlotResult(
         action="down",
         alias=alias.alias,

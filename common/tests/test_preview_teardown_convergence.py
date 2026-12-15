@@ -357,3 +357,77 @@ def test_down_cleans_orphan_preview_containers_via_ssh_with_strict_regex(monkeyp
         == []
     )
     assert calls == []
+
+
+def test_up_precleans_orphans_on_new_compose_and_retries_rollout_error_with_cleanup(
+    monkeypatch,
+):
+    """Pre-clean orphan containers before creating a new compose, and retry once with orphan cleanup on rollout error."""
+    cleanup_calls: list[tuple[str, str]] = []
+
+    def fake_cleanup(service, alias, **_kwargs):
+        cleanup_calls.append((service, alias.alias))
+        return []
+
+    monkeypatch.setattr(pl, "cleanup_orphan_preview_containers", fake_cleanup)
+
+    class _RolloutRetryFakeDokploy(ConvergenceFakeDokploy):
+        def __init__(self):
+            super().__init__()
+            self._deploy_count = 0
+
+        def deploy_compose(self, compose_id):
+            self._deploy_count += 1
+            self._deployed = True
+            return {}
+
+        def get_compose_deployments(self, compose_id):
+            records = [{"deploymentId": "dep-old", "status": "done"}]
+            if self._deploy_count == 1:
+                records.append({"deploymentId": "dep-1", "status": "error"})
+            elif self._deploy_count >= 2:
+                records.append({"deploymentId": "dep-1", "status": "error"})
+                records.append({"deploymentId": "dep-2", "status": "done"})
+            return records
+
+    client = _RolloutRetryFakeDokploy()
+    result = pl.execute_preview_up(
+        "branch",
+        "main",
+        code="main",
+        deps=PreviewDeps(
+            client=client,
+            domain="zitian.party",
+            http_get=_ok_get,
+            sleep=lambda _s: None,
+        ),
+    )
+    assert result.healthy is True
+    assert client._deploy_count == 2
+    assert cleanup_calls == [
+        ("finance_report/app", "branch-main"),
+        ("finance_report/app", "branch-main"),
+    ]
+
+
+def test_down_skips_ssh_orphan_cleanup_when_already_cleared(monkeypatch):
+    """execute_preview_down skips SSH orphan cleanup when wait_for_containers_absent already confirmed 0 containers."""
+    cleanup_calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        pl,
+        "cleanup_orphan_preview_containers",
+        lambda service, alias, **_kwargs: (
+            cleanup_calls.append((service, alias.alias)) or []
+        ),
+    )
+    client = ContainerListFakeDokploy([[], []])
+    result = pl.execute_preview_down(
+        "branch",
+        "main",
+        domain="zitian.party",
+        client=client,
+        attempts=3,
+        _sleep=lambda _: None,
+    )
+    assert result.containers_cleared is True
+    assert cleanup_calls == []

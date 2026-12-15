@@ -126,10 +126,14 @@ class FakeDokploy:
     def get_compose_deployments(self, compose_id):
         self.deployment_queries += 1
         records = [{"deploymentId": "dep-old", "status": "done"}]
-        if self.deployed:
-            records.append(
-                {"deploymentId": "dep-this-trigger", "status": self._deployment_status}
-            )
+        for idx, cid in enumerate(self.deployed, start=1):
+            if cid == compose_id:
+                records.append(
+                    {
+                        "deploymentId": f"dep-this-trigger-{idx}",
+                        "status": self._deployment_status,
+                    }
+                )
         return records
 
     def delete_compose(self, compose_id, *, delete_volumes=False):

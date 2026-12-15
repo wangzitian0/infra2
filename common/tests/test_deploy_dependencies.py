@@ -152,8 +152,75 @@ def test_autodeploy_violations():
     assert autodeploy_violations(composes, allow) == ["openpanel"]
     # with no allowlist, both true ones are violations
     assert autodeploy_violations(composes, set()) == ["openpanel", "vault"]
+    # missing or None autoDeploy fails closed as unreadable (no GREEN-WHILE-EMPTY)
+    assert autodeploy_violations(
+        [
+            {"name": "truncated"},
+            {"name": "nulled", "autoDeploy": None},
+            {"name": "vault"},  # allowlisted -> skipped even if omitted
+        ],
+        allow,
+    ) == ["nulled (autoDeploy unreadable)", "truncated (autoDeploy unreadable)"]
     # all off -> clean
     assert autodeploy_violations([{"name": "x", "autoDeploy": False}], allow) == []
+
+
+def test_audit_autodeploy_empty_allowlist_and_hydrates_truncated_composes(monkeypatch):
+    from invoke import Context
+    from invoke.exceptions import Exit
+    import pytest
+
+    from tools import dokploy_env
+
+    assert dokploy_env.AUTODEPLOY_ALLOWLIST == set()
+
+    class _FakeDokploy:
+        def __init__(self, projects, details):
+            self._projects = projects
+            self._details = details
+            self.hydrated: list[str] = []
+
+        def list_projects(self):
+            return self._projects
+
+        def get_compose(self, compose_id: str):
+            self.hydrated.append(compose_id)
+            return self._details[compose_id]
+
+    projects = [
+        {
+            "name": "platform",
+            "environments": [
+                {
+                    "name": "prod",
+                    "compose": [
+                        {
+                            "name": "vault",
+                            "composeId": "cmp-vault",
+                        },  # omitted autoDeploy
+                        {
+                            "name": "postgres",
+                            "composeId": "cmp-pg",
+                            "autoDeploy": False,
+                        },
+                    ],
+                }
+            ],
+        }
+    ]
+
+    # When hydration reveals autoDeploy=False, audit succeeds and only hydrated cmp-vault.
+    clean_client = _FakeDokploy(projects, {"cmp-vault": {"autoDeploy": False}})
+    monkeypatch.setattr(dokploy_env, "get_dokploy", lambda host=None: clean_client)
+    dokploy_env.audit_autodeploy(Context())
+    assert clean_client.hydrated == ["cmp-vault"]
+
+    # When hydration reveals autoDeploy=True on vault, empty allowlist fails closed.
+    dirty_client = _FakeDokploy(projects, {"cmp-vault": {"autoDeploy": True}})
+    monkeypatch.setattr(dokploy_env, "get_dokploy", lambda host=None: dirty_client)
+    with pytest.raises(Exit) as exc_info:
+        dokploy_env.audit_autodeploy(Context())
+    assert exc_info.value.code == 1
 
 
 # --- Observability -----------------------------------------------------------

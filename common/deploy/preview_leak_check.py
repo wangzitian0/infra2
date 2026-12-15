@@ -30,6 +30,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import time
 import urllib.request
@@ -48,6 +50,7 @@ from common.core.constants import (  # noqa: E402
     GITHUB_REPO,
     PROJECT_REPOS as _APP_PROJECT_REPOS,
 )  # noqa: E402
+from common.deploy import schema_gate  # noqa: E402
 from common.deploy.dokploy_adapter import get_compose_deployments  # noqa: E402
 from common.deploy.env_config import (  # noqa: E402
     PREVIEW_ENVIRONMENT,
@@ -282,9 +285,53 @@ def remediate(client, leaks: list[tuple[PreviewCompose, str]]) -> list[str]:
     return lines
 
 
+def remediate_orphan_containers(
+    orphan_containers: list[tuple[str, str]],
+    *,
+    runner=None,
+    timeout: float = 30.0,
+) -> tuple[list[str], list[str]]:
+    """Remove detected orphan preview containers via SSH, failing closed on errors."""
+    all_names = [cname for cname, _why in orphan_containers]
+    if not all_names:
+        return [], []
+    host = (
+        os.environ.get("INFRA2_WATCHDOG_SSH_HOST", "").strip()
+        or os.environ.get("VPS_HOST", "").strip()
+    )
+    if not host:
+        return [], list(all_names)
+    valid_targets: list[str] = []
+    invalid_targets: list[str] = []
+    for cname in all_names:
+        if _ORPHAN_CONTAINER_RE.fullmatch(cname):
+            valid_targets.append(cname)
+        else:
+            invalid_targets.append(cname)
+    if not valid_targets:
+        return [], invalid_targets
+    run_fn = subprocess.run if runner is None else runner
+    try:
+        completed = run_fn(
+            [
+                *schema_gate._ssh_args(host),
+                shlex.join(["docker", "rm", "-f", *valid_targets]),
+            ],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return [], [*invalid_targets, *valid_targets]
+    if completed.returncode != 0:
+        return [], [*invalid_targets, *valid_targets]
+    return valid_targets, invalid_targets
+
+
 _PREVIEW_CONTAINER_RE = re.compile(
     r"^(?P<prefix>[a-z0-9][a-z0-9_-]*)-(?P<alias>(?:branch|pr|sha)-[a-z0-9][a-z0-9._-]*)$"
 )
+_ORPHAN_CONTAINER_RE = _PREVIEW_CONTAINER_RE
 
 
 def _preview_project_prefixes() -> list[tuple[str, str]]:
@@ -486,9 +533,22 @@ def main(argv: list[str] | None = None) -> int:
         result["log"] = remediate(get_dokploy(), leaks)
     else:
         result["log"] = [f"LEAK {c.compose_name} — {why}" for c, why in leaks]
-    for cname, why in orphan_containers:
-        suffix = " (manual host cleanup required)" if args.remediate else ""
-        result["log"].append(f"ORPHAN_CONTAINER {cname} — {why}{suffix}")
+    unremoved_orphans: list[str] = []
+    if orphan_containers and args.remediate:
+        removed_orphans, unremoved_orphans = remediate_orphan_containers(
+            orphan_containers
+        )
+        reasons = dict(orphan_containers)
+        for cname in removed_orphans:
+            result["log"].append(f"REMOVED_ORPHAN_CONTAINER {cname}")
+        for cname in unremoved_orphans:
+            why = reasons.get(cname, "orphan preview container")
+            result["log"].append(
+                f"ORPHAN_CONTAINER {cname} — {why} (remediation failed: host cleanup incomplete)"
+            )
+    else:
+        for cname, why in orphan_containers:
+            result["log"].append(f"ORPHAN_CONTAINER {cname} — {why}")
     for line in result["log"]:
         print(line)
     print(
@@ -498,14 +558,20 @@ def main(argv: list[str] | None = None) -> int:
                 "open_pr_fetch": result["open_pr_fetch"],
                 "leaks": len(leaks),
                 "orphan_containers": len(orphan_containers),
-                "remediated": bool(leaks and args.remediate),
+                "remediated": bool(
+                    (leaks or orphan_containers)
+                    and args.remediate
+                    and not unremoved_orphans
+                ),
             },
             sort_keys=True,
         )
     )
     # Detect mode: a leak is an exception -> exit non-zero so the ops-checks job
-    # fails and fires the out-of-band alert. Remediate mode: we just deleted the
-    # confirmed leaks, so report success.
+    # fails and fires the out-of-band alert. Remediate mode: exit non-zero if
+    # any orphan container failed host cleanup; otherwise report success.
+    if unremoved_orphans:
+        return 1
     if (leaks or orphan_containers) and not args.remediate:
         return 1
     return 0
