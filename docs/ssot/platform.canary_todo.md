@@ -22,7 +22,9 @@ Division of work: the Canary publishes its facts in its SDK manifest (`infra2-sd
 
 ## 1A. One Canary App per SDK minor line (#2239)
 
-Each supported SDK minor line is one App row with a `release_line` in `harness/apps.yaml` (`todo_v4_15` for `v4.15`, `todo_v4_16` for `v4.16`), deployed on the App path like every App. No slot shape or alias host exists; a newly added Canary line with `not_yet_in_production = True` runs in Staging and skips Production probes/checks until promoted.
+Each supported SDK `X.Y` minor line is one App row with a `release_line` in `harness/apps.yaml` (`todo_v4_15` for `v4.15`, `todo_v4_16` for `v4.16`), deployed on the App path like every App. No slot shape or alias host exists; a newly added Canary line with `not_yet_in_production = True` runs in Staging and skips Production probes/checks until promoted.
+
+Retention policy: **each `X.Y` minor line keeps only its latest `X.Y.Z` release, and at most 3 `X.Y` lines exist simultaneously** — onboarding a 4th minor line requires offboarding the oldest line first (`invoke --help service.offboard`).
 
 Service key, host, check names and the proof rule of an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
 

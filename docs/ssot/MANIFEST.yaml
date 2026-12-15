@@ -68,14 +68,13 @@ entries:
     summary: Workspace harness scope, repository autonomy, and coordination boundary
     description: >-
       Workspace control-plane contract: infra2 and infra2-sdk are the harness focus;
-      App repositories stay autonomous checkouts; GitHub, coordination and design
-      guidance are preferences, not cross-repository policy. Harness commands:
-      `python -m tools.harness --help` (code: common/core/harness/).
+      App repositories stay autonomous remote checkouts; cross-repo rules live in
+      dev_env. Harness commands: `python -m tools.harness --help` (code:
+      common/core/harness/).
     proofs:
       - common/tests/test_harness_manifest.py
       - common/tests/test_harness_status.py
       - common/tests/test_harness_prod_queue.py
-      - common/tests/test_harness_sweep.py
   core.truealpha_runtime:
     owner: docs/ssot/core.truealpha_runtime.md
     summary: TrueAlpha data-engine environment isolation and ops surface split

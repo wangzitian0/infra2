@@ -3,7 +3,7 @@
 **Scope**: the steps that take an infra2 PR to `main`. [`AGENTS.md`](../../AGENTS.md) section "Merge gate" holds the decision criteria. Code: `common/gate/` and `tools/pr_merge_gate.py`.
 
 - Who decides what: Root section `Production reservation`, and `AGENTS.md` rules 5 and 6. Standing merge authority: Workspace tier.
-- When a PR is done: Standing decisions D4 (Workspace tier). current: no Preview check has `blocks_merge: true` in [`ci-gate-inventory.yaml`](ci-gate-inventory.yaml), so a Preview result does not block a merge; target: the Preview of each PR passes before it merges (Standing decisions D4).
+- When a PR is done: Standing decisions D4 (Workspace tier). `infra2` itself has no Preview; external App Previews run post-merge on App `main`, not before PR merge.
 - The PR description names the issue that it advances or closes, or writes "None".
 
 ## Run the gate
@@ -33,7 +33,7 @@ Parser: `VERIFICATION_HEADING` in `common/gate/evaluator.py`.
 - `tools/pr_merge_gate.self_governing_files()` computes the review set. `common/gate/evaluator.py` decides the outcome.
 - A review-set file clears when the production lock holds (`lock_state=verified`) and the current head has an independent verification comment or a recorded automated review.
 - A rule-text file (`RULE_TEXT_FILES` in `common/gate/types.py`: `AGENTS.md` and this file) does not clear with an automated review. It clears with an independent verification comment on the current head when the lock holds.
-- current: the gate also clears a rule-text file with a quoted owner instruction in the PR body; target: rule text needs no owner quote (Workspace tier, "Rule text").
+- current: the gate also clears a rule-text file with a quoted owner instruction in the PR body; target: non-Self-Guard rule text needs no owner quote (Root section `Production reservation`, "Everything else is the agent's").
 - A change to `ci-gate-inventory.yaml` clears when the direction proof shows that it is tighter (`common/gate/self_governance.py`).
 - A mechanical rebase that keeps `HEAD^{tree}` keeps the approval when the PR body cites `approved: <sha>`.
 - `python -m tools.pr_merge_gate --replay M --json` shows the direction of a gate edit (`stricter`, `looser`, `equal` or `mixed`). The independent review quotes it.

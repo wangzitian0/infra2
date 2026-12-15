@@ -56,11 +56,11 @@ Verify container health, network reachability, and alerting bridge status using 
 INFRA_PROBE_DRY_RUN=1 python -m tools.infra_probe_runner --once
 ```
 
-#### 3. Canary Todo 4-Pillar Physical Verification
-Verify Canary Todo runtime across all four observability pillars (HTTP route, SigNoz logs, ClickHouse traces, and availability ledger):
+#### 3. Canary Todo Physical Verification
+Verify Canary Todo runtime across all observability and contract checks (`python -m tools.canary_verify --help`; note Production `post` stage records are uploaded inside the approved `operation` job):
 ```bash
 # Verify staging environment
-python -m tools.canary_verify --env staging
+python -m tools.canary_verify --env staging --all-slots
 
 # Verify production environment
 python -m tools.canary_verify --env production

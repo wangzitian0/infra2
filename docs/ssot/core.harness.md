@@ -10,12 +10,11 @@
 | Members, roles, governance, contract tiers, release identity | `harness/repos.yaml` |
 | App health URLs | current: `harness/repos.yaml`, key `health:`; target: the App's SDK manifest (Standing decisions D1, Workspace tier) |
 | The App table: the inputs of each App instance name | `harness/apps.yaml` (core.environments §4.8) |
-| Workspace preferences | `harness/workspace/` |
+| Root and Workspace rules, collaboration procedures, and flow skills | `dev_env` (`workspace-iac`, `plugins/dev-env-flow`) |
 | SDK public contracts | the released `infra2-sdk` SemVer artifact |
 | App development and domain rules | each App's own `AGENTS.md`, architecture docs, code and CI |
-| Root and Workspace rules, flow skills | `dev_env` (`workspace-iac`, `plugins/dev-env-flow`) |
 | Repository rules and skills | the repository's own `AGENTS.md` and `.agents/skills/` (mirrored to `.claude/skills/`) |
-| Harness commands (`check`, `status`, `sweep`, `prod-queue`) | `python -m tools.harness --help`; code: `common/core/harness/` |
+| Harness commands (`check`, `status`, `prod-queue`) | `python -m tools.harness --help`; code: `common/core/harness/` |
 
 ## 2. Goal And Non-Goals
 
@@ -25,7 +24,7 @@ App 的集成状态。它统一 workspace 视角，不统一产品仓库的迭�
 明确不做：
 
 - 不从 harness 向 App 分发或同步 policy：App 的规则由它自己的 `AGENTS.md` 决定，仓内 `.agents/skills/`（及镜像 `.claude/skills/`）亦由各仓自行维护（见 §5.1）。
-- 不把 App submodule 变成 package、runtime、deployment 或 config-hash 依赖。
+- 不把外部 App 仓库检出变成 package、runtime、deployment 或 config-hash 依赖。
 - 不替 App 决定领域架构、CI gate 实例、版本节奏或发布审批。
 - 不把人类工作流偏好放进 `infra2-sdk` 的运行时 wire contract。
 
@@ -36,8 +35,8 @@ commit、tag 和兼容性证明独立发布。
 
 1. At the root, the root `AGENTS.md` and the infra SSOT apply to infra2 and harness changes.
 2. 进入嵌套仓库后，先读取该仓库本地 authority；本地规则覆盖 workspace 偏好。
-3. Workspace guide 只提供默认决策倾向，不得绕过目标仓库的命令、gate 或审批。
-4. App 规则与 workspace 偏好冲突时，App 自治规则胜出；不通过修改 App 来消除差异。
+3. 跨仓库通用协作偏好由 `dev_env` 管理，不得绕过目标仓库的命令、gate 或审批。
+4. App 规则与跨仓默认偏好冲突时，App 自治规则胜出；不通过修改 App 来消除差异。
 5. Entry points of each repository: [`harness/README.md`](../../harness/README.md#repository-entry-points).
 
 ## 5. Contract Versus Instance
@@ -73,7 +72,7 @@ There is no `lib` layer. In infra2, a wrapper that only renames or re-exports an
 
 ## 7. The Proof
 
-Tests: `common/tests/test_harness_manifest.py`, `common/tests/test_harness_status.py`, `common/tests/test_harness_prod_queue.py`, `common/tests/test_harness_sweep.py`, `common/tests/test_sdk_contract_adoption.py`.
+Tests: `common/tests/test_harness_manifest.py`, `common/tests/test_harness_status.py`, `common/tests/test_harness_prod_queue.py`, `common/tests/test_sdk_contract_adoption.py`.
 
 独立可用性证明必须经过分发边界：SDK 使用仓库外环境安装的发布 artifact。源码目录内的
 测试不能替代这项证明。

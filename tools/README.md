@@ -22,10 +22,7 @@ reusable logic belongs in `common/` (see the division-of-labor note below):
    and a stale-green guard -- green proves the tree the checks ran on, so a
    sibling merge that rewrites this PR's files invalidates it without any
    check going red; `--merge` squash-merges only a ready head; gh's
-   "no checks reported" before the first check registers counts as zero checks),
-   `orchestrator_guard_hook.py` (an owner-wired Claude Code hook that keeps the
-   workspace orchestrator's foreground calls under 4 minutes and its watch armed;
-   see [coordination.md](../harness/workspace/coordination.md#orchestrator-liveness)), and
+   "no checks reported" before the first check registers counts as zero checks), and
    `ci_runner.py` (unified local and CI gate runner, logic in `common/gate/ci_runner.py`;
    `unit-tests` runs the tests of the current diff in one process, and the full suite
    runs only in CI).
@@ -69,14 +66,12 @@ so its ops-checks step stays inert until `INFRA2_HOOKS_READ_TOKEN` is configured
 the infra-owned gate inventory against live workflow jobs. No local compatibility schema
 or application source checkout participates in the audit.
 
-`harness.py` is the read-only workspace front door. `check` validates
+`harness.py` is the read-only release-train and workspace inventory front door. `check` validates
 `harness/repos.yaml`, referenced authority files, the infra2/infra2-sdk focus, and the
-autonomous App boundary. `status` reports parent pin, checkout/remote heads,
-ahead/behind, dirty paths, and release identity; optional `--fetch` refreshes origin
-metadata but never checks out/pulls external repositories or changes application policy. `sweep`
-classifies every item on the orchestrator's watch list (agents, PRs, release logs,
-workflow runs, worktrees) into one state; logic in `common/core/harness/sweep.py`. It only
-prints, so it registers no alert signal.
+autonomous App boundary. `status` reports remote heads, contract locks, `train_gate` readiness,
+and live staging/production release identity; optional `--fetch` refreshes origin
+metadata but never checks out/pulls external repositories or changes application policy.
+`prod-queue` reports active `reconcile-iac-inputs.yml` production promotion runs.
 
 `dokploy_config_drift.py` is read-only and compares production's versioned,
 secret-independent source fingerprint with the latest explicit `production/v*` promotion
@@ -143,42 +138,8 @@ uv run python -m tools.harness status --fetch --require-current
 # and the infra2 release tags. `unreachable` marks a failed read. `unknown` marks an empty one.
 uv run python -m tools.harness status --fetch --online
 
-# One line per watched item, then `sweep: exit N`
-uv run python -m tools.harness sweep /abs/path/watch.json
-
-# Transitions and heartbeats only; exits when any item leaves WAITING (run under Monitor)
-uv run python -m tools.harness sweep /abs/path/watch.json --watch
-```
-
-`sweep` is the orchestrator's clock ([Orchestrator Liveness](../harness/workspace/coordination.md#orchestrator-liveness)).
-Each item gets exactly one state: `WAITING` (only time will move it), `DONE`, `ACTION`,
-`STALL` (no progress past its threshold, or a dead process without a verdict line) or
-`UNKNOWN` (a probe failed or returned a value outside the allow-lists). Merge gates are
-judged by exit code only (0 ready, 2 owner); their output is discarded, and a gate argv
-carrying `--merge`, `--request-review`, `--admin` or `--auto`, or an abbreviation argparse
-would expand to one, is refused. Exit codes: 0 nothing needs you, 1 action, 2 an item
-finished while others wait (watch only), 3 stall, 4 could not evaluate (including usage
-and watch-list errors), 5 watch budget spent. `--interval`, `--heartbeat`,
-`--max-minutes` and `--unknown-tolerance` tune the watch; `python -m tools.harness sweep --help` prints their defaults.
-
-The watch list is `{"items": [...]}`; every item may carry `label` and `stall_minutes`:
-
-| `kind` | Fields | Reads |
-|---|---|---|
-| `pr` | `repo`, `number` or `head` (branch), optional `gate: {argv, cwd}` with `{number}` placeholder, `settle_minutes` (default `QUIET_MINUTES`) | `gh pr view`, `gh pr checks`, review threads (GraphQL), the gate's exit code |
-| `workflow` | `repo`, `workflow`, optional `branch`, `event`, `expect_branch_head` | `gh run list`; with `expect_branch_head`, the run of the branch head's commit (only for workflows that run on every push) |
-| `release_log` | `path`, optional `pid` or `process_match`, `done_lines`, `fail_prefixes` | the log file (an `exit=N` line decides first), `pgrep` |
-| `agent` | `name`, `output` (the task output file) | `stat` only; the transcript is never opened |
-| `worktree` | `path` | `git` branch, head, porcelain status, unpushed count; file mtimes |
-
-```json
-{"items": [
-  {"kind": "pr", "repo": "wangzitian0/infra2", "number": 704,
-   "gate": {"argv": ["uv", "run", "python", "-m", "tools.pr_merge_gate", "{number}", "--policy", "either"],
-            "cwd": "/abs/path/to/infra2"}},
-  {"kind": "workflow", "repo": "wangzitian0/infra2", "workflow": "Docs", "branch": "main"},
-  {"kind": "agent", "name": "impl-1", "output": "/abs/path/to/tasks/impl-1.output"}
-]}
+# Report active production promotion runs before dispatching promote_prod=true
+uv run python -m tools.harness prod-queue
 ```
 
 ## env (remote secrets)

@@ -8,27 +8,25 @@ their ownership models.
 - `infra2` is the infrastructure implementation and deployment control plane.
 - `infra2-sdk` owns versioned contracts and explicitly invoked protocol adapters;
   importing it remains free of network and global-provider side effects.
-- Workspace guides record shared preferences for GitHub, coordination, and software
-  design.
-- `finance_report` and `truealpha` are autonomous application repositories. Their
+- Workspace rules, collaboration procedures, and flow skills live in `dev_env` (not duplicated in `infra2`).
+- `finance_report` and `truealpha` are autonomous application repositories (`checkout: remote`). Their
   local agent, architecture, CI, and release rules remain authoritative.
 
-The machine-readable inventory is [`repos.yaml`](./repos.yaml). Validate it with:
+The machine-readable inventories are [`repos.yaml`](./repos.yaml) and [`apps.yaml`](./apps.yaml). Validate with:
 
 ```bash
 uv run python -m tools.harness check
-uv run python -m tools.harness status --fetch
-uv run python -m tools.harness sweep /abs/path/to/watch.json [--watch]
+uv run python -m tools.harness status --fetch --online
+uv run python -m tools.harness prod-queue
 ```
 
 The command is read-only. It validates inventory structure and does not clone
 external repositories, copy policy, publish packages, or deploy services.
-`status` reports parent pins, checkout/remote heads, ahead/behind, dirty paths, and
-release identity. Its optional `--fetch` refreshes origin metadata only; it never checks
-out or pulls a repository. Add `--require-current` when drift should make CI/scripting fail.
-`sweep` is the orchestrator's clock: one state per watched agent, PR, release log,
-workflow run or worktree, with documented exit codes; see
-[Orchestrator Liveness](./workspace/coordination.md#orchestrator-liveness).
+`status` reports remote heads, contract locks, `train_gate` readiness, and live
+staging/production release identity. Its optional `--fetch` refreshes origin metadata only;
+it never checks out or pulls a repository. Add `--require-current` when drift should make
+CI/scripting fail. `prod-queue` reports active `reconcile-iac-inputs.yml` production
+promotion runs before a dispatch.
 
 ## Repository entry points
 
@@ -66,31 +64,9 @@ must run outside the build checkout, including after that checkout is removed.
 Reviewed snapshot and acceptance evidence live in
 [Infra-019 (Archived)](../docs/project/archive/README.md#infra-019).
 
-## Workspace Guides
-
-| Guide | Purpose |
-|---|---|
-| [coordination.md](./workspace/coordination.md) | Work identity, ownership, preflight, evidence handoff, and orchestrator liveness |
-| [github.md](./workspace/github.md) | Branch, PR, review, and exact-head delivery preferences |
-| [software-design.md](./workspace/software-design.md) | Dependency, contract, compatibility, and test preferences |
-
-These guides are defaults for root workspace work. Inside a nested repository, its local
-`AGENTS.md`, architecture documents, and contributor guides take precedence. Adoption by
-an autonomous App is an App decision, not a harness synchronization task.
-
 ## Repository Skills (`.agents/skills/` & `.claude/skills/`)
 
-Repo-owned operational skills live in `.agents/skills/<name>/SKILL.md` with byte-identical copies in `.claude/skills/<name>/SKILL.md` (enforced by `common/tests/test_skills_mirror_parity.py`) so both Codex/Antigravity and Claude Code load them identically. Cross-repo shared methodology skills live in `dev_env/plugins/dev-env-flow/skills/`.
-| `local.md` | no | Holds vault names, absolute home paths, and workspace-only tooling |
-
-The split is enforced upstream by a guard over both failure modes: identity leak (a vault
-name or home path reaching a public repository, which no later commit can undo) and
-environment coupling (an instruction naming a command that exists on one machine, which
-is unfollowable everywhere else). That guard is a floor, not a proof — it has twice been
-extended only after a human reviewer found what it missed.
-
-The boundary this sits under, and why a committed copy does not break one-way flow, is
-[Harness Control Plane SSOT §5.1](../docs/ssot/core.harness.md#51-harness-边界).
+Repo-owned operational skills live in `.agents/skills/<name>/SKILL.md` with byte-identical copies in `.claude/skills/<name>/SKILL.md` (enforced by `common/tests/test_skills_mirror_parity.py`) so both Codex/Antigravity and Claude Code load them identically. Cross-repo shared rules, collaboration procedures, and flow skills live in `dev_env` (`docs/ssot/core.harness.md` §5.1).
 
 ## Ownership Boundary
 
