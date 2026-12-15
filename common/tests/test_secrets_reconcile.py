@@ -759,3 +759,17 @@ def test_reconcile_vault_error_inside_resolver_reconcile_does_not_crash(
     assert len(rows) == 1
     assert rows[0]["ok"] is False
     assert "HTTP 403" in str(rows[0]["error"])
+
+
+def test_not_yet_in_production_ids_fails_closed(monkeypatch) -> None:
+    """Registry lookup errors must fail closed instead of masking prod exclusions."""
+    import common.core.registry as core_registry
+    import pytest
+
+    monkeypatch.setattr(
+        core_registry,
+        "service_attrs",
+        lambda: (_ for _ in ()).throw(RuntimeError("registry broken")),
+    )
+    with pytest.raises(RuntimeError, match="registry broken"):
+        secrets_reconcile._not_yet_in_production_ids()

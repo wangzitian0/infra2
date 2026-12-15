@@ -16,6 +16,7 @@ from common.gate.inventory import (
 # Keep module import so the closure walk in self_governance.py sees production_contract.
 import common.gate.production_contract as production_contract  # noqa: F401
 from common.gate.self_governance import (
+    RELEASE_CODE_FILES,
     SCHEDULED_AUTOMATION_FILES,
     _owner_instruction_quoted,
     is_self_governing,
@@ -150,6 +151,15 @@ def _check_pr_state_and_conflicts(
             f"GitHub reports mergeable={facts.mergeable}, not MERGEABLE", ACT
         )
 
+    files_truncated = bool(
+        facts.changed_files and len(facts.files) < facts.changed_files
+    )
+    disjoint_behind = (
+        facts.first_behind_at is not None
+        and facts.mergeable == "MERGEABLE"
+        and not files_truncated
+        and not (set(facts.files) & set(facts.base_changed_files))
+    )
     if (
         is_open
         and facts.merge_state
@@ -175,6 +185,7 @@ def _check_pr_state_and_conflicts(
             now=now,
             max_age_seconds=PR_BEHIND_MAX_AGE_SECONDS,
         )
+        and not disjoint_behind
     ):
         hours = PR_BEHIND_MAX_AGE_SECONDS // 3600
         if facts.first_behind_at is None:
@@ -191,7 +202,7 @@ def _check_pr_state_and_conflicts(
                 ACT,
             )
 
-    if facts.changed_files and len(facts.files) < facts.changed_files:
+    if files_truncated:
         reasons.append(
             f"gh returned {len(facts.files)} of {facts.changed_files} changed files "
             "(the API caps at 100): the protected-file and deploy checks read that "
@@ -229,6 +240,7 @@ def _check_root_repo_rules_and_drift(facts: HeadFacts, reasons: Reasons) -> bool
         )
 
     scheduled_automation = {_normalized_path(p) for p in SCHEDULED_AUTOMATION_FILES}
+    release_code = {_normalized_path(p) for p in RELEASE_CODE_FILES}
 
     def _is_scheduled_automation(path: str) -> bool:
         return _normalized_path(path) in scheduled_automation
@@ -314,7 +326,13 @@ def _check_root_repo_rules_and_drift(facts: HeadFacts, reasons: Reasons) -> bool
         f
         for f in proofless
         if _is_scheduled_automation(f)
-        or (not lock_holds and _normalized_path(f).startswith(WORKFLOW_PREFIX))
+        or (
+            not lock_holds
+            and (
+                _normalized_path(f).startswith(WORKFLOW_PREFIX)
+                or _normalized_path(f) in release_code
+            )
+        )
     ]
     review_proofless = [f for f in proofless if f not in owner_proofless]
     if owner_proofless:

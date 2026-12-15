@@ -224,13 +224,17 @@ def _app_canary_lines(repo_root: Path, *, ref: str = "") -> list[CanaryLine]:
     return out
 
 
+MAX_CANARY_LINES = 3
+
+
 def canary_lines(
     repo_root: Path = REPO_ROOT, *, ref: str = ""
 ) -> tuple[CanaryLine, ...]:
     """The Canary of each supported line, newest line first.
 
     Reads App-path Canary rows from ``harness/apps.yaml`` and ``harness/repos.yaml``.
-    With ``ref``, reads that git ref of ``repo_root``.
+    With ``ref``, reads that git ref of ``repo_root``. Enforces at most
+    ``MAX_CANARY_LINES`` active lines and one Canary per line.
     """
     lines = _app_canary_lines(repo_root, ref=ref)
     if not lines:
@@ -238,6 +242,11 @@ def canary_lines(
         raise ValueError(f"cannot read {where}")
     if len({item.line for item in lines}) != len(lines):
         raise ValueError("Canary configuration holds two Canaries of one SDK line")
+    if len(lines) > MAX_CANARY_LINES:
+        raise ValueError(
+            f"Canary configuration holds {len(lines)} lines, exceeding "
+            f"MAX_CANARY_LINES={MAX_CANARY_LINES}"
+        )
     return tuple(
         sorted(lines, key=lambda item: version_key(item.version), reverse=True)
     )

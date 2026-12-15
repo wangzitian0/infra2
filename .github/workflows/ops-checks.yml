@@ -875,15 +875,15 @@ jobs:
         # Proof: common/tests/test_e2e_regressions_ci_wiring.py runs this step for real.
         run: |
           cd ${{ github.workspace }}
-          python -m pytest e2e_regressions/tests -m smoke -v
+          python -m pytest e2e_regressions/tests -m smoke -v --junitxml=.pytest-e2e-smoke.xml
 
-      # A red smoke run opens one issue (key prod.e2e-smoke); the same red on a later
-      # day is a `[报告] 仍未恢复 · 第 N 天`; a green run closes it (page_dedup).
+      # A red smoke run opens per-test keys (`prod.e2e-smoke:<test>`); if XML is missing,
+      # falls back to `prod.e2e-smoke` (#2458).
       - name: Alert on confirmed failure
         if: failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -m common.observability.page_dedup alert --no-feishu --job e2e-regressions-smoke --label "生产 e2e 冒烟" --finding "prod.e2e-smoke=production e2e smoke suite failed (e2e_regressions/tests -m smoke)" --detail "production e2e smoke suite failed (e2e_regressions/tests -m smoke)"
+        run: python -m common.observability.page_dedup alert --no-feishu --job e2e-regressions-smoke --label "生产 e2e 冒烟" --junit-xml .pytest-e2e-smoke.xml --finding-prefix prod.e2e-smoke --finding "prod.e2e-smoke=production e2e smoke suite failed (e2e_regressions/tests -m smoke)" --detail "production e2e smoke suite failed (e2e_regressions/tests -m smoke)"
 
       - name: Resolve the paged failures
         if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)

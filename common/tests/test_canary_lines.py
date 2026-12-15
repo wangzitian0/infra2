@@ -684,3 +684,31 @@ def test_repo_dual_canary_lines_4_15_and_4_16_resolve_independently() -> None:
     verdicts = sdk_pin_verdicts(["4.15.11", "4.16.2"], records, lines)
     assert verdicts["4.15.11"][0] is True
     assert verdicts["4.16.2"][0] is False
+
+
+def test_canary_lines_rejects_more_than_max_canary_lines(tmp_path: Path) -> None:
+    """MAX_CANARY_LINES caps active Canary lines to prevent unbounded slot sprawl."""
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        + "".join(
+            f"  - id: todo_v4_{n}\n"
+            f"    repository: infra2-sdk\n"
+            f"    path: canary/todo\n"
+            f"    stores: {{postgres: shared, redis: shared}}\n"
+            f"    images: [infra2-canary-todo]\n"
+            f"    release_line: v4.{n}\n"
+            for n in (15, 16, 17, 18)
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "harness" / "repos.yaml").write_text(
+        "repositories:\n  - id: infra2-sdk\n    app_releases:\n"
+        + "".join(
+            f"      todo_v4_{n}/app:\n        release_tag: v4.{n}.0\n"
+            for n in (15, 16, 17, 18)
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="MAX_CANARY_LINES=3"):
+        canary_lines(tmp_path)

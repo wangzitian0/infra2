@@ -854,3 +854,62 @@ def _release_template_sha256(service: VaultService) -> str:
     if not path.is_file():
         return ""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+RUNNER_POLICY_TEMPLATE_PATH = (
+    REPO_ROOT / "bootstrap" / "06.iac_runner" / "vault-policy.hcl"
+)
+_HCL_PATH_BLOCK_RE = re.compile(
+    r'path\s+"([^"]+)"\s*\{([^}]*)\}',
+    re.DOTALL,
+)
+_HCL_CAPS_RE = re.compile(
+    r"capabilities\s*=\s*\[([^\]]*)\]",
+    re.DOTALL,
+)
+_HCL_QUOTED_CAP_RE = re.compile(r'"([^"]+)"')
+
+
+def parse_hcl_policy_paths(hcl_text: str) -> dict[str, tuple[str, ...]]:
+    """Parse ``path "<p>" { capabilities = [...] }`` blocks from HCL (no secret values)."""
+    parsed: dict[str, tuple[str, ...]] = {}
+    for match in _HCL_PATH_BLOCK_RE.finditer(hcl_text or ""):
+        vault_path, body = match.group(1), match.group(2)
+        caps_match = _HCL_CAPS_RE.search(body)
+        caps = (
+            tuple(sorted(set(_HCL_QUOTED_CAP_RE.findall(caps_match.group(1)))))
+            if caps_match
+            else ()
+        )
+        parsed[vault_path] = caps
+    return parsed
+
+
+def diff_runner_vault_policy(
+    live_hcl: str,
+    *,
+    env: str,
+    template_path: Path = RUNNER_POLICY_TEMPLATE_PATH,
+) -> dict[str, Any]:
+    """Compare live Vault HCL policy for ``iac_runner`` against rendered repo template (#2314)."""
+    expected_hcl = template_path.read_text(encoding="utf-8").replace("{{env}}", env)
+    expected = parse_hcl_policy_paths(expected_hcl)
+    actual = parse_hcl_policy_paths(live_hcl)
+    missing_paths = sorted(p for p in expected if p not in actual)
+    extra_paths = sorted(p for p in actual if p not in expected)
+    capability_mismatches = [
+        {
+            "path": path,
+            "expected": list(expected[path]),
+            "actual": list(actual[path]),
+        }
+        for path in sorted(set(expected) & set(actual))
+        if expected[path] != actual[path]
+    ]
+    return {
+        "env": env,
+        "ok": not missing_paths and not extra_paths and not capability_mismatches,
+        "missing_paths": missing_paths,
+        "extra_paths": extra_paths,
+        "capability_mismatches": capability_mismatches,
+    }
