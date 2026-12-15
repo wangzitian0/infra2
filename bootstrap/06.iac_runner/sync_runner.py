@@ -4,6 +4,7 @@ Sync Runner - executes invoke sync tasks for changed services.
 """
 
 import concurrent.futures
+import contextvars
 import fcntl
 import hashlib
 import json
@@ -14,7 +15,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -36,12 +39,15 @@ EXACT_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 REPO_NAME = Path(urlparse(GIT_REPO_URL).path).stem
 
 # The iac-runner image bakes only this directory (build context = here), so
-# `common/` is NOT importable from /app. The dependency matcher + manifest live in
-# the checked-out repo; put it on the path so the lazy
-# `from common.deploy.dependencies import ...` calls resolve (after update_repo()).
-_CHECKOUT_PATH = str(WORKSPACE / REPO_NAME)
-if _CHECKOUT_PATH not in sys.path:
-    sys.path.insert(0, _CHECKOUT_PATH)
+# `common/` is NOT importable from /app. Resolve the target lane's checkout
+# dynamically per call so preview (/workspace/infra2-preview) never imports
+# common.* from staging/prod (/workspace/infra2), and isolated container imports
+# stay free of `common` at module load time.
+_COMMON_IMPORT_LOCK = threading.Lock()
+_ACTIVE_REPO_PATH: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "_ACTIVE_REPO_PATH", default=None
+)
+_SERVICE_CONCURRENCY = threading.BoundedSemaphore(4)
 
 WORKSPACE_LOCK_FILE = Path("/tmp/workspace.lock")
 DEPLOYMENT_LOCK_FILE = Path("/tmp/deployment.lock")
@@ -70,23 +76,102 @@ _BOOTSTRAP_TASKS = {
 }
 
 
-def _service_task_map() -> dict[str, "str | None"]:
+def _repo_root_for_imports(repo_path: Path | None = None) -> Path:
+    """Resolve which checkout provides `common.*` for the current lane or test."""
+    here = Path(__file__).resolve()
+    repo_root = (
+        here.parents[2]
+        if len(here.parents) > 2 and (here.parents[2] / "common").is_dir()
+        else None
+    )
+    candidate = repo_path or _ACTIVE_REPO_PATH.get()
+    if candidate is not None:
+        resolved = Path(candidate).resolve()
+        if (resolved / "common").is_dir():
+            return resolved
+        if repo_root is not None and not resolved.name.endswith("-preview"):
+            return repo_root
+        return resolved
+    default_checkout = WORKSPACE / REPO_NAME
+    if (default_checkout / "common").is_dir():
+        return default_checkout.resolve()
+    if repo_root is not None:
+        return repo_root
+    return default_checkout.resolve()
+
+
+@contextmanager
+def _repo_common_context(repo_path: Path | None = None):
+    """Temporarily bind `sys.path` and `sys.modules['common*']` to `repo_path`."""
+    explicit_repo = repo_path or _ACTIVE_REPO_PATH.get()
+    target_root = _repo_root_for_imports(repo_path)
+    target_common = (target_root / "common").resolve()
+    target_str = str(target_root)
+    with _COMMON_IMPORT_LOCK:
+        loaded_common = sys.modules.get("common")
+        loaded_file = (
+            getattr(loaded_common, "__file__", None) if loaded_common else None
+        )
+        same_loaded = False
+        if loaded_file:
+            try:
+                same_loaded = Path(loaded_file).resolve().parent == target_common
+            except OSError:
+                same_loaded = False
+        elif loaded_common is not None:
+            loaded_paths = getattr(loaded_common, "__path__", None)
+            if loaded_paths:
+                same_loaded = any(
+                    Path(p).resolve() == target_common for p in loaded_paths
+                )
+
+        if same_loaded:
+            yield target_root
+            return
+
+        if explicit_repo is not None and not target_common.is_dir():
+            raise ImportError(f"common package not found in {target_root}")
+
+        saved_modules = {
+            name: mod
+            for name, mod in list(sys.modules.items())
+            if name == "common" or name.startswith("common.")
+        }
+        for name in saved_modules:
+            sys.modules.pop(name, None)
+
+        old_sys_path = list(sys.path)
+        sys.path = [target_str, *[p for p in old_sys_path if p != target_str]]
+        try:
+            yield target_root
+        finally:
+            for name in [
+                n for n in list(sys.modules) if n == "common" or n.startswith("common.")
+            ]:
+                sys.modules.pop(name, None)
+            sys.modules.update(saved_modules)
+            sys.path = old_sys_path
+
+
+def _service_task_map(repo_path: Path | None = None) -> dict[str, "str | None"]:
     """service_id -> invoke sync task, DERIVED from common.deploy.deployer.discover_services (the single
     source) instead of a hand-maintained parallel list (Infra-013, same as deploy_contract).
 
-    Lazy import: in the iac-runner image `common/` is on sys.path only AFTER update_repo() checks
-    the repo out, and every caller runs post-checkout, so this resolves at call time.
+    Lazy import: in the iac-runner image `common/` is resolved per lane checkout after
+    checkout update, and every caller runs post-checkout or in the repo root.
     """
-    from common.deploy.deployer import discover_services
+    with _repo_common_context(repo_path):
+        from common.deploy.deployer import discover_services
 
-    return {**discover_services(), **_BOOTSTRAP_TASKS}
+        return {**discover_services(), **_BOOTSTRAP_TASKS}
 
 
-def _all_services() -> list[str]:
+def _all_services(repo_path: Path | None = None) -> list[str]:
     """Every deployable service_id (= common.deploy.deployer.discover_services keys), sorted."""
-    from common.deploy.deployer import discover_services
+    with _repo_common_context(repo_path):
+        from common.deploy.deployer import discover_services
 
-    return sorted(discover_services())
+        return sorted(discover_services())
 
 
 _WAVE1_STATEFUL_SUFFIXES: frozenset[str] = frozenset(
@@ -541,6 +626,134 @@ def _deploy_target(deploy_env: str) -> tuple[Path, Path, Path]:
     )
 
 
+def _service_lock_path(
+    deploy_env: str, services: set[str], fallback_lock: Path
+) -> tuple[Path, str]:
+    """Return per-service lock for non-preview single-service requests, else fallback lock."""
+    lane = deploy_env.strip().lower() or "staging"
+    if lane != "preview" and len(services) == 1 and "__all__" not in services:
+        service = next(iter(services))
+        slug = (
+            re.sub(r"[^a-zA-Z0-9_.-]+", "__", service.replace("/", "__")).strip("_.")
+            or "service"
+        )
+        return (
+            fallback_lock.parent / f"deployment-{lane}-{slug}.lock",
+            f"deployment ({lane}:{service})",
+        )
+    return fallback_lock, f"deployment ({deploy_env})"
+
+
+def _is_checkout_clean(repo_path: Path) -> bool:
+    """Return True when ``repo_path`` has a clean working tree (no tracked/untracked changes)."""
+    try:
+        probe = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_path,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0 and not probe.stdout.strip()
+
+
+def _checkout_matches_exact_ref(repo_path: Path, target_ref: str | None) -> bool:
+    """Return True when ``target_ref`` is an exact 40-hex SHA already clean at HEAD."""
+    return bool(
+        target_ref
+        and EXACT_COMMIT_RE.fullmatch(target_ref)
+        and repo_path.exists()
+        and resolve_checkout_head(repo_path) == target_ref.lower()
+        and _is_checkout_clean(repo_path)
+    )
+
+
+def _open_flock(lock_path: Path, mode: int):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(lock_path, "a+")
+    try:
+        fcntl.flock(handle.fileno(), mode)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def _close_flock(handle) -> None:
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+@contextmanager
+def _checkout_read_lock(
+    repo_path: Path,
+    workspace_lock: Path,
+    target_ref: str | None,
+    *,
+    update_fn: Callable[[], bool] | None = None,
+    update_fn_is_default: bool | None = None,
+):
+    """Hold a shared checkout lock across reads/subprocesses, updating exclusively when needed.
+
+    Never upgrades ``LOCK_SH`` to ``LOCK_EX`` while holding ``LOCK_SH`` (avoids AB-AB
+    deadlocks). Uses a companion ``.checkout.lock`` file so ``update_fn`` can still take
+    ``workspace_lock`` via ``file_lock`` without self-deadlock.
+    """
+    checkout_lock = workspace_lock.with_suffix(".checkout.lock")
+    if update_fn is None:
+
+        def _default_update() -> bool:
+            return _update_repo_checkout(repo_path, workspace_lock, ref=target_ref)
+
+        update_fn = _default_update
+        if update_fn_is_default is None:
+            update_fn_is_default = (
+                _update_repo_checkout is _DEFAULT_UPDATE_REPO_CHECKOUT
+            )
+    elif update_fn_is_default is None:
+        update_fn_is_default = False
+
+    exact_default = bool(
+        update_fn_is_default and target_ref and EXACT_COMMIT_RE.fullmatch(target_ref)
+    )
+
+    for attempt in range(3):
+        sh_handle = _open_flock(checkout_lock, fcntl.LOCK_SH)
+        if exact_default and _checkout_matches_exact_ref(repo_path, target_ref):
+            try:
+                yield True
+            finally:
+                _close_flock(sh_handle)
+            return
+        _close_flock(sh_handle)
+
+        ex_handle = _open_flock(checkout_lock, fcntl.LOCK_EX)
+        updated_here = False
+        try:
+            if exact_default and _checkout_matches_exact_ref(repo_path, target_ref):
+                ok = True
+            else:
+                ok = bool(update_fn())
+                updated_here = True
+            if not ok:
+                yield False
+                return
+        finally:
+            _close_flock(ex_handle)
+
+        if not exact_default or (updated_here and attempt >= 2):
+            sh_handle = _open_flock(checkout_lock, fcntl.LOCK_SH)
+            try:
+                yield True
+            finally:
+                _close_flock(sh_handle)
+            return
+
+
 def _update_repo_checkout(
     repo_path: Path, workspace_lock: Path, ref: str | None = None
 ) -> bool:
@@ -548,6 +761,13 @@ def _update_repo_checkout(
     target_ref = ref if ref is not None else GIT_BRANCH
 
     with file_lock(workspace_lock, f"workspace ({repo_path.name})"):
+        if _checkout_matches_exact_ref(repo_path, target_ref):
+            logger.info(
+                "Checkout %s already clean at %s; skipping git update",
+                repo_path.name,
+                target_ref[:12],
+            )
+            return True
         if not repo_path.exists():
             logger.info(f"Cloning {GIT_REPO_URL} to {repo_path}")
             result = subprocess.run(
@@ -637,6 +857,9 @@ def _update_repo_checkout(
 
         logger.info("Repo checked out to %s (%s)", target_ref, checkout_ref[:12])
         return True
+
+
+_DEFAULT_UPDATE_REPO_CHECKOUT = _update_repo_checkout
 
 
 def update_repo(ref: str | None = None) -> bool:
@@ -1090,7 +1313,9 @@ def run_sync_pipeline_spec(
         }
 
 
-def get_changed_services_from_files(changed_files: list[str]) -> set[str]:
+def get_changed_services_from_files(
+    changed_files: list[str], repo_path: Path | None = None
+) -> set[str]:
     """Map changed files to affected services via the deploy dependency graph.
 
     Affected = a changed file is under the service's own directory OR matches a
@@ -1100,9 +1325,10 @@ def get_changed_services_from_files(changed_files: list[str]) -> set[str]:
     shared-tooling change (the over-fan-out behind the recurring mass redeploys).
     """
     try:
-        from common.deploy.dependencies import match_changed_services
+        with _repo_common_context(repo_path):
+            from common.deploy.dependencies import match_changed_services
 
-        return match_changed_services(changed_files)
+            return match_changed_services(changed_files)
     except Exception as exc:  # checked-out common/ not importable yet
         logger.warning(
             "common.deploy.dependencies unavailable (%s); own-dir-only fan-out", exc
@@ -1135,14 +1361,19 @@ def _own_dir_services(changed_files: list[str]) -> set[str]:
     return services
 
 
-def _log_fanout_decision(changed_files: list[str], services: set[str]) -> None:
+def _log_fanout_decision(
+    changed_files: list[str],
+    services: set[str],
+    repo_path: Path | None = None,
+) -> None:
     """Log WHY each service was selected and which changed files fanned out to
     nothing, so a no-op deploy is debuggable (correctly-skipped vs under-deployed).
     """
     try:
-        from common.deploy.dependencies import explain_fanout
+        with _repo_common_context(repo_path):
+            from common.deploy.dependencies import explain_fanout
 
-        decision = explain_fanout(changed_files)
+            decision = explain_fanout(changed_files)
     except Exception as exc:  # logging is best-effort; never fail the sync
         logger.warning("fan-out explain unavailable (%s)", exc)
         return
@@ -1173,222 +1404,273 @@ def sync_services(
     sync_spec: dict[str, Any] | None = None,
     deploy_timeout: int | None = None,
 ) -> SyncResult:
-    """Sync the specified services with deployment lock."""
+    """Sync the specified services with strict lock hierarchy."""
     requested_services = sorted(services)
     repo_path, workspace_lock, deployment_lock = _deploy_target(deploy_env)
-    with file_lock(deployment_lock, f"deployment ({deploy_env})"):
-        logger.info(
-            f"Starting sync for services: {services} (env={deploy_env}, ref={ref})"
-        )
-
-        current_head = resolve_checkout_head(repo_path) if repo_path.exists() else None
-
-        updated = (
-            _update_repo_checkout(repo_path, workspace_lock, ref=ref)
-            if (
-                deploy_env.strip().lower() == "preview"
-                and update_repo is _DEFAULT_UPDATE_REPO
-            )
-            else update_repo(ref=ref)
-        )
-        if not updated:
-            logger.error("Failed to update repo, aborting sync")
-            return SyncResult(
-                env=deploy_env,
-                ref=ref,
-                requested_services=requested_services,
-                repo_updated=False,
-                error="Failed to update repo",
+    svc_lock_path, svc_lock_desc = _service_lock_path(
+        deploy_env, services, deployment_lock
+    )
+    with file_lock(svc_lock_path, svc_lock_desc):
+        with _SERVICE_CONCURRENCY:
+            logger.info(
+                f"Starting sync for services: {services} (env={deploy_env}, ref={ref})"
             )
 
-        resolved_head = resolve_checkout_head(repo_path)
-        if ref and EXACT_COMMIT_RE.fullmatch(ref):
-            if resolved_head != ref.lower():
-                logger.error(
-                    "Checked-out HEAD does not match requested ref: expected=%s actual=%s",
-                    ref.lower(),
-                    resolved_head or "unavailable",
-                )
-                return SyncResult(
-                    env=deploy_env,
-                    ref=ref,
-                    requested_services=requested_services,
-                    repo_updated=False,
-                    error="Checked-out HEAD does not match requested exact ref",
-                )
+            current_head = (
+                resolve_checkout_head(repo_path) if repo_path.exists() else None
+            )
 
-        if "__all__" in services:
-            services = set(_all_services())
-            logger.info("Syncing all services due to common/ change")
-        elif not services:
-            # If services set is empty, determine changes dynamically via git diff
-            if current_head and resolved_head and current_head != resolved_head:
-                res_diff = subprocess.run(
-                    ["git", "diff", "--name-only", current_head, resolved_head],
-                    cwd=repo_path,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
+            is_preview = deploy_env.strip().lower() == "preview"
+            use_checkout_helper = is_preview and update_repo is _DEFAULT_UPDATE_REPO
+
+            def _do_update() -> bool:
+                if use_checkout_helper:
+                    return _update_repo_checkout(repo_path, workspace_lock, ref=ref)
+                return update_repo(ref=ref)
+
+            update_fn_is_default = (
+                _update_repo_checkout is _DEFAULT_UPDATE_REPO_CHECKOUT
+                if use_checkout_helper
+                else (
+                    not is_preview
+                    and update_repo is _DEFAULT_UPDATE_REPO
+                    and _update_repo_checkout is _DEFAULT_UPDATE_REPO_CHECKOUT
                 )
-                if res_diff.returncode == 0:
-                    changed_files = res_diff.stdout.splitlines()
-                    services = get_changed_services_from_files(changed_files)
-                    _log_fanout_decision(changed_files, services)
+            )
+
+            with _checkout_read_lock(
+                repo_path,
+                workspace_lock,
+                ref,
+                update_fn=_do_update,
+                update_fn_is_default=update_fn_is_default,
+            ) as updated:
+                if not updated:
+                    logger.error("Failed to update repo, aborting sync")
+                    return SyncResult(
+                        env=deploy_env,
+                        ref=ref,
+                        requested_services=requested_services,
+                        repo_updated=False,
+                        error="Failed to update repo",
+                    )
+
+                resolved_head = resolve_checkout_head(repo_path)
+                if ref and EXACT_COMMIT_RE.fullmatch(ref):
+                    if resolved_head != ref.lower():
+                        logger.error(
+                            "Checked-out HEAD does not match requested ref: expected=%s actual=%s",
+                            ref.lower(),
+                            resolved_head or "unavailable",
+                        )
+                        return SyncResult(
+                            env=deploy_env,
+                            ref=ref,
+                            requested_services=requested_services,
+                            repo_updated=False,
+                            error="Checked-out HEAD does not match requested exact ref",
+                        )
+
+                repo_token = _ACTIVE_REPO_PATH.set(repo_path)
+                try:
                     if "__all__" in services:
                         services = set(_all_services())
-
-            if not services:
-                # If still empty (fresh clone or no detected changes), fallback to all
-                services = set(_all_services())
-                logger.info("No changes detected or fresh clone; syncing all services")
-
-        ref_env = prepare_ref_env(repo_path)
-        if ref_env.error:
-            logger.error("Ref venv failed; no deploy task runs: %s", ref_env.error)
-            return SyncResult(
-                env=deploy_env,
-                ref=ref,
-                requested_services=requested_services,
-                error=f"ref venv (uv sync --locked) failed: {ref_env.error}",
-                ref_env=ref_env.to_dict(),
-            )
-        logger.info(
-            "Ref venv: infra2-sdk %s, lock %s, %s in %.1fs",
-            ref_env.sdk_version,
-            ref_env.lock_sha256[:12],
-            "reused" if ref_env.reused else "synced",
-            ref_env.seconds,
-        )
-
-        if sync_spec is not None and action in ("up", "down"):
-            target_service = str(sync_spec.get("service") or next(iter(services), ""))
-            spec_kwargs: dict[str, Any] = {"python": ref_env.python}
-            if deploy_timeout is not None:
-                spec_kwargs["deploy_timeout"] = deploy_timeout
-            spec_res = run_sync_pipeline_spec(
-                sync_spec,
-                repo_path,
-                deploy_env,
-                resolved_head,
-                **spec_kwargs,
-            )
-            results = [
-                ServiceSyncResult(
-                    service=target_service,
-                    task=str(spec_res["task"]),
-                    success=bool(spec_res["success"]),
-                    stdout=str(spec_res.get("stdout", "")),
-                    stderr=str(spec_res.get("stderr", "")),
-                )
-            ]
-            return SyncResult(
-                env=deploy_env,
-                ref=ref,
-                requested_services=requested_services,
-                results=results,
-                ref_env=ref_env.to_dict(),
-            )
-
-        results: list[ServiceSyncResult] = []
-        task_map = (
-            _service_task_map()
-        )  # discovered once; reused for every service below
-        ordered_services = sorted(services)
-
-        def _invoke_for_service(service_name: str, task_name: str) -> dict[str, object]:
-            extra: dict[str, Any] = {"python": ref_env.python}
-            if version_ref:
-                extra["version_ref"] = version_ref
-            if action and action != "sync":
-                extra["action"] = action
-            if deploy_timeout is not None:
-                extra["deploy_timeout"] = deploy_timeout
-            if resolved_head:
-                return run_invoke_task(
-                    task_name, repo_path, deploy_env, resolved_head, **extra
-                )
-            return run_invoke_task(task_name, repo_path, deploy_env, **extra)
-
-        for wave_services in partition_sync_waves(ordered_services):
-            futures_by_service: dict[str, concurrent.futures.Future] = {}
-            max_workers = min(4, max(1, len(wave_services)))
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=max_workers
-            ) as executor:
-                for service in wave_services:
-                    task_name = task_map.get(service)
-                    if task_name is not None:
-                        futures_by_service[service] = executor.submit(
-                            _invoke_for_service, service, task_name
-                        )
-
-                for service in wave_services:
-                    task_name = task_map.get(service)
-
-                    if task_name is None:
-                        logger.info(f"Skipping {service} (no sync task configured)")
-                        results.append(
-                            ServiceSyncResult(
-                                service=service,
-                                task=None,
-                                success=True,
-                                skipped=True,
+                        logger.info("Syncing all services due to common/ change")
+                    elif not services:
+                        # If services set is empty, determine changes dynamically via git diff
+                        if (
+                            current_head
+                            and resolved_head
+                            and current_head != resolved_head
+                        ):
+                            res_diff = subprocess.run(
+                                [
+                                    "git",
+                                    "diff",
+                                    "--name-only",
+                                    current_head,
+                                    resolved_head,
+                                ],
+                                cwd=repo_path,
+                                capture_output=True,
+                                text=True,
+                                timeout=120,
                             )
-                        )
-                        continue
+                            if res_diff.returncode == 0:
+                                changed_files = res_diff.stdout.splitlines()
+                                services = get_changed_services_from_files(
+                                    changed_files
+                                )
+                                _log_fanout_decision(changed_files, services)
+                                if "__all__" in services:
+                                    services = set(_all_services())
 
-                    result = futures_by_service[service].result()
-                    service_result = ServiceSyncResult(
-                        service=service,
-                        task=task_name,
-                        success=bool(result["success"]),
-                        stdout=str(result.get("stdout", "")),
-                        stderr=str(result.get("stderr", "")),
-                    )
-                    results.append(service_result)
+                        if not services:
+                            # If still empty (fresh clone or no detected changes), fallback to all
+                            services = set(_all_services())
+                            logger.info(
+                                "No changes detected or fresh clone; syncing all services"
+                            )
 
-                    if service_result.success:
-                        logger.info(f"✅ {service}: sync completed")
-                        for line in service_result.verdict:
-                            logger.info(f"   {service}: {line}")
-                    else:
-                        logger.error(f"❌ {service}: sync failed")
-                        diagnostic = diagnose_failure(
-                            service_result.stderr, service_result.stdout
-                        )
+                    ref_env = prepare_ref_env(repo_path)
+                    if ref_env.error:
                         logger.error(
-                            "Diagnostic: service=%s task=%s kind=%s summary=%s next=%s",
-                            service,
-                            task_name,
-                            diagnostic["error_kind"],
-                            diagnostic["summary"],
-                            diagnostic["next_action"],
+                            "Ref venv failed; no deploy task runs: %s", ref_env.error
                         )
-                        logger.error(_tail_text(service_result.stderr))
+                        return SyncResult(
+                            env=deploy_env,
+                            ref=ref,
+                            requested_services=requested_services,
+                            error=f"ref venv (uv sync --locked) failed: {ref_env.error}",
+                            ref_env=ref_env.to_dict(),
+                        )
+                    logger.info(
+                        "Ref venv: infra2-sdk %s, lock %s, %s in %.1fs",
+                        ref_env.sdk_version,
+                        ref_env.lock_sha256[:12],
+                        "reused" if ref_env.reused else "synced",
+                        ref_env.seconds,
+                    )
 
-        sync_result = SyncResult(
-            env=deploy_env,
-            ref=ref,
-            requested_services=requested_services,
-            results=results,
-            ref_env=ref_env.to_dict(),
-        )
-        logger.info(
-            "Sync complete: "
-            f"{sync_result.succeeded} succeeded, "
-            f"{sync_result.failed} failed, "
-            f"{sync_result.skipped} skipped"
-        )
-        for failure in sync_result.to_dict()["failure_summary"]:
-            logger.error(
-                "Failure summary: service=%s task=%s kind=%s summary=%s next=%s",
-                failure["service"],
-                failure["task"],
-                failure["error_kind"],
-                failure["summary"],
-                failure["next_action"],
-            )
-        return sync_result
+                    if sync_spec is not None and action in ("up", "down"):
+                        target_service = str(
+                            sync_spec.get("service") or next(iter(services), "")
+                        )
+                        spec_kwargs: dict[str, Any] = {"python": ref_env.python}
+                        if deploy_timeout is not None:
+                            spec_kwargs["deploy_timeout"] = deploy_timeout
+                        spec_res = run_sync_pipeline_spec(
+                            sync_spec,
+                            repo_path,
+                            deploy_env,
+                            resolved_head,
+                            **spec_kwargs,
+                        )
+                        results = [
+                            ServiceSyncResult(
+                                service=target_service,
+                                task=str(spec_res["task"]),
+                                success=bool(spec_res["success"]),
+                                stdout=str(spec_res.get("stdout", "")),
+                                stderr=str(spec_res.get("stderr", "")),
+                            )
+                        ]
+                        return SyncResult(
+                            env=deploy_env,
+                            ref=ref,
+                            requested_services=requested_services,
+                            results=results,
+                            ref_env=ref_env.to_dict(),
+                        )
+
+                    results: list[ServiceSyncResult] = []
+                    task_map = (
+                        _service_task_map()
+                    )  # discovered once; reused for every service below
+                    ordered_services = sorted(services)
+
+                    def _invoke_for_service(
+                        service_name: str, task_name: str
+                    ) -> dict[str, object]:
+                        extra: dict[str, Any] = {"python": ref_env.python}
+                        if version_ref:
+                            extra["version_ref"] = version_ref
+                        if action and action != "sync":
+                            extra["action"] = action
+                        if deploy_timeout is not None:
+                            extra["deploy_timeout"] = deploy_timeout
+                        if resolved_head:
+                            return run_invoke_task(
+                                task_name, repo_path, deploy_env, resolved_head, **extra
+                            )
+                        return run_invoke_task(
+                            task_name, repo_path, deploy_env, **extra
+                        )
+
+                    for wave_services in partition_sync_waves(ordered_services):
+                        futures_by_service: dict[str, concurrent.futures.Future] = {}
+                        max_workers = min(4, max(1, len(wave_services)))
+                        with concurrent.futures.ThreadPoolExecutor(
+                            max_workers=max_workers
+                        ) as executor:
+                            for service in wave_services:
+                                task_name = task_map.get(service)
+                                if task_name is not None:
+                                    futures_by_service[service] = executor.submit(
+                                        _invoke_for_service, service, task_name
+                                    )
+
+                            for service in wave_services:
+                                task_name = task_map.get(service)
+
+                                if task_name is None:
+                                    logger.info(
+                                        f"Skipping {service} (no sync task configured)"
+                                    )
+                                    results.append(
+                                        ServiceSyncResult(
+                                            service=service,
+                                            task=None,
+                                            success=True,
+                                            skipped=True,
+                                        )
+                                    )
+                                    continue
+
+                                result = futures_by_service[service].result()
+                                service_result = ServiceSyncResult(
+                                    service=service,
+                                    task=task_name,
+                                    success=bool(result["success"]),
+                                    stdout=str(result.get("stdout", "")),
+                                    stderr=str(result.get("stderr", "")),
+                                )
+                                results.append(service_result)
+
+                                if service_result.success:
+                                    logger.info(f"✅ {service}: sync completed")
+                                    for line in service_result.verdict:
+                                        logger.info(f"   {service}: {line}")
+                                else:
+                                    logger.error(f"❌ {service}: sync failed")
+                                    diagnostic = diagnose_failure(
+                                        service_result.stderr, service_result.stdout
+                                    )
+                                    logger.error(
+                                        "Diagnostic: service=%s task=%s kind=%s summary=%s next=%s",
+                                        service,
+                                        task_name,
+                                        diagnostic["error_kind"],
+                                        diagnostic["summary"],
+                                        diagnostic["next_action"],
+                                    )
+                                    logger.error(_tail_text(service_result.stderr))
+
+                    sync_result = SyncResult(
+                        env=deploy_env,
+                        ref=ref,
+                        requested_services=requested_services,
+                        results=results,
+                        ref_env=ref_env.to_dict(),
+                    )
+                    logger.info(
+                        "Sync complete: "
+                        f"{sync_result.succeeded} succeeded, "
+                        f"{sync_result.failed} failed, "
+                        f"{sync_result.skipped} skipped"
+                    )
+                    for failure in sync_result.to_dict()["failure_summary"]:
+                        logger.error(
+                            "Failure summary: service=%s task=%s kind=%s summary=%s next=%s",
+                            failure["service"],
+                            failure["task"],
+                            failure["error_kind"],
+                            failure["summary"],
+                            failure["next_action"],
+                        )
+                    return sync_result
+                finally:
+                    _ACTIVE_REPO_PATH.reset(repo_token)
 
 
 def sync_services_by_version(

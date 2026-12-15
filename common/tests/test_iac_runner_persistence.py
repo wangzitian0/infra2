@@ -232,3 +232,139 @@ def test_concurrent_writers_do_not_corrupt_or_lose_records(monkeypatch, tmp_path
         ws._deployment_id(k) for k in keys
     }
     assert saved["in_flight"] == []
+
+
+def test_key_json_roundtrip_preserves_6_tuple_and_legacy_5_tuple(monkeypatch, tmp_path):
+    ws = _runner(monkeypatch, tmp_path)
+    _patch_thread(monkeypatch, ws, _thread(True))
+    spec = {
+        "mode": "preview",
+        "service": "finance_report/app",
+        "action": "up",
+        "alias_kind": "pr",
+        "alias_value": "42",
+    }
+    key6 = ws._deployment_key(
+        "preview", SHA, ["finance_report/app"], "pr-42", "up", sync_spec=spec
+    )
+    assert len(key6) == 6
+    encoded = ws._key_to_json(key6)
+    assert encoded["sync_spec_digest"] == key6[5]
+    assert ws._key_from_json(encoded) == key6
+
+    legacy = {
+        "env": "staging",
+        "ref": SHA,
+        "services": ["platform/redis"],
+        "version_ref": "",
+        "action": "sync",
+    }
+    assert ws._key_from_json(legacy) == (
+        "staging",
+        SHA,
+        ("platform/redis",),
+        "",
+        "sync",
+    )
+
+    with pytest.raises(ValueError, match="malformed"):
+        ws._key_from_json({**legacy, "sync_spec_digest": 123})
+
+    # Persists and reloads the 6-tuple across restart without losing sync_spec_digest.
+    body, code = _call(
+        ws,
+        "version_deploy",
+        {
+            "env": "preview",
+            "ref": SHA,
+            "triggered_by": "ci",
+            "services": ["finance_report/app"],
+            "version_ref": "pr-42",
+            "action": "up",
+            "sync_spec": spec,
+            "wait": False,
+        },
+    )
+    assert code == 202
+    restarted = _runner(monkeypatch, tmp_path)
+    assert key6 in restarted._recent_deploys
+    assert _status(
+        restarted,
+        body["deployment_id"],
+        env="preview",
+        services=["finance_report/app"],
+        version_ref="pr-42",
+        action="up",
+        sync_spec=spec,
+    ) == (
+        body_status := _status(
+            ws,
+            body["deployment_id"],
+            env="preview",
+            services=["finance_report/app"],
+            version_ref="pr-42",
+            action="up",
+            sync_spec=spec,
+        )
+    )
+    assert body_status[0]["status"] == "completed"
+
+
+def test_down_action_never_reuses_cache_and_evicts_up_cache(monkeypatch, tmp_path):
+    ws = _runner(monkeypatch, tmp_path)
+    _patch_thread(monkeypatch, ws, _thread(True))
+    up_spec = {
+        "mode": "preview",
+        "service": "finance_report/app",
+        "action": "up",
+        "alias_kind": "pr",
+        "alias_value": "42",
+    }
+    down_spec = {
+        "mode": "preview",
+        "service": "finance_report/app",
+        "action": "down",
+        "alias_kind": "pr",
+        "alias_value": "42",
+    }
+    base = {
+        "env": "preview",
+        "ref": SHA,
+        "triggered_by": "ci",
+        "services": ["finance_report/app"],
+        "version_ref": "pr-42",
+        "wait": True,
+    }
+
+    # 1. First 'up' executes and caches; second 'up' hits cache.
+    body1, code1 = _call(
+        ws, "version_deploy", {**base, "action": "up", "sync_spec": up_spec}
+    )
+    assert code1 == 200 and body1.get("cached") is not True
+    assert len(sys.modules["sync_runner"].calls) == 1
+
+    body2, code2 = _call(
+        ws, "version_deploy", {**base, "action": "up", "sync_spec": up_spec}
+    )
+    assert code2 == 200 and body2.get("cached") is True
+    assert len(sys.modules["sync_runner"].calls) == 1
+
+    # 2. 'down' evicts 'up' cache and never serves cached=True even if repeated.
+    down1, dcode1 = _call(
+        ws, "version_deploy", {**base, "action": "down", "sync_spec": down_spec}
+    )
+    assert dcode1 == 200 and down1.get("cached") is not True
+    assert len(sys.modules["sync_runner"].calls) == 2
+
+    down2, dcode2 = _call(
+        ws, "version_deploy", {**base, "action": "down", "sync_spec": down_spec}
+    )
+    assert dcode2 == 200 and down2.get("cached") is not True
+    assert len(sys.modules["sync_runner"].calls) == 3
+
+    # 3. Subsequent 'up' after 'down' must NOT serve the evicted cache.
+    body3, code3 = _call(
+        ws, "version_deploy", {**base, "action": "up", "sync_spec": up_spec}
+    )
+    assert code3 == 200 and body3.get("cached") is not True
+    assert len(sys.modules["sync_runner"].calls) == 4

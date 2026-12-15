@@ -6,9 +6,13 @@ Requires DOKPLOY_API_KEY in environment (generate from /settings/profile).
 """
 
 from __future__ import annotations
+import atexit
+import contextlib
 import logging
 import os
+import threading
 import time
+from typing import Any
 import httpx
 from dotenv import load_dotenv
 from common.core.environ import normalize_env_name as _common_normalize_env_name
@@ -16,6 +20,39 @@ from common.core.environ import normalize_env_name as _common_normalize_env_name
 logger = logging.getLogger(__name__)
 
 create_http_client = None
+
+_HTTP_CLIENT_POOL: dict[tuple[str, str], Any] = {}
+_HTTP_CLIENT_POOL_LOCK = threading.Lock()
+
+
+def _get_pooled_http_client(base_url: str, api_key: str) -> Any:
+    key = (base_url, api_key)
+    with _HTTP_CLIENT_POOL_LOCK:
+        client = _HTTP_CLIENT_POOL.get(key)
+        if client is not None and not getattr(client, "is_closed", False):
+            return client
+        from infra2_sdk.http import create_http_client as _sdk_create_http_client
+
+        client = _sdk_create_http_client(timeout=30.0, propagate_trace=False)
+        _HTTP_CLIENT_POOL[key] = client
+        return client
+
+
+def close_http_client_pool() -> None:
+    """Close and clear all pooled Dokploy httpx clients."""
+    with _HTTP_CLIENT_POOL_LOCK:
+        clients = list(_HTTP_CLIENT_POOL.values())
+        _HTTP_CLIENT_POOL.clear()
+    for client in clients:
+        close_fn = getattr(client, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+atexit.register(close_http_client_pool)
 
 load_dotenv()
 
@@ -94,9 +131,6 @@ class DokployClient:
             **kwargs.pop("headers", {}),
         }
         url = f"{self.base_url}/{endpoint}"
-        from infra2_sdk.http import create_http_client as _sdk_create_http_client
-
-        client_factory = create_http_client or _sdk_create_http_client
         can_retry = idempotent or method.strip().upper() in {
             "GET",
             "HEAD",
@@ -105,7 +139,14 @@ class DokployClient:
             "OPTIONS",
         }
         attempts = (_retries + 1) if can_retry else 1
-        with client_factory(timeout=30.0, propagate_trace=False) as client:
+        client_cm = (
+            create_http_client(timeout=30.0, propagate_trace=False)
+            if create_http_client is not None
+            else contextlib.nullcontext(
+                _get_pooled_http_client(self.base_url, self.api_key)
+            )
+        )
+        with client_cm as client:
             try:
                 for attempt in range(attempts):
                     last = attempt + 1 >= attempts
@@ -295,7 +336,16 @@ class DokployClient:
 
     def get_compose(self, compose_id: str) -> dict:
         """Get compose details"""
-        return self._request("GET", f"compose.one?composeId={compose_id}")
+        from common.deploy.sync_pipeline import _COMPOSE_LOOKUP_CACHE
+
+        cache = _COMPOSE_LOOKUP_CACHE.get()
+        cache_key = ("get_compose", str(compose_id))
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+        result = self._request("GET", f"compose.one?composeId={compose_id}")
+        if cache is not None and isinstance(result, dict):
+            cache[cache_key] = result
+        return result
 
     def find_compose_by_name(
         self,

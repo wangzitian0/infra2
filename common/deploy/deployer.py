@@ -5,11 +5,15 @@ Simplified: minimal class attributes, uses new env.py API.
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import re
 import shlex
+import subprocess
 import time
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
@@ -90,6 +94,8 @@ __all__ = [
 ]
 
 
+logger = logging.getLogger(__name__)
+
 # infra2#525: like deploy_v2 rollout polling, Dokploy deployment records
 # carry no caller-supplied correlation id, so a start-timestamp floor (captured just
 # before OUR OWN deploy/redeploy_compose() call) is the only available signal that a
@@ -117,6 +123,45 @@ class _HostStack(NamedTuple):
 
 class _StackUnobservable(RuntimeError):
     """The host could not be asked about the stack — no evidence either way."""
+
+
+def close_pid_ssh_control_masters(
+    socket_dir: Path = Path("/tmp"),
+    pid: int | None = None,
+) -> list[Path]:
+    """Close PID-scoped ControlPersist SSH masters so child pipe FDs do not linger."""
+    target_pid = os.getpid() if pid is None else pid
+    prefix = f"infra2-deployer-{target_pid}-"
+    closed: list[Path] = []
+    try:
+        candidates = sorted(socket_dir.glob(f"{prefix}*"))
+    except OSError:
+        return closed
+    for sock in candidates:
+        try:
+            subprocess.run(
+                [
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-S",
+                    str(sock),
+                    "-O",
+                    "exit",
+                    "dummy",
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("ssh control master exit failed for %s: %s", sock, exc)
+        with contextlib.suppress(OSError):
+            sock.unlink()
+        closed.append(sock)
+    return closed
 
 
 def discover_services() -> dict[str, str]:
@@ -1025,7 +1070,12 @@ class Deployer:
             return str(exc)
 
     @classmethod
-    def verify_still_in_service(cls, c: "Context", compose_id: str) -> str | None:
+    def verify_still_in_service(
+        cls,
+        c: "Context",
+        compose_id: str,
+        compose: Mapping[str, Any] | None = None,
+    ) -> str | None:
         """The service half of `verify_in_service`, for a stack sync did not redeploy.
 
         sync skips a stack whose runtime and source config identities match, so this
@@ -1043,13 +1093,15 @@ class Deployer:
         failed): an unobservable stack is no evidence of a dead one, nor of a live one,
         so sync fails the service and does not skip or redeploy it (#1897).
         """
-        stack = cls._stack_on_host(c, compose_id)
+        stack = cls._stack_on_host(c, compose_id, compose=compose)
         if stack is None:
             return None
         container_error = cls._verify_containers_in_service(c, stack)
         if container_error:
             return container_error
-        checkout_error = cls._verify_recorded_deploy_ref_checkout(stack)
+        checkout_error = cls._verify_recorded_deploy_ref_checkout(
+            stack, compose=compose
+        )
         return checkout_error or cls._verify_newest_deployment_done(compose_id)
 
     @classmethod
@@ -1073,7 +1125,11 @@ class Deployer:
         return f"the newest Dokploy deployment record is '{status}', not done"
 
     @classmethod
-    def _verify_recorded_deploy_ref_checkout(cls, stack: _HostStack) -> str | None:
+    def _verify_recorded_deploy_ref_checkout(
+        cls,
+        stack: _HostStack,
+        compose: Mapping[str, Any] | None = None,
+    ) -> str | None:
         """Verify that on-disk checkout matches the compose's recorded IAC_DEPLOY_REF (#1247).
 
         Unlike `_verify_checkout_identity` (which compares against THIS runner's HEAD),
@@ -1091,10 +1147,13 @@ class Deployer:
         if cls._raw_identity_labels() is not None:
             return cls._verify_raw_release_binding(stack)
         e = cls.env()
-        try:
-            existing = cls._find_remote_compose(e)
-        except Exception:  # noqa: BLE001
-            existing = None
+        if compose is not None:
+            existing: Mapping[str, Any] | None = compose
+        else:
+            try:
+                existing = cls._find_remote_compose(e)
+            except Exception:  # noqa: BLE001
+                existing = None
         if not existing:
             return None
         recorded_ref = (
@@ -1124,17 +1183,27 @@ class Deployer:
         if not host:
             return None
         destination = shlex.quote(f"{e.get('VPS_SSH_USER') or 'root'}@{host}")
+        control_path = f"/tmp/infra2-deployer-{os.getpid()}-%r@%h:%p"
 
         def on_host(command: str, *, in_stream: Any = None) -> Any:
             kwargs: dict[str, Any] = {"hide": True, "warn": True}
             if in_stream is not None:
                 kwargs["in_stream"] = in_stream
-            return c.run(f"ssh {destination} {shlex.quote(command)}", **kwargs)
+            return c.run(
+                f"ssh -o BatchMode=yes -o ControlMaster=auto -o ControlPersist=30 "
+                f"-o ControlPath={control_path} {destination} {shlex.quote(command)}",
+                **kwargs,
+            )
 
         return on_host
 
     @classmethod
-    def _stack_on_host(cls, c: "Context", compose_id: str) -> _HostStack | None:
+    def _stack_on_host(
+        cls,
+        c: "Context",
+        compose_id: str,
+        compose: Mapping[str, Any] | None = None,
+    ) -> _HostStack | None:
         """Where the compose's containers run; None (with a warning) without VPS_HOST."""
         from common.deploy.dokploy_client import get_dokploy
 
@@ -1143,10 +1212,13 @@ class Deployer:
         if on_host is None:
             warning(f"{cls.service}: VPS_HOST unset; skipping the in-service check")
             return None
-        domain = e.get("INTERNAL_DOMAIN")
-        record = get_dokploy(host=f"cloud.{domain}" if domain else None).get_compose(
-            compose_id
-        )
+        if compose is not None and "appName" in compose:
+            record = compose
+        else:
+            domain = e.get("INTERNAL_DOMAIN")
+            record = get_dokploy(
+                host=f"cloud.{domain}" if domain else None
+            ).get_compose(compose_id)
         project = str(record.get("appName") or "").strip()
         if not project:
             raise _StackUnobservable(
@@ -1634,14 +1706,27 @@ class Deployer:
     def _find_remote_compose(cls, e: dict[str, str]) -> dict | None:
         from common.deploy.dokploy_client import get_dokploy
         from common.deploy.dokploy_adapter import find_remote_compose
+        from common.deploy.sync_pipeline import _COMPOSE_LOOKUP_CACHE
+
+        env_name = e.get("ENV", "production")
+        cache = _COMPOSE_LOOKUP_CACHE.get()
+        cache_key = ("find_remote_compose", cls, env_name)
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
 
         client = get_dokploy()
-        return find_remote_compose(
+        found = find_remote_compose(
             client,
             cls.service,
             cls.project_name(e),
-            env_name=e.get("ENV", "production"),
+            env_name=env_name,
         )
+        if cache is not None and isinstance(found, dict):
+            cache[cache_key] = found
+            compose_id = found.get("composeId")
+            if compose_id:
+                cache[("get_compose", str(compose_id))] = found
+        return found
 
     @classmethod
     def get_remote_config_identity(cls) -> dict[str, str | None]:

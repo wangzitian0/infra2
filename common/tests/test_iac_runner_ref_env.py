@@ -208,6 +208,7 @@ def test_update_repo_skips_fetch_when_exact_sha_is_already_local(
     _git("config", "user.email", "test@example.com", cwd=origin)
     _git("config", "user.name", "test", cwd=origin)
     (origin / "f.txt").write_text("v1\n")
+    (origin / "uv.lock").write_text("version = 1\n")
     _git("add", "-A", cwd=origin)
     _git("commit", "-qm", "v1", cwd=origin)
     sha1 = _git("rev-parse", "HEAD", cwd=origin)
@@ -319,3 +320,227 @@ def test_preview_and_staging_use_isolated_checkouts_and_locks(
         runner.PREVIEW_DEPLOYMENT_LOCK_FILE,
         runner.REF_ENV_LOCK_FILE,
     ]
+
+
+def _init_two_commit_origin(tmp_path: Path):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git("init", "-q", "-b", "main", cwd=origin)
+    _git("config", "user.email", "test@example.com", cwd=origin)
+    _git("config", "user.name", "test", cwd=origin)
+    (origin / "f.txt").write_text("v1\n")
+    (origin / "uv.lock").write_text("version = 1\n")
+    _git("add", "-A", cwd=origin)
+    _git("commit", "-qm", "v1", cwd=origin)
+    sha1 = _git("rev-parse", "HEAD", cwd=origin)
+    (origin / "f.txt").write_text("v2\n")
+    _git("commit", "-qam", "v2", cwd=origin)
+    sha2 = _git("rev-parse", "HEAD", cwd=origin)
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _git(
+        "clone",
+        "--no-recurse-submodules",
+        str(origin),
+        str(workspace / "infra2"),
+        cwd=workspace,
+    )
+    _git("checkout", "--detach", sha1, cwd=workspace / "infra2")
+    return workspace, sha1, sha2
+
+
+def test_fast_same_sha_update_repo_skips_git_reset_clean_and_recovers_dirty(
+    runner, monkeypatch, tmp_path
+) -> None:
+    workspace, sha1, _sha2 = _init_two_commit_origin(tmp_path)
+    repo = workspace / "infra2"
+    monkeypatch.setattr(runner, "WORKSPACE", workspace)
+    monkeypatch.setattr(runner, "WORKSPACE_LOCK_FILE", workspace / "workspace.lock")
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+
+    git_calls: list[list[str]] = []
+    real_run_git = runner.run_git_command
+
+    def spy_run_git(args, repo_path, description, **kwargs):
+        git_calls.append(list(args))
+        return real_run_git(args, repo_path, description, **kwargs)
+
+    monkeypatch.setattr(runner, "run_git_command", spy_run_git)
+
+    # Clean checkout already at sha1: skips reset, clean, fetch, and checkout.
+    assert runner.update_repo(sha1) is True
+    assert git_calls == []
+
+    # Dirty checkout at sha1 must NOT take fast no-op and cleans up.
+    (repo / "untracked.txt").write_text("dirty\n")
+    assert runner.update_repo(sha1) is True
+    assert any(call[0] == "clean" for call in git_calls)
+    assert not (repo / "untracked.txt").exists()
+
+
+def test_concurrent_same_sha_staging_deploys_overlap_and_same_service_serializes(
+    runner, monkeypatch, tmp_path
+) -> None:
+    import concurrent.futures
+    import threading
+
+    workspace, sha1, sha2 = _init_two_commit_origin(tmp_path)
+
+    real_subprocess_run = runner.subprocess.run
+    fake_uv = FakeUv()
+
+    def run_with_real_git(argv, **kwargs):
+        if argv and argv[0] == "git":
+            return real_subprocess_run(argv, **kwargs)
+        return fake_uv(argv, **kwargs)
+
+    monkeypatch.setattr(runner, "WORKSPACE", workspace)
+    monkeypatch.setattr(runner, "WORKSPACE_LOCK_FILE", workspace / "workspace.lock")
+    monkeypatch.setattr(runner, "DEPLOYMENT_LOCK_FILE", workspace / "deployment.lock")
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+    monkeypatch.setattr(runner.subprocess, "run", run_with_real_git)
+    monkeypatch.setattr(
+        runner,
+        "_service_task_map",
+        lambda: {"finance_report/app": "fr.sync", "truealpha/app": "ta.sync"},
+    )
+
+    # 1. Two different single services on the same SHA overlap in parallel.
+    overlap_barrier = threading.Barrier(2, timeout=3.0)
+
+    def parallel_invoke(task_name, *_a, **_kw):
+        overlap_barrier.wait()
+        return {"task": task_name, "success": True, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(runner, "run_invoke_task", parallel_invoke)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(
+            runner.sync_services,
+            {"finance_report/app"},
+            ref=sha1,
+            deploy_env="staging",
+        )
+        f2 = pool.submit(
+            runner.sync_services,
+            {"truealpha/app"},
+            ref=sha1,
+            deploy_env="staging",
+        )
+        assert f1.result(timeout=5).success is True
+        assert f2.result(timeout=5).success is True
+
+    # 2. Same service serializes via its per-service lock.
+    active = 0
+    max_active = 0
+    counter_lock = threading.Lock()
+
+    def serialized_invoke(task_name, *_a, **_kw):
+        nonlocal active, max_active
+        with counter_lock:
+            active += 1
+            max_active = max(max_active, active)
+        threading.Event().wait(0.05)
+        with counter_lock:
+            active -= 1
+        return {"task": task_name, "success": True, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(runner, "run_invoke_task", serialized_invoke)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        s1 = pool.submit(
+            runner.sync_services,
+            {"finance_report/app"},
+            ref=sha1,
+            deploy_env="staging",
+        )
+        s2 = pool.submit(
+            runner.sync_services,
+            {"finance_report/app"},
+            ref=sha1,
+            deploy_env="staging",
+        )
+        assert s1.result(timeout=5).success is True
+        assert s2.result(timeout=5).success is True
+    assert max_active == 1
+
+    # 3. A different SHA waits for active sha1 LOCK_SH reader before mutating checkout.
+    reader_entered = threading.Event()
+    release_reader = threading.Event()
+    events: list[str] = []
+
+    def gated_invoke(task_name, task_repo, *_a, **_kw):
+        head_now = _git("rev-parse", "HEAD", cwd=task_repo)
+        events.append(f"start:{task_name}:{head_now}")
+        if head_now == sha1:
+            reader_entered.set()
+            assert release_reader.wait(timeout=3.0)
+        events.append(f"end:{task_name}:{head_now}")
+        return {"task": task_name, "success": True, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(runner, "run_invoke_task", gated_invoke)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        r_sha1 = pool.submit(
+            runner.sync_services,
+            {"finance_report/app"},
+            ref=sha1,
+            deploy_env="staging",
+        )
+        assert reader_entered.wait(timeout=3.0)
+        r_sha2 = pool.submit(
+            runner.sync_services,
+            {"truealpha/app"},
+            ref=sha2,
+            deploy_env="staging",
+        )
+        threading.Event().wait(0.08)
+        assert not r_sha2.done()
+        release_reader.set()
+        assert r_sha1.result(timeout=5).success is True
+        assert r_sha2.result(timeout=5).success is True
+
+    assert events.index(f"end:fr.sync:{sha1}") < events.index(f"start:ta.sync:{sha2}")
+
+
+def test_preview_cross_checkout_import_isolation(runner, monkeypatch, tmp_path) -> None:
+    ws = tmp_path / "workspace"
+    staging_repo = ws / "infra2"
+    preview_repo = ws / "infra2-preview"
+    for root, svc, task in (
+        (staging_repo, "staging/only", "staging.sync"),
+        (preview_repo, "preview/only", "preview.sync"),
+    ):
+        (root / "common" / "deploy").mkdir(parents=True)
+        (root / "common" / "__init__.py").write_text("")
+        (root / "common" / "deploy" / "__init__.py").write_text("")
+        (root / "common" / "deploy" / "deployer.py").write_text(
+            f"def discover_services():\n    return {{{svc!r}: {task!r}}}\n"
+        )
+        (root / "common" / "deploy" / "dependencies.py").write_text(
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class Decision:\n"
+            "    selected: dict\n"
+            "    dropped: set\n"
+            f"def match_changed_services(files):\n    return {{{svc!r}}}\n"
+            f"def explain_fanout(files):\n    return Decision(selected={{{svc!r}: 'changed'}}, dropped=set())\n"
+        )
+
+    monkeypatch.setattr(runner, "WORKSPACE", ws)
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+
+    assert runner._all_services(staging_repo) == ["staging/only"]
+    assert runner._service_task_map(staging_repo)["staging/only"] == "staging.sync"
+    assert runner.get_changed_services_from_files(["a.py"], staging_repo) == {
+        "staging/only"
+    }
+
+    # Preview checkout must NOT see staging/only even right after staging imported common.*
+    assert runner._all_services(preview_repo) == ["preview/only"]
+    assert "staging/only" not in runner._service_task_map(preview_repo)
+    assert runner.get_changed_services_from_files(["a.py"], preview_repo) == {
+        "preview/only"
+    }
+    # Host process's real `common` module must remain intact after isolated calls.
+    from common.deploy.deployer import discover_services as real_discover
+
+    assert "platform/redis" in real_discover()

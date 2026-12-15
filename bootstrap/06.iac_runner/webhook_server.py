@@ -104,7 +104,7 @@ _op_health_lock = threading.Lock()
 _op_health_cache: dict[str, object] = {"ok": False, "at": float("-inf")}
 
 _deploy_state_lock = threading.Lock()
-DeploymentKey = tuple[str, str, tuple[str, ...]]
+DeploymentKey = tuple[Any, ...]
 _in_flight_deploys: set[DeploymentKey] = set()
 _recent_deploys: dict[DeploymentKey, tuple[float, dict]] = {}
 _seen_nonces: dict[str, float] = {}
@@ -423,7 +423,12 @@ def _recent_result(key: DeploymentKey) -> dict | None:
 
 
 def _key_to_json(key: DeploymentKey) -> dict:
-    return dict(zip(("env", "ref", "services", "version_ref", "action"), key))
+    payload: dict[str, Any] = dict(
+        zip(("env", "ref", "services", "version_ref", "action"), key)
+    )
+    if len(key) > 5 and key[5]:
+        payload["sync_spec_digest"] = key[5]
+    return payload
 
 
 def _key_from_json(raw) -> DeploymentKey:
@@ -431,6 +436,12 @@ def _key_from_json(raw) -> DeploymentKey:
     version_ref, action = raw["version_ref"], raw["action"]
     if not all(isinstance(s, str) for s in (env, ref, version_ref, action, *services)):
         raise ValueError("a saved key is malformed")
+    spec_digest = raw.get("sync_spec_digest")
+    if spec_digest is not None:
+        if not isinstance(spec_digest, str):
+            raise ValueError("a saved key is malformed")
+        if spec_digest:
+            return (env, ref, tuple(services), version_ref, action, spec_digest)
     return (env, ref, tuple(services), version_ref, action)
 
 
@@ -520,6 +531,25 @@ def _load_state() -> None:
         _save_state_locked()  # drops what is too old and writes the interrupted records
 
 
+def _evict_up_deploys_locked(
+    env: str, services: tuple[str, ...], version_ref: str | None
+) -> None:
+    """Evict cached 'up' deploy results for (env, services, version_ref) on 'down'."""
+    target_version_ref = version_ref or ""
+    to_remove = [
+        k
+        for k in _recent_deploys
+        if k[0] == env
+        and k[2] == services
+        and k[3] == target_version_ref
+        and len(k) > 4
+        and k[4] == "up"
+    ]
+    for k in to_remove:
+        _recent_deploys.pop(k, None)
+    _save_state_locked()
+
+
 def _reusable_result(key: DeploymentKey) -> dict | None:
     """A remembered result worth serving INSTEAD of deploying again — a success only.
 
@@ -539,6 +569,8 @@ def _reusable_result(key: DeploymentKey) -> dict | None:
     answering "Deployment finished without a stored result" about its own deploy. The
     entry ages out on the TTL like every other.
     """
+    if len(key) > 4 and key[4] == "down":
+        return None
     response = _recent_result(key)
     if response is None or response.get("status") == "completed":
         return response
@@ -695,7 +727,10 @@ def _run_deployment(
             if response is not None:
                 _recent_deploys[key] = (time.monotonic(), response)
             _in_flight_deploys.discard(key)
-            _save_state_locked()
+            if action == "down":
+                _evict_up_deploys_locked(env, key[2], version_ref)
+            else:
+                _save_state_locked()
 
 
 def _failed_response(
@@ -1209,7 +1244,10 @@ def _process_deploy_request(
                     202,
                 )
             _in_flight_deploys.add(key)
-            _save_state_locked()
+            if action == "down":
+                _evict_up_deploys_locked(env, key[2], version_ref)
+            else:
+                _save_state_locked()
 
         _run_deployment(
             env,
@@ -1252,7 +1290,10 @@ def _process_deploy_request(
                 202,
             )
         _in_flight_deploys.add(key)
-        _save_state_locked()
+        if action == "down":
+            _evict_up_deploys_locked(env, key[2], version_ref)
+        else:
+            _save_state_locked()
 
     if services is not None:
         thread = threading.Thread(

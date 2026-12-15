@@ -7,6 +7,7 @@ Deconstructs procedural deployment synchronization into discrete verifiable step
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import logging
 import os
@@ -14,6 +15,8 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +37,28 @@ _IDENTITY_FIELDS: tuple[tuple[str, str], ...] = (
     ("service_id", "INFRA_SERVICE_ID"),
     ("environment", "INFRA_ENVIRONMENT"),
 )
+_COMPOSE_LOOKUP_CACHE: contextvars.ContextVar[dict[Any, Any] | None] = (
+    contextvars.ContextVar("_COMPOSE_LOOKUP_CACHE", default=None)
+)
+
+
+@contextmanager
+def compose_lookup_scope() -> Iterator[dict[Any, Any]]:
+    """Scope an in-memory Dokploy compose lookup cache to one SyncPipeline pre-deploy run."""
+    cache: dict[Any, Any] = {}
+    token = _COMPOSE_LOOKUP_CACHE.set(cache)
+    try:
+        yield cache
+    finally:
+        cache.clear()
+        _COMPOSE_LOOKUP_CACHE.reset(token)
+
+
+def clear_compose_lookup_cache() -> None:
+    """Clear any active compose lookup cache without leaving stale entries behind."""
+    cache = _COMPOSE_LOOKUP_CACHE.get()
+    if cache is not None:
+        cache.clear()
 
 
 class SyncAction:
@@ -155,6 +180,12 @@ class SyncPipeline:
                 result = self._run_steps()
                 return result
             finally:
+                try:
+                    from common.deploy.deployer import close_pid_ssh_control_masters
+
+                    close_pid_ssh_control_masters()
+                except Exception as exc:  # noqa: BLE001 - mux teardown must not mask sync
+                    logger.warning("could not close ssh control masters: %s", exc)
                 ok = result is not None and result.action != SyncAction.FAILED
                 log = self.ctx.logger
                 try:
@@ -167,29 +198,34 @@ class SyncPipeline:
 
     def _run_steps(self) -> SyncResult:
         """Execute all synchronization steps sequentially under compose write lock."""
-        with timed_step("check"):
-            preflight_res = self.step_check_preflight()
-        if preflight_res is not None:
-            return preflight_res
-
-        with timed_step("secrets"):
-            vault_res = self.step_vault_preflight()
-        if vault_res is not None:
-            return vault_res
-
-        with timed_step("compare"):
-            drift_res = self.step_identities_and_drift()
-        if drift_res is not None:
-            return drift_res
-
         compose_id = ""
-        with timed_step("find"):
-            try:
-                existing = self.ctx.deployer._find_remote_compose(self.ctx.env)
-                if isinstance(existing, dict):
-                    compose_id = str(existing.get("composeId") or "")
-            except Exception:  # noqa: BLE001
-                compose_id = ""
+        with compose_lookup_scope():
+            with timed_step("check"):
+                preflight_res = self.step_check_preflight()
+            if preflight_res is not None:
+                return preflight_res
+
+            with timed_step("secrets"):
+                vault_res = self.step_vault_preflight()
+            if vault_res is not None:
+                return vault_res
+
+            with timed_step("compare"):
+                drift_res = self.step_identities_and_drift()
+            if drift_res is not None:
+                return drift_res
+
+            with timed_step("find"):
+                try:
+                    existing = self.ctx.deployer._find_remote_compose(self.ctx.env)
+                    if isinstance(existing, dict):
+                        compose_id = str(existing.get("composeId") or "")
+                except Exception:  # noqa: BLE001
+                    compose_id = ""
+
+        # Compose lookup cache is strictly pre-deploy; clear before deploy/verify so
+        # _await_effective_config_hash and post-deploy checks always read live state.
+        clear_compose_lookup_cache()
 
         if compose_id:
             from common.deploy.compose_lock import compose_write_lock
@@ -455,7 +491,9 @@ class SyncPipeline:
             try:
                 existing = deployer._find_remote_compose(e)
                 in_service_error = (
-                    deployer.verify_still_in_service(c, existing["composeId"])
+                    deployer.verify_still_in_service(
+                        c, existing["composeId"], compose=existing
+                    )
                     if existing and existing.get("composeId")
                     else None
                 )
@@ -491,6 +529,13 @@ class SyncPipeline:
 
     def step_prepare_and_deploy(self) -> SyncResult | None:
         """Prepare disk directories, inject identity metadata, and trigger deploy."""
+        clear_compose_lookup_cache()
+        try:
+            return self._step_prepare_and_deploy_impl()
+        finally:
+            clear_compose_lookup_cache()
+
+    def _step_prepare_and_deploy_impl(self) -> SyncResult | None:
         deployer = self.ctx.deployer
         c = self.ctx.context
         e = self.ctx.env

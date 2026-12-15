@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Callable
 from pathlib import Path
@@ -482,7 +483,8 @@ class _Host:
         """The containers named by each `docker restart` sent over ssh."""
         restarts = []
         for cmd in self.commands:
-            ssh, _destination, remote = shlex.split(cmd)
+            parts = shlex.split(cmd)
+            remote = parts[-1]
             argv = shlex.split(remote)
             if argv[:2] == ["docker", "restart"]:
                 restarts.append(argv[2:])
@@ -1597,3 +1599,198 @@ def test_a_compose_without_an_app_name_raises_at_once(deployer, monkeypatch):
     with pytest.raises(deployer_module._StackUnobservable, match="reports no appName"):
         deployer.verify_still_in_service(c, "cid")
     assert c.commands == [] and slept == []
+
+
+def test_unchanged_stack_skip_runs_three_dokploy_https_calls(monkeypatch):
+    """Pre-deploy compose lookup cache collapses skip-path HTTPS calls from 8 to 3."""
+    from common.core.service_identity import ServiceIdentity
+    from common.deploy import dokploy_client as dokploy
+    from common.deploy.dokploy_client import DokployClient
+    from common.deploy.sync_pipeline import SyncAction, SyncPipeline
+
+    monkeypatch.setenv("DOKPLOY_API_KEY", "test-key")
+    monkeypatch.setenv("INTERNAL_DOMAIN", "x.test")
+    monkeypatch.setenv("IAC_DEPLOY_REF", RELEASE_SHA)
+    monkeypatch.delenv("DEPLOY_ACTION", raising=False)
+
+    identity = ServiceIdentity.build(
+        "platform/portal", "production", component="portal", service_name="portal"
+    ).deploy_env()
+    env_blob = "\n".join(
+        [
+            "CONFIGURATION_SHA256=h1",
+            f"IAC_SOURCE_CONFIG_HASH={deployer_module.SOURCE_CONFIG_HASH_VERSION}:h1",
+            f"IAC_DEPLOY_REF={LAST_DEPLOY_SHA}",
+            *(f"{k}={v}" for k, v in identity.items()),
+        ]
+    )
+    compose_record = {
+        "composeId": "cid",
+        "name": "portal",
+        "appName": "platform-portal-x1",
+        "env": env_blob,
+    }
+    http_endpoints: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+            self.content = b"{}"
+            self.status_code = 200
+            self.reason_phrase = "OK"
+            self.headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def request(self, method, url, **kwargs):
+            endpoint = url.split("/api/", 1)[1]
+            http_endpoints.append(endpoint)
+            if endpoint == "project.all":
+                return _FakeResp(
+                    [
+                        {
+                            "name": "platform",
+                            "environments": [
+                                {
+                                    "name": "production",
+                                    "compose": [{"name": "portal", "composeId": "cid"}],
+                                }
+                            ],
+                        }
+                    ]
+                )
+            if endpoint == "compose.one?composeId=cid":
+                return _FakeResp(compose_record)
+            if endpoint == "deployment.allByCompose?composeId=cid":
+                return _FakeResp(
+                    [
+                        {
+                            "deploymentId": "d1",
+                            "status": "done",
+                            "createdAt": "2026-12-01T00:00:00Z",
+                        }
+                    ]
+                )
+            raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+    monkeypatch.setattr(dokploy, "create_http_client", lambda *_a, **_kw: _FakeClient())
+    client = DokployClient(base_url="https://cloud.x.test/api", api_key="test-key")
+    monkeypatch.setattr(dokploy, "get_dokploy", lambda host=None: client)
+    monkeypatch.setattr(deployer_module, "validate_env", lambda: [])
+
+    class CachedPortal(deployer_module.Deployer):
+        service = "portal"
+        compose_path = PLAIN
+        IN_SERVICE_INTERVAL_SECONDS = 0
+
+        @classmethod
+        def env(cls):
+            return {
+                "ENV": "production",
+                "ENV_SUFFIX": "",
+                "VPS_HOST": "vps",
+                "INTERNAL_DOMAIN": "x.test",
+            }
+
+        @classmethod
+        def ensure_runtime_secrets(cls, c):
+            return True
+
+        @classmethod
+        def apply_secret_supply(cls, c, env=None):
+            return True
+
+        @classmethod
+        def compose_env_base(cls, e):
+            return {}
+
+        @classmethod
+        def source_config_env_base(cls, e):
+            return {}
+
+        @classmethod
+        def config_env_with_vault_addr(cls, env, e):
+            return dict(env)
+
+        @classmethod
+        def compute_local_config_hash(cls, c, env):
+            return "h1"
+
+    host = _Host(checkout=LAST_DEPLOY_SHA, containers=PLAIN_UP)
+    res = SyncPipeline(CachedPortal, host).run()
+    assert res.action == SyncAction.SKIPPED
+    assert http_endpoints == [
+        "project.all",
+        "compose.one?composeId=cid",
+        "deployment.allByCompose?composeId=cid",
+    ]
+
+
+def test_on_host_uses_pid_scoped_control_path_and_closes_sockets(monkeypatch, tmp_path):
+    from common.deploy.sync_pipeline import SyncPipeline
+
+    seen: list[str] = []
+
+    class FakeCtx:
+        def run(self, cmd, **_kw):
+            seen.append(cmd)
+            return _Run(True, "")
+
+    on_host = deployer_module.Deployer._on_host(FakeCtx(), {"VPS_HOST": "vps.test"})
+    assert on_host is not None
+    on_host("docker ps")
+    expected_flag = (
+        f"-o BatchMode=yes -o ControlMaster=auto -o ControlPersist=30 "
+        f"-o ControlPath=/tmp/infra2-deployer-{os.getpid()}-%r@%h:%p"
+    )
+    assert expected_flag in seen[0]
+
+    own_sock = tmp_path / f"infra2-deployer-{os.getpid()}-root@vps.test:22"
+    other_sock = tmp_path / f"infra2-deployer-{os.getpid() + 1}-root@vps.test:22"
+    own_sock.write_text("")
+    other_sock.write_text("")
+
+    ssh_calls: list[list[str]] = []
+
+    def fake_subproc(argv, **kwargs):
+        ssh_calls.append(list(argv))
+        assert kwargs.get("stdin") == deployer_module.subprocess.DEVNULL
+        return deployer_module.subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(deployer_module.subprocess, "run", fake_subproc)
+    closed = deployer_module.close_pid_ssh_control_masters(
+        socket_dir=tmp_path, pid=os.getpid()
+    )
+    assert closed == [own_sock]
+    assert not own_sock.exists()
+    assert other_sock.exists()
+    assert ssh_calls == [
+        ["ssh", "-o", "BatchMode=yes", "-S", str(own_sock), "-O", "exit", "dummy"]
+    ]
+
+    # Verify SyncPipeline.run() invokes close_pid_ssh_control_masters in finally.
+    cleanup_called: list[bool] = []
+    monkeypatch.setattr(
+        deployer_module,
+        "close_pid_ssh_control_masters",
+        lambda: cleanup_called.append(True) or [],
+    )
+
+    class BoomPipeline(SyncPipeline):
+        def _run_steps(self):
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        BoomPipeline(deployer_module.Deployer, FakeCtx()).run()
+    assert cleanup_called == [True]
