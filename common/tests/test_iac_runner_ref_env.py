@@ -544,3 +544,91 @@ def test_preview_cross_checkout_import_isolation(runner, monkeypatch, tmp_path) 
     from common.deploy.deployer import discover_services as real_discover
 
     assert "platform/redis" in real_discover()
+
+
+def test_non_preview_multi_service_acquires_sorted_per_service_locks(
+    runner, monkeypatch, tmp_path
+) -> None:
+    ws = tmp_path / "workspace"
+    repo = ws / "infra2"
+    repo.mkdir(parents=True)
+    (repo / "uv.lock").write_text("version = 1\n")
+
+    deployment_lock = tmp_path / "deployment.lock"
+    monkeypatch.setattr(runner, "WORKSPACE", ws)
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+    monkeypatch.setattr(runner, "DEPLOYMENT_LOCK_FILE", deployment_lock)
+    monkeypatch.setattr(runner, "WORKSPACE_LOCK_FILE", tmp_path / "workspace.lock")
+
+    acquired_locks: list[Path] = []
+
+    @contextmanager
+    def record_lock(lock_path: Path, _desc: str):
+        acquired_locks.append(lock_path)
+        yield
+
+    monkeypatch.setattr(runner, "file_lock", record_lock)
+    monkeypatch.setattr(runner, "update_repo", lambda ref=None: True)
+    monkeypatch.setattr(runner, "resolve_checkout_head", lambda _p: None)
+    monkeypatch.setattr(runner.subprocess, "run", FakeUv())
+    monkeypatch.setattr(
+        runner,
+        "_service_task_map",
+        lambda: {"finance_report/app": "fr.sync", "truealpha/app": "ta.sync"},
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_invoke_task",
+        lambda task, *_a, **_k: {
+            "task": task,
+            "success": True,
+            "stdout": "",
+            "stderr": "",
+        },
+    )
+
+    res = runner.sync_services(
+        {"truealpha/app", "finance_report/app"},
+        ref="main",
+        deploy_env="staging",
+    )
+    assert res.success is True
+
+    expected_fr_lock = tmp_path / "deployment-staging-finance_report__app.lock"
+    expected_ta_lock = tmp_path / "deployment-staging-truealpha__app.lock"
+    assert (
+        runner._service_lock_path("staging", {"finance_report/app"}, deployment_lock)[0]
+        == expected_fr_lock
+    )
+    assert acquired_locks == [
+        runner.REF_ENV_LOCK_FILE,
+        expected_fr_lock,
+        expected_ta_lock,
+    ]
+
+
+def test_checkout_read_lock_fails_closed_after_three_unverified_attempts(
+    runner, monkeypatch, tmp_path
+) -> None:
+    repo = tmp_path / "workspace" / "infra2"
+    repo.mkdir(parents=True)
+    ws_lock = tmp_path / "workspace.lock"
+    calls = 0
+
+    def fake_update() -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    monkeypatch.setattr(runner, "_checkout_matches_exact_ref", lambda *_a: False)
+
+    with runner._checkout_read_lock(
+        repo,
+        ws_lock,
+        "a" * 40,
+        update_fn=fake_update,
+        update_fn_is_default=True,
+    ) as updated:
+        assert updated is False
+
+    assert calls == 3

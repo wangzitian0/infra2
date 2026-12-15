@@ -20,9 +20,26 @@ from common.core.environ import normalize_env_name as _common_normalize_env_name
 logger = logging.getLogger(__name__)
 
 create_http_client = None
+_sdk_create_http_client = None
 
 _HTTP_CLIENT_POOL: dict[tuple[str, str], Any] = {}
 _HTTP_CLIENT_POOL_LOCK = threading.Lock()
+
+
+def _create_fresh_http_client() -> Any:
+    if _sdk_create_http_client is not None:
+        return _sdk_create_http_client(timeout=30.0, propagate_trace=False)
+    try:
+        from infra2_sdk.http import create_http_client as sdk_create_http_client
+    except ImportError:
+        return httpx.Client(timeout=30.0, follow_redirects=False)
+    return sdk_create_http_client(timeout=30.0, propagate_trace=False)
+
+
+def _as_client_cm(client: Any) -> Any:
+    if hasattr(client, "__enter__") and hasattr(client, "__exit__"):
+        return client
+    return contextlib.closing(client)
 
 
 def _get_pooled_http_client(base_url: str, api_key: str) -> Any:
@@ -31,9 +48,7 @@ def _get_pooled_http_client(base_url: str, api_key: str) -> Any:
         client = _HTTP_CLIENT_POOL.get(key)
         if client is not None and not getattr(client, "is_closed", False):
             return client
-        from infra2_sdk.http import create_http_client as _sdk_create_http_client
-
-        client = _sdk_create_http_client(timeout=30.0, propagate_trace=False)
+        client = _create_fresh_http_client()
         _HTTP_CLIENT_POOL[key] = client
         return client
 
@@ -139,13 +154,15 @@ class DokployClient:
             "OPTIONS",
         }
         attempts = (_retries + 1) if can_retry else 1
-        client_cm = (
-            create_http_client(timeout=30.0, propagate_trace=False)
-            if create_http_client is not None
-            else contextlib.nullcontext(
+        if create_http_client is not None:
+            client_cm = create_http_client(timeout=30.0, propagate_trace=False)
+        elif can_retry:
+            client_cm = contextlib.nullcontext(
                 _get_pooled_http_client(self.base_url, self.api_key)
             )
-        )
+        else:
+            # Non-idempotent POSTs use a fresh, unpooled client so they never hit a stale keep-alive socket.
+            client_cm = _as_client_cm(_create_fresh_http_client())
         with client_cm as client:
             try:
                 for attempt in range(attempts):

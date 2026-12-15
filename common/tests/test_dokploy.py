@@ -1011,3 +1011,65 @@ def test_dokploy_client_pools_http_clients_when_unpatched_and_closes_pool(
     dokploy.close_http_client_pool()
     assert created[1].closed is True
     assert created[2].closed is True
+
+
+def test_dokploy_client_isolates_non_idempotent_post_from_pooled_clients(
+    monkeypatch, dokploy_env
+):
+    import infra2_sdk.http as sdk_http
+
+    dokploy.close_http_client_pool()
+    monkeypatch.setattr(dokploy, "create_http_client", None)
+    monkeypatch.setattr(dokploy, "_sdk_create_http_client", None)
+
+    created: list[object] = []
+
+    class TrackedClient:
+        def __init__(self):
+            self.is_closed = False
+            self.closed = False
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
+        def request(self, method, url, **kwargs):
+            self.calls.append((method, url))
+            return FakeResponse({"ok": True})
+
+        def close(self):
+            self.is_closed = True
+            self.closed = True
+
+    def fake_sdk_factory(**_kw):
+        c = TrackedClient()
+        created.append(c)
+        return c
+
+    monkeypatch.setattr(sdk_http, "create_http_client", fake_sdk_factory)
+
+    client = DokployClient(base_url="https://cloud.example.test/api", api_key="key-1")
+    try:
+        assert client._request("GET", "project.all") == {"ok": True}
+        assert client._request("POST", "compose.update", idempotent=True) == {
+            "ok": True
+        }
+        assert len(created) == 1
+        assert created[0].closed is False
+
+        assert client._request("POST", "compose.deploy") == {"ok": True}
+        assert len(created) == 2
+        assert created[1].closed is True
+        assert created[0].closed is False
+
+        # Subsequent safe GET still reuses the intact pooled client.
+        assert client._request("GET", "compose.one") == {"ok": True}
+        assert len(created) == 2
+        assert [c[0] for c in created[0].calls] == ["GET", "POST", "GET"]
+        assert [c[0] for c in created[1].calls] == ["POST"]
+    finally:
+        dokploy.close_http_client_pool()
