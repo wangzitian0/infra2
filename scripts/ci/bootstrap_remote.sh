@@ -38,6 +38,7 @@ if [[ -n "${INFRA2_WATCHDOG_SSH_PORT:-}" ]]; then
   ssh_port_args=(-p "$INFRA2_WATCHDOG_SSH_PORT")
 fi
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 remote_env="INFRA2_DEPLOY_SHA='${INFRA2_DEPLOY_SHA}'"
 if [[ -n "${IAC_RUNNER_TARGET_ENV:-}" ]]; then
   remote_env="${remote_env} IAC_RUNNER_TARGET_ENV='${IAC_RUNNER_TARGET_ENV}'"
@@ -45,8 +46,12 @@ fi
 if [[ -n "${RUNNER_INPUT_SHA256:-}" ]]; then
   remote_env="${remote_env} RUNNER_INPUT_SHA256='${RUNNER_INPUT_SHA256}'"
 fi
+policy_file="${repo_root}/bootstrap/06.iac_runner/vault-policy.hcl"
+if [[ -f "$policy_file" ]]; then
+  policy_b64="$(base64 < "$policy_file" | tr -d '\n')"
+  remote_env="${remote_env} IAC_RUNNER_VAULT_POLICY_B64='${policy_b64}'"
+fi
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh \
   -i "$key_path" \
   "${ssh_port_args[@]}" \

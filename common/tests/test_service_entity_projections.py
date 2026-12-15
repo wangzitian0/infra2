@@ -102,3 +102,18 @@ def test_app_spec_identity_name_matches_the_deployer_telemetry_name(key) -> None
     assert contract.service_spec(key).identity_service_name == (
         meta.telemetry_service_name
     ), key
+
+
+@pytest.mark.parametrize("row", _fixed_rows(), ids=lambda row: row.directory)
+def test_secrets_registry_environments_match_deployer_not_yet_in_production(
+    row,
+) -> None:
+    """#2314: `common.security.registry.SERVICES` must drop `"production"` for any service
+    whose Deployer sets `not_yet_in_production = True`, and include `"production"` once
+    promoted (so daily secrets reconcile matches live deployment scope)."""
+    meta = _deployers()[row.directory]
+    if meta.not_yet_in_production:
+        assert "production" not in row.environments, (row.id, row.environments)
+        assert "staging" in row.environments, (row.id, row.environments)
+    else:
+        assert "production" in row.environments, (row.id, row.environments)

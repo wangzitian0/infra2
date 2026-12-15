@@ -89,6 +89,7 @@ dokploy_update_output="$(
   -e "INFRA2_ALLOWED_ENVS=$allowed_envs" \
   -e "INFRA2_DATA_PATH=$data_path" \
   -e "INFRA2_SUBDOMAIN=$subdomain" \
+  -e "IAC_RUNNER_VAULT_POLICY_B64=${IAC_RUNNER_VAULT_POLICY_B64:-}" \
   -i "$control_container" \
   sh -lc 'if [ -f /secrets/.env ]; then set -a; . /secrets/.env; set +a; fi; python -' <<'PY'
 import base64
@@ -107,6 +108,7 @@ env_suffix = os.environ.get("INFRA2_ENV_SUFFIX", "")
 allowed_envs = os.environ.get("INFRA2_ALLOWED_ENVS", "")
 data_path = os.environ.get("INFRA2_DATA_PATH", "/data/bootstrap/iac-runner")
 subdomain = os.environ.get("INFRA2_SUBDOMAIN", "iac")
+policy_b64 = os.environ.get("IAC_RUNNER_VAULT_POLICY_B64", "").strip()
 api_key = os.environ.get("DOKPLOY_API_KEY", "")
 internal_domain = os.environ.get("INTERNAL_DOMAIN", "")
 
@@ -217,8 +219,8 @@ def get_env_value(env_text, key):
     return None
 
 
-def staging_vault_env(prod_details):
-    """VAULT_ADDR and a root-token env for the staging runner's Vault setup."""
+def runner_vault_env(vault_details):
+    """VAULT_ADDR and a root-token env for syncing the runner's Vault policy/AppRole."""
     item = json.loads(
         subprocess.check_output(
             ["op", "item", "get", "bootstrap/vault/Root Token", "--vault=Infra2", "--format=json"],
@@ -237,7 +239,7 @@ def staging_vault_env(prod_details):
     )
     if not root_token:
         raise SystemExit("1Password item 'bootstrap/vault/Root Token' missing Root Token value")
-    vault_addr = get_env_value(prod_details.get("env") or "", "VAULT_ADDR") or (
+    vault_addr = get_env_value(vault_details.get("env") or "", "VAULT_ADDR") or (
         f"https://vault.{internal_domain}" if internal_domain else "http://vault:8200"
     )
     vault_env = {**os.environ, "VAULT_ADDR": vault_addr, "VAULT_TOKEN": root_token}
@@ -274,27 +276,23 @@ def copy_staging_runner_secret_if_missing(vault_env):
         )
 
 
-def write_staging_runner_policy(vault_env):
-    """Write the staging runner policy and AppRole role; idempotent, on every update.
+def write_runner_policy(vault_env, target_env, encoded_policy):
+    """Write the runner policy and AppRole role; idempotent, on every update.
 
-    Writing it only on the first provisioning left a policy edit without effect: #2416
-    added todo_v4_16 here, and the existing runner read todo_v4_16/staging/app with HTTP 403.
+    Renders bootstrap/06.iac_runner/vault-policy.hcl (passed via
+    IAC_RUNNER_VAULT_POLICY_B64 before $INFRA2_DEPLOY_SHA checkout) for both
+    staging and production (#2314, #2416), without rotating existing credentials.
     """
-    policy = """path "auth/token/renew-self" { capabilities = ["update"] }
-path "auth/token/lookup-self" { capabilities = ["read"] }
-path "secret/data/bootstrap/staging/iac_runner" { capabilities = ["read", "list"] }
-path "secret/data/platform/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
-path "secret/data/finance_report/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
-path "secret/data/truealpha/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
-path "secret/data/todo_v4_15/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
-path "secret/data/todo_v4_16/staging/*" { capabilities = ["create", "read", "update", "patch", "list"] }
-path "secret/metadata/platform/staging/*" { capabilities = ["read", "list"] }
-path "secret/metadata/finance_report/staging/*" { capabilities = ["read", "list"] }
-path "secret/metadata/truealpha/staging/*" { capabilities = ["read", "list"] }
-path "secret/metadata/todo_v4_15/staging/*" { capabilities = ["read", "list"] }
-path "secret/metadata/todo_v4_16/staging/*" { capabilities = ["read", "list"] }
-"""
-    role = "bootstrap-staging-iac_runner"
+    if not encoded_policy:
+        raise SystemExit("IAC_RUNNER_VAULT_POLICY_B64 is required to render the runner Vault policy")
+    try:
+        policy_template = base64.b64decode(
+            encoded_policy.encode("ascii"), validate=True
+        ).decode("utf-8")
+    except Exception as exc:
+        raise SystemExit(f"Invalid IAC_RUNNER_VAULT_POLICY_B64: {exc}") from exc
+    policy = policy_template.replace("{{env}}", target_env)
+    role = f"bootstrap-{target_env}-iac_runner"
     subprocess.run(
         ["vault", "policy", "write", role, "-"],
         input=policy,
@@ -420,9 +418,9 @@ details = request(
 )
 resolved_app_name = details.get("appName") or resolved_app_name
 current_env = details.get("env") or ""
+vault_addr, vault_env = runner_vault_env(prod_details or details)
+role = write_runner_policy(vault_env, target_env, policy_b64)
 if target_env == "staging":
-    vault_addr, vault_env = staging_vault_env(prod_details or details)
-    role = write_staging_runner_policy(vault_env)
     if not get_env_value(current_env, "VAULT_ROLE_ID") or not get_env_value(
         current_env, "VAULT_SECRET_ID"
     ):

@@ -34,7 +34,7 @@ CLOUDFLARE_TOKEN_ITEM = ("bootstrap/cloudflare-worker", "CLOUDFLARE_WORKER_API_T
 # the one the watchdog has tripped (#616; 1198 and 1157 puts on 2026-09-15/16).
 TREND_READING = "cloudflare.kv.write"
 TREND_DAYS = 7  # complete UTC days before today; today so far is appended
-FINDING_KEYS = ("missing", "empty", "unclassified", "stale", "over_privileged")
+FINDING_KEYS = ("missing", "empty", "unclassified", "stale", "over_privileged", "error")
 # The object store's own service: every environment's root credential lives here, and
 # nowhere else. #677: three application paths held it, so finance_report could read and
 # delete every bucket on the production instance.
@@ -76,6 +76,33 @@ def over_privileged(
     return findings
 
 
+def _not_yet_in_production_ids() -> frozenset[str]:
+    """Service IDs whose deploy.py marks ``not_yet_in_production = True``."""
+    try:
+        from common.core.registry import service_attrs
+
+        return frozenset(
+            service_id
+            for service_id, meta in service_attrs().items()
+            if meta.not_yet_in_production
+        )
+    except Exception:
+        return frozenset()
+
+
+def _error_row(service: Service, env: str, error: Exception | str) -> dict[str, object]:
+    return {
+        "service": service.id,
+        "env": env,
+        "missing": [],
+        "empty": [],
+        "unclassified": [],
+        "stale": [],
+        "error": str(error),
+        "ok": False,
+    }
+
+
 def reconcile_stores(
     *,
     services: Iterable[Service] = SERVICES,
@@ -86,16 +113,22 @@ def reconcile_stores(
     """One row per fixed service × environment; previews read another environment."""
     store = store or vault_backend()
     human = human if human is not None else OnePasswordBackend(ONEPASSWORD_VAULT)
+    not_in_prod = _not_yet_in_production_ids()
     rows: list[dict[str, object]] = []
     documents: dict[str, Mapping[str, str]] = {}
     root_credentials: dict[str, Mapping[str, str]] = {}
     for service in services:
         if service.preview:
             continue
-        target_envs = (
-            tuple(e for e in service.environments if e in environments)
-            if environments is not None
+        allowed_envs = (
+            tuple(e for e in service.environments if e != "production")
+            if service.id in not_in_prod
             else service.environments
+        )
+        target_envs = (
+            tuple(e for e in allowed_envs if e in environments)
+            if environments is not None
+            else allowed_envs
         )
         for env in target_envs:
             resolver = resolver_for(service, env, store=store, human=human)
@@ -103,16 +136,25 @@ def reconcile_stores(
             held: Mapping[str, str] = {}
             try:
                 held = store.read(vault_path(service.project, env, service.service))
-            except SecretsError:
-                held = {}
+            except SecretsError as error:
+                if (service.project, service.service) == MINIO_SERVICE:
+                    root_credentials[env] = {}
+                documents[f"{service.id}|{env}"] = {}
+                rows.append(_error_row(service, env, error))
+                continue
             if (service.project, service.service) == MINIO_SERVICE:
                 root_credentials[env] = held
             try:
                 report = resolver.reconcile()
             except SecretsError as error:
                 resolver.human = None
-                report = resolver.reconcile()
-                note = f"1Password unavailable: {error}"
+                try:
+                    report = resolver.reconcile()
+                    note = f"1Password unavailable: {error}"
+                except SecretsError as store_error:
+                    documents[f"{service.id}|{env}"] = held
+                    rows.append(_error_row(service, env, store_error))
+                    continue
             data = report.to_dict()
             # Operator-only keys are declared in the registry, not in the manifest (the
             # template must not render them): documented, not unknown.

@@ -654,3 +654,108 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
     assert "- platform/redis production: missing=['REDIS_PASSWORD']" in (
         secrets_reconcile_check.page_worthy_summary(report)
     )
+
+
+def test_reconcile_excludes_production_for_not_yet_in_production_services(
+    tmp_path, monkeypatch
+) -> None:
+    """#2314: todo_v4_16/app and any service with not_yet_in_production=True skip production."""
+    todo_v4_16 = next(s for s in SERVICES if s.id == "todo_v4_16/app")
+    assert todo_v4_16.environments == ("staging",)
+
+    manifest = {"contract_version": 2, "source": "t", "fields": []}
+    (tmp_path / "m.json").write_text(json.dumps(manifest), encoding="utf-8")
+    unpromoted = Service(
+        str(tmp_path),
+        "todo_v4_16",
+        "app",
+        (str(tmp_path / "m.json"),),
+        environments=("production", "staging"),
+    )
+    monkeypatch.setattr(secrets_reconcile, "resolver_for", _resolver_for_root(tmp_path))
+    monkeypatch.setattr(
+        secrets_reconcile,
+        "_not_yet_in_production_ids",
+        lambda: frozenset({"todo_v4_16/app"}),
+    )
+
+    rows = secrets_reconcile.reconcile_stores(
+        services=(unpromoted,),
+        store=MemoryBackend(),
+        human=MemoryBackend(),
+    )
+    assert [(r["service"], r["env"]) for r in rows] == [("todo_v4_16/app", "staging")]
+
+
+def test_reconcile_vault_read_error_emits_structured_finding_without_retry(
+    tmp_path, monkeypatch
+) -> None:
+    """#2437: Vault HTTP 403 on store.read() emits an error finding instead of retrying
+    resolver.reconcile() as if 1Password failed and crashing uncaught."""
+    service = _service(tmp_path)
+    reconcile_calls = 0
+
+    class TrackingResolver:
+        def __init__(self, *args, **kwargs):
+            self.human = kwargs.get("human")
+
+        def reconcile(self):
+            nonlocal reconcile_calls
+            reconcile_calls += 1
+            raise AssertionError(
+                "resolver.reconcile() must not run after store.read fails"
+            )
+
+    monkeypatch.setattr(secrets_reconcile, "resolver_for", TrackingResolver)
+    vault_403 = MemoryBackend(
+        fail="Vault read of platform/staging/alerting failed with HTTP 403"
+    )
+    rows = secrets_reconcile.reconcile_stores(
+        services=(service,), store=vault_403, human=MemoryBackend()
+    )
+    assert reconcile_calls == 0
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["ok"] is False
+    assert "HTTP 403" in str(row["error"])
+    assert row["missing"] == []
+
+    rendered = secrets_reconcile.render(rows, None)
+    assert (
+        "platform/alerting staging: error=Vault read of platform/staging/alerting failed with HTTP 403"
+        in rendered
+    )
+    report = {"ok": False, "stores": rows, "capacity": {"ok": True, "items": []}}
+    assert "platform/alerting staging: error=Vault read" in (
+        secrets_reconcile_check.page_worthy_summary(report)
+    )
+    assert "store:platform/alerting:staging:error:" in (
+        secrets_reconcile_check.page_worthy_keys(report)
+    )
+
+
+def test_reconcile_vault_error_inside_resolver_reconcile_does_not_crash(
+    tmp_path, monkeypatch
+) -> None:
+    """If the initial pre-read succeeds and a subsequent store.read fails inside
+    resolver.reconcile(), emit a structured error finding instead of crashing uncaught."""
+    service = _service(tmp_path)
+
+    class FlakyStore(MemoryBackend):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def read(self, path):
+            self.calls += 1
+            if self.calls >= 2:
+                raise SecretsError(f"Vault read of {path} failed with HTTP 403")
+            return {}
+
+    monkeypatch.setattr(secrets_reconcile, "resolver_for", _resolver_for_root(tmp_path))
+    rows = secrets_reconcile.reconcile_stores(
+        services=(service,), store=FlakyStore(), human=MemoryBackend()
+    )
+    assert len(rows) == 1
+    assert rows[0]["ok"] is False
+    assert "HTTP 403" in str(rows[0]["error"])

@@ -33,8 +33,16 @@ P0 anti-cycle invariants:
 1. The runner does not deploy or rotate itself, Vault or 1Password (`_BOOTSTRAP_TASKS` in `bootstrap/06.iac_runner/sync_runner.py`). Wave 0 and `scripts/deploy_iac_runner_bootstrap.sh` rebuild the runner out of band. Vault and 1Password stay manual.
 2. No `.sync` task rotates the `role_id` or `secret_id` of the runner.
 3. An operator makes the runner AppRole credentials with the Vault root token (`invoke vault.setup-approle`). They go into the Dokploy compose env only, never into 1Password.
-4. A deploy in the runner uses the bounded AppRole token, never the Vault root token. Exception: `scripts/deploy_iac_runner_bootstrap.sh` reads the root token through `op` to make the AppRole of a staging runner that has none.
+4. A deploy in the runner uses the bounded AppRole token, never the Vault root token. Exception: `scripts/deploy_iac_runner_bootstrap.sh` reads the root token through `op` to sync `bootstrap-${target_env}-iac_runner` from `bootstrap/06.iac_runner/vault-policy.hcl` (for both `staging` and `production`) and to issue AppRole credentials for a staging runner that has none.
 5. The deploy token has no `delete` capability. It cannot change bootstrap root credentials.
+
+#### Policy sync on bootstrap / promotion (`bootstrap-${target_env}-iac_runner`)
+
+When bootstrap runs in Wave 0 of `.github/workflows/reconcile-iac-inputs.yml` or in the `bootstrap` job of `.github/workflows/deploy.yml`:
+
+1. `scripts/ci/bootstrap_remote.sh` base64-encodes `bootstrap/06.iac_runner/vault-policy.hcl` into `IAC_RUNNER_VAULT_POLICY_B64` before streaming `scripts/deploy_iac_runner_bootstrap.sh` over `ssh bash -s` (because the script runs before the remote `$INFRA2_DEPLOY_SHA` checkout).
+2. `scripts/deploy_iac_runner_bootstrap.sh` decodes `IAC_RUNNER_VAULT_POLICY_B64`, substitutes `{{env}}` with `target_env` (`staging` or `production`), and runs `vault policy write` plus `vault write auth/approle/role/bootstrap-${target_env}-iac_runner` idempotently.
+3. On promotion to `production`, `bootstrap-production-iac_runner` updates in place without rotating existing `VAULT_ROLE_ID` / `VAULT_SECRET_ID` in Dokploy compose env, so `iac-runner` picks up newly added secret-path grants automatically without manual `vault.setup-approle`.
 
 ### 6.5 Signing secret: one value, two names
 
