@@ -4518,8 +4518,9 @@ def test_hook_checkout_runs_one_blobless_full_history_tag_fetch(
     tmp_path, monkeypatch
 ) -> None:
     origin, _first, tagged, _head = _origin_with_release_tag(tmp_path)
+    _git(origin, "tag", "-a", "v1.2.4", "-m", "sibling", tagged)
     argvs: list[list[str]] = []
-    _cwd, tmp = _checkout_of(
+    cwd, tmp = _checkout_of(
         monkeypatch,
         origin,
         tagged,
@@ -4527,14 +4528,19 @@ def test_hook_checkout_runs_one_blobless_full_history_tag_fetch(
         runner=_recording_runner(argvs),
     )
     try:
-        tag_fetches = [a for a in argvs if a[:2] == ["git", "fetch"] and "tag" in a]
+        tag_fetches = [
+            a
+            for a in argvs
+            if a[:2] == ["git", "fetch"] and "refs/tags/v*:refs/tags/v*" in a
+        ]
         assert len(tag_fetches) == 1
-        assert tag_fetches[0][-2:] == ["tag", "v1.2.3"]
+        assert tag_fetches[0][-1] == "refs/tags/v*:refs/tags/v*"
         assert "--filter=blob:none" in tag_fetches[0]
-        assert "--no-tags" in tag_fetches[0]
+        assert "--no-tags" not in tag_fetches[0]
         assert "--depth=2147483647" in tag_fetches[0]
         assert "--depth" not in tag_fetches[0]
         assert "--unshallow" not in tag_fetches[0]
+        assert _git(cwd, "rev-parse", "--verify", "v1.2.4^{commit}") == tagged
     finally:
         assert tmp is not None
         tmp.cleanup()
@@ -4947,6 +4953,124 @@ def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_cha
         ("truealpha/app", "smoke"): True,
         ("truealpha/app", "staging_gate"): True,
     }
+
+
+def test_run_post_deploy_app_hooks_serial_max_workers_one_and_staging_post_wiring(
+    monkeypatch, tmp_path
+) -> None:
+    """#2428: max_workers=1 serializes services; Staging run_post passes max_workers=1 only."""
+    import threading
+    import time as _time
+    from common.deploy.stage_hooks import HookRunResult
+    from common.deploy.git_refs import ResolvedRef
+
+    _write_slot_manifest(tmp_path)
+    monkeypatch.setattr(
+        reconcile,
+        "resolve_image_ref",
+        lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
+    )
+    monkeypatch.setattr(
+        reconcile, "resolve_app_hook_cwd", lambda *_a, **_kw: (tmp_path, None)
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "fetch_hooks_manifest",
+        lambda service, _sha, **_kw: _hooks_v3(service),
+    )
+
+    lock = threading.Lock()
+    running = [0]
+    most_running = [0]
+
+    def _recording_exec(manifest, slot, *, app_url, environment, version_ref, **_kw):
+        with lock:
+            running[0] += 1
+            most_running[0] = max(most_running[0], running[0])
+        _time.sleep(0.03)
+        with lock:
+            running[0] -= 1
+        return HookRunResult(
+            service=manifest.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.03,
+            summary="ok",
+        )
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", _recording_exec)
+    plan = build_plan(
+        ["harness/repos.yaml"],
+        repo_root=tmp_path,
+        app_release_tags={"finance_report/app": "v0.2.61", "truealpha/app": "v0.2.89"},
+    )
+    applied = [
+        reconcile.DeployCommand("finance_report/app", "staging", ["true"]),
+        reconcile.DeployCommand("truealpha/app", "staging", ["true"]),
+    ]
+    results = reconcile.run_post_deploy_app_hooks(
+        plan,
+        applied,
+        repo_root=tmp_path,
+        after="v3.1.50",
+        target_env="staging",
+        slot="staging_gate",
+        max_workers=1,
+    )
+    assert most_running[0] == 1
+    assert [r["service"] for r in results] == ["finance_report/app", "truealpha/app"]
+
+    seen_max_workers: list[object] = []
+
+    def _capture_hooks(_plan, _applied, **kw):
+        seen_max_workers.append(kw.get("max_workers"))
+        return []
+
+    monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _capture_hooks)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    stage = reconcile.StageRun(
+        env="staging.release_validation",
+        subject="tag:v3.1.50",
+        dry_run=False,
+        units=["infra:finance_report/app"],
+    )
+    train = reconcile.TrainPlan(
+        plan=plan,
+        commands=[applied[0]],
+        applied=[applied[0]],
+        slots="smoke,staging_gate",
+        before="v3.1.49",
+    )
+    reconcile.run_post(
+        argparse.Namespace(after="v3.1.50", domain="zitian.party", dry_run=False),
+        ROOT,
+        stage,
+        train,
+        promote_prod=False,
+        target_env="staging",
+    )
+    assert seen_max_workers and all(w == 1 for w in seen_max_workers)
+
+    seen_max_workers.clear()
+    reconcile._run_operation_slots(
+        train,
+        [applied[0]],
+        skipped_services=set(),
+        active_services={"finance_report/app"},
+        force_explicit_services=False,
+        repo_root=ROOT,
+        after="v3.1.50",
+        target_env="staging",
+        domain="zitian.party",
+        operation_slots="smoke",
+        canary_deployed=False,
+    )
+    assert seen_max_workers == [None]
 
 
 def test_required_staging_gates_name_every_app_release_since_the_marker(
@@ -5435,6 +5559,110 @@ def test_run_scheduled_app_audits_waits_for_staging_health_when_enabled(
             ("todo_v4_15/app", "https://todo-v4-15-staging.zitian.party", "staging"),
         ),
     ]
+
+
+def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2428: WAIT_FOR_STAGING_READY=1 waits for full Staging train and re-reads pinned_tags."""
+    from common.core.harness import prod_queue
+    from common.deploy.git_refs import ResolvedRef
+    from common.deploy.stage_hooks import HookRunResult
+
+    current_tag = ["v4.15.10"]
+    seen_versions: list[str] = []
+    polls = iter(
+        [
+            [
+                {
+                    "id": 801,
+                    "display_title": "Reconcile IaC Inputs (staging v4.10.17)",
+                    "status": "in_progress",
+                    "created_at": "2026-12-15T00:00:00Z",
+                    "html_url": "https://github.com/o/r/actions/runs/801",
+                }
+            ],
+            [],
+        ]
+    )
+
+    def _fake_runner(argv, **_kwargs):
+        if argv[:2] == ["gh", "api"]:
+            url = argv[2]
+            if "runs?status=in_progress" in url:
+                runs = next(polls)
+                if not runs:
+                    current_tag[0] = "v4.15.11"
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({"workflow_runs": runs}), ""
+                )
+            if "runs/801/jobs" in url:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "jobs": [
+                                {
+                                    "name": "post (gate hooks and record)",
+                                    "status": "in_progress",
+                                }
+                            ]
+                        }
+                    ),
+                    "",
+                )
+        raise AssertionError(f"unexpected runner call: {argv}")
+
+    monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda *_a, **_k: {"todo_v4_15/app": current_tag[0]},
+    )
+    monkeypatch.setattr(reconcile.httpx, "get", lambda *_a, **_k: httpx.Response(200))
+    monkeypatch.setattr(
+        reconcile,
+        "resolve_image_ref",
+        lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
+    )
+    monkeypatch.setattr(
+        reconcile, "resolve_app_hook_cwd", lambda *_a, **_kw: (tmp_path, None)
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "fetch_hooks_manifest",
+        lambda service, *_a, **_kw: _hooks_v3(service),
+    )
+
+    def _fake_exec(manifest, slot, *, app_url, environment, version_ref, cwd, **_kw):
+        seen_versions.append(version_ref)
+        return HookRunResult(
+            service=manifest.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.01,
+        )
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", _fake_exec)
+    monkeypatch.setattr(prod_queue.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(reconcile.time, "sleep", lambda _s: None)
+
+    res = reconcile.run_scheduled_app_audits(
+        ROOT,
+        target_env="staging",
+        slot="scheduled_audit",
+        services=["todo_v4_15/app"],
+        runner=_fake_runner,
+        force_replay=True,
+    )
+    assert len(res) == 1 and res[0]["ok"] is True
+    assert seen_versions == ["v4.15.11"]
 
 
 # The Cloudflare edge body for a refused client (measured 2026-11-25 with urllib).
@@ -6620,6 +6848,33 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     assert ok is True
     assert seen_require_llm == [True, False]
     assert "llm summary ok" in detail
+
+    # SSO pre-probe failures (`sso_ok=False`) do not increment `red_llm_attempts` (#2428).
+    sso_fail = cv.CanaryRealityReport(
+        environment="staging",
+        all_ok=False,
+        installed_sdk="4.15.1",
+        tracking=cv.PillarResult(True, "tracking"),
+        logs=cv.PillarResult(True, "logs"),
+        monitoring=cv.PillarResult(True, "monitoring"),
+        sdk=cv.PillarResult(True, "sdk"),
+        llm=cv.PillarResult(
+            False,
+            "Public /api/todos/summary unprotected (status=404)",
+            details={"sso_ok": False, "sso_status": 404},
+        ),
+    )
+    sso_queue = [sso_fail, sso_fail, sso_fail, green]
+    monkeypatch.setattr(cv, "verify_canary", lambda *_a, **_k: sso_queue.pop(0))
+    ok, _ = reconcile.run_canary_reality_gate(
+        target_env="staging",
+        after="HEAD",
+        repo_root=ROOT,
+        line=canary_lines()[0],
+        sleep_fn=lambda _s: None,
+    )
+    assert ok is True
+    assert sso_queue == []
 
 
 def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> None:

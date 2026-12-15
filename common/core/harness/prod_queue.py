@@ -139,6 +139,20 @@ def _production_operation_active(job: Mapping[str, Any]) -> bool:
     )
 
 
+def _staging_pre_active(job: Mapping[str, Any]) -> bool:
+    return (
+        str(job.get("name") or "").startswith("pre")
+        and job.get("status") == "in_progress"
+    )
+
+
+def _staging_post_active(job: Mapping[str, Any]) -> bool:
+    return (
+        str(job.get("name") or "").startswith("post")
+        and job.get("status") == "in_progress"
+    )
+
+
 def _staging_operation_holds_host(job: Mapping[str, Any]) -> bool:
     if not _production_operation_active(job):
         return False
@@ -168,20 +182,34 @@ def _staging_operation_holds_host(job: Mapping[str, Any]) -> bool:
     )
 
 
+def _staging_train_active(job: Mapping[str, Any]) -> bool:
+    """True when a Staging train is in `pre`, holding host in `operation`, or in `post` (#2428)."""
+    return (
+        _staging_pre_active(job)
+        or _staging_operation_holds_host(job)
+        or _staging_post_active(job)
+    )
+
+
 def find_active_train_operations(
     root: Path,
     *,
     target_env: str,
     exclude_run_id: int | None = None,
+    include_staging_phases: bool = False,
     runner: Runner = subprocess.run,
 ) -> tuple[list[int], str]:
-    """Return active train run IDs executing `operation` in `target_env`."""
+    """Return active train run IDs executing `operation` (or full train) in `target_env`."""
     if target_env == "production":
         title_pattern = PROD_TITLE
         predicate = _production_operation_active
     elif target_env == "staging":
         title_pattern = STAGING_ANY_TITLE
-        predicate = _staging_operation_holds_host
+        predicate = (
+            _staging_train_active
+            if include_staging_phases
+            else _staging_operation_holds_host
+        )
     else:
         raise ValueError(f"unsupported target_env: {target_env!r}")
 
@@ -276,9 +304,7 @@ def active_host_train_runs_via_api(
             ).get("jobs")
             or ()
         )
-        predicate = (
-            _production_operation_active if is_prod else _staging_operation_holds_host
-        )
+        predicate = _production_operation_active if is_prod else _staging_train_active
         if any(predicate(job) for job in jobs if isinstance(job, Mapping)):
             active.append(run_id)
     return active
@@ -322,6 +348,45 @@ def wait_for_peer_train_operation(
             return EXIT_OCCUPIED
         joined = ", ".join(str(run_id) for run_id in active_ids)
         print(f"peer-wait: waiting for {peer_env} operation run(s): {joined}")
+        sleeper(min(max(1, poll_seconds), remaining))
+
+
+def wait_for_staging_train_idle(
+    root: Path,
+    *,
+    timeout_seconds: int = 1800,
+    poll_seconds: int = 15,
+    runner: Runner = subprocess.run,
+    sleeper: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> int:
+    """Wait until no active Staging train (`pre`, `operation`, or `post`) is running (#2428)."""
+    deadline = monotonic() + max(0, timeout_seconds)
+    while True:
+        active_ids, err = find_active_train_operations(
+            root,
+            target_env="staging",
+            include_staging_phases=True,
+            runner=runner,
+        )
+        if err:
+            print(f"staging-wait: UNREADABLE ({err})", file=sys.stderr)
+            return EXIT_UNREADABLE
+        if not active_ids:
+            return EXIT_EMPTY
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            joined = ", ".join(str(run_id) for run_id in active_ids)
+            print(
+                f"staging-wait: TIMED OUT waiting for staging train run(s): {joined}",
+                file=sys.stderr,
+            )
+            return EXIT_OCCUPIED
+        joined = ", ".join(str(run_id) for run_id in active_ids)
+        print(
+            f"staging-wait: waiting for active staging train run(s): {joined}",
+            file=sys.stderr,
+        )
         sleeper(min(max(1, poll_seconds), remaining))
 
 
@@ -455,6 +520,7 @@ __all__ = [
     "read_staging_verified_tags",
     "render_queue_lines",
     "wait_for_peer_train_operation",
+    "wait_for_staging_train_idle",
 ]
 
 

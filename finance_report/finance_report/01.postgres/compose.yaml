@@ -18,7 +18,21 @@ services:
     # x-vault waits for /secrets/.env, exports it, then runs this command. POSTGRES_PASSWORD
     # comes from that file; it is never compose env, so Dokploy never stores it.
     x-vault: {}
-    command: ["docker-entrypoint.sh", "postgres"]
+    command:
+      - "docker-entrypoint.sh"
+      - "postgres"
+      - "-c"
+      - "shared_buffers=1GB"
+      - "-c"
+      - "effective_cache_size=3GB"
+      - "-c"
+      - "work_mem=16MB"
+      - "-c"
+      - "maintenance_work_mem=256MB"
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "effective_io_concurrency=200"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: finance_report

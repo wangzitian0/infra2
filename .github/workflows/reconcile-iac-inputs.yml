@@ -71,8 +71,9 @@ permissions:
 concurrency:
   # A run that waits for the owner holds its group. A production promotion has its own
   # group, so a staging soak after a tag push never waits for a production approval (#1125).
-  # The iac-runner serializes deploys per deployment key, so the two groups cannot race.
-  group: iac-input-reconcile-${{ inputs.promote_prod && 'prod' || 'main' }}
+  # Sync/schedule runs and Preview hook slots do not touch Staging deploy slots, while Staging
+  # run_hook_slot stays serialized with Staging deploys; promote_prod keeps highest priority (#2428).
+  group: ${{ inputs.promote_prod && 'iac-input-reconcile-prod' || (github.event_name == 'schedule' || inputs.sync_app_releases) && 'iac-sync-inputs-main' || (inputs.run_hook_slot == 'preview_gate' || inputs.target_url != '') && 'iac-hook-slot-preview' || 'iac-input-reconcile-main' }}
   cancel-in-progress: false
 
 jobs:
@@ -275,6 +276,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "${{ inputs.run_hook_slot || '' }}" ]]; then
+            hook_args=(--run-hook-slot "${{ inputs.run_hook_slot || 'preview_gate' }}" --domain "$INTERNAL_DOMAIN")
+            [[ -n "${{ inputs.hook_service || '' }}" ]] && hook_args+=(--hook-service "${{ inputs.hook_service || '' }}")
+            [[ -n "${{ inputs.target_url || '' }}" ]] && hook_args+=(--target-url "${{ inputs.target_url || '' }}")
+            [[ -n "$INPUT_AFTER" ]] && hook_args+=(--version-ref "$INPUT_AFTER")
+            python -m tools.reconcile_iac_inputs "${hook_args[@]}"
+            exit 0
+          fi
+
           # after = the release tag being promoted. staging/prod accept tags only, so the
           # train always pins the tag (not a sha).
           after="$REF_NAME"
@@ -375,15 +385,6 @@ jobs:
             [[ "$dry_run" != "true" ]] && args+=(--defer-production-marker)
           else
             args+=(--env staging)
-          fi
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "${{ inputs.run_hook_slot || '' }}" ]]; then
-            hook_args=(--run-hook-slot "${{ inputs.run_hook_slot || 'preview_gate' }}" --domain "$INTERNAL_DOMAIN")
-            [[ -n "${{ inputs.hook_service || '' }}" ]] && hook_args+=(--hook-service "${{ inputs.hook_service || '' }}")
-            [[ -n "${{ inputs.target_url || '' }}" ]] && hook_args+=(--target-url "${{ inputs.target_url || '' }}")
-            [[ -n "$INPUT_AFTER" ]] && hook_args+=(--version-ref "$INPUT_AFTER")
-            python -m tools.reconcile_iac_inputs "${hook_args[@]}"
-            exit 0
           fi
 
           python -m tools.reconcile_iac_inputs "${args[@]}"
