@@ -82,7 +82,7 @@ def test_mkdocs_nav_lists_the_archive_index() -> None:
 # --- SSOT governance: manifest and files agree in both directions. ---
 
 # Files that are not MANIFEST topics.
-_ALLOWED_NON_TOPICS = {"README.md", "template.md", "MANIFEST.yaml"}
+_ALLOWED_NON_TOPICS = {"README.md", "MANIFEST.yaml"}
 _README_ROW_RE = re.compile(r"\|\s*\[[^\]]+\]\(\./([^)]+)\)\s*\|\s*`([^`]+)`\s*\|")
 
 

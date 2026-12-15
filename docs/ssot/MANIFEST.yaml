@@ -31,24 +31,17 @@ families:
 entries:
   core:
     owner: docs/ssot/core.md
-    summary: 部署分层与层间依赖约束
+    summary: 部署分层、层间依赖与扩展契约
     description: >-
-      Deploy layers (L1, L2, L4), the dependency rules between layers, and the
-      repository dependency boundary. A table names the upstream of each other
+      Deploy layers (L1, L2, L4), the dependency rules between layers, extension
+      contracts (ResidentWatcher, Facet-derived facts, generator-as-config), and
+      the repository dependency boundary. A table names the upstream of each other
       architecture fact.
     proofs:
       - common/tests/test_sdk_contract_adoption.py
       - common/tests/test_app_contract.py
-      - e2e_regressions/tests/bootstrap/network_layer/test_network.py
-  core.engineering:
-    owner: docs/ssot/core.engineering.md
-    summary: 代码风格、文档准则、运营准则
-    description: >-
-      Code style (with the no-new-wheels rules and their CI enforcer), document
-      rules, and operating rules of this repository. AGENTS.md keeps the invariants
-      and points here.
-    proofs:
       - common/tests/test_docs_lint.py
+      - e2e_regressions/tests/bootstrap/network_layer/test_network.py
   core.environments:
     owner: docs/ssot/core.environments.md
     summary: 环境隔离、遥测标识与提交标识契约
@@ -217,10 +210,10 @@ entries:
 
   ops.standards:
     owner: docs/ssot/ops.standards.md
-    summary: 命名/标签规范、资源评估、防御性运维守则
+    summary: 命名/标签规范、防御性运维守则与单机资源治理
     description: >-
-      Infrastructure naming and labeling conventions, resource-assessment priority,
-      and defensive operations rules.
+      Infrastructure naming and labeling conventions, defensive operations rules,
+      and shared-host resource governance.
     proofs:
       - common/tests/test_image_pins.py
       - common/tests/test_lint_compose_resource_limits.py

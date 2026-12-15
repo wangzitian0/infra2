@@ -7,7 +7,6 @@
 - **工程入口**：[README.md](../README.md)
 - **文档首页**：[docs/onboarding/README.md](./onboarding/README.md)
 - **SSOT 技术参考**：[docs/ssot/README.md](./ssot/README.md) → [core.md](./ssot/core.md)
-- **工程与文档准则**：[docs/ssot/core.engineering.md](./ssot/core.engineering.md)
 - **合流门禁**：[docs/ssot/ops.merge-gate.md](./ssot/ops.merge-gate.md)
 - **P0 值班 Runbook**：[Infra-022 五类故障](./runbooks/infra022-p0.md)
 - **AI 行为准则**：[AGENTS.md](../AGENTS.md)

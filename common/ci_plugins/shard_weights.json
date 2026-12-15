@@ -48,7 +48,6 @@
   "common/tests/test_deploy_queue.py": 0.01,
   "common/tests/test_deploy_queue_guard.py": 0.13,
   "common/tests/test_deploy_v2.py": 2.39,
-  "common/tests/test_deploy_v2_drift_guard.py": 0.3,
   "common/tests/test_deployer.py": 0.48,
   "common/tests/test_deployer_contract_light.py": 0.0,
   "common/tests/test_diagnose.py": 0.34,

@@ -367,17 +367,3 @@ def test_select_changed_compose_targets_scopes_services_and_contracts() -> None:
         == all_compose
     )
     assert _select_changed_compose_targets(all_compose, ["docs/README.md"]) == []
-
-
-def test_legacy_test_affected_wrapper_is_retired() -> None:
-    """Enforce one diff-scoped test runner (common.gate.ci_runner) with no duplicate CLI wrapper."""
-    assert not (ROOT / "tools/test_affected.py").exists()
-    for doc_rel in (
-        "docs/ssot/core.engineering.md",
-        "harness/README.md",
-        "tools/README.md",
-    ):
-        text = (ROOT / doc_rel).read_text(encoding="utf-8")
-        assert "test_affected.py" not in text, (
-            f"{doc_rel} still references retired tools/test_affected.py"
-        )

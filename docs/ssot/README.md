@@ -2,7 +2,7 @@
 
 > **Scope**: `docs/ssot/` holds the facts that no code, tool, skill, live system or issue holds (`AGENTS.md`, "Core mandatory principles"). Navigation: [`docs/README.md`](../README.md).
 >
-> The topic tables below are generated from [`MANIFEST.yaml`](./MANIFEST.yaml) by `tools/gen_ssot_index.py`. Change MANIFEST, not this file. Template: [`template.md`](./template.md).
+> The topic tables below are generated from [`MANIFEST.yaml`](./MANIFEST.yaml) by `tools/gen_ssot_index.py`. Change MANIFEST, not this file.
 
 <!-- BEGIN GENERATED SSOT INDEX (tools/gen_ssot_index.py) -->
 
@@ -10,8 +10,7 @@
 
 | 文件 | SSOT Key | 关键内容 |
 |------|----------|----------|
-| [core.md](./core.md) | `core` | 部署分层与层间依赖约束 |
-| [core.engineering.md](./core.engineering.md) | `core.engineering` | 代码风格、文档准则、运营准则 |
+| [core.md](./core.md) | `core` | 部署分层、层间依赖与扩展契约 |
 | [core.environments.md](./core.environments.md) | `core.environments` | 环境隔离、遥测标识与提交标识契约 |
 | [core.harness.md](./core.harness.md) | `core.harness` | Workspace harness scope, repository autonomy, and coordination boundary |
 | [core.truealpha_runtime.md](./core.truealpha_runtime.md) | `core.truealpha_runtime` | TrueAlpha data-engine environment isolation and ops surface split |
@@ -57,7 +56,7 @@
 
 | 文件 | SSOT Key | 关键内容 |
 |------|----------|----------|
-| [ops.standards.md](./ops.standards.md) | `ops.standards` | 命名/标签规范、资源评估、防御性运维守则 |
+| [ops.standards.md](./ops.standards.md) | `ops.standards` | 命名/标签规范、防御性运维守则与单机资源治理 |
 | [ops.pipeline.md](./ops.pipeline.md) | `ops.pipeline` | 部署触发、发布机制与交付流程 |
 | [ops.e2e-regressions.md](./ops.e2e-regressions.md) | `ops.e2e` | 部署验证、E2E 测试 |
 | [ops.recovery.md](./ops.recovery.md) | `ops.recovery` | 故障恢复、Vault 解封、备份与还原演练 |

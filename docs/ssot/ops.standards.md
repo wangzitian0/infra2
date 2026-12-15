@@ -18,23 +18,7 @@
 
 ---
 
-## 2. 托管资源评估 SOP (Provider Priority)
-
-1.  **优先级**：官方 CLI/SDK > Dokploy UI/CLI > 可复用脚本 > 手工操作。
-2.  **评估清单**：
-    *   操作必须可重复（幂等或可安全重跑）。
-    *   必须有可验证输出（`invoke` 返回结果 / Dokploy 健康状态）。
-    *   所有环境变量入口必须有 `.env.example` 可追溯。
-
----
-
 ## 3. 防御性运维守则 (Defensive Maintenance)
-
-### Rule 1: 禁止黑盒参数 (No Blackbox Parameters)
-使用新资源前，必须查阅官方 Registry。严禁猜测参数名（如猜测 `timeout` 或 `retry`）。
-
-### Rule 2: 逻辑白盒化 (Whitebox Logic)
-任何动态拼接的字符串（URL、ID、路径）必须在任务输出中可见。
 
 ### Rule 3: 漂移检测优先 (Drift Detection First)
 针对外部服务（Vault, Authentik），优先在部署前执行 `invoke <service>.shared.status` 或 Dokploy 健康检查，避免在运行期才暴露问题。

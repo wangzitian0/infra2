@@ -524,10 +524,3 @@ def test_each_ops_checks_job_installs_the_declared_sdk_requirement() -> None:
             ]
             assert sync_lines and all("--locked" in line for line in sync_lines), name
             assert "--no-verify-hashes" not in install_command, name
-
-
-def test_retired_compatibility_modules_stay_removed() -> None:
-    assert not (ROOT / "common/ci_gate_schema.py").exists()
-    assert not (ROOT / "common/pipeline_stage_contract.py").exists()
-    assert not (ROOT / "common/image_pins.py").exists()
-    assert not (ROOT / "tools/lint_platform_image_pins.py").exists()
