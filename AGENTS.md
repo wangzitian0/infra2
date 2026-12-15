@@ -16,19 +16,19 @@ The single definition of the production reservation. Other tiers, skills and gat
 
 ## Harness scope and precedence
 
-This repository is both the implementation/deployment control plane for `infra2` and a multi-repository development workspace. The machine inventory is [`harness/repos.yaml`](harness/repos.yaml); architecture boundaries are in [`docs/ssot/core.harness.md`](docs/ssot/core.harness.md).
+This repository is both the infrastructure implementation/deployment control plane for `infra2` and the release-train harness inventory. The machine inventory is [`harness/repos.yaml`](harness/repos.yaml) and [`harness/apps.yaml`](harness/apps.yaml); architecture boundaries are in [`docs/ssot/core.harness.md`](docs/ssot/core.harness.md).
 
-1. **Harness focus:** This file directly governs `infra2` work at the root. Workspace emphasis covers `infra2`, `infra2-sdk`, and general collaboration preferences.
-2. **App autonomy:** `repos/finance_report` and `repos/truealpha` are workspace checkouts. On entering an App, read its own `AGENTS.md` and architecture documents; the App's local rules take precedence. Each App owns its own `AGENTS.md`; the harness does not define or overwrite App policy. **Merge authority is not App policy:** it is a standing owner grant across their repositories and does not need to be requested again on changing repositories.
-3. **Preferences are not cross-repository commands:** Default GitHub, collaboration, and design preferences live in [`harness/workspace/`](harness/workspace/). More specific rules in the target repository prevail.
-4. **Dependency boundary:** A submodule is a development snapshot, not a package, runtime, deployment, or configuration-hash dependency. Stable cross-repository code contracts travel only through a published `infra2-sdk` version.
-5. **Submodule development boundary:** Submodule checkouts in `repos/` must remain detached or on tracked commits matching parent pins. Develop submodule changes in independent checkouts or worktrees outside the harness working tree.
-6. **Canary role:** This repository is the first consumer and Canary proving ground for released `infra2-sdk` versions before downstream adoption. The Canary is the Canary Todo App (`todo_v4_15/app` in `todo_v4_15/todo_v4_15/10.app/`). Its SSOT is [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md). Its probes prove Redis writes, Postgres logins, and S3 writes for each line.
+1. **Harness focus:** This file directly governs `infra2` work at the root. Cross-repo workspace rules, collaboration procedures, and flow skills live in `dev_env` (Workspace tier `Agent collaboration system`).
+2. **App autonomy:** `finance_report` and `truealpha` are independent remote App repositories (`checkout: remote` in [`harness/repos.yaml`](harness/repos.yaml)). On entering an App, read its own `AGENTS.md` and architecture documents; the App's local rules take precedence. Each App owns its own `AGENTS.md`; the harness does not define or overwrite App policy. **Merge authority is not App policy:** it is a standing owner grant across their repositories and does not need to be requested again on changing repositories.
+3. **Preferences live in `dev_env`:** Cross-repository workflow rules and collaboration preferences are managed in `dev_env`, not in `infra2`.
+4. **Dependency boundary:** External Apps are never nested submodules or local source dependencies. Stable cross-repository code contracts travel only through a published `infra2-sdk` version.
+5. **Independent checkouts:** Develop changes for `infra2-sdk` and external Apps in independent checkouts or worktrees per repository (`dev_env` `Agent collaboration system`), never via nested checkouts inside `infra2`.
+6. **Canary role:** This repository is the first consumer and Canary proving ground for released `infra2-sdk` versions before downstream adoption. Canary Todo runs on the standard App path, one App row per supported `infra2-sdk` `X.Y` minor line (`harness/apps.yaml` `release_line`; SSOT [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md)): each `X.Y` line runs only its latest patch version, and at most 3 `X.Y` lines coexist (adding a 4th requires offboarding the oldest line). Its probes prove Redis writes, Postgres logins, and S3 writes for each line.
 
 ## Core mandatory principles (one upstream per fact)
 
 1. **One upstream:** Each fact has one upstream. Code holds behavior, a skill or tool `--help` holds a procedure, the live system holds state, and git and issues hold history.
-2. **SSOT holds the rest:** [`docs/ssot/`](docs/ssot/README.md) holds only the facts that no other place holds. The owner's standing decisions D1-D7 are in the Workspace tier, section `Standing decisions`.
+2. **SSOT holds the rest:** [`docs/ssot/`](docs/ssot/README.md) holds only the facts that no other place holds. The owner's standing decisions D1-D7 are in the Workspace tier, section `Authority & Standing decisions (D1–D7)`.
 3. **Name, do not copy:** A doc names the upstream key or file and does not repeat its value. Delete each copy that you find in the same change.
 4. **Key List Protocol:** Check `docs/ssot/MANIFEST.yaml` first; reuse existing components or register new keys in the same PR (`init` skill §1).
 

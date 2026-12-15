@@ -4,10 +4,6 @@ workspace:
   focus:
     - infra2
     - infra2-sdk
-  preferences:
-    - harness/workspace/coordination.md
-    - harness/workspace/github.md
-    - harness/workspace/software-design.md
 
 repositories:
   - id: infra2

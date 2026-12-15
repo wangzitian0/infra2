@@ -20,16 +20,17 @@ App CI runs, because its image can be missing. Each check uploads a start marker
 checkout. A
 commit with a marker younger than ``STARTED_HOLD`` and no record is running, or its run ended
 with no record; ``plan`` skips it, so a failing run starts again at most once each hold.
-``check`` stops before the deploy when the commit has a record: a second dispatch of a commit
-whose check still ran is then a no-op.
-
-A failed check is not repeated. To check a commit again, delete its record artifact and
-dispatch ``deploy.yml`` with ``type=preview``, ``version_ref=<sha>`` and ``check=true``.
+``check`` skips a commit only when it already has a passing record (or when ``--force``
+is omitted after a pass). Automated ``plan`` skips any recorded commit (pass or fail)
+so a broken commit does not loop forever while newer descendant ``main`` commits heal
+forward; a manual ``deploy.yml`` dispatch or ``--force`` check re-runs and overwrites a
+prior failed record without deleting artifacts by hand.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -39,6 +40,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -98,6 +100,41 @@ def has_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
         f"/repos/{repo}/actions/artifacts?name={name}&per_page=1", token, opener, AGENT
     )
     return int(data.get("total_count") or 0) > 0
+
+
+def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
+    """True when ``sha`` has a non-expired Preview artifact whose checks all passed."""
+    from common.deploy.stage_record_reader import _download
+
+    expected = record_name(sha)
+    data = get_json(
+        f"/repos/{repo}/actions/artifacts?name={urllib.parse.quote(expected)}&per_page=10",
+        token,
+        opener,
+        AGENT,
+    )
+    for artifact in data.get("artifacts") or []:
+        if artifact.get("name") != expected or artifact.get("expired") is not False:
+            continue
+        url = str(artifact.get("archive_download_url") or "")
+        if not url:
+            continue
+        try:
+            archive = zipfile.ZipFile(io.BytesIO(_download(url, token, opener)))
+            files = [n for n in archive.namelist() if n.endswith(".json")]
+            if not files:
+                continue
+            record = json.loads(archive.read(files[0]).decode("utf-8"))
+        except Exception:  # noqa: BLE001 - unreadable or corrupt artifact stays retryable
+            continue
+        checks = record.get("checks") if isinstance(record, Mapping) else None
+        if (
+            isinstance(checks, Sequence)
+            and len(checks) > 0
+            and all(isinstance(c, Mapping) and bool(c.get("ok")) for c in checks)
+        ):
+            return True
+    return False
 
 
 def _when(text: str) -> datetime:
@@ -328,7 +365,15 @@ def _gate(service: str, sha: str, image: str, domain: str) -> tuple[int, str, fl
     return code, f"{_last_json(out).get('status', 'no result')} at {url}", seconds
 
 
-def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
+def check(
+    service: str,
+    sha: str,
+    *,
+    domain: str,
+    repo: str,
+    token: str,
+    force: bool = False,
+) -> int:
     """Deploy, gate and tear down one App main commit; write its stage record."""
     from infra2_sdk.delivery import CELL_POLICIES
 
@@ -341,9 +386,9 @@ def check(service: str, sha: str, *, domain: str, repo: str, token: str) -> int:
             f"::error::a Preview check takes an App service and a 40-hex sha, not {service!r} {sha!r}"
         )
         return 2
-    if has_record(repo, sha, token, urllib.request.urlopen):
+    if not force and has_passing_record(repo, sha, token, urllib.request.urlopen):
         print(
-            f"{service} {sha[:7]} has a Preview record ({record_name(sha)}): nothing to do"
+            f"{service} {sha[:7]} has a passing Preview record ({record_name(sha)}): nothing to do"
         )
         return 0
     started = utc_now()
@@ -450,13 +495,23 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--service", required=True)
     one.add_argument("--sha", required=True)
     one.add_argument("--domain", required=True)
+    one.add_argument(
+        "--force",
+        action="store_true",
+        help="re-run the check even if a passing Preview record already exists",
+    )
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY names the repository of the records")
     token = os.environ["GITHUB_TOKEN"]
     if args.command == "check":
         return check(
-            args.service, args.sha, domain=args.domain, repo=args.repo, token=token
+            args.service,
+            args.sha,
+            domain=args.domain,
+            repo=args.repo,
+            token=token,
+            force=args.force,
         )
     candidate, reason = plan(args.repo, token)
     print(f"plan: {reason}", file=sys.stderr)

@@ -180,7 +180,7 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
         return deploy_code, deploy_out, 1.0
 
     monkeypatch.setattr(train, "_run", fake_run)
-    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
     monkeypatch.setenv("GITHUB_RUN_ID", "7")
@@ -237,7 +237,7 @@ def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
         return 0, json.dumps({"detail": {"image_ref": "abcdef1"}}), 1.0
 
     monkeypatch.setattr(train, "_run", fake_run)
-    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
     monkeypatch.setenv("GITHUB_RUN_ID", "8")
@@ -276,15 +276,81 @@ def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
     )
 
 
-def test_check_of_a_recorded_commit_runs_no_step(monkeypatch):
+def test_check_of_a_passing_recorded_commit_runs_no_step_unless_forced(monkeypatch):
     monkeypatch.setattr(train, "_run", lambda *a: pytest.fail("no step may run"))
-    monkeypatch.setattr(train, "has_record", lambda *a: True)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: True)
     assert (
         train.check(
             "truealpha/app", "1" * 40, domain="example.org", repo="o/r", token="t"
         )
         == 0
     )
+
+
+def test_check_reruns_failed_record_and_honors_force(monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "rec.json",
+            json.dumps({"checks": [{"name": "preview_gate", "ok": False}]}),
+        )
+    monkeypatch.setattr(
+        train,
+        "get_json",
+        lambda *_a, **_k: {
+            "artifacts": [
+                {
+                    "name": train.record_name("1" * 40),
+                    "expired": False,
+                    "archive_download_url": "https://example.invalid/art.zip",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "common.deploy.stage_record_reader._download",
+        lambda *_a, **_k: buf.getvalue(),
+    )
+    assert not train.has_passing_record("o/r", "1" * 40, "t", lambda *_a: None)
+
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
+    seen: list[list[str]] = []
+
+    def fake_run(argv, _seconds):
+        seen.append(list(argv))
+        return 0, '{"detail":{"image_ref":"img"}}', 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "_gate", lambda *_a: (0, "ok", 1.0))
+    monkeypatch.setattr(train, "walk_accounts", lambda: {"TA_PASSWORD": "x"})
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "11")
+    assert (
+        train.check(
+            "truealpha/app", "1" * 40, domain="example.org", repo="o/r", token="t"
+        )
+        == 0
+    )
+    assert seen
+
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: True)
+    seen.clear()
+    assert (
+        train.check(
+            "truealpha/app",
+            "1" * 40,
+            domain="example.org",
+            repo="o/r",
+            token="t",
+            force=True,
+        )
+        == 0
+    )
+    assert seen
 
 
 def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_record(
@@ -331,7 +397,7 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
         return dv2.BINDING_GAP_EXIT_CODE, deploy_stdout, 1.0
 
     monkeypatch.setattr(train, "_run", fake_run)
-    monkeypatch.setattr(train, "has_record", lambda *a: False)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
     monkeypatch.setenv("GITHUB_RUN_ID", "9")

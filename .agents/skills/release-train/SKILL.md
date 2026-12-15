@@ -35,9 +35,9 @@ uv run python -m tools.harness status --fetch --online
 - Name the cause of a failed Preview or Staging train with its evidence (Standing decisions D2).
 - Then fix the cause through `init`, and the fix rides the next tag. Or revert the poison-pill PR on `main` and reopen its issue.
 
-## 4. Preview teardown
+## 4. Preview lifecycle
 
-At `close`, tear down the preview slot of the PR with `deploy_v2 --down`.
+External App Previews run serially on App `main` commits in the `branch-main` slot (`preview-train.yml`, torn down automatically by `common/deploy/preview_train.py`). For leaked preview stacks, run `docs/ssot/ops.pipeline.md` §10 (`preview_leak_check --remediate`).
 
 ## 5. Production decision
 

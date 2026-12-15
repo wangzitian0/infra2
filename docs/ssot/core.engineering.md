@@ -10,7 +10,7 @@
 - **不造新轮子**：新增常驻监视 = probe-runner 的 `ResidentWatcher` 插件（`common/observability/watchers/resident.py`），不新建 sidecar/compose 服务；新增定时 ops 检查挂 `ops-checks.yml` 并声明 `# signal:`；服务级运维事实（探针/信号/备份/密钥）只声明在该服务 `deploy.py` 的 Facet 上，由注册表派生，不另开清单。入口全景见 [tools/README.md](../../tools/README.md)。
 - Compute a set from what it depends on. Write a hand list only when you cannot compute the set, and give that list a guard that can fail.
 - Monitoring targets come from the service registry (`common/core/registry.py` and the `env_shared` flag of each `deploy.py`). Signal source: [`watchdog-signals.yaml`](watchdog-signals.yaml). Consistency audit: `tools/watchdog_consistency_audit.py`.
-- Local and remote tests: the Root tier rule "Local and remote test segregation". Local budget: cell `local.pre` of the SDK `stages.yaml`.
+- Local and remote tests: Workspace tier "Engineering discipline" ("Worktree & test hygiene"). Local budget: cell `local.pre` of the SDK `stages.yaml`.
 
 ## 文档准则
 

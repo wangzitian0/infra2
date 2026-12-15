@@ -219,6 +219,7 @@ jobs:
           name: ${{ env.STAGE_RECORD_POST }}
           path: stage-records/${{ env.STAGE_RECORD_POST }}.json
           if-no-files-found: ignore
+          overwrite: true
 
   # IaC runner bootstrap jobs
   bootstrap:

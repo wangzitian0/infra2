@@ -234,7 +234,7 @@ ORDINARY_PATHS = (
     "tools/service_identity_audit.py",
     "common/alerting/__init__.py",
     "common/common.py",
-    "common/core/harness/sweep.py",
+    "common/core/harness/status.py",
     "common/deploy/dependencies.py",
     "common/deploy/v2.py",
     "common/deploy/app_contract.py",
