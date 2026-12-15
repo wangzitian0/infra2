@@ -3344,9 +3344,9 @@ def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> 
 
     # Mutation proof 2: the name from another secret fails (including PROD_SMOKE_EMAIL on operation).
     mutated = yaml.safe_load(yaml.safe_dump(workflows))
-    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"]["PROD_SMOKE_EMAIL"] = (
-        "${{ secrets.OTHER_API_KEY }}"
-    )
+    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"][
+        "PROD_SMOKE_EMAIL"
+    ] = "${{ secrets.OTHER_API_KEY }}"
     assert len(_unsupplied_runner_env(mutated, table_by_runner)) == 1
 
 

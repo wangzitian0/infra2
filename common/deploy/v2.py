@@ -69,7 +69,6 @@ from common.deploy.preflight import (
 from common.deploy.env_config import env_config, preview_service_config
 from common.core.registry import domain_for_service
 from common.deploy.app_contract import (
-    HOOK_RUNNER_SECRET_NAMES,
     PREVIEW_WALK_SECRET_NAMES,
     encode_rendered_templates,
     verify_app_manifests,
