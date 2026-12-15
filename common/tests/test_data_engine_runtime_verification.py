@@ -191,6 +191,7 @@ def test_verify_runtime_applied_uses_namespaced_control_master_and_local_digest_
     assert "-o ControlPersist=60s" in pull_cmd
     assert "-o ControlPath=/tmp/infra2-data-engine-" in pull_cmd
     assert (
-        f"docker image inspect {IMAGE} >/dev/null 2>&1 || docker pull -q {IMAGE}"
+        f"docker image inspect {IMAGE} >/dev/null 2>&1 || "
+        f"timeout -k 10 {deployer.PULL_DEADLINE_SECONDS} docker pull -q {IMAGE}"
         in pull_cmd
     )

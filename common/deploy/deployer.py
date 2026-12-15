@@ -1484,6 +1484,8 @@ class Deployer:
                 refs.append(resolved)
         return refs
 
+    PRE_PULL_TIMEOUT_SECONDS = 180
+
     @classmethod
     def _pre_pull_compose_images(
         cls,
@@ -1507,18 +1509,24 @@ class Deployer:
         refs = cls._compose_image_refs(compiled, merged_env)
         if not refs:
             return
+        pull_timeout = cls.PRE_PULL_TIMEOUT_SECONDS
+        local_timeout = pull_timeout * 2 + 30
         with timed_step("deploy.pre_pull"):
             for ref in refs:
                 qref = shlex.quote(ref)
+                pull_cmd = f"timeout -k 10 {pull_timeout} docker pull {qref}"
                 remote_cmd = (
                     f"docker image inspect {qref} >/dev/null 2>&1 || "
-                    f"docker pull {qref} || (sleep 5 && docker pull {qref})"
+                    f"{pull_cmd} || (sleep 5 && {pull_cmd})"
                 )
                 try:
                     runner(
-                        f"ssh root@{host} {shlex.quote(remote_cmd)}",
+                        "ssh -o BatchMode=yes -o ConnectTimeout=10 "
+                        "-o ServerAliveInterval=30 -o ServerAliveCountMax=3 "
+                        f"root@{host} {shlex.quote(remote_cmd)}",
                         hide=True,
                         warn=True,
+                        timeout=local_timeout,
                     )
                 except Exception as exc:  # noqa: BLE001
                     warning(f"{cls.service}: pre-pull skipped for {ref} ({exc})")

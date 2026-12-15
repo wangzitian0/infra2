@@ -184,6 +184,7 @@ def trigger_platform_deploy(
     triggered_by: str = "deploy_v2",
     wait: bool = False,
     timeout: float = 60.0,
+    deploy_timeout: int | None = None,
     now=time.time,
     nonce: str | None = None,
     transport=httpx.post,
@@ -199,6 +200,14 @@ def trigger_platform_deploy(
     normalized_services = sorted({service.strip() for service in services})
     if not normalized_services or any(not service for service in normalized_services):
         raise ValueError("services must be a non-empty list of non-empty strings")
+    if deploy_timeout is not None and (
+        isinstance(deploy_timeout, bool)
+        or not isinstance(deploy_timeout, int)
+        or deploy_timeout <= 0
+    ):
+        raise ValueError(
+            f"deploy_timeout must be a positive integer, got {deploy_timeout!r}"
+        )
 
     allow_preview = env == "preview" or action in ("up", "down")
     body: dict = {
@@ -215,6 +224,8 @@ def trigger_platform_deploy(
         )
     if sync_spec is not None:
         body["sync_spec"] = dict(sync_spec)
+    if deploy_timeout is not None:
+        body["deploy_timeout"] = deploy_timeout
     payload = json.dumps(body, separators=(",", ":")).encode()
     headers = _signed_headers(secret, payload, now=now, nonce=nonce or _new_nonce())
     if env == "production":

@@ -276,6 +276,7 @@ def test_poll_validates_inputs_before_post():
     [
         ({"version_ref": "v0.0.46"}, "version_ref", "v0.0.46"),
         ({"action": "up"}, "action", "up"),
+        ({"deploy_timeout": 1800}, "deploy_timeout", 1800),
     ],
 )
 def test_trigger_carries_optional_payload_field_only_when_given(
@@ -307,6 +308,22 @@ def test_trigger_carries_optional_payload_field_only_when_given(
         transport=default_transport,
     )
     assert expected_field not in json.loads(default_calls[0]["content"])
+
+
+@pytest.mark.parametrize("bad_timeout", [True, False, 0, -10, "900", 1.5])
+def test_trigger_rejects_invalid_deploy_timeout_before_post(bad_timeout):
+    calls, transport = _capture()
+    with pytest.raises(ValueError, match="deploy_timeout must be a positive integer"):
+        trigger_platform_deploy(
+            env="staging",
+            ref=SHA,
+            services=["truealpha/data_engine"],
+            base_url="https://iac.example/",
+            secret=SECRET,
+            transport=transport,
+            deploy_timeout=bad_timeout,
+        )
+    assert calls == []
 
 
 def test_version_ref_is_a_tag_or_a_sha_before_any_post():

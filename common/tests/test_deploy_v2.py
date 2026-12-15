@@ -1734,6 +1734,43 @@ def test_platform_wait_uses_timeout_budget_for_status_poll(monkeypatch):
     )
     assert sum(pauses) >= 120 > sum(pauses[:-1])
     assert seen["attempts"] == 17  # a fixed 10 s interval needed 12 for the same budget
+    assert "deploy_timeout" not in seen
+
+
+def test_platform_wait_passes_deploy_timeout_to_trigger_without_status_poll(
+    monkeypatch,
+):
+    triggered = {}
+    polled = {}
+    monkeypatch.setattr(
+        dv2,
+        "trigger_platform_deploy",
+        lambda **kw: (
+            triggered.update(kw) or {"status": "accepted", "deployment_id": "d1"}
+        ),
+    )
+    monkeypatch.setattr(
+        dv2,
+        "poll_platform_deploy_status",
+        lambda **kw: (
+            polled.update(kw) or {"status": "completed", "deployment_id": "d1"}
+        ),
+    )
+    monkeypatch.setattr(dv2, "resolve_to_sha", lambda ref, **kw: SHA_IAC)
+    monkeypatch.setattr(dv2, "newest_release_tag", lambda **kw: "v0.0.0")
+    monkeypatch.setattr(dv2, "_wait_for_image_dependencies", lambda *_a, **_k: None)
+
+    deploy_v2(
+        service="truealpha/data_engine",
+        deploy_type="staging",
+        version_ref="v0.0.83",
+        options=DeployOptions(timeout=1800),
+        deps=DeployDeps(client=object(), domain="zitian.party"),
+    )
+
+    assert triggered["deploy_timeout"] == 1800
+    assert "sync_spec" not in triggered
+    assert "deploy_timeout" not in polled
 
 
 def test_every_runner_wait_uses_the_short_first_poll_schedule(calls, monkeypatch):

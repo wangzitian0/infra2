@@ -1789,11 +1789,11 @@ def test_compose_image_refs_and_pre_pull_warm_ghcr_outside_dokploy_queue(monkeyp
     )
     assert refs == ["ghcr.io/wangzitian0/infra2-alerting:abc123"]
 
-    ran: list[str] = []
+    ran: list[tuple[str, dict]] = []
 
     class FakeCtx:
         def run(self, cmd, **kwargs):
-            ran.append(cmd)
+            ran.append((cmd, kwargs))
 
     class FakeStack:
         pass
@@ -1807,6 +1807,13 @@ def test_compose_image_refs_and_pre_pull_warm_ghcr_outside_dokploy_queue(monkeyp
         {"INFRA_ALERTING_IMAGE_TAG": "abc123"},
     )
     assert len(ran) == 1
-    assert "ssh root@10.0.0.5" in ran[0]
-    assert "docker pull" in ran[0]
-    assert "ghcr.io/wangzitian0/infra2-alerting:abc123" in ran[0]
+    cmd, kwargs = ran[0]
+    assert cmd.startswith("ssh ")
+    assert "root@10.0.0.5" in cmd
+    assert "-o BatchMode=yes" in cmd
+    assert "-o ConnectTimeout=10" in cmd
+    assert "-o ServerAliveInterval=30" in cmd
+    assert "-o ServerAliveCountMax=3" in cmd
+    assert f"timeout -k 10 {Deployer.PRE_PULL_TIMEOUT_SECONDS} docker pull" in cmd
+    assert "ghcr.io/wangzitian0/infra2-alerting:abc123" in cmd
+    assert kwargs["timeout"] == Deployer.PRE_PULL_TIMEOUT_SECONDS * 2 + 30

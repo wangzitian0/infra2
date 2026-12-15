@@ -537,6 +537,10 @@ def _trigger_and_poll(
         )
         if value is not None
     }
+    trigger_args: dict[str, Any] = {
+        **runner_args,
+        **({"deploy_timeout": timeout} if timeout is not None else {}),
+    }
     submissions = _STAGING_SUBMISSIONS if env in ("staging", "preview") else 1
     lost_ids: list[str] = []
     while True:
@@ -548,7 +552,7 @@ def _trigger_and_poll(
             secret=secret,
             triggered_by=triggered_by,
             wait=False,
-            **runner_args,
+            **trigger_args,
         )
         if not wait:
             return response, None

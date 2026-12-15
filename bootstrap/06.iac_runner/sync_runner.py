@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -898,6 +899,48 @@ def prepare_ref_env(repo_path: Path) -> RefEnv:
     return env
 
 
+def _resolve_timeout(raw: Any) -> int:
+    """Honor requested timeout up to 3600s so outer budgets are not killed at 900s."""
+    if isinstance(raw, bool) or raw is None:
+        return DEPLOY_TIMEOUT
+    try:
+        requested = int(raw)
+    except (TypeError, ValueError):
+        return DEPLOY_TIMEOUT
+    if requested <= 0:
+        return DEPLOY_TIMEOUT
+    return min(3600, max(DEPLOY_TIMEOUT, requested + 120))
+
+
+def _run_in_process_group(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int,
+) -> subprocess.CompletedProcess[str]:
+    """Run cmd in its own session and SIGKILL the entire process group on timeout."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 def run_invoke_task(
     task_name: str,
     repo_path: Path,
@@ -906,13 +949,15 @@ def run_invoke_task(
     version_ref: str | None = None,
     action: str | None = None,
     python: str | None = None,
+    deploy_timeout: int | None = None,
 ) -> dict:
     """Run direct SyncPipeline service sync in the ref venv with timeout and return result.
 
     ``python`` is the interpreter of the ref venv (``prepare_ref_env``).
     """
+    effective_timeout = _resolve_timeout(deploy_timeout)
     logger.info(
-        f"Running: SyncPipeline {task_name} (env={deploy_env}, timeout={DEPLOY_TIMEOUT}s)"
+        f"Running: SyncPipeline {task_name} (env={deploy_env}, timeout={effective_timeout}s)"
     )
 
     env_vars = {
@@ -939,7 +984,7 @@ def run_invoke_task(
     logger.info("Sync child env: %s", safe_invoke_env_summary(env_vars))
 
     try:
-        result = subprocess.run(
+        result = _run_in_process_group(
             [
                 python or sys.executable,
                 "-P",
@@ -949,10 +994,8 @@ def run_invoke_task(
                 task_name,
             ],
             cwd=repo_path,
-            capture_output=True,
-            text=True,
             env=env_vars,
-            timeout=DEPLOY_TIMEOUT,
+            timeout=effective_timeout,
         )
         return {
             "task": task_name,
@@ -961,27 +1004,13 @@ def run_invoke_task(
             "stderr": result.stderr,
         }
     except subprocess.TimeoutExpired:
-        logger.error(f"Task {task_name} timed out after {DEPLOY_TIMEOUT}s")
+        logger.error(f"Task {task_name} timed out after {effective_timeout}s")
         return {
             "task": task_name,
             "success": False,
             "stdout": "",
-            "stderr": f"Timeout after {DEPLOY_TIMEOUT}s",
+            "stderr": f"Timeout after {effective_timeout}s",
         }
-
-
-def _resolve_spec_timeout(sync_spec: dict[str, Any]) -> int:
-    """Honor sync_spec['timeout'] up to 3600s so outer budgets are not killed at 900s."""
-    raw = sync_spec.get("timeout")
-    if isinstance(raw, bool) or raw is None:
-        return DEPLOY_TIMEOUT
-    try:
-        requested = int(raw)
-    except (TypeError, ValueError):
-        return DEPLOY_TIMEOUT
-    if requested <= 0:
-        return DEPLOY_TIMEOUT
-    return min(3600, max(DEPLOY_TIMEOUT, requested + 120))
 
 
 def run_sync_pipeline_spec(
@@ -991,6 +1020,7 @@ def run_sync_pipeline_spec(
     deploy_ref: str | None = None,
     *,
     python: str | None = None,
+    deploy_timeout: int | None = None,
 ) -> dict[str, Any]:
     """Execute unified ``common.deploy.sync_pipeline`` for one app/preview spec."""
     mode = str(sync_spec.get("mode") or "").strip().lower()
@@ -1027,9 +1057,12 @@ def run_sync_pipeline_spec(
     existing_pp = env_vars.get("PYTHONPATH", "").strip()
     env_vars["PYTHONPATH"] = f"{repo_root}:{existing_pp}" if existing_pp else repo_root
     env_vars.setdefault("COLUMNS", "200")
-    effective_timeout = _resolve_spec_timeout(sync_spec)
+    effective_timeout = max(
+        _resolve_timeout(sync_spec.get("timeout")),
+        _resolve_timeout(deploy_timeout),
+    )
     try:
-        result = subprocess.run(
+        result = _run_in_process_group(
             [
                 python or sys.executable,
                 "-P",
@@ -1039,8 +1072,6 @@ def run_sync_pipeline_spec(
                 "IAC_SYNC_SPEC",
             ],
             cwd=repo_path,
-            capture_output=True,
-            text=True,
             env=env_vars,
             timeout=effective_timeout,
         )
@@ -1140,6 +1171,7 @@ def sync_services(
     version_ref: str | None = None,
     action: str | None = None,
     sync_spec: dict[str, Any] | None = None,
+    deploy_timeout: int | None = None,
 ) -> SyncResult:
     """Sync the specified services with deployment lock."""
     requested_services = sorted(services)
@@ -1230,12 +1262,15 @@ def sync_services(
 
         if sync_spec is not None and action in ("up", "down"):
             target_service = str(sync_spec.get("service") or next(iter(services), ""))
+            spec_kwargs: dict[str, Any] = {"python": ref_env.python}
+            if deploy_timeout is not None:
+                spec_kwargs["deploy_timeout"] = deploy_timeout
             spec_res = run_sync_pipeline_spec(
                 sync_spec,
                 repo_path,
                 deploy_env,
                 resolved_head,
-                python=ref_env.python,
+                **spec_kwargs,
             )
             results = [
                 ServiceSyncResult(
@@ -1261,11 +1296,13 @@ def sync_services(
         ordered_services = sorted(services)
 
         def _invoke_for_service(service_name: str, task_name: str) -> dict[str, object]:
-            extra: dict[str, str] = {"python": ref_env.python}
+            extra: dict[str, Any] = {"python": ref_env.python}
             if version_ref:
                 extra["version_ref"] = version_ref
             if action and action != "sync":
                 extra["action"] = action
+            if deploy_timeout is not None:
+                extra["deploy_timeout"] = deploy_timeout
             if resolved_head:
                 return run_invoke_task(
                     task_name, repo_path, deploy_env, resolved_head, **extra
@@ -1362,6 +1399,7 @@ def sync_services_by_version(
     version_ref: str | None = None,
     action: str | None = None,
     sync_spec: dict[str, Any] | None = None,
+    deploy_timeout: int | None = None,
 ) -> SyncResult:
     """Deploy targeted services to a specific environment using a git ref."""
     logger.info("=== Deployment Started ===")
@@ -1379,6 +1417,8 @@ def sync_services_by_version(
         extra["action"] = action
     if sync_spec is not None:
         extra["sync_spec"] = sync_spec
+    if deploy_timeout is not None:
+        extra["deploy_timeout"] = deploy_timeout
     result = sync_services(target_services, ref=ref, deploy_env=env, **extra)
 
     logger.info(
