@@ -59,6 +59,27 @@ def test_a_tag_that_is_not_a_release_tag_does_not_protect(tag: str) -> None:
     assert ids(plan.delete) == {1}
 
 
+@pytest.mark.parametrize(
+    "tag", ["buildcache", "buildcache-data-engine", "buildcache-backend"]
+)
+def test_buildcache_tags_protect_root_and_child_blobs(tag: str) -> None:
+    stale = NOW - timedelta(days=r.KEEP_DAYS + 10)
+    root = v(1, "cache-idx", tags=(tag,), created=stale)
+    child_cfg = v(2, "cache-cfg", created=stale)
+    child_blob = v(3, "cache-blob", created=stale)
+    unrelated = v(4, "old-sha", tags=("sha-0000000",), created=stale)
+    assert r.is_root(root, NOW) is True
+    children = {"cache-idx": ["cache-cfg", "cache-blob"]}
+    plan = r.plan_package(
+        "p",
+        [root, child_cfg, child_blob, unrelated],
+        lambda d: children.get(d, []),
+        NOW,
+    )
+    assert ids(plan.keep) == {1, 2, 3}
+    assert ids(plan.delete) == {4}
+
+
 def test_a_child_shared_with_a_deleted_index_stays_while_a_kept_index_names_it() -> (
     None
 ):
