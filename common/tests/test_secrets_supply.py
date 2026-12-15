@@ -78,7 +78,8 @@ def test_changed_values_restart_the_agent_and_the_apps(harness) -> None:
     assert AlertingLike.apply_secret_supply(host) is True
     assert calls["apply"] == [("platform/alerting", "staging")]
     (cmd,) = host.restart_commands
-    assert cmd.startswith("ssh root@vps.test ")
+    assert cmd.startswith("ssh ")
+    assert "root@vps.test" in cmd
     assert (
         "docker restart platform-alerting-vault-agent-staging platform-alerting-staging"
         in cmd

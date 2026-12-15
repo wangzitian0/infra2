@@ -959,3 +959,55 @@ def test_the_default_op_runner_cannot_reach_an_op_binary_on_path(tmp_path, monke
     runner = lambda argv, **_: calls.append(argv) or ok  # noqa: E731
     assert OnePasswordBackend("Infra2", runner=runner).read("init/env_vars") == {}
     assert calls and calls[0][:3] == ["op", "item", "get"]
+
+
+def test_dokploy_client_pools_http_clients_when_unpatched_and_closes_pool(
+    monkeypatch, dokploy_env
+):
+    import infra2_sdk.http as sdk_http
+
+    dokploy.close_http_client_pool()
+    monkeypatch.setattr(dokploy, "create_http_client", None)
+
+    created: list[object] = []
+
+    class PoolableFakeClient:
+        def __init__(self):
+            self.is_closed = False
+            self.closed = False
+            self.calls = []
+
+        def request(self, method, url, **kwargs):
+            self.calls.append((method, url))
+            return FakeResponse({"ok": True})
+
+        def close(self):
+            self.is_closed = True
+            self.closed = True
+
+    def fake_sdk_factory(**_kw):
+        c = PoolableFakeClient()
+        created.append(c)
+        return c
+
+    monkeypatch.setattr(sdk_http, "create_http_client", fake_sdk_factory)
+
+    c1 = DokployClient(base_url="https://cloud.example.test/api", api_key="key-1")
+    assert c1._request("GET", "project.all") == {"ok": True}
+    assert c1._request("GET", "project.all") == {"ok": True}
+    assert len(created) == 1
+    assert created[0].closed is False
+
+    # Different api_key gets its own pooled client.
+    c2 = DokployClient(base_url="https://cloud.example.test/api", api_key="key-2")
+    assert c2._request("GET", "project.all") == {"ok": True}
+    assert len(created) == 2
+
+    # A closed client in pool is replaced transparently.
+    created[0].close()
+    assert c1._request("GET", "project.all") == {"ok": True}
+    assert len(created) == 3
+
+    dokploy.close_http_client_pool()
+    assert created[1].closed is True
+    assert created[2].closed is True
