@@ -79,13 +79,12 @@ _TESTS_BY_MODULE = {
 # when they do not exist: a PR can add one, and `python -m tools.pr_merge_gate` runs it.
 PACKAGE_FILES = ("common/__init__.py", "tools/__init__.py")
 
-# Code run by ungated scheduled jobs in ops-checks.yml (#1127, #1147).
+# Code run by host-mutating scheduled jobs in ops-checks.yml (#1127, #1147).
 # Each entry point and the common module that holds its logic (#1823 Step 4.3).
+# Read-only facet_reconcile was unbound per owner decision on 2026-12-15.
 SCHEDULED_AUTOMATION_FILES = (
     "tools/host_hygiene_schedule.py",
     "common/deploy/host_hygiene_schedule.py",
-    "tools/facet_reconcile.py",
-    "common/deploy/facet_reconcile.py",
 )
 
 # pytest runs each conftest.py on the way to a test. One in common/tests can switch off

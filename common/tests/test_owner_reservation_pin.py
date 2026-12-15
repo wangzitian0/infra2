@@ -27,7 +27,7 @@ PINS: dict[str, tuple[str, ...]] = {
         "A production path of rule 6 stops the merge whatever the exit code.",
         "These edits are production changes in this repository, whatever the exit code.",
         "First, an edit to the settings of the `production` environment.",
-        "Second, an edit to the jobs `host-hygiene-schedule` or `facet-reconcile` of `ops-checks.yml`, or to `tools/host_hygiene_schedule.py` or `tools/facet_reconcile.py`.",
+        "Second, an edit to the job `host-hygiene-schedule` of `ops-checks.yml`, or to `tools/host_hygiene_schedule.py`.",
         "Third, an edit to a workflow or to the release code when the verdict does not print `production lock verified`.",
         "Without the lock, such an edit can reach production with no reviewer.",
         "An edit that makes the contract or the lock facts gate fewer production jobs follows the Root self-guard.",

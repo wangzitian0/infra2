@@ -275,9 +275,9 @@ def test_owner_held_workflows_constant_is_removed():
     assert not hasattr(production_contract, "OWNER_HELD_WORKFLOWS")
 
 
-@pytest.mark.parametrize("job_name", ["host-hygiene-schedule", "facet-reconcile"])
+@pytest.mark.parametrize("job_name", ["host-hygiene-schedule"])
 def test_editing_unclassified_scheduled_jobs_in_ops_checks_fails_contract(job_name):
-    """#1340: editing host-hygiene-schedule or facet-reconcile in ops-checks.yml fails the contract."""
+    """#1340: editing host-hygiene-schedule in ops-checks.yml fails the contract."""
     texts = {
         path.name: path.read_text(encoding="utf-8")
         for path in sorted(WORKFLOWS_DIR.glob("*.y*ml"))
@@ -289,6 +289,18 @@ def test_editing_unclassified_scheduled_jobs_in_ops_checks_fails_contract(job_na
     assert failures == [
         f"ops-checks.yml:{job_name} edits an unclassified scheduled production job"
     ]
+
+
+def test_editing_read_only_facet_reconcile_in_ops_checks_passes_contract():
+    """Read-only facet-reconcile is unbound from owner-held scheduled production jobs."""
+    texts = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted(WORKFLOWS_DIR.glob("*.y*ml"))
+    }
+    ops_doc = yaml.safe_load(texts["ops-checks.yml"])
+    ops_doc["jobs"]["facet-reconcile"]["steps"].append({"run": "echo modified"})
+    texts["ops-checks.yml"] = yaml.safe_dump(ops_doc, sort_keys=False)
+    assert workflow_contract_failures(texts) == []
 
 
 def test_unreadable_base_ops_checks_fails_closed(tmp_path, monkeypatch):

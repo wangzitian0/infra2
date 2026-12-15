@@ -389,10 +389,8 @@ def contract_errors(
 
 
 # Unclassified scheduled jobs in ops-checks.yml that require owner approval on edit (#1340).
-UNCLASSIFIED_SCHEDULED_JOBS: tuple[str, ...] = (
-    "host-hygiene-schedule",
-    "facet-reconcile",
-)
+# Read-only facet-reconcile was unbound per owner decision on 2026-12-15.
+UNCLASSIFIED_SCHEDULED_JOBS: tuple[str, ...] = ("host-hygiene-schedule",)
 
 
 def workflow_contract_failures(texts: Mapping[str, str]) -> list[str]:

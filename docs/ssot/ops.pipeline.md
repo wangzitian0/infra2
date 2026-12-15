@@ -36,7 +36,7 @@
 ### 2.1 GitHub Actions runtime 基线
 
 - Minimum major of each official action: `MINIMUM_OFFICIAL_ACTION_MAJORS` in `common/tests/test_workflow_reference_contract.py`. Read the release notes of a new major before you raise a value there.
-- Run each `uv sync` and `uv pip install` line of a workflow, and each `pip install` line of a step that reads `tools/sdk_requirement.py`, through `scripts/ci_retry.sh`. Exception: the jobs `host-hygiene-schedule` and `facet-reconcile` of `ops-checks.yml` are production paths (`AGENTS.md` merge gate rule 6), so their install lines make one attempt.
+- Run each `uv sync` and `uv pip install` line of a workflow, and each `pip install` line of a step that reads `tools/sdk_requirement.py`, through `scripts/ci_retry.sh`. Exception: the job `host-hygiene-schedule` of `ops-checks.yml` is a production path (`AGENTS.md` merge gate rule 6), so its install line makes one attempt.
 - Coverage: Coveralls upload runs on a push to `main` only and blocks no PR. Test policy: Standing decisions D7 (Workspace tier).
 
 ## 3. 发布机制 (Release model) — infra2 是独立产物

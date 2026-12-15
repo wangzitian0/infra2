@@ -63,13 +63,10 @@ MUST_BE_GOVERNED = (
     "common/tests/test_gate_yaml_parse_cache.py",
     "common/tests/conftest.py",  # collect_ignore_glob could switch off the gate tests
     "common/tests/test_required_checks_can_report.py",
-    # scheduled automation run by ops-checks.yml (#1127 / #1147, #1823 Step 4.3)
+    # scheduled host-mutating automation run by ops-checks.yml (#1127 / #1147, #1823 Step 4.3)
     "tools/host_hygiene_schedule.py",
-    "tools/facet_reconcile.py",
     "common/deploy/host_hygiene_schedule.py",
-    "common/deploy/facet_reconcile.py",
     "common/tests/test_host_hygiene_schedule.py",
-    "common/tests/test_facet_reconcile.py",
     # rule texts: no code opens them, so the closure lists them
     *gate.RULE_TEXT_FILES,
 )
@@ -77,7 +74,7 @@ MUST_BE_GOVERNED = (
 
 def test_the_closure_holds_every_path_that_judges_a_pull_request() -> None:
     found = gate.self_governing_files()
-    assert found and len(MUST_BE_GOVERNED) >= 30  # an empty set loosens every rule
+    assert found and len(MUST_BE_GOVERNED) >= 27  # an empty set loosens every rule
     assert gate.RULE_TEXT_FILES, "no rule text is listed"
     for path in (
         "common/tests/conftest.py",
@@ -96,6 +93,8 @@ def test_the_closure_holds_every_path_that_judges_a_pull_request() -> None:
     assert not lost, f"the computed set no longer protects {lost}"
     unjudged = sorted(p for p in MUST_BE_GOVERNED if not gate.is_self_governing(p))
     assert not unjudged, unjudged
+    assert not gate.is_self_governing("tools/facet_reconcile.py")
+    assert not gate.is_self_governing("common/deploy/facet_reconcile.py")
 
 
 def test_the_dependency_walk_follows_imports() -> None:
