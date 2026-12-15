@@ -70,8 +70,8 @@ Prefect deploys per environment via standard `ENV_SUFFIX` parameters (`env_share
 ## Quick Start
 
 ```bash
-# 1. Deploy (requires postgres and vault to be up)
-python -m tools.deploy_v2 --service platform/prefect --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
+# 1. Deploy Staging (requires postgres and vault to be up; Production promotes via reconcile-iac-inputs.yml promote_prod=true)
+python -m tools.deploy_v2 --service platform/prefect --type staging --iac-ref vX.Y.Z --domain zitian.party
 
 # 2. Configure SSO (manual via Web UI)
 # Visit https://sso.zitian.party

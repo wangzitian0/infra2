@@ -37,8 +37,8 @@ Time-series database for observability data storage (logs, metrics, traces).
 ## Deployment
 
 ```bash
-# Deploy through deploy_v2
-python -m tools.deploy_v2 --service platform/clickhouse --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+# Deploy Staging through deploy_v2 (Production promotes via reconcile-iac-inputs.yml promote_prod=true)
+python -m tools.deploy_v2 --service platform/clickhouse --type staging --iac-ref vX.Y.Z --domain zitian.party
 
 # Repair/debug only
 invoke clickhouse.sync --force

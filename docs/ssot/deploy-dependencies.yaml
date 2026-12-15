@@ -19,7 +19,7 @@
 #   services:
 #     <project>/<service>:
 #       depends_on:
-#         - <repo-relative glob>     # e.g. common/contracts/analytics.py
+#         - <repo-relative glob>     # e.g. uv.lock
 #
 # Globs are fnmatch-style against repo-relative changed-file paths.
 #

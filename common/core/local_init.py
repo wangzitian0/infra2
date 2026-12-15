@@ -277,8 +277,8 @@ def phase(c):
     )
 
     # Phase 3: Vault
-    # Item: bootstrap/vault/Unseal Keys
-    phase_3 = bool(get_field("bootstrap/vault/Unseal Keys", "Root Token"))
+    # Item: bootstrap/vault/Root Token
+    phase_3 = bool(get_field("bootstrap/vault/Root Token", "Root Token"))
 
     table = Table(show_header=True)
     table.add_column("Phase", style="cyan")

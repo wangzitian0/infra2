@@ -709,8 +709,8 @@ def setup_approle(c, project=None, service=None, deploy=True):
     if not root_token:
         error("VAULT_ROOT_TOKEN not set")
         info(
-            "Get from: op read 'op://Infra2/bootstrap/vault/Root Token/Root Token' "
-            "then: export VAULT_ROOT_TOKEN=<token>"
+            "Get from: op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token' "
+            "(item: bootstrap/vault/Root Token), then: export VAULT_ROOT_TOKEN=<token>"
         )
         return
 

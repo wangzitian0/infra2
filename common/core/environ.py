@@ -70,7 +70,7 @@ SERVICE_SUBDOMAINS = {
     "signoz": "signoz",  # signoz.{domain}
     "s3": "s3",  # s3.{domain} -> S3 API (9000)
     "s3_console": "s3-console",  # s3-console.{domain} -> Console (9001)
-    "portal": "portal",  # portal.{domain}
+    "portal": "home",  # home.{domain}
 }
 
 # Bootstrap-plane services with no deploy.py / no service_registry entry at all —

@@ -16,7 +16,7 @@
 3. **[使用数据库](./03.database.md)** - PostgreSQL/Redis 接入
 4. **[管理密钥](./04.secrets.md)** - secrets in 1Password and Vault
 5. **[接入 SSO](./05.sso.md)** - Authentik OIDC
-6. **[监控和分析](./06.observability.md)** - SigNoz/OTel 接入与告警
+6. **[监控和分析](./06.observability.md)** - SigNoz/OTel 接入与告警（含 [SigNoz 部署指南](./signoz.md)）
 7. **[新增服务 SOP](./07.new-service-sop.md)** - 新服务上线检查清单
 
 ## ✍️ 文档维护

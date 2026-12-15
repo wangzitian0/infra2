@@ -14,9 +14,8 @@ today the Infra-012.10 scenario this repo shipped twice (#531/#475) and never
 enforced: a service declaring a *critical* ProbeFacet with NO SignalFacet
 (tier/debounce) and no ``signals`` exemption.
 
-Report-only by default (the repo's established ratchet — mirror of
-tools/ci_gate_audit.py Phase 1): the full backlog is printed but the exit code
-stays 0. ``--enforce`` flips it fail-closed once the backlog is cleared.
+Report-only by default (the repo's established ratchet): the full backlog is printed
+but the exit code stays 0. ``--enforce`` flips it fail-closed once the backlog is cleared.
 """
 
 from __future__ import annotations

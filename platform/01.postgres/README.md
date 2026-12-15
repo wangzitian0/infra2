@@ -33,9 +33,8 @@ The compiled text has no `vault-agent.hcl` or `secrets.ctmpl` file in git. Read 
 ## Deployment
 
 ```bash
-# Deploy through deploy_v2
+# Deploy Staging through deploy_v2 (Production promotes via reconcile-iac-inputs.yml promote_prod=true)
 python -m tools.deploy_v2 --service platform/postgres --type staging --iac-ref vX.Y.Z --domain zitian.party
-python -m tools.deploy_v2 --service platform/postgres --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # Repair/debug only
 invoke postgres.pre-compose  # Creates dirs, checks Vault secret

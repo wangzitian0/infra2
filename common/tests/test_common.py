@@ -146,3 +146,19 @@ def test_service_subdomains_hosts_are_served_by_backend_services():
                 f"SERVICE_SUBDOMAINS[{key!r}] = {subdomain!r} is not served by {service} "
                 f"(served hosts: {sorted(s3_hosts)})"
             )
+
+
+def test_portal_subdomain_matches_compose_host():
+    import re
+    from pathlib import Path
+    from common.core.environ import SERVICE_SUBDOMAINS
+
+    portal_compose = Path(__file__).resolve().parents[2] / "platform/21.portal/compose.yaml"
+    hosts = set(
+        re.findall(
+            r"Host\(`([a-z0-9-]+)\$\{ENV_DOMAIN_SUFFIX\}",
+            portal_compose.read_text(encoding="utf-8"),
+        )
+    )
+    assert SERVICE_SUBDOMAINS["portal"] == "home"
+    assert SERVICE_SUBDOMAINS["portal"] in hosts

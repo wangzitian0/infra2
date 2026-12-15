@@ -37,8 +37,8 @@ OpenPanel is a lightweight product analytics tool for tracking user actions and 
 ## Quick Start
 
 ```bash
-# 1. Deploy (pre-provisions databases and sets up vault keys)
-python -m tools.deploy_v2 --service platform/openpanel --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+# 1. Deploy Staging (pre-provisions databases and sets up vault keys; Production promotes via reconcile-iac-inputs.yml promote_prod=true)
+python -m tools.deploy_v2 --service platform/openpanel --type staging --iac-ref vX.Y.Z --domain zitian.party
 
 # 2. Check status
 invoke openpanel.status
