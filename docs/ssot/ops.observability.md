@@ -128,7 +128,7 @@ Find the impact. Then use the [P0 runbook](../runbooks/infra022-p0.md). For an i
 <a id="sop-002"></a>
 
 ### SOP-002: 接入飞书自定义机器人通道
-Steps: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) (Deployment, SigNoz Channel, Verification). Secrets: `tools/env_tool.py`. A production deploy goes through skill `release-train`.
+Steps: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) (Deployment, SigNoz Channel, Verification). Secrets: `tools/env_tool.py`. Production promotion goes through `reconcile-iac-inputs.yml promote_prod=true` (Root `Production reservation`; skill `deploy-evidence`).
 
 <a id="sop-003"></a>
 
@@ -171,7 +171,7 @@ Behavior, secrets, budget and first setup: [`cloudflare/infra-watchdog/README.md
 
 ## 8. 部署与容量
 
-部署顺序:clickhouse → signoz → alerting。Deploy commands: `tools/deploy_v2.py --help`. A production deploy goes through skill `release-train`. 容量:ClickHouse 磁盘 100GB+ / 内存 8GB+。
+部署顺序:clickhouse → signoz → alerting。Deploy commands: `tools/deploy_v2.py --help`. Production promotion goes through `reconcile-iac-inputs.yml promote_prod=true` (Root `Production reservation`; skill `deploy-evidence`). 容量:ClickHouse 磁盘 100GB+ / 内存 8GB+。
 
 ## 9. 验证与测试 (The Proof)
 

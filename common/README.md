@@ -8,7 +8,7 @@
 
 ## 🏛️ Architecture & Domain Packages (SSOT)
 
-Infrastructure capabilities are organized into 7 cohesive domain packages. Each package is self-contained with its own localized `README.md`, domain entities, invariants, and tests:
+Infrastructure capabilities are organized into 7 cohesive domain packages (plus `common/ci_plugins/` for pytest sharding). Each package is self-contained with its own localized `README.md`, domain entities, invariants, and tests:
 
 | Domain Package | SSOT Role | Local Documentation | Key Capabilities & APIs |
 |----------------|-----------|---------------------|--------------------------|
@@ -17,7 +17,7 @@ Infrastructure capabilities are organized into 7 cohesive domain packages. Each 
 | [`backup/`](./backup/README.md) | **Disaster Recovery & Rehearsal** | [backup/README.md](./backup/README.md) | Backup inventory discovery (`load_backup_inventory`), manifest verification, restore rehearsal specifications (`RehearsalSpecification`), sandboxed rehearsal execution |
 | [`observability/`](./observability/README.md) | **Probes, Triage & Watchdogs** | [observability/README.md](./observability/README.md) | In-band health probes (`ProbeSpec`, `run_probes`), container breakdown log analysis (`analyze_container_logs`), watchdog issue trail reconciliation, alerting sidecar resident watchers |
 | [`deploy/`](./deploy/README.md) | **Deployment Engine & Promotion** | [deploy/README.md](./deploy/README.md) | Unified `Deployer` base class, fixed-environment promotion (`deploy()`), dynamic preview stack lifecycle (`up()`, `down()`), pre-deploy schema gate (`schema_gate`) |
-| [`alerting/`](./alerting/README.md) | **SigNoz Alerting & Feishu Delivery** | [alerting/README.md](./alerting/README.md) | SigNoz/Alertmanager payload parsing (`PagerMessage`), Feishu card rendering (`build_feishu_card_payload`), rule builders (`build_log_alert_rule`), and webhook/app delivery |
+| [`alerting/`](./alerting/README.md) | **SigNoz Alerting & Feishu Delivery** | [alerting/README.md](./alerting/README.md) | SigNoz/Alertmanager payload parsing (`PagerMessage`), Feishu card rendering (`build_feishu_card_payload`), rule builders (`build_signoz_log_alert_rule_payload`), and webhook/app delivery |
 | [`gate/`](./gate/README.md) | **PR Merge Gate & Lock Audit** | [gate/README.md](./gate/README.md) | PR merge-gate evaluator (`tools.pr_merge_gate`), production lock & workflow contract verification (`production_contract.py`), review-set closure & direction replay |
 
 ---

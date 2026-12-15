@@ -30,7 +30,7 @@ run-name: Reconcile IaC Inputs (${{ inputs.promote_prod && 'PROD' || 'staging' }
         required: false
         default: ""
       phase:
-        description: "all = pre, operation, post. pre = the guards only (no deploy, no owner approval). post = the gate hooks again for a tag (no deploy)."
+        description: "all = pre, operation, post. pre = the guards only (no deploy, no owner approval). post = the Staging gate hooks again for a tag (no deploy; production runs prod_gate inside operation)."
         required: false
         type: choice
         options: ["all", "pre", "post"]
@@ -472,8 +472,8 @@ jobs:
       IAC_RUNNER_URL: ${{ (inputs.promote_prod && (vars.IAC_RUNNER_URL || 'https://iac.zitian.party')) || (vars.IAC_RUNNER_STAGING_URL || 'https://iac-staging.zitian.party') }}
       INTERNAL_DOMAIN: ${{ vars.INTERNAL_DOMAIN || 'zitian.party' }}
       # HOOK_RUNNER_SECRET_NAMES in common/deploy/app_contract.py names these secrets (#1534).
-      # Only the staging_gate of truealpha reads them. A production run passes none: prod_gate
-      # needs APP_URL only, and the owner approved `operation` alone.
+      # Only the staging_gate of truealpha reads them; production skips `post` and runs
+      # `prod_gate` inside the owner-approved `operation` job (`phase=post` is Staging only).
       TA_EMAIL: ${{ !inputs.promote_prod && secrets.TA_EMAIL || '' }}
       TA_MEMBER_EMAIL: ${{ !inputs.promote_prod && secrets.TA_MEMBER_EMAIL || '' }}
       TA_PASSWORD: ${{ !inputs.promote_prod && secrets.TA_PASSWORD || '' }}

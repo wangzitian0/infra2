@@ -136,7 +136,6 @@ conditions:
 # run); until then production has two pagers for canary-todo.
 signoz_conditions:
   PlatformTodoProbeFailures: canary-todo
-  CanaryTodoProbeFailures: canary-todo
 
 # Paging signals still in the wrong layer. Each entry names the #901 phase
 # issue that moves or retires it; the audit fails once an entry stops being a

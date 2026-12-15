@@ -183,8 +183,8 @@ entries:
       - tools/env_tool.py
   db.vault:
     owner: docs/ssot/db.vault-integration.md
-    summary: Per-App Token、故障排查
-    description: Per-app Vault token database integration.
+    summary: Vault AppRole sidecar、故障排查
+    description: Per-service Vault AppRole and vault-agent sidecar integration.
     proofs:
       - common/tests/test_vault_self_refresh_audit.py
       - common/tests/test_vault_approle_invariants.py
@@ -208,7 +208,7 @@ entries:
   db.clickhouse:
     owner: docs/ssot/db.clickhouse.md
     summary: ClickHouse (SigNoz Storage)
-    description: ClickHouse storage for observability and analytics.
+    description: ClickHouse storage for SigNoz observability.
     proofs:
       - platform/03.clickhouse/compose.yaml
       - platform/03.clickhouse/deploy.py

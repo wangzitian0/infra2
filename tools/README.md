@@ -8,7 +8,7 @@ reusable logic belongs in `common/` (see the division-of-labor note below):
 2. **Standalone scripts** — non-interactive entry points run by CI gates or
    scheduled workflows (`python tools/<script>.py`).
    Examples: `deploy_v2.py` (deploy front door), `deploy_guard_audit.py` /
-   `ci_gate_audit.py` / `service_identity_audit.py` / `lint_compose_resource_limits.py` /
+   `ci_gate_ruleset_audit.py` / `service_identity_audit.py` / `lint_compose_resource_limits.py` /
    `compose_compile.py` (x-infra2 compile print, PR-time equivalence, #1822, and the
    `docker compose config` validation of the compiled text, #1884) /
    `reconcile_iac_inputs.py` (tag reconcile), `common/deploy/stage_record_reader.py` (the record reader),
@@ -61,10 +61,6 @@ deliveries are being **attempted and none are landing** — the shape of #585, w
 unread. A quiet hook is not a finding and neither is one bad delivery among good ones.
 It needs a token with `admin:repo_hook` read scope; the Actions token cannot carry that,
 so its ops-checks step stays inert until `INFRA2_HOOKS_READ_TOKEN` is configured.
-
-`ci_gate_audit.py` reads the `common.core.ci_contract` schema directly and validates
-the infra-owned gate inventory against live workflow jobs. No local compatibility schema
-or application source checkout participates in the audit.
 
 `harness.py` is the read-only release-train and workspace inventory front door. `check` validates
 `harness/repos.yaml`, referenced authority files, the infra2/infra2-sdk focus, and the
@@ -148,13 +144,13 @@ Remote-first secrets operations (1Password/Vault). No local `.env` sync.
 
 ```bash
 # Read secret
-invoke env.get KEY --project=platform --service=postgres
+invoke env.get KEY --project=platform --env=staging --service=postgres
 
-# Write secret
-invoke env.set KEY=VALUE --project=platform --service=postgres
+# Write secret (1Password root_vars; deploy copies into Vault)
+invoke env.set KEY=VALUE --project=platform --env=staging --service=postgres --type=root_vars
 
 # List secrets (masked)
-invoke env.list-all --project=platform --service=postgres
+invoke env.list-all --project=platform --env=staging --service=postgres
 
 # Show init/env_vars from 1Password
 invoke env.init-status

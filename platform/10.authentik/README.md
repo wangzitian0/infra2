@@ -43,9 +43,8 @@ The compiled text has no `vault-agent.hcl` or `secrets.ctmpl` file in git. Read 
 invoke postgres.status
 invoke redis.status
 
-# Deploy through deploy_v2
+# Deploy Staging through deploy_v2 (Production promotes via reconcile-iac-inputs.yml promote_prod=true)
 python -m tools.deploy_v2 --service platform/authentik --type staging --iac-ref vX.Y.Z --domain zitian.party
-python -m tools.deploy_v2 --service platform/authentik --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
 
 # Repair/debug only
 invoke authentik.pre-compose

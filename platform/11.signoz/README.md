@@ -48,8 +48,8 @@ Open-source observability platform for logs, metrics, and traces (OpenTelemetry-
 # Ensure ClickHouse is ready
 invoke clickhouse.status
 
-# Deploy through deploy_v2
-python -m tools.deploy_v2 --service platform/signoz --type prod --iac-ref vX.Y.Z --domain zitian.party --code-reviewed
+# Deploy Staging through deploy_v2 (Production promotes via reconcile-iac-inputs.yml promote_prod=true)
+python -m tools.deploy_v2 --service platform/signoz --type staging --iac-ref vX.Y.Z --domain zitian.party
 
 # Repair/debug only
 invoke signoz.pre-compose
@@ -163,24 +163,7 @@ All application telemetry config is stored in Vault using the `project/env/servi
 defined by the shared `common/env` tooling. This keeps local development simple while production
 uses secure, IaC-managed secrets.
 
-**OTEL log export keys** (Vault, per service):
-- `OTEL_EXPORTER_OTLP_ENDPOINT` (HTTP): `http://platform-signoz-otel-collector${ENV_SUFFIX}:4318`
-- `OTEL_SERVICE_NAME`: e.g. `finance-report-backend`
-- `OTEL_RESOURCE_ATTRIBUTES`: e.g. `deployment.environment=production`
-
-### Finance Report Example
-
-```bash
-# Production (finance_report/production/app)
-uv run invoke env.set OTEL_EXPORTER_OTLP_ENDPOINT=http://platform-signoz-otel-collector:4318 --project=finance_report --env=production --service=app
-uv run invoke env.set OTEL_SERVICE_NAME=finance-report-backend --project=finance_report --env=production --service=app
-uv run invoke env.set OTEL_RESOURCE_ATTRIBUTES=deployment.environment=production --project=finance_report --env=production --service=app
-
-# Staging (finance_report/staging/app)
-uv run invoke env.set OTEL_EXPORTER_OTLP_ENDPOINT=http://platform-signoz-otel-collector-staging:4318 --project=finance_report --env=staging --service=app
-uv run invoke env.set OTEL_SERVICE_NAME=finance-report-backend --project=finance_report --env=staging --service=app
-uv run invoke env.set OTEL_RESOURCE_ATTRIBUTES=deployment.environment=staging --project=finance_report --env=staging --service=app
-```
+**OTEL log export keys** are injected at deploy time via `x-capabilities.otel` in each service's `compose.yaml` (`common/core/service_identity.py`, `infra2_sdk.service.init_service`) — no manual `invoke env.set OTEL_*` writes are needed.
 
 ### Verification
 

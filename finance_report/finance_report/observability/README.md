@@ -66,8 +66,7 @@ The loader refuses bare metric selectors, `in_total` on range vectors and
 ## Apply (post-merge)
 
 ```bash
-# Prereqs: bridge deployed, SigNoz API key in Vault, channel ensured (SOP-004).
-uv run python -m tools.deploy_v2 --service platform/alerting --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
+# Prereqs: bridge deployed (Production via reconcile-iac-inputs.yml promote_prod=true), SigNoz API key in Vault, channel ensured (SOP-004).
 uv run python -m invoke signoz.shared.create-api-key
 
 # Apply finance_report definitions (idempotent):

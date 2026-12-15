@@ -111,10 +111,10 @@ Safety guards: `common/backup/rehearsal.py`.
 Schedule, as installed in root's crontab on the host:
 
 ```cron
-15 4 * * 0 cd /opt/infra2 && git pull -q origin main && PYTHONPATH=. python3 tools/run_restore_rehearsal.py --service-id all >> /var/log/infra2-backup-restore-rehearsal.log 2>&1
+15 4 * * 0 cd /opt/infra2 && PYTHONPATH=. python3 tools/run_restore_rehearsal.py --service-id all >> /var/log/infra2-backup-restore-rehearsal.log 2>&1
 ```
 
-- Checkout: current: this cron runs `git pull -q origin main`, and a local edit in `/opt/infra2` stops that pull; target: the checkout moves only to an approved commit (SOP-006; Standing decisions D5, Workspace tier).
+- Checkout: `/opt/infra2` stays on the owner-approved commit and moves only per SOP-006 (Root section `Production reservation`; Standing decisions D5, Workspace tier).
 - The watchdog signal `infra2-restore-rehearsal` reads this log: `common/observability/out_of_band_watchdog.py`.
 
 ### SOP-006B: VPS 全灭后的整机恢复演练与 RTO 计时

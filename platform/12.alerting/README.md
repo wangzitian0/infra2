@@ -18,9 +18,10 @@ Docker-network endpoint to SigNoz.
 ## Deployment
 
 ```bash
-uv run invoke env.set FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/<token> --project=platform --env=production --service=alerting
+uv run invoke env.set FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/<token> --project=platform --env=<env> --service=alerting --type=root_vars
 DEPLOY_ENV=<env> uv run invoke vault.setup-approle --project=platform --service=alerting
-uv run python -m tools.deploy_v2 --service platform/alerting --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
+# Deploy Staging via deploy_v2; Production promotes via reconcile-iac-inputs.yml promote_prod=true
+uv run python -m tools.deploy_v2 --service platform/alerting --type staging --iac-ref vX.Y.Z --domain zitian.party
 uv run invoke alerting.status
 ```
 
@@ -30,9 +31,9 @@ For Feishu Open Platform app bot mode:
 uv run invoke env.set ALERT_DELIVERY_MODE=feishu_app --project=platform --env=production --service=alerting --credential-type=root_vars
 uv run invoke env.set FEISHU_APP_ID=cli_xxx --project=platform --env=production --service=alerting --credential-type=root_vars
 uv run invoke env.set FEISHU_APP_SECRET=<secret> --project=platform --env=production --service=alerting --credential-type=root_vars
-uv run invoke env.set FEISHU_CHAT_ID=<chat_id> --project=platform --env=production --service=alerting --credential-type=root_vars
+uv run invoke env.set FEISHU_CHAT_ID=<chat_id> --project=platform --env=<env> --service=alerting --credential-type=root_vars
 DEPLOY_ENV=<env> uv run invoke vault.setup-approle --project=platform --service=alerting
-uv run python -m tools.deploy_v2 --service platform/alerting --type prod --iac-ref vX.Y.Z --domain zitian.party --staging-validated --code-reviewed
+uv run python -m tools.deploy_v2 --service platform/alerting --type staging --iac-ref vX.Y.Z --domain zitian.party
 uv run invoke alerting.status
 ```
 

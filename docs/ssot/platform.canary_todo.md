@@ -37,7 +37,7 @@ Service key, host, check names and the proof rule of an App SDK pin: `canary_lin
 
 ## 4. Credentials
 
-Secrets for `todo_v4_15/app` and `todo_v4_16/app` follow the App Vault contract (`todo_v4_15/todo_v4_15/10.app/env.manifest.json`, `todo_v4_16/todo_v4_16/10.app/env.manifest.json`, and the `env.binding.json` next to each). The `Deployer` shared-store steps (`common/deploy/deployer.py`) provision the shared Postgres role and database (`todo_v4_15_app`/`todo_v4_15`, `todo_v4_16_app`/`todo_v4_16`) and the S3 bucket (`todo-v4-15` / `todo-v4-15-staging`, `todo-v4-16` / `todo-v4-16-staging`); names: `common/deploy/instance_names.py`. Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=<line> --env=<env> --service=app`.
+Secrets for `todo_v4_15/app` and `todo_v4_16/app` follow the App Vault contract (`todo_v4_15/todo_v4_15/10.app/env.manifest.json`, `todo_v4_16/todo_v4_16/10.app/env.manifest.json`, and the `env.binding.json` next to each). The `Deployer` shared-store steps (`common/deploy/deployer.py`) provision the shared Postgres role and database (`todo_v4_15_app`/`todo_v4_15`, `todo_v4_16_app`/`todo_v4_16`) and the S3 bucket (`todo-v4-15` / `todo-v4-15-staging`, `todo-v4-16` / `todo-v4-16-staging`); names: `common/deploy/instance_names.py`. Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=<line> --env=<env> --service=app --type=root_vars`.
 
 ## 5. Telemetry
 

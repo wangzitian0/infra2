@@ -53,7 +53,7 @@ VPS 初始化时安装 Dokploy 容器平台。
 配置 Cloudflare DNS 和 Traefik HTTPS 证书。
 
 **状态**：✅ 已配置  
-**自动化域名**：`cloud`, `op`, `vault`, `sso`, `home`
+**自动化域名**：`DEFAULT_RECORDS`（`bootstrap/02.dns_and_cert/tasks.py`）
 
 ### 3. [Dokploy 配置](./03.dokploy_setup/README.md)
 配置 Dokploy 域名访问和 CLI 工具。
@@ -66,7 +66,7 @@ VPS 初始化时安装 Dokploy 容器平台。
 
 **状态**：✅ 已部署  
 **域名**：`op.$INTERNAL_DOMAIN`  
-**API 版本**：1.8.2
+**API 版本**：pinned in [`bootstrap/04.1password/compose.yaml`](./04.1password/compose.yaml)
 
 ### 5. [Vault](./05.vault/README.md)
 HashiCorp Vault 秘密管理。

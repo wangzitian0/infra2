@@ -69,6 +69,31 @@ def test_local_init_collects_cli_status(monkeypatch) -> None:
     assert any(name == "vault" and ok is False for name, ok, _docs in results)
 
 
+def test_local_init_status_reads_vault_root_token_item(monkeypatch) -> None:
+    calls: list[tuple[str | None, str]] = []
+
+    class FakeOpSecrets:
+        INIT_ITEM = "init/env_vars"
+
+        def __init__(self, item: str | None = None) -> None:
+            self.item = item
+
+        def get_all(self) -> dict[str, str]:
+            return {"VPS_HOST": "h", "INTERNAL_DOMAIN": "example.org"}
+
+        def get(self, field: str) -> str:
+            calls.append((self.item, field))
+            return (
+                "tok"
+                if (self.item, field) == ("bootstrap/vault/Root Token", "Root Token")
+                else ""
+            )
+
+    monkeypatch.setattr("common.security.store.OpSecrets", FakeOpSecrets)
+    local_init.phase.body(None)
+    assert ("bootstrap/vault/Root Token", "Root Token") in calls
+
+
 def test_env_tool_validates_type_values() -> None:
     assert env_tool._validate_type("bootstrap") == "bootstrap"
     assert env_tool._validate_type(None) is None
