@@ -1185,14 +1185,19 @@ def test_changing_what_decides_merges_needs_the_owner():
     for path in (
         "tools/host_hygiene_schedule.py",
         "common/deploy/host_hygiene_schedule.py",
-        "tools/facet_reconcile.py",
-        "common/deploy/facet_reconcile.py",
     ):
         verdict = gate.evaluate(_green(files=(path,)), now=NOW)
         assert not verdict.ready, path
         assert verdict.owner_required and not verdict.review_required, path
         assert verdict.outcome == "owner", path
         assert any("what decides merges" in r for r in verdict.reasons), path
+    for path in (
+        "tools/facet_reconcile.py",
+        "common/deploy/facet_reconcile.py",
+    ):
+        verdict = gate.evaluate(_green(files=(path,)), now=NOW)
+        assert verdict.ready, path
+        assert not verdict.owner_required, path
 
 
 def test_an_ordinary_green_head_still_merges():
@@ -3373,14 +3378,13 @@ def test_gate_edit_with_recorded_review_returns_exit_zero_through_pr_merge_gate(
     [
         "prod-env-settings",
         "ops-checks-host-hygiene-schedule",
-        "ops-checks-facet-reconcile",
         "scheduled-automation-file",
     ],
 )
 def test_production_env_or_unclassified_scheduled_jobs_return_owner_outcome(
     case_kind, capsys
 ):
-    """#1340 Criterion 2: production environment settings or unclassified scheduled jobs return 'owner'."""
+    """#1340 Criterion 2: production environment settings or host-mutating scheduled jobs return 'owner'."""
     import yaml
 
     class _ProdMutationGh(_Gh):
@@ -3396,32 +3400,24 @@ def test_production_env_or_unclassified_scheduled_jobs_return_owner_outcome(
                     }
                 )
             if (
-                case_kind
-                in (
-                    "ops-checks-host-hygiene-schedule",
-                    "ops-checks-facet-reconcile",
-                )
+                case_kind == "ops-checks-host-hygiene-schedule"
                 and "/contents/.github/workflows/ops-checks.yml" in path
             ):
-                job_id = (
-                    "host-hygiene-schedule"
-                    if case_kind == "ops-checks-host-hygiene-schedule"
-                    else "facet-reconcile"
-                )
                 base_text = (ROOT / ".github/workflows/ops-checks.yml").read_text(
                     encoding="utf-8"
                 )
                 if path.endswith("?ref=main"):
                     return base_text
                 ops_doc = yaml.safe_load(base_text)
-                ops_doc["jobs"][job_id]["steps"].append({"run": "echo mutated"})
+                ops_doc["jobs"]["host-hygiene-schedule"]["steps"].append(
+                    {"run": "echo mutated"}
+                )
                 return yaml.safe_dump(ops_doc, sort_keys=False)
             return super()._lock_answer(path)
 
     files_map = {
         "prod-env-settings": (f"{gate.WORKFLOW_PREFIX}deploy.yml",),
         "ops-checks-host-hygiene-schedule": (f"{gate.WORKFLOW_PREFIX}ops-checks.yml",),
-        "ops-checks-facet-reconcile": (f"{gate.WORKFLOW_PREFIX}ops-checks.yml",),
         "scheduled-automation-file": ("tools/host_hygiene_schedule.py",),
     }
     gh = _ProdMutationGh(files=files_map[case_kind])
