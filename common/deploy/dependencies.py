@@ -253,20 +253,27 @@ def match_changed_services(
 
 
 def autodeploy_violations(composes, allowlist: set[str] | None = None) -> list[str]:
-    """Names of composes with Dokploy `autoDeploy=true` that are not allowlisted.
+    """Names of composes with Dokploy `autoDeploy=true` or unreadable `autoDeploy` not allowlisted.
 
     Necessity guard: IaC (the iac-runner) must be the single deploy trigger, so
     Dokploy's native autoDeploy must be off everywhere except an explicit
-    allowlist of services intentionally left on Dokploy-native deploy.
+    allowlist of services intentionally left on Dokploy-native deploy. Missing or
+    ``None`` ``autoDeploy`` fails closed as ``"<name> (autoDeploy unreadable)"``.
 
     `composes`: iterable of dicts with at least `name` and `autoDeploy`.
     """
     allow = allowlist or set()
-    return sorted(
-        c.get("name", "<unknown>")
-        for c in composes
-        if c.get("autoDeploy") and c.get("name") not in allow
-    )
+    violations: list[str] = []
+    for c in composes:
+        raw_name = c.get("name")
+        if raw_name in allow:
+            continue
+        name = raw_name if raw_name is not None else "<unknown>"
+        if "autoDeploy" not in c or c.get("autoDeploy") is None:
+            violations.append(f"{name} (autoDeploy unreadable)")
+        elif c.get("autoDeploy"):
+            violations.append(name)
+    return sorted(violations)
 
 
 # --- Observability -----------------------------------------------------------

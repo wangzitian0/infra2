@@ -281,5 +281,13 @@ def test_ops_checks_scheduled_app_audit_shares_staging_train_mutex() -> None:
         eval_group("workflow_dispatch", task="scheduled-app-audit")
         == "iac-input-reconcile-main"
     )
+    assert (
+        eval_group("workflow_dispatch", task="deploy-guard-audit")
+        == "iac-input-reconcile-main"
+    )
+    assert eval_group("workflow_dispatch", task="all") == "iac-input-reconcile-main"
     assert eval_group("schedule", "37 2 * * *") == "infra2-scheduled-app-audit"
-    assert eval_group("workflow_dispatch", task="all") == "ops-checks-all"
+    assert (
+        eval_group("workflow_dispatch", task="facet-reconcile")
+        == "ops-checks-facet-reconcile"
+    )

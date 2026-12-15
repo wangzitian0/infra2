@@ -10,22 +10,30 @@ from common.console import header, success, error, info, console, warning
 from common.deploy.dokploy_client import get_dokploy
 
 
-# Services intentionally left on Dokploy-native autoDeploy because they are NOT
-# managed by the iac-runner. Every iac-managed compose must be OFF so the
-# iac-runner (content config-hash gate) is the single deploy trigger.
-AUTODEPLOY_ALLOWLIST = {
-    "1password-connect",
-    "vault",
-}
+# Every compose (including bootstrap services) must have Dokploy-native autoDeploy=false
+# so the iac-runner (content config-hash gate) is the single deploy trigger.
+AUTODEPLOY_ALLOWLIST: set[str] = set()
+
+
+def _hydrate_compose(client, compose: dict) -> dict:
+    """Fetch full compose details when project.all omits or nulls autoDeploy."""
+    if "autoDeploy" in compose and compose.get("autoDeploy") is not None:
+        return compose
+    cid = compose.get("composeId")
+    get_compose = getattr(client, "get_compose", None)
+    if cid and callable(get_compose):
+        full = get_compose(cid)
+        if isinstance(full, dict):
+            return {**compose, **full}
+    return compose
 
 
 @task(name="audit-autodeploy")
 def audit_autodeploy(c, host: str | None = None):
-    """Fail if any compose has Dokploy autoDeploy=true outside the allowlist.
+    """Fail if any compose has Dokploy autoDeploy=true (or unreadable) outside the allowlist.
 
     Necessity guard for single-source deploys: the iac-runner must be the only
-    trigger, so Dokploy-native autoDeploy must be off on every iac-managed
-    compose.
+    trigger, so Dokploy-native autoDeploy must be off on every compose.
     """
     from invoke.exceptions import Exit
 
@@ -34,7 +42,7 @@ def audit_autodeploy(c, host: str | None = None):
     header("Dokploy autoDeploy audit", "IaC must be the single deploy trigger")
     client = get_dokploy(host=host)
     composes = [
-        compose
+        _hydrate_compose(client, compose)
         for project in client.list_projects()
         for env in project.get("environments", [])
         for compose in env.get("compose", [])
