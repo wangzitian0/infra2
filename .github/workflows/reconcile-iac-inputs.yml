@@ -225,9 +225,12 @@ jobs:
       INTERNAL_DOMAIN: ${{ vars.INTERNAL_DOMAIN || 'zitian.party' }}
       SIGNOZ_API_KEY: ${{ secrets.SIGNOZ_API_KEY }}
       # HOOK_RUNNER_SECRET_NAMES in common/deploy/app_contract.py names these secrets (#1534).
+      # Gated `operation` supplies both preview walk secrets and prod-only readonly smoke secrets.
       TA_EMAIL: ${{ secrets.TA_EMAIL }}
       TA_MEMBER_EMAIL: ${{ secrets.TA_MEMBER_EMAIL }}
       TA_PASSWORD: ${{ secrets.TA_PASSWORD }}
+      PROD_SMOKE_EMAIL: ${{ secrets.PROD_SMOKE_EMAIL }}
+      PROD_SMOKE_PASSWORD: ${{ secrets.PROD_SMOKE_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

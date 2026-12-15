@@ -19,7 +19,7 @@ import httpx
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
 from common.deploy import schema_gate
-from common.deploy.app_contract import APP_SOURCES, HOOK_RUNNER_SECRET_NAMES
+from common.deploy.app_contract import APP_SOURCES, PREVIEW_WALK_SECRET_NAMES
 from common.deploy.compose_compile import SOURCE_RAW, load_stack
 from common.deploy.compose_lock import compose_write_lock
 from common.deploy.contract import service_spec
@@ -65,7 +65,7 @@ class PreviewSlotOptions:
     wait: bool = True
     health_timeout: int = 600
     health_interval: int = 10
-    # The walk accounts of a Preview check (#2321): names of HOOK_RUNNER_SECRET_NAMES only.
+    # The walk accounts of a Preview check (#2321): names of PREVIEW_WALK_SECRET_NAMES only.
     walk_env: tuple[tuple[str, str], ...] = ()
 
 
@@ -464,7 +464,7 @@ def execute_preview_up(
     env_vars.update(
         (name, value)
         for name, value in opt.walk_env
-        if name in HOOK_RUNNER_SECRET_NAMES and value
+        if name in PREVIEW_WALK_SECRET_NAMES and value
     )
 
     source_type, source_fields = _preview_source(config, opt, dep)
