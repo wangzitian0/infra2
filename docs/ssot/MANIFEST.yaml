@@ -161,6 +161,11 @@ entries:
       - todo_v4_15/todo_v4_15/10.app/env.manifest.json
       - todo_v4_15/todo_v4_15/observability/dashboard.json
       - todo_v4_15/todo_v4_15/observability/alert_rules.json
+      - todo_v4_16/todo_v4_16/10.app/compose.yaml
+      - todo_v4_16/todo_v4_16/10.app/deploy.py
+      - todo_v4_16/todo_v4_16/10.app/env.manifest.json
+      - todo_v4_16/todo_v4_16/observability/dashboard.json
+      - todo_v4_16/todo_v4_16/observability/alert_rules.json
       - common/deploy/canary_lines.py
       - common/observability/canary_verify.py
       - common/observability/signoz_queries.py

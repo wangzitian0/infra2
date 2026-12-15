@@ -7,7 +7,7 @@
 
 - Instances: [`db.platform_pg.md`](./db.platform_pg.md), [`db.redis.md`](./db.redis.md), [`db.clickhouse.md`](./db.clickhouse.md). Users of each instance: [`platform/README.md`](../../platform/README.md).
 - Credential flow to the app: [`db.vault-integration.md`](./db.vault-integration.md).
-- Database and user of a new service: `invoke --help service.onboard` (`common/core/service_onboard.py`).
+- Database and user of a new App: the App row in `harness/apps.yaml` (`stores.postgres: shared | own`). For `shared`, the deploy provisions the database and role (`Deployer._ensure_shared_stores` in `common/deploy/deployer.py`, `ensure_shared_postgres` in `common/deploy/shared_stores.py`).
 - Data directory of each environment: `common/deploy/deployer.py` (`Deployer.data_path_for_env`).
 - Proofs: `docs/ssot/MANIFEST.yaml`, key `db.overview`.
 
