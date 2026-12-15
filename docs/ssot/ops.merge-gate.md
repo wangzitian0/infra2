@@ -36,7 +36,6 @@ Parser: `VERIFICATION_HEADING` in `common/gate/evaluator.py`.
 - current: the gate also clears a rule-text file with a quoted owner instruction in the PR body; target: non-Self-Guard rule text needs no owner quote (Root section `Production reservation`, "Everything else is the agent's").
 - A change to `ci-gate-inventory.yaml` clears when the direction proof shows that it is tighter (`common/gate/self_governance.py`).
 - A mechanical rebase that keeps `HEAD^{tree}` keeps the approval when the PR body cites `approved: <sha>`.
-- `python -m tools.pr_merge_gate --replay M --json` shows the direction of a gate edit (`stricter`, `looser`, `equal` or `mixed`). The independent review quotes it.
 
 ## Production lock
 

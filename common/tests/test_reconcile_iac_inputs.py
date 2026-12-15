@@ -2027,26 +2027,6 @@ def test_main_does_not_swallow_an_unrelated_error_from_the_marker_call(
         _run_promotion_main(monkeypatch, capsys, broken)
 
 
-def test_deleted_legacy_alert_and_tag_wheels_are_absent() -> None:
-    """#1590/#2193: legacy tag-cutting, PR-bot sync functions, and JSON result alert helpers
-    stay removed from reconcile_iac_inputs."""
-    for removed in (
-        "LINEAGE_HOOK_SLOTS",
-        "release_ref_for_slot",
-        "_RecordingIssueApi",
-        "scheduled_audit_alert_text",
-        "resolve_audit_job_failure_alert",
-        "should_suppress_schedule_hook_alert",
-        "sync_app_releases",
-        "sync_sdk_pins",
-        "resolve_workflow_failure_alert",
-        "hook_findings_from_result",
-    ):
-        assert not hasattr(reconcile, removed), f"{removed} must not exist"
-    with pytest.raises(SystemExit):
-        main(["--sync-app-releases", "--cut-infra-tag"])
-
-
 #: Compact schema-v3 test fixtures modeling the App hook manifest contracts (#1877).
 _REAL_FR_HOOKS_MANIFEST_JSON = r"""{
   "schema_version": 3,

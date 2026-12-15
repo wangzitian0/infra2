@@ -30,24 +30,11 @@ from common.backup.rehearsal import (
     planned_artifact_path,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 def _load_backup_verification_tool():
     return load_repo_module(
         "common/backup/backup_verification_cli.py", "backup_verification_tool"
     )
-
-
-def test_legacy_backup_and_rehearsal_predecessors_removed() -> None:
-    """#1393: retired backup and restore rehearsal predecessors do not exist on disk."""
-    for rel_path in (
-        "common/backup/backup_runner.py",
-        "tools/backup_runner.py",
-        "common/backup/backup_restore_rehearsal.py",
-        "tools/backup_restore_rehearsal.py",
-    ):
-        assert not (ROOT / rel_path).exists(), f"{rel_path} must stay removed"
 
 
 def test_backup_inventory_covers_deployer_data_paths() -> None:

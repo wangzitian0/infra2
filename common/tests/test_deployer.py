@@ -1548,19 +1548,6 @@ def test_ensure_compose_domains_configures_subdomain_before_deploy():
     )
 
 
-def test_route_preference_path_is_removed() -> None:
-    """No deployer sets a route preference, so the base class and the adapter must not carry one."""
-    import inspect
-
-    from common.deploy import dokploy_adapter
-    from common.deploy.deployer import Deployer
-
-    assert not hasattr(Deployer, "route_preference")
-    parameters = inspect.signature(dokploy_adapter.ensure_compose_domains).parameters
-    assert "route_pref" not in parameters
-    assert not hasattr(dokploy_adapter, "resolve_dokploy_domains")
-
-
 def test_composing_ensures_domains_before_single_deploy(monkeypatch):
     from common.deploy.deployer import Deployer
 

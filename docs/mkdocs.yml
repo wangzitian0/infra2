@@ -7,9 +7,6 @@ repo_name: wangzitian0/infra2
 docs_dir: .
 site_dir: ../.site
 
-exclude_docs: |
-  README_template.md
-  ssot/template.md
 theme:
   name: material
   language: zh
@@ -59,7 +56,6 @@ nav:
           - Architecture: ssot/core.md
           - Environments: ssot/core.environments.md
           - Workspace Harness: ssot/core.harness.md
-          - Engineering: ssot/core.engineering.md
           - TrueAlpha Runtime: ssot/core.truealpha_runtime.md
       - Bootstrap:
           - No-Dep: ssot/bootstrap.nodep.md

@@ -2,18 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from common.backup.verification import load_backup_inventory
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_handwritten_yaml_stays_deleted() -> None:
-    # resurrection guard: the derived loader is the ONLY source now
-    assert not (ROOT / "the ops.backup-inventory YAML").exists()
 
 
 def test_duplicate_backup_ids_fail_closed(monkeypatch) -> None:

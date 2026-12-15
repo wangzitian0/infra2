@@ -38,7 +38,7 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 
 1. **Same head:** Checks, review, and merge must refer to the same `head SHA`. Old local results or stale reviews are not substitutes.
 2. **Merge Authority green:** Every applicable check marked `blocks_merge: true` in [`docs/ssot/ci-gate-inventory.yaml`](docs/ssot/ci-gate-inventory.yaml) must conclude success. Pending, failed, cancelled, unexpectedly skipped, or unreadable counts as unmet.
-3. **Review closure:** Weight unresolved findings by literal severity: high=1.0, middle=0.5, low=0.25, and unlabeled=middle. A total of at least 1.0 blocks merge. Let `pr_merge_gate` calculate it; do not estimate manually. Only a literal `severity: <level>` annotation defines severity; prose tone does not.
+3. **Review closure:** Unresolved review findings are weighted by literal `severity: <level>` tags per `SEVERITY_WEIGHTS` in `common/gate/types.py` (`>= 1.0` blocks merge; let `tools.pr_merge_gate` compute it).
 4. **Green must be current and actually reported:** Use `python -m tools.pr_merge_gate <n> --policy either --merge` rather than reading checks visually (Copilot review is optional and non-blocking). Exit codes: 0 ready (`--merge` runs); 1 wait; 2 production path (owner approval required); 3 review set (`review_required`) or action required; 4 could not evaluate (pull main or retry). When `review_required` is the only exit-3 reason, record an independent review of the head SHA and re-run `tools.pr_merge_gate`. A production path of rule 6 stops the merge whatever the exit code. Exit 2 or 3 for a non-main base means retarget the PR. Release code here is `tools/reconcile_iac_inputs.py`, `tools/deploy_v2.py`, and their imports.
 5. **Production reservation:** the Root section of that name is the only definition of what the owner decides. This repository also names as production: L1 bootstrap self-update, a runner rebuild (the `bootstrap` job of `deploy.yml`, whatever its `type` input), and the observability apply. `tools/pr_merge_gate.self_governing_files()` computes the gate's closure (`ops.merge-gate.md`).
 
@@ -63,7 +63,7 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 | Read architectural charter, Canary SDK role, and IaC layer boundaries | [`init.md`](init.md) |
 | Overall engineering overview and quick start | [`README.md`](README.md) |
 | Open a PR, decide merge readiness, or merge | [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.md) |
-| Write code or docs, or apply operating principles | [`docs/ssot/core.engineering.md`](docs/ssot/core.engineering.md) |
+| Read layer boundaries, Facet/watcher extension rules, or doc-generator contracts | [`docs/ssot/core.md`](docs/ssot/core.md) |
 | Find technical truth, architecture, or SOPs | [`docs/ssot/README.md`](docs/ssot/README.md), generated from `MANIFEST.yaml` |
 | Batch the Staging train, or read open production decisions | [`release-train`](.agents/skills/release-train/SKILL.md) |
 | Find the current task | The GitHub issues of this repository |

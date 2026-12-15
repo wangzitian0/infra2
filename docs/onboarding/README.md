@@ -18,7 +18,3 @@
 5. **[接入 SSO](./05.sso.md)** - Authentik OIDC
 6. **[监控和分析](./06.observability.md)** - SigNoz/OTel 接入与告警（含 [SigNoz 部署指南](./signoz.md)）
 7. **[新增服务 SOP](./07.new-service-sop.md)** - 新服务上线检查清单
-
-## ✍️ 文档维护
-
-- Templates: [docs/ssot/template.md](../ssot/template.md) for an SSOT topic, [docs/README_template.md](../README_template.md) for a directory README.
