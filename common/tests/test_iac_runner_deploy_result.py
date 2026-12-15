@@ -840,6 +840,17 @@ assert hasattr(tools.vault_audit, "self_refresh")
     assert result.returncode == 0, result.stderr
 
 
+def _patch_sync_subprocess(monkeypatch, sync_runner, fake_run) -> None:
+    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        sync_runner,
+        "_run_in_process_group",
+        lambda cmd, *, cwd, env, timeout: fake_run(
+            cmd, cwd=cwd, env=env, timeout=timeout
+        ),
+    )
+
+
 def test_run_invoke_task_dispatches_sync_pipeline_directly_without_invoke(
     monkeypatch, tmp_path
 ) -> None:
@@ -857,7 +868,7 @@ def test_run_invoke_task_dispatches_sync_pipeline_directly_without_invoke(
         captured["kwargs"] = kwargs
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -894,7 +905,7 @@ def test_run_invoke_task_materializes_deploy_isolation_env(
         captured["kwargs"] = kwargs
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, env_name)
 
@@ -918,7 +929,7 @@ def test_run_invoke_task_propagates_exact_deploy_ref(monkeypatch, tmp_path) -> N
         captured["env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task(
         "postgres.sync", tmp_path, "staging", DEPLOY_SHA.upper()
@@ -959,7 +970,7 @@ def test_run_invoke_task_logs_safe_child_env(monkeypatch, tmp_path) -> None:
         captured["env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -1000,7 +1011,7 @@ def test_run_invoke_task_child_env_resolves_through_get_env(
         captured["env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
     sync_runner.run_invoke_task("postgres.sync", tmp_path, env_name)
 
     class _NoOnePasswordRead:
@@ -1052,7 +1063,7 @@ def test_run_invoke_task_keeps_existing_vault_root_token(monkeypatch, tmp_path) 
         captured["kwargs"] = kwargs
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -1105,7 +1116,7 @@ def test_run_invoke_task_logs_in_with_approle(monkeypatch, tmp_path) -> None:
         captured["invoke_env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -1145,7 +1156,7 @@ def test_run_invoke_task_drops_vault_app_token_fallback(monkeypatch, tmp_path) -
         captured["invoke_env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -1199,7 +1210,7 @@ def test_run_invoke_task_approle_login_edge_cases_yield_no_root_token(
         captured["invoke_env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
     assert "VAULT_ROOT_TOKEN" not in captured["invoke_env"]
@@ -1226,7 +1237,7 @@ def test_run_invoke_task_does_not_resolve_vault_root_token_from_1password(
         captured["invoke_env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
 
     result = sync_runner.run_invoke_task("postgres.sync", tmp_path, "staging")
 
@@ -2267,7 +2278,7 @@ def test_run_sync_pipeline_spec_passes_env_and_executes_module(
         captured["env"] = kwargs["env"]
         return types.SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
     spec = {
         "mode": "fixed",
         "action": "up",
@@ -2721,7 +2732,7 @@ def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
         seen_timeouts.append(kwargs["timeout"])
         return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
-    monkeypatch.setattr(sync_runner.subprocess, "run", fake_run)
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
     spec = {
         "mode": "fixed",
         "action": "up",
@@ -2732,6 +2743,209 @@ def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
     res = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")
     assert res["success"] is True
     assert seen_timeouts == [3420]
+
+
+@pytest.mark.parametrize("bad_timeout", [True, False, 0, -5, "900", 1.5])
+def test_deploy_rejects_invalid_deploy_timeout_with_400(
+    monkeypatch, bad_timeout
+) -> None:
+    _load_module("sync_runner", IAC_RUNNER / "sync_runner.py", monkeypatch)
+    monkeypatch.setenv("WEBHOOK_SECRET", "test-webhook-secret")
+    webhook_server = _load_module(
+        "webhook_server_bad_timeout_under_test",
+        IAC_RUNNER / "webhook_server.py",
+        monkeypatch,
+    )
+    body, status_code = _post_signed(
+        webhook_server,
+        "/deploy",
+        {
+            "env": "staging",
+            "ref": DEPLOY_SHA,
+            "wait": True,
+            "triggered_by": "deploy_v2",
+            "services": ["truealpha/data_engine"],
+            "deploy_timeout": bad_timeout,
+        },
+        monkeypatch,
+    )
+    assert status_code == 400
+    assert "deploy_timeout" in body["error"]
+
+
+def test_deploy_forwards_deploy_timeout_without_changing_deployment_key(
+    monkeypatch,
+) -> None:
+    sync_runner = _load_module(
+        "sync_runner", IAC_RUNNER / "sync_runner.py", monkeypatch
+    )
+    monkeypatch.setenv("WEBHOOK_SECRET", "test-webhook-secret")
+    webhook_server = _load_module(
+        "webhook_server_timeout_forward_under_test",
+        IAC_RUNNER / "webhook_server.py",
+        monkeypatch,
+    )
+    calls: list[dict] = []
+
+    def fake_sync(env, ref, triggered_by, services=None, **kwargs):
+        calls.append({"env": env, "ref": ref, "services": services, "kwargs": kwargs})
+        return sync_runner.SyncResult(
+            env=env,
+            ref=ref,
+            requested_services=list(services or []),
+            results=[
+                sync_runner.ServiceSyncResult(
+                    service="truealpha/data_engine",
+                    task="data_engine.sync",
+                    success=True,
+                )
+            ],
+        )
+
+    monkeypatch.setattr(sync_runner, "sync_services_by_version", fake_sync)
+    expected_id = webhook_server._deployment_id(
+        webhook_server._deployment_key("staging", DEPLOY_SHA, ["truealpha/data_engine"])
+    )
+    body, status_code = _post_signed(
+        webhook_server,
+        "/deploy",
+        {
+            "env": "staging",
+            "ref": DEPLOY_SHA,
+            "wait": True,
+            "triggered_by": "deploy_v2",
+            "services": ["truealpha/data_engine"],
+            "deploy_timeout": 1800,
+        },
+        monkeypatch,
+    )
+    assert status_code == 200
+    assert body["deployment_id"] == expected_id
+    assert calls[0]["kwargs"] == {"deploy_timeout": 1800}
+
+    status_body, status_code = _post_signed(
+        webhook_server,
+        "/deploy/status",
+        {
+            "env": "staging",
+            "ref": DEPLOY_SHA,
+            "triggered_by": "deploy_v2",
+            "services": ["truealpha/data_engine"],
+            "deployment_id": expected_id,
+        },
+        monkeypatch,
+    )
+    assert status_code == 200
+    assert status_body["deployment_id"] == expected_id
+
+
+def test_run_invoke_task_honors_deploy_timeout_and_caps_at_3600(
+    monkeypatch, tmp_path
+) -> None:
+    sync_runner = _load_module(
+        "sync_runner_invoke_timeout_under_test",
+        IAC_RUNNER / "sync_runner.py",
+        monkeypatch,
+    )
+    seen_timeouts: list[int] = []
+
+    def fake_run(args, **kwargs):
+        if args[:3] == ["vault", "write", "-format=json"]:
+            return types.SimpleNamespace(
+                returncode=0, stdout='{"auth": {"client_token": "t"}}', stderr=""
+            )
+        seen_timeouts.append(kwargs["timeout"])
+        return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    _patch_sync_subprocess(monkeypatch, sync_runner, fake_run)
+    assert sync_runner.run_invoke_task(
+        "truealpha.data_engine.sync", tmp_path, "staging", deploy_timeout=1800
+    )["success"]
+    assert sync_runner.run_invoke_task(
+        "truealpha.data_engine.sync", tmp_path, "staging", deploy_timeout=5000
+    )["success"]
+    assert sync_runner.run_invoke_task(
+        "truealpha.data_engine.sync", tmp_path, "staging", deploy_timeout=120
+    )["success"]
+    assert seen_timeouts == [1920, 3600, sync_runner.DEPLOY_TIMEOUT]
+
+
+def test_run_in_process_group_kills_entire_group_on_timeout(
+    monkeypatch, tmp_path
+) -> None:
+    import os
+    import signal
+
+    sync_runner = _load_module(
+        "sync_runner_killpg_under_test",
+        IAC_RUNNER / "sync_runner.py",
+        monkeypatch,
+    )
+    pid_file = tmp_path / "child.pid"
+    script = (
+        "import os, pathlib, subprocess, sys, time; "
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid)); "
+        "time.sleep(30)"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        sync_runner._run_in_process_group(
+            [sys.executable, "-c", script],
+            cwd=tmp_path,
+            env=dict(os.environ),
+            timeout=1,
+        )
+    assert pid_file.exists()
+    grandchild_pid = int(pid_file.read_text().strip())
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(grandchild_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(grandchild_pid, signal.SIGKILL)
+        raise AssertionError(
+            f"grandchild {grandchild_pid} survived process-group SIGKILL"
+        )
+
+
+def test_run_in_process_group_handles_process_lookup_error_on_timeout(
+    monkeypatch, tmp_path
+) -> None:
+    import signal
+
+    sync_runner = _load_module(
+        "sync_runner_killpg_race_under_test",
+        IAC_RUNNER / "sync_runner.py",
+        monkeypatch,
+    )
+    communicate_calls: list[int | None] = []
+    killpg_calls: list[tuple[int, int]] = []
+
+    class FakePopen:
+        def __init__(self, *args, **kwargs):
+            self.pid = 424242
+            self.returncode = -9
+            assert kwargs["start_new_session"] is True
+
+        def communicate(self, timeout=None):
+            communicate_calls.append(timeout)
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["fake"], timeout)
+            return ("", "")
+
+    def fake_killpg(pid, sig):
+        killpg_calls.append((pid, sig))
+        raise ProcessLookupError("already exited")
+
+    monkeypatch.setattr(sync_runner.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(sync_runner.os, "killpg", fake_killpg)
+    with pytest.raises(subprocess.TimeoutExpired):
+        sync_runner._run_in_process_group(["fake"], cwd=tmp_path, env={}, timeout=5)
+    assert killpg_calls == [(424242, signal.SIGKILL)]
+    assert communicate_calls == [5, None]
 
 
 @pytest.mark.parametrize("target_env", ["staging", "production"])

@@ -613,16 +613,23 @@ def _version_kwargs(version_ref: str | None) -> dict:
     return {"version_ref": version_ref} if version_ref else {}
 
 
+def _timeout_kwargs(deploy_timeout: int | None) -> dict[str, int]:
+    """Only a set deploy_timeout travels as a kwarg, preserving legacy 4-arg fakes."""
+    return {"deploy_timeout": deploy_timeout} if deploy_timeout is not None else {}
+
+
 def _deployment_target(
     version_ref: str | None,
     action: str | None = None,
     sync_spec: Mapping[str, Any] | None = None,
+    deploy_timeout: int | None = None,
 ):
-    """The thread target: _run_deployment itself when no version_ref/action/sync_spec is set."""
+    """The thread target: _run_deployment itself when no optional kwargs are set."""
     kwargs = {
         **_version_kwargs(version_ref),
         **_action_kwargs(action),
         **_sync_spec_kwargs(sync_spec),
+        **_timeout_kwargs(deploy_timeout),
     }
     if not kwargs:
         return _run_deployment
@@ -637,6 +644,7 @@ def _run_deployment(
     version_ref: str | None = None,
     action: str = "sync",
     sync_spec: Mapping[str, Any] | None = None,
+    deploy_timeout: int | None = None,
 ) -> None:
     key = _deployment_key(env, ref, services, version_ref, action, sync_spec=sync_spec)
     response: dict | None = None
@@ -647,6 +655,7 @@ def _run_deployment(
             **_version_kwargs(version_ref),
             **_action_kwargs(action),
             **_sync_spec_kwargs(sync_spec),
+            **_timeout_kwargs(deploy_timeout),
         }
         result = (
             sync_services_by_version(env, ref, triggered_by, services, **extra)
@@ -789,6 +798,7 @@ class DeployRequest(BaseModel):
     services: List[str] | None = None
     version_ref: str | None = None
     action: str | None = "sync"
+    deploy_timeout: int | None = None
     model_config = ConfigDict(extra="allow")
 
 
@@ -1162,10 +1172,18 @@ def _process_deploy_request(
         )
     except ValueError as exc:
         return {"error": str(exc)}, 400
+    deploy_timeout = payload.get("deploy_timeout")
+    if deploy_timeout is not None and (
+        isinstance(deploy_timeout, bool)
+        or not isinstance(deploy_timeout, int)
+        or deploy_timeout <= 0
+    ):
+        return {"error": "deploy_timeout must be a positive integer"}, 400
     logger.info(
         f"Deployment: {ref} to {env} by {triggered_by}"
         + (f" (version_ref {version_ref})" if version_ref else "")
         + (f" (action {action})" if action != "sync" else "")
+        + (f" (deploy_timeout {deploy_timeout}s)" if deploy_timeout is not None else "")
     )
 
     if wait:
@@ -1201,6 +1219,7 @@ def _process_deploy_request(
             **_version_kwargs(version_ref),
             **_action_kwargs(action),
             **_sync_spec_kwargs(sync_spec),
+            **_timeout_kwargs(deploy_timeout),
         )
         with _deploy_state_lock:
             response = _recent_result(key) or {
@@ -1237,12 +1256,22 @@ def _process_deploy_request(
 
     if services is not None:
         thread = threading.Thread(
-            target=_deployment_target(version_ref, action, sync_spec=sync_spec),
+            target=_deployment_target(
+                version_ref,
+                action,
+                sync_spec=sync_spec,
+                deploy_timeout=deploy_timeout,
+            ),
             args=(env, ref, triggered_by, services),
         )
     else:
         thread = threading.Thread(
-            target=_deployment_target(version_ref, action, sync_spec=sync_spec),
+            target=_deployment_target(
+                version_ref,
+                action,
+                sync_spec=sync_spec,
+                deploy_timeout=deploy_timeout,
+            ),
             args=(env, ref, triggered_by),
         )
     thread.daemon = True

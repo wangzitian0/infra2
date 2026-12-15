@@ -403,7 +403,8 @@ class DataEngineDeployer(Deployer):
         # failed Result (review on #645); both shapes become the same fail-closed string.
         try:
             pulled = remote(
-                f"docker image inspect {expected_image} >/dev/null 2>&1 || docker pull -q {expected_image}",
+                f"docker image inspect {expected_image} >/dev/null 2>&1 || "
+                f"timeout -k 10 {cls.PULL_DEADLINE_SECONDS} docker pull -q {expected_image}",
                 timeout=cls.PULL_DEADLINE_SECONDS,
             )
         except CommandTimedOut as timed_out:

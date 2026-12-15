@@ -671,11 +671,11 @@ def test_the_workflow_reads_the_table_at_the_workflow_ref_and_builds_the_resolve
     assert len(builds) == 2
     for run in builds:
         assert '-f "src/$DOCKERFILE"' in run and '"src/$CONTEXT"' in run
-        assert '--cache-from "type=gha,scope=$CACHE_SCOPE"' in run
+        assert '--cache-from "type=registry,ref=${IMAGE%:*}:buildcache"' in run
     [push] = [run for run in builds if " --push " in run]
     assert 'state="$(bash scripts/ghcr_tag_state.sh "$IMAGE")"' in push
     assert push.index("ghcr_tag_state.sh") < push.index("docker buildx build")
-    assert '--cache-to "type=gha,scope=$CACHE_SCOPE,mode=max"' in push
+    assert '--cache-to "type=registry,ref=${IMAGE%:*}:buildcache,mode=max"' in push
     [check] = [
         s
         for s in publish["steps"]
@@ -684,6 +684,10 @@ def test_the_workflow_reads_the_table_at_the_workflow_ref_and_builds_the_resolve
     assert check["if"] == "matrix.kind == 'check'"
     assert "--cache-to" not in check["run"]
     assert publish["env"]["SHA"] == "${{ needs.matrix.outputs.sha }}"
+    workflow_text = WORKFLOW.read_text()
+    assert "type=gha" not in workflow_text
+    assert "CACHE_SCOPE" not in workflow_text
+    assert "ghaction-github-runtime" not in workflow_text
 
 
 # --- the matrix for a manual run and a pull request -------------------------------------

@@ -180,7 +180,7 @@ def test_invoke_task_runs_with_the_ref_env_interpreter(
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(runner.subprocess, "run", record)
+    monkeypatch.setattr(runner, "_run_in_process_group", record)
     monkeypatch.setattr(runner, "resolve_vault_token", lambda _env: None)
     runner.run_invoke_task(
         "redis.sync", tmp_path, "staging", python="/ref-envs/abc/bin/python"
