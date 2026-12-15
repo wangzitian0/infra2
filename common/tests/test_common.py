@@ -153,7 +153,9 @@ def test_portal_subdomain_matches_compose_host():
     from pathlib import Path
     from common.core.environ import SERVICE_SUBDOMAINS
 
-    portal_compose = Path(__file__).resolve().parents[2] / "platform/21.portal/compose.yaml"
+    portal_compose = (
+        Path(__file__).resolve().parents[2] / "platform/21.portal/compose.yaml"
+    )
     hosts = set(
         re.findall(
             r"Host\(`([a-z0-9-]+)\$\{ENV_DOMAIN_SUFFIX\}",

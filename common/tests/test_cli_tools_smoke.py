@@ -83,7 +83,11 @@ def test_local_init_status_reads_vault_root_token_item(monkeypatch) -> None:
 
         def get(self, field: str) -> str:
             calls.append((self.item, field))
-            return "tok" if (self.item, field) == ("bootstrap/vault/Root Token", "Root Token") else ""
+            return (
+                "tok"
+                if (self.item, field) == ("bootstrap/vault/Root Token", "Root Token")
+                else ""
+            )
 
     monkeypatch.setattr("common.security.store.OpSecrets", FakeOpSecrets)
     local_init.phase.body(None)
