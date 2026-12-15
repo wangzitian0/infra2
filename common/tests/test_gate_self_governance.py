@@ -66,7 +66,11 @@ MUST_BE_GOVERNED = (
     # scheduled host-mutating automation run by ops-checks.yml (#1127 / #1147, #1823 Step 4.3)
     "tools/host_hygiene_schedule.py",
     "common/deploy/host_hygiene_schedule.py",
+    "bootstrap/01.dokploy_install/host_guard/quarantine_purge.py",
     "common/tests/test_host_hygiene_schedule.py",
+    # release dispatch & deploy entrypoints (#2064)
+    "tools/deploy_v2.py",
+    "tools/reconcile_iac_inputs.py",
     # rule texts: no code opens them, so the closure lists them
     *gate.RULE_TEXT_FILES,
 )
@@ -198,7 +202,6 @@ UNRELATED = (
     "common/probe_specs.py",
     "docs/x.py",
     "e2e_regressions/conftest.py",
-    "tools/deploy_v2.py",
     "docs/pyproject.toml",
     # pytest reads settings for common/tests only from the root, common/, common/tests/
     "e2e_regressions/pytest.ini",
@@ -231,13 +234,13 @@ ORDINARY_PATHS = (
     "tools/lint_compose_resource_limits.py",
     "tools/delivery_board.py",
     "tools/service_identity_audit.py",
-    "common/alerting/__init__.py",
+    "platform/02.redis/.env.example",
     "common/common.py",
     "common/core/harness/status.py",
-    "common/deploy/dependencies.py",
-    "common/deploy/v2.py",
-    "common/deploy/app_contract.py",
-    "common/observability/openpanel.py",
+    "platform/10.authentik/README.md",
+    "platform/21.portal/README.md",
+    "platform/24.openpanel/README.md",
+    "bootstrap/01.dokploy_install/README.md",
     "common/observability/watchers/__init__.py",
     "platform/01.postgres/.env.example",
     "platform/03.clickhouse/config.xml",

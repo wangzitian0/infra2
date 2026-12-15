@@ -765,7 +765,7 @@ def test_behind_within_24h_merges_without_rebase_and_over_24h_blocks():
     )
     assert fresh.ready, fresh.reasons
 
-    # Over 24h behind fails closed with ACT (exit 3).
+    # Over 24h behind fails closed unless MERGEABLE, full file list, and strictly disjoint.
     stale_behind = gate.evaluate(
         _facts(
             merge_state="BEHIND",
@@ -775,6 +775,31 @@ def test_behind_within_24h_merges_without_rebase_and_over_24h_blocks():
     )
     assert not stale_behind.ready and stale_behind.exit_code == 3
     assert any("24h conflict-free window" in r for r in stale_behind.reasons)
+
+    # Disjoint + MERGEABLE + complete file list passes even > 24h behind (#2187).
+    disjoint_stale = gate.evaluate(
+        _facts(
+            mergeable="MERGEABLE",
+            merge_state="BEHIND",
+            first_behind_at=NOW - 86401,
+            base_changed_files=("docs/unrelated.md",),
+        ),
+        now=NOW,
+    )
+    assert disjoint_stale.ready, disjoint_stale.reasons
+
+    # Overlapping base edits over 24h still fail closed even when MERGEABLE.
+    overlap_stale = gate.evaluate(
+        _facts(
+            mergeable="MERGEABLE",
+            merge_state="BEHIND",
+            first_behind_at=NOW - 86401,
+            base_changed_files=("common/probe_specs.py",),
+        ),
+        now=NOW,
+    )
+    assert not overlap_stale.ready and overlap_stale.exit_code == 3
+    assert any("24h conflict-free window" in r for r in overlap_stale.reasons)
 
     # BEHIND with unreadable divergence timestamp fails closed with ACT.
     unverified_behind = gate.evaluate(
@@ -2582,6 +2607,7 @@ def test_a_lock_failure_on_an_ordinary_pr_adds_nothing():
 
 # --- #1138 F10: the gate reads the production lock on every run ----------------------
 
+ORDINARY_CODE = ("common/probe_specs.py",)
 RELEASE_CODE = ("tools/deploy_v2.py",)
 LOCK_VERIFIED_LINE = (
     "production lock verified (reviewer, admin bypass off, policies main and v*, "
@@ -2596,21 +2622,24 @@ def _printed(capsys) -> str:
 
 
 def test_a_release_code_pr_reports_a_verified_lock(capsys):
-    # Release code (e.g. deployer.py) is non-self-governing, so it reports a verified lock
-    # and clears immediately without a 12-minute quiet period.
-    gh = _Gh(files=RELEASE_CODE)
-    assert gate.main(["704"], gh=gh, now=lambda: READY_AT - 1) == 0
+    # Non-self-governing code clears immediately without a 12-minute quiet period.
+    gh_ord = _Gh(files=ORDINARY_CODE)
+    assert gate.main(["704"], gh=gh_ord, now=lambda: READY_AT - 1) == 0
     ready = _printed(capsys)
     assert "mergeable under standing authority" in ready
     assert (
         f"no path that needs the owner; {LOCK_VERIFIED_LINE} | lock_state=verified"
         in ready
     )
+    # #2064: release code (tools/deploy_v2.py) is in self_governing_files() and waits
+    # out the 12m quiet period before clearing with verified lock + review.
+    assert gate.main(["704"], gh=_Gh(files=RELEASE_CODE), now=lambda: READY_AT - 1) == 1
+    assert gate.main(["704"], gh=_Gh(files=RELEASE_CODE), now=lambda: READY_AT) == 0
 
 
 def test_a_release_code_pr_reports_an_unverified_lock_and_keeps_its_exit_code(capsys):
     for lock in ("holds", "unreadable"):
-        gh = _Gh(files=RELEASE_CODE, lock=lock)
+        gh = _Gh(files=ORDINARY_CODE, lock=lock)
         assert gate.main(["704"], gh=gh, now=lambda: READY_AT) == 0, lock
     out = _printed(capsys)
     assert (
@@ -2618,6 +2647,20 @@ def test_a_release_code_pr_reports_an_unverified_lock_and_keeps_its_exit_code(ca
     )
     assert "cannot list the workflow files at feedfac" in out
     assert out.count(LOCK_VERIFIED_LINE) == 1  # from the "holds" run only
+    # Release code with a verified lock clears (exit 0), while an unreadable/broken lock
+    # holds for the owner (exit 2, AGENTS.md Rule 6).
+    assert (
+        gate.main(
+            ["704"], gh=_Gh(files=RELEASE_CODE, lock="holds"), now=lambda: READY_AT
+        )
+        == 0
+    )
+    assert (
+        gate.main(
+            ["704"], gh=_Gh(files=RELEASE_CODE, lock="unreadable"), now=lambda: READY_AT
+        )
+        == 2
+    )
 
 
 def test_the_json_verdict_carries_the_lock(capsys):
@@ -2627,7 +2670,7 @@ def test_the_json_verdict_carries_the_lock(capsys):
     )
     doc = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert doc["lock_verified"] is True and doc["lock_failures"] == []
-    gh = _Gh(files=RELEASE_CODE, lock="unreadable")
+    gh = _Gh(files=ORDINARY_CODE, lock="unreadable")
     assert gate.main(["704", "--json"], gh=gh, now=lambda: READY_AT) == 0
     doc = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert doc["lock_verified"] is False and len(doc["lock_failures"]) == 2
@@ -2703,7 +2746,9 @@ def test_the_lock_line_names_each_state():
 
 def test_an_unverified_lock_alone_changes_no_verdict():
     for lock in (None, (), ("no required reviewer",)):
-        verdict = gate.evaluate(_green(files=RELEASE_CODE, lock_failures=lock), now=NOW)
+        verdict = gate.evaluate(
+            _green(files=ORDINARY_CODE, lock_failures=lock), now=NOW
+        )
         assert verdict.ready and verdict.exit_code == 0, (lock, verdict.reasons)
 
 
@@ -3132,14 +3177,14 @@ def _states(argv, gh, capsys) -> tuple[int, str, str]:
         (["704"], lambda: _Gh(files=RELEASE_CODE), 0, "verified", "contract holds"),
         (
             ["704"],
-            lambda: _Gh(files=RELEASE_CODE, lock="unreadable"),
+            lambda: _Gh(files=ORDINARY_CODE, lock="unreadable"),
             0,
             "not_verified",
             "could not be read",
         ),
         (
             ["704"],
-            lambda: _Gh(files=RELEASE_CODE, state="MERGED"),
+            lambda: _Gh(files=ORDINARY_CODE, state="MERGED"),
             3,
             "not_read",
             "the lock is read only for an open PR of this repository",

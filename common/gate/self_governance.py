@@ -85,6 +85,12 @@ PACKAGE_FILES = ("common/__init__.py", "tools/__init__.py")
 SCHEDULED_AUTOMATION_FILES = (
     "tools/host_hygiene_schedule.py",
     "common/deploy/host_hygiene_schedule.py",
+    "bootstrap/01.dokploy_install/host_guard/quarantine_purge.py",
+)
+# Release dispatch & deploy entrypoints tracked in the review-set closure (#2064, AGENTS.md Gate Rule 4).
+RELEASE_CODE_FILES = (
+    "tools/deploy_v2.py",
+    "tools/reconcile_iac_inputs.py",
 )
 
 # pytest runs each conftest.py on the way to a test. One in common/tests can switch off
@@ -156,8 +162,9 @@ def self_governing_files() -> frozenset[str]:
     """Everything a change to which would let this gate judge its own rewrite."""
     root = _get_root()
     seed = "tools/pr_merge_gate.py"
-    closure = {seed}
-    frontier = {seed}
+    seeds = {seed, *(f for f in RELEASE_CODE_FILES if (root / f).is_file())}
+    closure = set(seeds)
+    frontier = set(seeds)
     while frontier:
         nxt: set[str] = set()
         for member in frontier:

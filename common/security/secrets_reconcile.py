@@ -78,16 +78,13 @@ def over_privileged(
 
 def _not_yet_in_production_ids() -> frozenset[str]:
     """Service IDs whose deploy.py marks ``not_yet_in_production = True``."""
-    try:
-        from common.core.registry import service_attrs
+    from common.core.registry import service_attrs
 
-        return frozenset(
-            service_id
-            for service_id, meta in service_attrs().items()
-            if meta.not_yet_in_production
-        )
-    except Exception:
-        return frozenset()
+    return frozenset(
+        service_id
+        for service_id, meta in service_attrs().items()
+        if meta.not_yet_in_production
+    )
 
 
 def _error_row(service: Service, env: str, error: Exception | str) -> dict[str, object]:

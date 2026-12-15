@@ -2361,3 +2361,56 @@ def test_legacy_public_ingress_service_resolves_newest_canary_without_deploy_imp
         encoding="utf-8",
     )
     assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_15/app"
+
+
+def test_junit_findings_from_xml_splits_failures_and_falls_back(
+    tmp_path: Path, step_env
+) -> None:
+    """#2458: failed smoke tests produce distinct finding keys while missing XML falls back."""
+    from common.observability import page_dedup
+
+    xml_path = tmp_path / "smoke.xml"
+    xml_path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<testsuites><testsuite tests='3' failures='2'>\n"
+        '  <testcase classname="tests.apps.test_portal_sso" name="test_portal_login">'
+        '<failure message="502 Bad Gateway">trace</failure></testcase>\n'
+        '  <testcase classname="tests.apps.test_health" name="test_ok"/>\n'
+        '  <testcase classname="tests.apps.test_dns" name="test_tls">'
+        '<error message="cert mismatch">trace</error></testcase>\n'
+        "</testsuite></testsuites>\n",
+        encoding="utf-8",
+    )
+    findings = page_dedup.junit_findings_from_xml(xml_path, prefix="prod.e2e-smoke")
+    assert [f.key for f in findings] == [
+        "prod.e2e-smoke:tests.apps.test_portal_sso.test_portal_login",
+        "prod.e2e-smoke:tests.apps.test_dns.test_tls",
+    ]
+    assert findings[0].line == "502 Bad Gateway"
+    assert page_dedup.junit_findings_from_xml(tmp_path / "missing.xml") == []
+
+    api, _, _ = step_env
+    rc = page_dedup.main(
+        [
+            "alert",
+            "--no-feishu",
+            "--job",
+            "e2e-regressions-smoke",
+            "--label",
+            "生产 e2e 冒烟",
+            "--junit-xml",
+            str(xml_path),
+            "--finding-prefix",
+            "prod.e2e-smoke",
+            "--finding",
+            "prod.e2e-smoke=fallback",
+        ]
+    )
+    assert rc == 0
+    issue = next(iter(api.issues.values()))
+    marker = page_dedup.parse_marker(issue["body"], "e2e-regressions-smoke")
+    assert marker is not None
+    assert marker.keys == (
+        "prod.e2e-smoke:tests.apps.test_dns.test_tls",
+        "prod.e2e-smoke:tests.apps.test_portal_sso.test_portal_login",
+    )

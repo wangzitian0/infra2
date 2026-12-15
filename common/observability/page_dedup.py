@@ -9,6 +9,7 @@ import json
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -1453,6 +1454,38 @@ def _stage_dedup_mode(
     return None
 
 
+def junit_findings_from_xml(
+    xml_path: str | Path, *, prefix: str = "prod.e2e-smoke"
+) -> list[Finding]:
+    """Extract per-testcase findings from a pytest JUnit XML report (#2458)."""
+    path = Path(xml_path)
+    if not path.is_file():
+        return []
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return []
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for tc in root.iter("testcase"):
+        failure = tc.find("failure")
+        if failure is None:
+            failure = tc.find("error")
+        if failure is None:
+            continue
+        classname = (tc.get("classname") or "").strip()
+        name = (tc.get("name") or "").strip() or "unknown"
+        ident = f"{classname}.{name}" if classname else name
+        key = f"{prefix}:{ident}" if prefix else ident
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_msg = (failure.get("message") or failure.text or "").strip()
+        summary = _BLANK.sub(" ", raw_msg).strip()[:160]
+        findings.append(Finding(key, summary or ident))
+    return findings
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1470,6 +1503,8 @@ def main(
     p_alert.add_argument("--preset", choices=_PRESET_CHOICES, default=None)
     p_alert.add_argument("--label", default="")
     p_alert.add_argument("--finding", action="append", default=[])
+    p_alert.add_argument("--junit-xml", default="")
+    p_alert.add_argument("--finding-prefix", default="")
     p_alert.add_argument("--message", default="")
     p_alert.add_argument("--detail", default="")
     p_alert.add_argument("--sticky-prefix", default="")
@@ -1537,14 +1572,33 @@ def main(
             )
         else:
             message = f"🚨 {args.label or args.job} failed.\nRun: {run_url}"
-        findings = (
-            [_parse_finding_arg(item) for item in args.finding]
-            if args.finding
-            else (
-                []
-                if args.observed_clean
-                else [Finding(args.job, message.splitlines()[0])]
+        xml_findings = (
+            junit_findings_from_xml(
+                args.junit_xml, prefix=args.finding_prefix or args.job
             )
+            if args.junit_xml
+            else []
+        )
+        findings = (
+            xml_findings
+            if xml_findings
+            else (
+                [_parse_finding_arg(item) for item in args.finding]
+                if args.finding
+                else (
+                    []
+                    if args.observed_clean
+                    else [Finding(args.job, message.splitlines()[0])]
+                )
+            )
+        )
+        detail = (
+            "\n".join(
+                f"- `{f.key}`: {f.line}" if f.line else f"- `{f.key}`"
+                for f in xml_findings
+            )
+            if xml_findings
+            else args.detail
         )
         outcome = dedup_page(
             eff_env,
@@ -1552,7 +1606,7 @@ def main(
             label=args.label,
             findings=findings,
             page_message=message,
-            detail=args.detail,
+            detail=detail,
             deliver_page=deliver_page,
             deliver_report=deliver_rep,
             observed_clean=args.observed_clean,
@@ -1689,6 +1743,7 @@ __all__ = [
     "find_state",
     "fingerprint",
     "hook_findings_from_stage_records",
+    "junit_findings_from_xml",
     "load_stage_records",
     "main",
     "make_identity",

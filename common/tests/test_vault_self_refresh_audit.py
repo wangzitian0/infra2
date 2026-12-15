@@ -1084,3 +1084,38 @@ def test_audit_token_redacts_malformed_token_in_evidence() -> None:
     assert malformed_token not in json.dumps(result.evidence)
     assert "token_hint" in result.evidence
     assert result.evidence["token_length"] == 10
+
+
+def test_diff_runner_vault_policy_detects_missing_and_mismatched_paths() -> None:
+    """#2314: detect missing todo_v4_16 or capability drift against vault-policy.hcl."""
+    template = vault_audit_module.RUNNER_POLICY_TEMPLATE_PATH.read_text(
+        encoding="utf-8"
+    )
+    rendered = template.replace("{{env}}", "production")
+    clean = vault_audit_module.diff_runner_vault_policy(rendered, env="production")
+    assert clean["ok"] is True
+    assert clean["missing_paths"] == []
+    assert clean["extra_paths"] == []
+    assert clean["capability_mismatches"] == []
+
+    # Drop todo_v4_16 grant and downgrade truealpha patch capability -> must report both.
+    drifted = rendered.replace(
+        'path "secret/data/todo_v4_16/production/*" {\n'
+        '  capabilities = ["create", "read", "update", "patch", "list"]\n'
+        "}",
+        "",
+    ).replace(
+        'path "secret/data/truealpha/production/*" {\n'
+        '  capabilities = ["create", "read", "update", "patch", "list"]',
+        'path "secret/data/truealpha/production/*" {\n  capabilities = ["read"]',
+    )
+    bad = vault_audit_module.diff_runner_vault_policy(drifted, env="production")
+    assert bad["ok"] is False
+    assert "secret/data/todo_v4_16/production/*" in bad["missing_paths"]
+    assert bad["capability_mismatches"] == [
+        {
+            "path": "secret/data/truealpha/production/*",
+            "expected": ["create", "list", "patch", "read", "update"],
+            "actual": ["read"],
+        }
+    ]

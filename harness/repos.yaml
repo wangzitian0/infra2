@@ -32,7 +32,6 @@ repositories:
     # per core.harness.md §1 ("SDK 公共契约 | 已发布的 infra2-sdk SemVer artifact").
     authority:
       - AGENTS.md
-      - init.md
       - README.md
       - pyproject.toml
     app_releases:
