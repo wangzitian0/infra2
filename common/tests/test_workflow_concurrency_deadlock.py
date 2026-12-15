@@ -232,3 +232,54 @@ def test_each_ops_checks_schedule_and_task_has_a_known_run_group() -> None:
             ), entry
         job = {"j": {"concurrency": {"group": known_group}}}
         assert deadlocks({**workflow, "jobs": job}) != []
+
+
+def test_ops_checks_scheduled_app_audit_shares_staging_train_mutex() -> None:
+    """#2428: cron 42 2 * * * and workflow_dispatch scheduled-app-audit share iac-input-reconcile-main."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ops-checks.yml").read_text(encoding="utf-8")
+    )
+    crons = [
+        entry["cron"]
+        for entry in (workflow.get(True) or workflow.get("on"))["schedule"]
+    ]
+    assert "37 2 * * *" in crons
+    assert "42 2 * * *" in crons
+
+    jobs = workflow["jobs"]
+    assert "37 2 * * *" in jobs["audit"]["if"]
+    assert "42 2 * * *" in jobs["scheduled-app-audit"]["if"]
+    assert "37 2 * * *" not in jobs["scheduled-app-audit"]["if"]
+
+    group_expr = _group(workflow["concurrency"])
+    assert "'iac-input-reconcile-main'" in group_expr
+    inner = group_expr.strip().removeprefix("${{").removesuffix("}}").strip()
+    py_expr = (
+        inner.replace("&&", " and ")
+        .replace("||", " or ")
+        .replace("github.event_name", "_event")
+        .replace("github.event.schedule", "_schedule")
+    )
+    py_expr = re.sub(r"inputs\.(\w+)", r'_inputs.get("\1", "")', py_expr)
+    py_expr = re.sub(
+        r"format\('ops-checks-\{0\}',\s*_inputs\.get\(\"task\", \"\"\)\)",
+        "f\"ops-checks-{_inputs.get('task', '')}\"",
+        py_expr,
+    )
+
+    def eval_group(event: str, schedule: str = "", **inputs: object) -> str:
+        return str(
+            eval(  # noqa: S307 - checked-in workflow expression
+                py_expr,
+                {"__builtins__": {}},
+                {"_event": event, "_schedule": schedule, "_inputs": inputs},
+            )
+        )
+
+    assert eval_group("schedule", "42 2 * * *") == "iac-input-reconcile-main"
+    assert (
+        eval_group("workflow_dispatch", task="scheduled-app-audit")
+        == "iac-input-reconcile-main"
+    )
+    assert eval_group("schedule", "37 2 * * *") == "infra2-scheduled-app-audit"
+    assert eval_group("workflow_dispatch", task="all") == "ops-checks-all"

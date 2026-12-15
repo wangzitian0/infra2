@@ -85,17 +85,6 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.3.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Install dependencies
-        run: |
-          scripts/ci_retry.sh uv sync --locked --no-dev
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
       - name: Check whether every changed file is Markdown
         id: check
         run: |
@@ -288,6 +277,27 @@ jobs:
       - name: Run harness check
         run: python3 -m tools.harness check
 
+      # Fail fast in parallel with the unit-test shards: run sub-second static, SSOT and
+      # drift gates and verify App manifest sync/render here instead of blocking Shard 1.
+      - name: Gate preflight static, SSOT, and drift checks
+        run: |
+          cd ${{ github.workspace }}
+          uv run --locked --no-sync python -m tools.ci_runner preflight
+
+      # app_manifest_verify reads harness/repos.yaml at the newest production marker. A
+      # depth-1 fetch of the marker tags brings only the tagged commits.
+      - name: Fetch the production markers
+        timeout-minutes: 2
+        run: git fetch --quiet --depth=1 origin '+refs/tags/production/*:refs/tags/production/*'
+
+      # Guard: each App stack manifest copy equals its projection at the pinned release
+      # tag (#1822), and each App stack renders cleanly at pinned and production tags.
+      - name: Verify App manifest sync and render
+        run: |
+          cd ${{ github.workspace }}
+          uv run --locked --no-sync python tools/app_manifest_sync.py --check
+          uv run --locked --no-sync python tools/app_manifest_verify.py
+
       # The `pre` phase of a Staging train refuses an App pin that is off the App main, or
       # that locks an infra2-sdk version with no Canary pass in Staging. This step runs the
       # same two checks when the pull request moves the pin (#1644 Q2). A pull request that
@@ -336,23 +346,6 @@ jobs:
           cd ${{ github.workspace }}
           scripts/ci_retry.sh uv sync --locked
 
-      # Fail fast left to right: run sub-second static, SSOT and drift gates first
-      # so documentation/contract drift fails in <5 seconds rather than waiting for
-      # the 2-minute unit test suite. The preflight reads only the tree, so one shard
-      # runs it; the other shards do not repeat the same 7 s (#1602).
-      - name: Gate preflight static, SSOT, and drift checks
-        if: matrix.shard == 1
-        run: |
-          cd ${{ github.workspace }}
-          uv run --locked --no-sync python -m tools.ci_runner preflight
-
-      # app_manifest_verify reads harness/repos.yaml at the newest production marker. A
-      # depth-1 fetch of the marker tags brings only the tagged commits.
-      - name: Fetch the production markers
-        if: matrix.shard == 1
-        timeout-minutes: 2
-        run: git fetch --quiet --depth=1 origin '+refs/tags/production/*:refs/tags/production/*'
-
       - name: Run infra unit tests
         # PYTHONSAFEPATH (not -P) so pytest-xdist's execnet worker subprocesses also
         # get path isolation — a CLI flag on the parent invocation doesn't propagate to
@@ -371,14 +364,6 @@ jobs:
         run: |
           cd ${{ github.workspace }}
           mkdir -p coverage
-          # Guard: each App stack manifest copy equals its projection at the pinned release
-          # tag (#1822). It reads the App manifests from GitHub, so only shard 1 runs it.
-          if [[ "${{ matrix.shard }}" == "1" ]]; then
-            uv run --locked --no-sync python tools/app_manifest_sync.py --check
-            # The real verify_app_manifests (a unit test stubs it): each App stack, staging
-            # and prod, at the pinned and the production release tags (#1822, v3.1.148).
-            uv run --locked --no-sync python tools/app_manifest_verify.py
-          fi
           # Print the runner facts that explain a slow run (#1494). The worker count comes
           # from pytest-xdist's own hook, so it equals what `-n auto` uses. Never fail the step.
           uv run --locked --no-sync python -c "import os, types, xdist.plugin as p; cpu = next((l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), 'unknown') if os.path.exists('/proc/cpuinfo') else 'unknown'; print('runner: nproc=%s cpu_model=%s xdist_workers=%s' % (os.cpu_count(), cpu, p.pytest_xdist_auto_num_workers(types.SimpleNamespace(option=types.SimpleNamespace(numprocesses='auto')))))" || echo "runner: facts unavailable"

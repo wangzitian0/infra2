@@ -288,17 +288,17 @@ def test_final_job_wiring_runs_after_a_failed_shard_and_reports_weights() -> Non
 
 
 def test_shard_jobs_gate_before_pytest_and_keep_the_coverage_targets() -> None:
-    job = _workflow()["jobs"][SHARD_JOB]
+    workflow = _workflow()
+    job = workflow["jobs"][SHARD_JOB]
     assert job["strategy"]["fail-fast"] is False
     shards = job["strategy"]["matrix"]["shard"]
     assert len(shards) >= 2
     assert shards == list(range(1, len(shards) + 1)), "matrix must be 1..N"
     assert "strategy.job-total" in job["name"]
-    names = [s.get("name", "") for s in job["steps"]]
-    assert names.index(PREFLIGHT_STEP) < names.index("Run infra unit tests")
-    # Exactly one shard runs the preflight.
-    step = next(s for s in job["steps"] if s.get("name") == PREFLIGHT_STEP)
-    assert step.get("if") == "matrix.shard == 1"
+    shard_names = [s.get("name", "") for s in job["steps"]]
+    assert PREFLIGHT_STEP not in shard_names
+    harness_job = workflow["jobs"]["harness-check"]
+    assert any(s.get("name") == PREFLIGHT_STEP for s in harness_job["steps"])
     run = next(s for s in job["steps"] if s.get("name") == "Run infra unit tests")
     assert "--shard=${{ matrix.shard }}/${{ strategy.job-total }}" in run["run"]
     assert "/2" not in run["run"].split("--shard=")[1].split()[0]

@@ -251,7 +251,7 @@ jobs:
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_PROMOTE_PROD" == "true" ]]; then
             target_env="production"
           fi
-          python -m common.core.harness.prod_queue --wait-peer --env "$target_env" --run-id "$CURRENT_RUN_ID" --timeout 1800
+          python -m common.core.harness.prod_queue --wait-peer --env "$target_env" --run-id "$CURRENT_RUN_ID" --timeout 2700
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

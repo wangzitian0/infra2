@@ -71,7 +71,12 @@ from common.deploy.app_contract import (
     schema3_required_env,
     slot_checkout_lineage,
 )
-from common.deploy.dependencies import explain_fanout, matches_service_dependencies
+from common.deploy.dependencies import (
+    diff_manifest_changed_services,
+    explain_fanout,
+    matches_service_dependencies,
+    resolve_after_manifest,
+)
 from common.deploy.transient_failure import classify_failure
 from common.deploy.contract import all_service_keys, service_spec, validate_iac_ref_form
 from common.deploy.preflight import (
@@ -1739,12 +1744,12 @@ def _wait_for_active_staging_train(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     timeout_seconds: int = 1800,
     poll_seconds: int = 15,
-) -> None:
+) -> bool:
     """Wait until no Staging train (`pre`, `operation`, or `post`) is active (#2428)."""
     env = ambient_env if ambient_env is not None else os.environ
     token = (env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "").strip()
     if not token:
-        return
+        return False
     from common.core.harness.prod_queue import wait_for_staging_train_idle
 
     wait_for_staging_train_idle(
@@ -1755,6 +1760,42 @@ def _wait_for_active_staging_train(
         sleeper=time.sleep,
         monotonic=time.monotonic,
     )
+    return True
+
+
+def _fetch_origin_main_tags(
+    repo_root: Path,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> None:
+    """Refresh ``origin/main`` and release tags after waiting for a Staging train (#2428)."""
+    try:
+        runner(
+            ["git", "fetch", "--tags", "--force", "origin", "main"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def _has_origin_main(
+    repo_root: Path,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """True when ``origin/main`` resolves in ``repo_root``."""
+    try:
+        checked = runner(
+            ["git", "rev-parse", "--verify", "origin/main"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return checked.returncode == 0
 
 
 def run_scheduled_app_audits(
@@ -1794,13 +1835,21 @@ def run_scheduled_app_audits(
         effective_ambient.get("WAIT_FOR_STAGING_READY") == "1"
         and hook_env_name == "staging"
     ):
-        _wait_for_active_staging_train(
+        waited = _wait_for_active_staging_train(
             repo_root,
             ambient_env=effective_ambient,
             runner=runner,
         )
-        # Re-read pinned_tags after waiting so a finished Staging train's new pins are used (#2428).
-        pinned_tags = load_app_release_tags(repo_root, runner=runner)
+        if waited:
+            _fetch_origin_main_tags(repo_root, runner=runner)
+            # Re-read pinned_tags from origin/main after waiting so a finished Staging train's new pins are used (#2428).
+            pinned_tags = load_app_release_tags(
+                repo_root,
+                rev="origin/main"
+                if _has_origin_main(repo_root, runner=runner)
+                else None,
+                runner=runner,
+            )
 
     app_targets = [svc for svc in target_services if svc in APP_SOURCES]
     env_failures = (
@@ -1984,8 +2033,23 @@ def build_plan(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> ReconcilePlan:
     files = sorted(dict.fromkeys(str(path) for path in changed_files if str(path)))
+    changed_manifest_keys: list[str] | None = None
+    manifest_fallback = False
+    if MANIFEST_PATH in files:
+        changed_manifest_keys, after_manifest = diff_manifest_changed_services(
+            repo_root, before=before, after=after, runner=runner
+        )
+    else:
+        _, after_manifest = resolve_after_manifest(
+            repo_root, after=after, runner=runner
+        )
+
     decision = explain_fanout(
-        files, before_ref=before, after_ref=after, repo_root=repo_root
+        files,
+        manifest=after_manifest,
+        before_ref=before,
+        after_ref=after,
+        repo_root=repo_root,
     )
     selected: dict[str, str] = {}
     ignored: dict[str, str] = {}
@@ -2001,10 +2065,22 @@ def build_plan(
     )
 
     if MANIFEST_PATH in files:
-        for service in iac_pinned_services():
-            selected.setdefault(
-                service, f"dependency manifest changed ({MANIFEST_PATH})"
-            )
+        if changed_manifest_keys is None:
+            manifest_fallback = True
+        else:
+            for key in changed_manifest_keys:
+                if key.startswith("bootstrap/"):
+                    continue
+                try:
+                    service_spec(key)
+                except ValueError:
+                    manifest_fallback = True
+                    break
+        if manifest_fallback:
+            for service in iac_pinned_services():
+                selected.setdefault(
+                    service, f"dependency manifest changed ({MANIFEST_PATH})"
+                )
 
     formula_hits = [p for p in SOURCE_HASH_FORMULA_PATHS if p in files]
     if formula_hits:
@@ -2027,13 +2103,26 @@ def build_plan(
         if repos_selected and HARNESS_REPOS_PATH in dropped:
             dropped.remove(HARNESS_REPOS_PATH)
 
+    manifest_candidates = (
+        [
+            (key, f"dependency manifest changed ({MANIFEST_PATH})")
+            for key in changed_manifest_keys
+        ]
+        if (MANIFEST_PATH in files and not manifest_fallback and changed_manifest_keys)
+        else []
+    )
+    manifest_selected_any = manifest_fallback
     manual_bootstrap_services: list[str] = []
-    for service, reason in sorted(decision.selected.items()):
+    for from_manifest, (service, reason) in [
+        *((False, item) for item in sorted(decision.selected.items())),
+        *((True, item) for item in manifest_candidates),
+    ]:
         if service.startswith("bootstrap/"):
             if service == "bootstrap/iac-runner":
                 ignored[service] = "managed by Wave 0 iac-runner bootstrap"
             else:
-                manual_bootstrap_services.append(service)
+                if service not in manual_bootstrap_services:
+                    manual_bootstrap_services.append(service)
                 ignored[service] = (
                     "manual L1 bootstrap service (not automated by Wave 0 or deploy_v2; "
                     "requires explicit owner-approved deploy)"
@@ -2048,12 +2137,21 @@ def build_plan(
             app_tag = effective_app_tags.get(service, "")
             if app_tag:
                 selected.setdefault(service, f"{reason}; release_tag={app_tag}")
+                if from_manifest:
+                    manifest_selected_any = True
             else:
                 ignored[service] = (
                     "not iac_pinned; fixed app deploys need an explicit version_ref"
                 )
             continue
-        selected[service] = reason
+        if from_manifest:
+            selected.setdefault(service, reason)
+            manifest_selected_any = True
+        else:
+            selected[service] = reason
+
+    if manifest_selected_any and MANIFEST_PATH in dropped:
+        dropped.remove(MANIFEST_PATH)
 
     staging_services: list[str] = []
     prod_services: list[str] = []
@@ -2359,6 +2457,57 @@ def _can_parallelize_batch(batch: Sequence[DeployCommand]) -> bool:
     return True
 
 
+def _partition_staging_app_waves(
+    batch: Sequence[DeployCommand],
+) -> list[list[DeployCommand]]:
+    """Partition contiguous staging app-artifact commands into companion dependency waves."""
+    if len(batch) <= 1 or any(
+        command.deploy_type != "staging" or not _is_app_artifact_command(command)
+        for command in batch
+    ):
+        return [[command] for command in batch]
+
+    cmd_services: list[set[str]] = []
+    companions_by_idx: list[set[str]] = []
+    try:
+        for command in batch:
+            names = {name for name in command.service.split(",") if name}
+            cmd_services.append(names)
+            companions_by_idx.append(
+                {comp for name in names for comp in service_spec(name).companions}
+            )
+    except Exception:  # noqa: BLE001 - unknown services stay sequential
+        return [[command] for command in batch]
+
+    n = len(batch)
+    edges: list[list[int]] = [[] for _ in range(n)]
+    in_degree = [0] * n
+    for i in range(n):
+        for j in range(n):
+            if i != j and (companions_by_idx[i] & cmd_services[j]):
+                edges[i].append(j)
+                in_degree[j] += 1
+
+    waves: list[list[DeployCommand]] = []
+    ready = [i for i in range(n) if in_degree[i] == 0]
+    scheduled = 0
+    while ready:
+        waves.append([batch[i] for i in ready])
+        scheduled += len(ready)
+        next_ready: list[int] = []
+        for i in ready:
+            for j in edges[i]:
+                in_degree[j] -= 1
+                if in_degree[j] == 0:
+                    next_ready.append(j)
+        next_ready.sort()
+        ready = next_ready
+
+    if scheduled != n:
+        return [[command] for command in batch]
+    return waves
+
+
 def run_deploy_commands(
     commands: Sequence[DeployCommand],
     *,
@@ -2368,11 +2517,12 @@ def run_deploy_commands(
         "%Y-%m-%dT%H:%M:%SZ"
     ),
 ) -> list[dict]:
-    """Run deploy commands sequentially for platform/prod units and concurrently across independent staging apps.
+    """Run deploy commands sequentially for platform/prod units and in companion waves across staging apps.
 
     Platform and prod units retain dependency order and immediate fail-fast on non-zero exit
-    (with bounded retry backoff for transient platform faults). Independent staging app batches run
-    concurrently while halting before any subsequent batch if any command exits non-zero.
+    (with bounded retry backoff for transient platform faults). Contiguous staging app-artifact
+    commands are partitioned into topological waves by `companions`: independent commands in a wave
+    run concurrently while halting before any subsequent wave if any command exits non-zero.
     """
     results: list[dict] = []
     for _key, group in itertools.groupby(
@@ -2383,36 +2533,37 @@ def run_deploy_commands(
         ),
     ):
         batch = list(group)
-        if not _can_parallelize_batch(batch):
-            failed = False
-            for command in batch:
+        failed = False
+        for wave in _partition_staging_app_waves(batch):
+            if len(wave) == 1:
                 record = _run_one_command(
-                    command, runner=runner, sleep=sleep, clock=clock
+                    wave[0], runner=runner, sleep=sleep, clock=clock
                 )
                 results.append(record)
                 if record["returncode"] != 0:
                     failed = True
                     break
-            if failed:
-                break
-        else:
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=len(batch)
-            ) as executor:
-                futures = [
-                    executor.submit(
-                        _run_one_command,
-                        command,
-                        runner=runner,
-                        sleep=sleep,
-                        clock=clock,
-                    )
-                    for command in batch
-                ]
-                batch_records = [future.result() for future in futures]
-            results.extend(batch_records)
-            if any(record["returncode"] != 0 for record in batch_records):
-                break
+            else:
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=len(wave)
+                ) as executor:
+                    futures = [
+                        executor.submit(
+                            _run_one_command,
+                            command,
+                            runner=runner,
+                            sleep=sleep,
+                            clock=clock,
+                        )
+                        for command in wave
+                    ]
+                    wave_records = [future.result() for future in futures]
+                results.extend(wave_records)
+                if any(record["returncode"] != 0 for record in wave_records):
+                    failed = True
+                    break
+        if failed:
+            break
     return results
 
 

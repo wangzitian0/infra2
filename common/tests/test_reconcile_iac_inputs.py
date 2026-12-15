@@ -5551,6 +5551,8 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
 
     current_tag = ["v4.15.10"]
     seen_versions: list[str] = []
+    seen_revs: list[str | None] = []
+    git_calls: list[list[str]] = []
     polls = iter(
         [
             [
@@ -5592,15 +5594,22 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
                     ),
                     "",
                 )
+        if argv[:2] == ["git", "fetch"]:
+            git_calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[:3] == ["git", "rev-parse", "--verify"]:
+            git_calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "abc123\n", "")
         raise AssertionError(f"unexpected runner call: {argv}")
 
     monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    monkeypatch.setattr(
-        reconcile,
-        "load_app_release_tags",
-        lambda *_a, **_k: {"todo_v4_15/app": current_tag[0]},
-    )
+
+    def _fake_load_tags(*_a, **kw):
+        seen_revs.append(kw.get("rev"))
+        return {"todo_v4_15/app": current_tag[0]}
+
+    monkeypatch.setattr(reconcile, "load_app_release_tags", _fake_load_tags)
     monkeypatch.setattr(reconcile.httpx, "get", lambda *_a, **_k: httpx.Response(200))
     monkeypatch.setattr(
         reconcile,
@@ -5643,6 +5652,32 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
     )
     assert len(res) == 1 and res[0]["ok"] is True
     assert seen_versions == ["v4.15.11"]
+    assert ["git", "fetch", "--tags", "--force", "origin", "main"] in git_calls
+    assert ["git", "rev-parse", "--verify", "origin/main"] in git_calls
+    assert seen_revs[:2] == [None, "origin/main"]
+
+    # Local tempdir with no remote: git fetch error is ignored and rev=None fallback works.
+    seen_revs.clear()
+
+    def _no_remote_runner(argv, **_kwargs):
+        if argv[:2] == ["gh", "api"]:
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps({"workflow_runs": []}), ""
+            )
+        if argv[:2] in (["git", "fetch"], ["git", "rev-parse"]):
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: no remote")
+        raise AssertionError(f"unexpected runner call: {argv}")
+
+    res_no_remote = reconcile.run_scheduled_app_audits(
+        tmp_path,
+        target_env="staging",
+        slot="scheduled_audit",
+        services=["todo_v4_15/app"],
+        runner=_no_remote_runner,
+        force_replay=True,
+    )
+    assert len(res_no_remote) == 1 and res_no_remote[0]["ok"] is True
+    assert seen_revs[:2] == [None, None]
 
 
 # The Cloudflare edge body for a refused client (measured 2026-11-25 with urllib).
@@ -7348,6 +7383,173 @@ def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batc
     )
     assert prod_calls == ["ta-prod"]
     assert len(prod_results) == 1
+
+
+def test_run_deploy_commands_partitions_staging_apps_into_companion_waves() -> None:
+    """#2194: independent staging apps run concurrently in Wave 1 before companion Wave 2."""
+    import threading
+    from common.deploy.reconcile_iac_inputs import (
+        DeployCommand,
+        _partition_staging_app_waves,
+    )
+
+    t15 = DeployCommand("todo_v4_15/app", "staging", ("deploy", "t15"))
+    t16 = DeployCommand("todo_v4_16/app", "staging", ("deploy", "t16"))
+    fr = DeployCommand("finance_report/app", "staging", ("deploy", "fr"))
+    ta = DeployCommand("truealpha/app", "staging", ("deploy", "ta"))
+    de = DeployCommand("truealpha/data_engine", "staging", ("deploy", "de"))
+
+    waves = _partition_staging_app_waves([t15, t16, fr, ta, de])
+    assert [[c.service for c in w] for w in waves] == [
+        ["todo_v4_15/app", "todo_v4_16/app", "finance_report/app", "truealpha/app"],
+        ["truealpha/data_engine"],
+    ]
+
+    barrier = threading.Barrier(4, timeout=2.0)
+    order: list[str] = []
+
+    def wave_runner(argv, **_kwargs):
+        if argv[1] != "de":
+            barrier.wait()
+        order.append(argv[1])
+        return subprocess.CompletedProcess(argv, 0, '{"ok": true}', "")
+
+    res = run_deploy_commands([t15, t16, fr, ta, de], runner=wave_runner)
+    assert [r["service"] for r in res] == [
+        "todo_v4_15/app",
+        "todo_v4_16/app",
+        "finance_report/app",
+        "truealpha/app",
+        "truealpha/data_engine",
+    ]
+    assert order[-1] == "de"
+
+    # Any Wave 1 failure halts before Wave 2 (truealpha/data_engine never runs).
+    seen_on_fail: list[str] = []
+
+    def wave1_fail_runner(argv, **_kwargs):
+        seen_on_fail.append(argv[1])
+        rc = 1 if argv[1] == "fr" else 0
+        return subprocess.CompletedProcess(argv, rc, "", "boom" if rc else "")
+
+    fail_res = run_deploy_commands([fr, ta, de], runner=wave1_fail_runner)
+    assert "de" not in seen_on_fail
+    assert len(fail_res) == 2
+
+
+def test_build_plan_manifest_per_key_diff_and_fail_closed_fallbacks(
+    tmp_path: Path,
+) -> None:
+    """#2194: deploy-dependencies.yaml diff selects only changed service keys and fails closed."""
+    repo = tmp_path / "repo"
+    (repo / "docs" / "ssot").mkdir(parents=True)
+    base_manifest = (ROOT / "docs" / "ssot" / "deploy-dependencies.yaml").read_text(
+        encoding="utf-8"
+    )
+    (repo / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
+        base_manifest, encoding="utf-8"
+    )
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    sha0 = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    # 1. Single service key changed (`platform/portal`) -> selects only platform/portal.
+    updated_portal = base_manifest.replace(
+        "      - common/observability/portal_apps.py\n",
+        "      - common/observability/portal_apps.py\n      - docs/extra_portal_asset.txt\n",
+    )
+    (repo / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
+        updated_portal, encoding="utf-8"
+    )
+    _git(repo, "commit", "-qam", "portal dep")
+    sha1 = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    plan_portal = build_plan(
+        [MANIFEST_PATH, "docs/extra_portal_asset.txt"],
+        repo_root=repo,
+        before=sha0,
+        after=sha1,
+    )
+    assert set(plan_portal.selected) == {"platform/portal"}
+    assert MANIFEST_PATH not in plan_portal.dropped
+    assert "docs/extra_portal_asset.txt" not in plan_portal.dropped
+
+    # 2. bootstrap/iac-runner only changed -> ignored, zero iac_pinned selected.
+    updated_runner = updated_portal.replace(
+        "      - tools/sdk_requirement.py\n",
+        "      - tools/sdk_requirement.py\n      - uv.lock\n",
+        1,
+    )
+    # Specifically edit bootstrap/iac-runner section at bottom.
+    updated_runner = (
+        updated_portal.rstrip() + "\n      - bootstrap/06.iac_runner/extra.py\n"
+    )
+    (repo / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
+        updated_runner, encoding="utf-8"
+    )
+    _git(repo, "commit", "-qam", "runner dep")
+    sha2 = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    plan_runner = build_plan([MANIFEST_PATH], repo_root=repo, before=sha1, after=sha2)
+    assert plan_runner.selected == {}
+    assert "bootstrap/iac-runner" in plan_runner.ignored
+
+    # 3. Top-level non-`services` key changed -> fail-closed to all iac_pinned_services.
+    updated_version = updated_runner.replace("version: 1\n", "version: 2\n", 1)
+    (repo / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
+        updated_version, encoding="utf-8"
+    )
+    _git(repo, "commit", "-qam", "bump version")
+    sha3 = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    plan_version = build_plan([MANIFEST_PATH], repo_root=repo, before=sha2, after=sha3)
+    assert set(reconcile.iac_pinned_services()) <= set(plan_version.selected)
+    assert MANIFEST_PATH not in plan_version.dropped
+
+    # 4. Unknown service key changed -> fail-closed to all iac_pinned_services.
+    updated_unknown = (
+        updated_version + "\n  unknown/ghost:\n    depends_on:\n      - a.py\n"
+    )
+    (repo / "docs" / "ssot" / "deploy-dependencies.yaml").write_text(
+        updated_unknown, encoding="utf-8"
+    )
+    _git(repo, "commit", "-qam", "unknown svc")
+    sha4 = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    plan_unknown = build_plan([MANIFEST_PATH], repo_root=repo, before=sha3, after=sha4)
+    assert set(reconcile.iac_pinned_services()) <= set(plan_unknown.selected)
+    assert MANIFEST_PATH not in plan_unknown.dropped
 
 
 def test_build_plan_skips_compiler_fanout_when_uv_lock_or_registry_is_equivalent(

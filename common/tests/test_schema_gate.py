@@ -369,16 +369,10 @@ def test_run_schema_gate_pulls_the_image_before_the_check_under_the_pull_timeout
     assert result == "A"
     pull_call, check_call = runner.calls[1], runner.calls[2]
     assert pull_call["args"][-2] == "root@1.2.3.4"
-    assert shlex.split(pull_call["args"][-1]) == [
-        "timeout",
-        "-k",
-        "10",
-        "3300",
-        "docker",
-        "pull",
-        "--quiet",
-        "ghcr.io/wangzitian0/finance_report-backend:abc1234",
-    ]
+    assert pull_call["args"][-1] == (
+        "docker image inspect ghcr.io/wangzitian0/finance_report-backend:abc1234 >/dev/null 2>&1 || "
+        "timeout -k 10 3300 docker pull --quiet ghcr.io/wangzitian0/finance_report-backend:abc1234"
+    )
     assert pull_call["timeout"] == 3300
     assert "--pull=never" in shlex.split(check_call["args"][-1])
     assert check_call["timeout"] == 5
@@ -1294,3 +1288,79 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         metadata="app.db:Base.metadata",
         ignore_tables=("public.alembic_version",),
     )
+
+
+def test_ssh_control_path_is_pid_scoped(monkeypatch) -> None:
+    import os
+
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_KEY_PATH", raising=False)
+    args = sg._ssh_args("1.2.3.4")
+    expected = f"ControlPath=/tmp/infra2-schema-gate-{os.getpid()}-%r@%h:%p"
+    assert expected in args
+
+
+@pytest.mark.parametrize(
+    ("image_ref", "expected_image", "expect_inspect"),
+    [
+        (
+            "sha256:" + "a" * 64,
+            "ghcr.io/wangzitian0/finance_report-backend@sha256:" + "a" * 64,
+            True,
+        ),
+        (
+            "@sha256:" + "b" * 64,
+            "ghcr.io/wangzitian0/finance_report-backend@sha256:" + "b" * 64,
+            True,
+        ),
+        (
+            "v1.2.3",
+            "ghcr.io/wangzitian0/finance_report-backend:v1.2.3",
+            True,
+        ),
+        (
+            "sha-deadbee",
+            "ghcr.io/wangzitian0/finance_report-backend:sha-deadbee",
+            True,
+        ),
+        (
+            "ci-sha-deadbee",
+            "ghcr.io/wangzitian0/finance_report-backend:ci-sha-deadbee",
+            True,
+        ),
+        (
+            "main",
+            "ghcr.io/wangzitian0/finance_report-backend:main",
+            False,
+        ),
+        (
+            "latest",
+            "ghcr.io/wangzitian0/finance_report-backend:latest",
+            False,
+        ),
+    ],
+)
+def test_pull_image_formats_sha256_and_gates_inspect_short_circuit_to_immutable_refs(
+    image_ref: str, expected_image: str, expect_inspect: bool
+) -> None:
+    runner = FakeRunner(
+        [
+            _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
+            _PULLED,
+            _ok(stdout="ROLLBACK_CLASS: A\n"),
+        ]
+    )
+    res = sg.run_schema_gate(
+        **_gate_kwargs(image_ref=image_ref, runner=runner, timeout=5)
+    )
+    assert res == "A"
+    pull_remote = runner.calls[1]["args"][-1]
+    if expect_inspect:
+        assert pull_remote == (
+            f"docker image inspect {expected_image} >/dev/null 2>&1 || "
+            f"timeout -k 10 5 docker pull --quiet {expected_image}"
+        )
+    else:
+        assert "docker image inspect" not in pull_remote
+        assert pull_remote == f"timeout -k 10 5 docker pull --quiet {expected_image}"
+    check_argv = shlex.split(runner.calls[2]["args"][-1])
+    assert expected_image in check_argv

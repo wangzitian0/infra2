@@ -167,6 +167,7 @@ def test_run_name_contract_matches_workflow_file() -> None:
     )
     wait_step = operation["steps"][step_names.index(prod_queue.PEER_WAIT_STEP_NAME)]
     assert "common.core.harness.prod_queue --wait-peer" in wait_step["run"]
+    assert "--timeout 2700" in wait_step["run"]
 
     sync = workflow["jobs"]["sync-inputs"]
     assert sync["permissions"]["actions"] == "read"
@@ -622,3 +623,135 @@ def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
     )
     assert rc == prod_queue.EXIT_EMPTY
     assert sleeps == [10, 10]
+
+
+def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
+    tmp_path: Path, capsys
+) -> None:
+    """#2428: Staging peer-wait yields to ops-checks scheduled-app-audit once cache setup completes."""
+    audit_run = {
+        "id": 950,
+        "display_title": "Ops Checks",
+        "path": ".github/workflows/ops-checks.yml",
+        "status": "in_progress",
+    }
+    setup_in_progress = [
+        {
+            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "status": "in_progress",
+            "steps": [
+                {
+                    "name": prod_queue.OPS_CHECKS_CACHE_STEP_NAME,
+                    "status": "in_progress",
+                },
+                {"name": prod_queue.OPS_CHECKS_AUDIT_STEP_NAME, "status": "queued"},
+            ],
+        }
+    ]
+    dry_run_skipped = [
+        {
+            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "status": "in_progress",
+            "steps": [
+                {
+                    "name": prod_queue.OPS_CHECKS_CACHE_STEP_NAME,
+                    "status": "completed",
+                    "conclusion": "skipped",
+                },
+                {
+                    "name": prod_queue.OPS_CHECKS_AUDIT_STEP_NAME,
+                    "status": "completed",
+                    "conclusion": "skipped",
+                },
+            ],
+        }
+    ]
+    holding_audit = [
+        {
+            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "status": "in_progress",
+            "steps": [
+                {
+                    "name": prod_queue.OPS_CHECKS_CACHE_STEP_NAME,
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": prod_queue.OPS_CHECKS_AUDIT_STEP_NAME,
+                    "status": "in_progress",
+                },
+            ],
+        }
+    ]
+
+    def _runner_with(ops_runs, ops_jobs):
+        def _run(argv, **_kwargs):
+            url = argv[2]
+            if f"workflows/{prod_queue.WORKFLOW_FILE}/runs" in url:
+                return SimpleNamespace(
+                    returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
+                )
+            if f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in url:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps({"workflow_runs": ops_runs}),
+                    stderr="",
+                )
+            if "runs/950/jobs" in url:
+                return SimpleNamespace(
+                    returncode=0, stdout=json.dumps({"jobs": ops_jobs}), stderr=""
+                )
+            raise AssertionError(f"unexpected call: {argv}")
+
+        return _run
+
+    # Still in setup -> does not hold staging (asymmetric tie-breaker).
+    ids, err = prod_queue.find_active_ops_checks_audits(
+        tmp_path, runner=_runner_with([audit_run], setup_in_progress)
+    )
+    assert err == "" and ids == []
+
+    # dry_run skipped -> does not hold staging.
+    ids, err = prod_queue.find_active_ops_checks_audits(
+        tmp_path, runner=_runner_with([audit_run], dry_run_skipped)
+    )
+    assert err == "" and ids == []
+
+    # Past setup -> holds staging, and wait_for_peer_train_operation(staging) waits until clear.
+    job_polls = iter([holding_audit, []])
+    sleeps: list[float] = []
+    clock = [0.0]
+
+    def _polling_runner(argv, **_kwargs):
+        url = argv[2]
+        if f"workflows/{prod_queue.WORKFLOW_FILE}/runs" in url:
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
+            )
+        if f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in url:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"workflow_runs": [audit_run]}),
+                stderr="",
+            )
+        if "runs/950/jobs" in url:
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"jobs": next(job_polls)}), stderr=""
+            )
+        raise AssertionError(f"unexpected call: {argv}")
+
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        current_run_id=999,
+        timeout_seconds=60,
+        poll_seconds=10,
+        runner=_polling_runner,
+        sleeper=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s)),
+        monotonic=lambda: clock[0],
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    assert sleeps == [10]
+    out = capsys.readouterr().out
+    assert "waiting for scheduled-app-audit run(s): 950" in out
+    assert "clear (no active production operation)" in out

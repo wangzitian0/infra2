@@ -231,7 +231,35 @@ sys.exit(code)
 
 _DOKPLOY_NETWORK = "dokploy-network"
 _VAULT_AGENT_SERVICE_KEY = "vault-agent"
-_SSH_CONTROL_PATH = "/tmp/infra2-schema-gate-%r@%h:%p"
+_IMMUTABLE_REF_RE = re.compile(
+    r"^(?:@?sha256:[0-9a-f]{64}|v\d+\.\d+\.\d+|(?:(?:ci-)?sha-)?[0-9a-f]{7,40})$"
+)
+
+
+def _ssh_control_path() -> str:
+    return f"/tmp/infra2-schema-gate-{os.getpid()}-%r@%h:%p"
+
+
+def _format_image_ref(image_repository: str, image_ref: str) -> str:
+    """Join repository and tag or digest using `@` for `sha256:` / `@sha256:` refs."""
+    ref = image_ref.strip()
+    if ref.startswith("@sha256:"):
+        return f"{image_repository}{ref}"
+    if ref.startswith("sha256:"):
+        return f"{image_repository}@{ref}"
+    return f"{image_repository}:{ref}"
+
+
+def _is_immutable_image_ref(image: str) -> bool:
+    """True when ``image`` ends with an immutable digest, semver tag, or commit sha tag."""
+    tail = image.rsplit("/", 1)[-1]
+    if "@sha256:" in tail:
+        ref_part = "@" + tail.split("@", 1)[1]
+    elif ":" in tail:
+        ref_part = tail.split(":", 1)[1]
+    else:
+        return False
+    return bool(_IMMUTABLE_REF_RE.fullmatch(ref_part))
 
 
 class SchemaGateError(RuntimeError):
@@ -406,7 +434,7 @@ def _ssh_args(host: str) -> list[str]:
         "-o",
         "ControlPersist=60s",
         "-o",
-        f"ControlPath={_SSH_CONTROL_PATH}",
+        f"ControlPath={_ssh_control_path()}",
     ]
     key_path = os.environ.get("INFRA2_WATCHDOG_SSH_KEY_PATH", "").strip()
     if key_path:
@@ -628,7 +656,14 @@ def _pull_image(host: str, image: str, *, runner, timeout: float) -> None:
         "--quiet",
         image,
     ]
-    ssh_cmd = [*_ssh_args(host), shlex.join(remote_argv)]
+    pull_cmd = shlex.join(remote_argv)
+    if _is_immutable_image_ref(image):
+        remote_cmd = (
+            f"docker image inspect {shlex.quote(image)} >/dev/null 2>&1 || {pull_cmd}"
+        )
+    else:
+        remote_cmd = pull_cmd
+    ssh_cmd = [*_ssh_args(host), remote_cmd]
     for attempt in range(2):
         try:
             result = runner(
@@ -763,7 +798,7 @@ def run_schema_gate(
             "the database URL comes from the secret store"
         )
         database_url = store_url()
-    image = f"{spec.image_repository}:{image_ref}"
+    image = _format_image_ref(spec.image_repository, image_ref)
     _pull_image(
         resolved_host,
         image,

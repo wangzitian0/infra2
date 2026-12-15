@@ -164,21 +164,24 @@ def test_main_fails_when_production_tags_are_unreadable(tmp_path, capsys) -> Non
     assert "no production/v" in capsys.readouterr().out
 
 
-def test_infra_ci_runs_the_check_in_shard_one_after_fetching_the_markers() -> None:
+def test_infra_ci_runs_the_check_in_harness_check_after_fetching_the_markers() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/infra-ci.yml").read_text())
-    steps = workflow["jobs"]["test-unit-shard"]["steps"]
+    steps = workflow["jobs"]["harness-check"]["steps"]
     names = [s.get("name", "") for s in steps]
     fetch = next(s for s in steps if s.get("name") == "Fetch the production markers")
-    run = next(s for s in steps if s.get("name") == "Run infra unit tests")
-    assert fetch["if"] == "matrix.shard == 1"
-    assert "refs/tags/production/*" in fetch["run"]
-    assert names.index(fetch["name"]) < names.index(run["name"])
-    script = run["run"]
-    assert (
-        script.index('if [[ "${{ matrix.shard }}" == "1" ]]')
-        < script.index("tools/app_manifest_verify.py")
-        < script.index("fi\n", script.index("tools/app_manifest_verify.py"))
+    verify_step = next(
+        s for s in steps if s.get("name") == "Verify App manifest sync and render"
     )
+    assert "refs/tags/production/*" in fetch["run"]
+    assert names.index(fetch["name"]) < names.index(verify_step["name"])
+    assert "tools/app_manifest_sync.py --check" in verify_step["run"]
+    assert "tools/app_manifest_verify.py" in verify_step["run"]
+    shard_run = next(
+        s
+        for s in workflow["jobs"]["test-unit-shard"]["steps"]
+        if s.get("name") == "Run infra unit tests"
+    )
+    assert "tools/app_manifest_verify.py" not in shard_run["run"]
 
 
 def test_a_system_exit_of_the_fetch_is_a_problem_not_a_crash() -> None:
