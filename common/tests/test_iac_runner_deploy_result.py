@@ -2732,3 +2732,192 @@ def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
     res = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")
     assert res["success"] is True
     assert seen_timeouts == [3420]
+
+
+@pytest.mark.parametrize("target_env", ["staging", "production"])
+def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
+    tmp_path: Path, target_env: str
+) -> None:
+    """#2314: bootstrap_remote.sh encodes bootstrap/06.iac_runner/vault-policy.hcl into
+    IAC_RUNNER_VAULT_POLICY_B64, and deploy_iac_runner_bootstrap.sh renders {{env}} ->
+    target_env and writes bootstrap-<target_env>-iac_runner for both staging and production."""
+    import base64
+    import http.server
+    import shutil
+    import threading
+
+    script_text = BOOTSTRAP_DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    assert "secret/data/platform/staging/*" not in script_text
+
+    # 1. Run real scripts/ci/bootstrap_remote.sh with stubbed ssh/curl against a real
+    # copy of vault-policy.hcl to verify IAC_RUNNER_VAULT_POLICY_B64 is passed to ssh.
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "scripts" / "ci").mkdir(parents=True)
+    (fake_repo / "bootstrap" / "06.iac_runner").mkdir(parents=True)
+    shutil.copy2(
+        ROOT / "scripts/ci/bootstrap_remote.sh",
+        fake_repo / "scripts/ci/bootstrap_remote.sh",
+    )
+    shutil.copy2(
+        IAC_RUNNER / "vault-policy.hcl",
+        fake_repo / "bootstrap/06.iac_runner/vault-policy.hcl",
+    )
+    (fake_repo / "scripts/deploy_iac_runner_bootstrap.sh").write_text(
+        "echo stub\n", encoding="utf-8"
+    )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ssh_args_log = tmp_path / "ssh_args.txt"
+    (bin_dir / "ssh").write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" > "{ssh_args_log}"\ncat >/dev/null\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "curl").write_text(
+        '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "-o" ]; then echo ok > "$2"; fi\n'
+        "  shift\ndone\nprintf 200\n",
+        encoding="utf-8",
+    )
+    for name in ("ssh", "curl"):
+        (bin_dir / name).chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "INFRA2_WATCHDOG_SSH_PRIVATE_KEY": "dummy-key",
+        "INFRA2_WATCHDOG_SSH_HOST": "host.example",
+        "INFRA2_WATCHDOG_SSH_USER": "root",
+        "INFRA2_DEPLOY_SHA": DEPLOY_SHA,
+        "IAC_RUNNER_TARGET_ENV": target_env,
+        "IAC_RUNNER_URL": "https://iac.example",
+    }
+    proc = subprocess.run(
+        ["bash", str(fake_repo / "scripts/ci/bootstrap_remote.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    captured_cmd = ssh_args_log.read_text(encoding="utf-8")
+    assert "IAC_RUNNER_VAULT_POLICY_B64='" in captured_cmd
+    encoded_b64 = captured_cmd.split("IAC_RUNNER_VAULT_POLICY_B64='", 1)[1].split(
+        "'", 1
+    )[0]
+    expected_hcl = (IAC_RUNNER / "vault-policy.hcl").read_text(encoding="utf-8")
+    assert base64.b64decode(encoded_b64).decode("utf-8") == expected_hcl
+
+    # 2. Extract the Python Dokploy+Vault sync block from deploy_iac_runner_bootstrap.sh
+    # and run it against a stubbed Dokploy API and stubbed op/vault CLIs.
+    py_block = script_text.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    vault_calls = tmp_path / "vault_calls.log"
+    written_policy = tmp_path / "written_policy.hcl"
+    (bin_dir / "op").write_text(
+        '#!/bin/sh\nprintf \'{"fields":[{"label":"Root Token","value":"root-tok"}]}\'\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "vault").write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{vault_calls}"\n'
+        f'if [ "$1" = "policy" ] && [ "$2" = "write" ]; then\n'
+        f'  cat > "{written_policy}"\n'
+        f"fi\n",
+        encoding="utf-8",
+    )
+    (bin_dir / "op").chmod(0o755)
+    (bin_dir / "vault").chmod(0o755)
+
+    compose_state = {
+        "composeId": "cmp-1",
+        "name": "iac_runner" if target_env == "production" else "iac_runner_staging",
+        "appName": f"bootstrap-iac_runner{'-staging' if target_env == 'staging' else ''}",
+        "env": "VAULT_ADDR=http://vault:8200\nVAULT_ROLE_ID=rid\nVAULT_SECRET_ID=sid\n",
+        "autoDeploy": False,
+    }
+
+    class DokployHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path == "/api/project.all":
+                body = [
+                    {
+                        "name": "bootstrap",
+                        "environments": [
+                            {"environmentId": "env-1", "compose": [compose_state]}
+                        ],
+                    }
+                ]
+            elif self.path.startswith("/api/compose.one"):
+                body = compose_state
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            data = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/api/compose.update" and "env" in payload:
+                compose_state["env"] = payload["env"]
+            data = json.dumps(compose_state).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), DokployHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        patched_py = py_block.replace(
+            '"http://dokploy:3000/api"', f'"http://127.0.0.1:{port}/api"'
+        )
+        py_env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "INFRA2_DEPLOY_SHA": DEPLOY_SHA,
+            "INFRA2_DOKPLOY_APP_NAME": compose_state["appName"],
+            "INFRA2_DOKPLOY_NAME": compose_state["name"],
+            "INFRA2_TARGET_ENV": target_env,
+            "INFRA2_RUNNER_INPUT_SHA256": "abc123",
+            "INFRA2_ENV_SUFFIX": "-staging" if target_env == "staging" else "",
+            "INFRA2_ALLOWED_ENVS": target_env,
+            "INFRA2_DATA_PATH": "/data/bootstrap/iac-runner",
+            "INFRA2_SUBDOMAIN": "iac",
+            "IAC_RUNNER_VAULT_POLICY_B64": encoded_b64,
+            "DOKPLOY_API_KEY": "test-key",
+            "INTERNAL_DOMAIN": "zitian.party",
+        }
+        py_proc = subprocess.run(
+            [sys.executable, "-c", patched_py],
+            env=py_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert py_proc.returncode == 0, py_proc.stderr
+    role = f"bootstrap-{target_env}-iac_runner"
+    calls = vault_calls.read_text(encoding="utf-8").splitlines()
+    assert f"policy write {role} -" in calls
+    assert any(c.startswith(f"write auth/approle/role/{role} ") for c in calls)
+    # Existing role_id/secret_id are preserved without rotating.
+    assert not any("secret-id" in c for c in calls)
+    rendered = written_policy.read_text(encoding="utf-8")
+    assert "{{env}}" not in rendered
+    assert f'path "secret/data/todo_v4_16/{target_env}/*"' in rendered
+    assert f'path "secret/data/bootstrap/{target_env}/iac_runner"' in rendered

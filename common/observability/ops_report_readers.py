@@ -334,7 +334,7 @@ def read_vault_unevaluated(env: Mapping[str, str]) -> list[str]:
 # -- Secrets reconcile report -------------------------------------------------
 
 SECRETS_DEFAULT_REPORT_PATH = "secrets-reconcile-report.json"
-PAGING_FINDINGS = ("missing", "empty", "stale", "over_privileged")
+PAGING_FINDINGS = ("missing", "empty", "stale", "over_privileged", "error")
 
 
 def _secrets_page_worthy(
