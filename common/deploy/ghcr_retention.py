@@ -6,7 +6,8 @@ A version is a root when one of these is true:
 2. GHCR created it in the last `KEEP_DAYS` days;
 3. a tag names a commit that reached the App's `main` in the last `KEEP_DAYS` days. A cached
    build pushes the same digest again: GHCR adds the new tag to the old version and keeps
-   its old `created_at`.
+   its old `created_at`;
+4. a tag is a BuildKit cache tag (`buildcache` or `buildcache-<suffix>`).
 
 The plan keeps every root and every manifest that a kept index names (platform images,
 attestations). It deletes every other version. Without `--apply` the tool deletes nothing.
@@ -68,6 +69,7 @@ RESERVED_CALLS = 2000
 BATCH = 500
 SHORT_SHA = re.compile(r"^(?:sha-)?([0-9a-f]{7})$")
 RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
+BUILDCACHE_TAG = re.compile(r"^buildcache(?:-[A-Za-z0-9._-]+)?$")
 INDEX_TYPES = frozenset(
     {
         "application/vnd.oci.image.index.v1+json",
@@ -104,8 +106,9 @@ def is_root(
     keep_days: int = KEEP_DAYS,
     recent_commits: frozenset[str] = frozenset(),
 ) -> bool:
+    """Return True if a version is a GC root by release, buildcache, recent-commit, or age rule."""
     for tag in version.tags:
-        if RELEASE_TAG.match(tag) or tag == "latest":
+        if RELEASE_TAG.match(tag) or tag == "latest" or BUILDCACHE_TAG.match(tag):
             return True
         short = SHORT_SHA.match(tag)
         if short and short.group(1) in recent_commits:
