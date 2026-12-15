@@ -491,9 +491,7 @@ class SyncPipeline:
             try:
                 existing = deployer._find_remote_compose(e)
                 in_service_error = (
-                    deployer.verify_still_in_service(
-                        c, existing["composeId"], compose=existing
-                    )
+                    deployer.verify_still_in_service(c, existing["composeId"])
                     if existing and existing.get("composeId")
                     else None
                 )
