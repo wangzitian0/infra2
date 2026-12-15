@@ -971,18 +971,33 @@ def resolve_app_hook_cwd(
                     "fetch",
                     "-q",
                     "--filter=blob:none",
-                    "--no-tags",
                     _FULL_HISTORY_DEPTH,
                     "origin",
-                    "tag",
-                    release_ref,
+                    "refs/tags/v*:refs/tags/v*",
                 ],
                 cwd=checkout_dir,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            if fetched.returncode != 0:
+            has_tag = (
+                fetched.returncode == 0
+                and runner(
+                    [
+                        "git",
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        f"refs/tags/{release_ref}^{{commit}}",
+                    ],
+                    cwd=checkout_dir,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                ).returncode
+                == 0
+            )
+            if not has_tag:
                 # The checkout stays valid. The App check reports the missing tag itself.
                 sys.stderr.write(
                     f"::warning::release tag {release_ref} was not fetched for {service}: "
@@ -1513,6 +1528,7 @@ def run_post_deploy_app_hooks(
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
     canary_deployed: bool = True,
+    max_workers: int | None = None,
 ) -> list[dict[str, object]]:
     """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
 
@@ -1616,12 +1632,18 @@ def run_post_deploy_app_hooks(
     ordered_services = sorted(hooked_services)
     if not ordered_services:
         return []
-    if len(ordered_services) == 1:
-        return _run_for_service(ordered_services[0])
-    hook_results: list[dict[str, object]] = []
-    with concurrent.futures.ThreadPoolExecutor(
-        max_workers=min(4, len(ordered_services))
-    ) as pool:
+    if len(ordered_services) == 1 or (max_workers is not None and max_workers <= 1):
+        hook_results: list[dict[str, object]] = []
+        for svc in ordered_services:
+            hook_results.extend(_run_for_service(svc))
+        return hook_results
+    worker_limit = (
+        min(4, len(ordered_services))
+        if max_workers is None
+        else min(max_workers, len(ordered_services))
+    )
+    hook_results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_limit) as pool:
         futures = {svc: pool.submit(_run_for_service, svc) for svc in ordered_services}
         for svc in ordered_services:
             hook_results.extend(futures[svc].result())
@@ -1710,6 +1732,31 @@ def _copy_hook_artifacts(
     return summaries
 
 
+def _wait_for_active_staging_train(
+    repo_root: Path,
+    *,
+    ambient_env: Mapping[str, str] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout_seconds: int = 1800,
+    poll_seconds: int = 15,
+) -> None:
+    """Wait until no Staging train (`pre`, `operation`, or `post`) is active (#2428)."""
+    env = ambient_env if ambient_env is not None else os.environ
+    token = (env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "").strip()
+    if not token:
+        return
+    from common.core.harness.prod_queue import wait_for_staging_train_idle
+
+    wait_for_staging_train_idle(
+        repo_root,
+        timeout_seconds=timeout_seconds,
+        poll_seconds=poll_seconds,
+        runner=runner,
+        sleeper=time.sleep,
+        monotonic=time.monotonic,
+    )
+
+
 def run_scheduled_app_audits(
     repo_root: Path = REPO_ROOT,
     *,
@@ -1735,12 +1782,25 @@ def run_scheduled_app_audits(
     target_services = (
         [str(s) for s in services if str(s)] if services else default_services
     )
-    pinned_tags = load_app_release_tags(repo_root, runner=runner)
     effective_ambient: dict[str, str] = dict(os.environ)
     if env_overrides:
         for k, v in env_overrides.items():
             if v is not None:
                 effective_ambient[str(k)] = str(v)
+    hook_env_name = "production" if target_env in ("prod", "production") else "staging"
+
+    pinned_tags = load_app_release_tags(repo_root, runner=runner)
+    if (
+        effective_ambient.get("WAIT_FOR_STAGING_READY") == "1"
+        and hook_env_name == "staging"
+    ):
+        _wait_for_active_staging_train(
+            repo_root,
+            ambient_env=effective_ambient,
+            runner=runner,
+        )
+        # Re-read pinned_tags after waiting so a finished Staging train's new pins are used (#2428).
+        pinned_tags = load_app_release_tags(repo_root, runner=runner)
 
     app_targets = [svc for svc in target_services if svc in APP_SOURCES]
     env_failures = (
@@ -1759,7 +1819,6 @@ def run_scheduled_app_audits(
         if app_targets
         else {}
     )
-    hook_env_name = "production" if target_env in ("prod", "production") else "staging"
 
     results: list[dict[str, object]] = []
     for service in target_services:
@@ -3425,7 +3484,10 @@ def run_canary_reality_gate(
                 f"{summary}",
             )
         # A provider error can pass: a red LLM result gets one more try, not each one.
-        red_llm_attempts += not report.llm.ok
+        # Zero-token SSO pre-probe failures (`sso_ok=False`) did not spend an LLM call (#2428).
+        sso_ok = bool(report.llm.details.get("sso_ok", True))
+        if not report.llm.ok and sso_ok:
+            red_llm_attempts += 1
         hard_fail = red_llm_attempts > 1 or not report.sdk.ok
         if hard_fail or attempt == max_attempts:
             break
@@ -4357,6 +4419,7 @@ def run_post(
             after=args.after,
             target_env=target_env,
             domain=args.domain,
+            **({"max_workers": 1} if not promote_prod else {}),
         )
         if not skipped_services:
             if train.applied:

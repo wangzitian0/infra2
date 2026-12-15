@@ -535,3 +535,90 @@ def test_skipped_peer_wait_hook_slot_does_not_hold_host(tmp_path: Path) -> None:
     )
     assert err == ""
     assert ids == [902]
+
+
+def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
+    tmp_path: Path,
+) -> None:
+    """#2428: active_host_train_runs_via_api & wait_for_staging_train_idle cover pre/operation/post."""
+    pre_run = STAGING | {"id": 910}
+    post_run = STAGING | {"id": 911}
+    hook_run = STAGING | {
+        "id": 912,
+        "display_title": "Reconcile IaC Inputs (staging main)",
+    }
+    jobs_by_id = {
+        910: [{"name": "pre (guards and upstream record)", "status": "in_progress"}],
+        911: [{"name": "post (gate hooks and record)", "status": "in_progress"}],
+        912: [
+            {
+                "name": "operation (deploy, smoke, marker)",
+                "status": "in_progress",
+                "steps": [
+                    {
+                        "name": prod_queue.PEER_WAIT_STEP_NAME,
+                        "status": "completed",
+                        "conclusion": "skipped",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def fake_get_json(path, _token, _opener, _ua):
+        if "runs?status=in_progress" in path:
+            return {"workflow_runs": [pre_run, post_run, hook_run]}
+        for run_id, jobs in jobs_by_id.items():
+            if f"runs/{run_id}/jobs" in path:
+                return {"jobs": jobs}
+        raise AssertionError(f"unexpected path: {path}")
+
+    assert prod_queue.active_host_train_runs_via_api(
+        "o/infra2", "tok", None, get_json_fn=fake_get_json, user_agent="ua"
+    ) == [910, 911]
+
+    polls = iter([[pre_run, post_run], [post_run], []])
+    sleeps: list[float] = []
+    clock = [0.0]
+
+    def runner(argv, **_kwargs):
+        url = argv[2]
+        if "runs?status=in_progress" in url:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"workflow_runs": next(polls)}),
+                stderr="",
+            )
+        for run_id, jobs in jobs_by_id.items():
+            if f"runs/{run_id}/jobs" in url:
+                return SimpleNamespace(
+                    returncode=0, stdout=json.dumps({"jobs": jobs}), stderr=""
+                )
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    # Default find_active_train_operations stays scoped to `operation`.
+    op_ids, err = prod_queue.find_active_train_operations(
+        tmp_path,
+        target_env="staging",
+        runner=lambda argv, **k: (
+            SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"workflow_runs": [pre_run, post_run]}),
+                stderr="",
+            )
+            if "runs?status=in_progress" in argv[2]
+            else runner(argv, **k)
+        ),
+    )
+    assert err == "" and op_ids == []
+
+    rc = prod_queue.wait_for_staging_train_idle(
+        tmp_path,
+        timeout_seconds=120,
+        poll_seconds=10,
+        runner=runner,
+        sleeper=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s)),
+        monotonic=lambda: clock[0],
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    assert sleeps == [10, 10]

@@ -616,3 +616,73 @@ def test_sync_app_releases_uses_bot_token_for_checkout_and_pr_creation() -> None
         ),
     )
     assert _sync_token_violations(unwrapped_sync_run)
+
+
+def test_concurrency_routing_and_hook_slot_before_wave0() -> None:
+    """#2428: sync/schedule & preview hooks use isolated groups; hook_slot runs before Wave 0."""
+    workflow = _load()
+    group_expr = workflow["concurrency"]["group"]
+    assert "iac-sync-inputs-main" in group_expr
+    assert "iac-hook-slot-preview" in group_expr
+    assert "iac-input-reconcile-prod" in group_expr
+    assert "iac-input-reconcile-main" in group_expr
+
+    # Evaluate the concurrency expression with Python equivalents of GitHub Actions context.
+    inner = group_expr.strip().removeprefix("${{").removesuffix("}}").strip()
+    py_expr = (
+        inner.replace("&&", " and ")
+        .replace("||", " or ")
+        .replace("github.event_name", "_event")
+    )
+    py_expr = re.sub(r"inputs\.(\w+)", r'_inputs.get("\1", "")', py_expr)
+
+    def eval_group(event: str, **inputs: object) -> str:
+        return str(
+            eval(  # noqa: S307 - checked-in workflow expression
+                py_expr,
+                {"__builtins__": {}},
+                {"_event": event, "_inputs": inputs},
+            )
+        )
+
+    assert eval_group("push") == "iac-input-reconcile-main"
+    assert eval_group("schedule") == "iac-sync-inputs-main"
+    assert (
+        eval_group("workflow_dispatch", sync_app_releases=True)
+        == "iac-sync-inputs-main"
+    )
+    assert (
+        eval_group("workflow_dispatch", run_hook_slot="preview_gate")
+        == "iac-hook-slot-preview"
+    )
+    assert (
+        eval_group(
+            "workflow_dispatch",
+            run_hook_slot="smoke",
+            target_url="https://preview.example.test",
+        )
+        == "iac-hook-slot-preview"
+    )
+    assert (
+        eval_group("workflow_dispatch", run_hook_slot="staging_gate", target_url="")
+        == "iac-input-reconcile-main"
+    )
+    assert (
+        eval_group(
+            "workflow_dispatch",
+            promote_prod=True,
+            sync_app_releases=True,
+            run_hook_slot="preview_gate",
+        )
+        == "iac-input-reconcile-prod"
+    )
+
+    op_step = next(
+        s
+        for s in workflow["jobs"]["operation"]["steps"]
+        if s.get("name") == "Operation phase"
+    )
+    script = str(op_step["run"])
+    assert script.index("--run-hook-slot") < script.index(
+        "# IaC Runner Bootstrap Update"
+    )

@@ -1376,14 +1376,19 @@ def test_llm_pillar_happy_path_and_failure_gates() -> None:
         "common.observability.canary_verify._probe_public_summary_sso",
         return_value=(False, 200),
     ):
-        report_sso, _ = _verify_with_canned_ssh(
+        report_sso, sso_cmds = _verify_with_canned_ssh(
             "staging",
             _with_llm_sections(base, non_stream=pass_body),
             expected_sdk=locked,
             require_llm=True,
         )
         assert report_sso.llm.ok is False
+        assert report_sso.llm.details.get("sso_ok") is False
         assert "unprotected" in report_sso.llm.summary
+        # Zero-token SSO-first pre-probe skips paid in-container LLM commands (#2428).
+        assert len(sso_cmds) == 1
+        assert "=== LLM_SUMMARY ===" not in sso_cmds[0]
+        assert "=== LLM_SUMMARY_STREAM ===" not in sso_cmds[0]
 
 
 def test_an_unknown_expected_sdk_fails_the_sdk_check() -> None:

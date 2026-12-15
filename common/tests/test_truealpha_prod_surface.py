@@ -66,3 +66,53 @@ def test_truealpha_prod_surface_fails_on_stale_pointer_red_verdict_or_open_mcp()
     assert any("nightly_verdict 'canary_pit' failed" in p for p in problems), problems
     assert any("nightly_verdict 'canary_pit' expired" in p for p in problems), problems
     assert any("expected 401" in p for p in problems), problems
+
+
+def test_truealpha_prod_surface_sends_explicit_user_agent_on_both_probes(
+    monkeypatch,
+) -> None:
+    """#2436: Cloudflare WAF rejects urllib's default User-Agent with 403; send explicit UA."""
+    from common.observability import truealpha_prod_surface as mod
+
+    seen_headers: list[tuple[str, dict[str, str]]] = []
+
+    def requester(method, url, headers, _body, _timeout):
+        seen_headers.append((f"{method} {url}", dict(headers)))
+        if url.endswith("/api/health"):
+            return 200, _health_payload()
+        return 401, '{"error":"invalid_token"}'
+
+    assert (
+        mod.verify_truealpha_prod_surface(
+            "https://truealpha.club", requester=requester, now=NOW
+        )
+        == []
+    )
+    assert len(seen_headers) == 2
+    for _target, hdrs in seen_headers:
+        assert hdrs.get("User-Agent") == "infra2-ops-audit/1.0"
+
+    captured_ua: list[str | None] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout=15.0):
+        captured_ua.append(req.get_header("User-agent"))
+        return _FakeResp()
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    status, _ = mod.default_http_request(
+        "GET", "https://truealpha.club/api/health", {}, None
+    )
+    assert status == 200
+    assert captured_ua == ["infra2-ops-audit/1.0"]

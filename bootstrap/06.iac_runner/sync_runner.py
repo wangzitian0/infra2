@@ -44,6 +44,9 @@ if _CHECKOUT_PATH not in sys.path:
 
 WORKSPACE_LOCK_FILE = Path("/tmp/workspace.lock")
 DEPLOYMENT_LOCK_FILE = Path("/tmp/deployment.lock")
+PREVIEW_WORKSPACE_LOCK_FILE = Path("/tmp/workspace-preview.lock")
+PREVIEW_DEPLOYMENT_LOCK_FILE = Path("/tmp/deployment-preview.lock")
+REF_ENV_LOCK_FILE = Path("/tmp/infra2-ref-venv.lock")
 SYNC_PIPELINE_MODULE = "common.deploy.sync_pipeline"
 
 # A deploy task runs in a venv that `uv sync --locked` builds from the uv.lock of the
@@ -53,7 +56,7 @@ SYNC_PIPELINE_MODULE = "common.deploy.sync_pipeline"
 REF_ENV_ROOT = WORKSPACE / ".ref-envs"
 UV_CACHE_DIR = WORKSPACE / ".uv-cache"
 REF_ENV_SYNC_TIMEOUT = 600  # seconds; a cold sync took 11 s in the replay
-REF_ENV_KEEP = 3
+REF_ENV_KEEP = 8
 REF_ENV_MARKER = ".infra2-synced"
 
 # The bootstrap/* layer has no deploy.py (it's not a deploy.py-driven service), so its
@@ -522,12 +525,28 @@ def resolve_checkout_ref(repo_path: Path, target_ref: str) -> str | None:
     return None
 
 
-def update_repo(ref: str | None = None) -> bool:
-    """Clone or update the repo to a specific ref (branch/tag/commit)."""
-    repo_path = WORKSPACE / REPO_NAME
+def _deploy_target(deploy_env: str) -> tuple[Path, Path, Path]:
+    """Return ``(repo_path, workspace_lock, deployment_lock)`` for ``deploy_env`` (#2428)."""
+    if deploy_env.strip().lower() == "preview":
+        return (
+            WORKSPACE / f"{REPO_NAME}-preview",
+            PREVIEW_WORKSPACE_LOCK_FILE,
+            PREVIEW_DEPLOYMENT_LOCK_FILE,
+        )
+    return (
+        WORKSPACE / REPO_NAME,
+        WORKSPACE_LOCK_FILE,
+        DEPLOYMENT_LOCK_FILE,
+    )
+
+
+def _update_repo_checkout(
+    repo_path: Path, workspace_lock: Path, ref: str | None = None
+) -> bool:
+    """Clone or update ``repo_path`` under ``workspace_lock`` to ``ref``."""
     target_ref = ref if ref is not None else GIT_BRANCH
 
-    with file_lock(WORKSPACE_LOCK_FILE, "workspace"):
+    with file_lock(workspace_lock, f"workspace ({repo_path.name})"):
         if not repo_path.exists():
             logger.info(f"Cloning {GIT_REPO_URL} to {repo_path}")
             result = subprocess.run(
@@ -617,6 +636,14 @@ def update_repo(ref: str | None = None) -> bool:
 
         logger.info("Repo checked out to %s (%s)", target_ref, checkout_ref[:12])
         return True
+
+
+def update_repo(ref: str | None = None) -> bool:
+    """Clone or update the repo to a specific ref (branch/tag/commit)."""
+    return _update_repo_checkout(WORKSPACE / REPO_NAME, WORKSPACE_LOCK_FILE, ref=ref)
+
+
+_DEFAULT_UPDATE_REPO = update_repo
 
 
 def _approle_login(env: dict[str, str], role_id: str, secret_id: str) -> str | None:
@@ -796,74 +823,77 @@ def prepare_ref_env(repo_path: Path) -> RefEnv:
     venv = REF_ENV_ROOT / env.lock_sha256[:16]
     python = venv / "bin" / "python"
     marker = venv / REF_ENV_MARKER
-    if marker.is_file() and python.is_file():
-        env.reused = True
-    else:
-        # A venv without the marker is partial (a timeout or a crash): build it again.
-        REF_ENV_ROOT.mkdir(parents=True, exist_ok=True)
-        shutil.rmtree(venv, ignore_errors=True)
-        uv_env = {
-            **os.environ,
-            "UV_PROJECT_ENVIRONMENT": str(venv),
-            "UV_CACHE_DIR": str(UV_CACHE_DIR),
-            "UV_PYTHON_DOWNLOADS": "never",
-            "UV_LINK_MODE": "copy",
-        }
+    with file_lock(REF_ENV_LOCK_FILE, "ref-venv"):
+        if marker.is_file() and python.is_file():
+            env.reused = True
+        else:
+            # A venv without the marker is partial (a timeout or a crash): build it again.
+            REF_ENV_ROOT.mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(venv, ignore_errors=True)
+            uv_env = {
+                **os.environ,
+                "UV_PROJECT_ENVIRONMENT": str(venv),
+                "UV_CACHE_DIR": str(UV_CACHE_DIR),
+                "UV_PYTHON_DOWNLOADS": "never",
+                "UV_LINK_MODE": "copy",
+            }
+            try:
+                result = subprocess.run(
+                    [
+                        "uv",
+                        "sync",
+                        "--locked",
+                        "--no-dev",
+                        "--no-install-project",
+                        "--python",
+                        sys.executable,
+                    ],
+                    cwd=repo_path,
+                    capture_output=True,
+                    text=True,
+                    env=uv_env,
+                    timeout=REF_ENV_SYNC_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired:
+                env.error = f"uv sync --locked timed out after {REF_ENV_SYNC_TIMEOUT}s"
+            except OSError as exc:
+                env.error = f"uv sync --locked could not start: {exc}"
+            else:
+                if result.returncode != 0:
+                    env.error = (
+                        f"uv sync --locked failed (exit {result.returncode}): "
+                        f"{_tail_text(result.stderr.strip(), 1500)}"
+                    )
+            if env.error:
+                env.seconds = round(time.monotonic() - started, 3)
+                return env
         try:
-            result = subprocess.run(
+            probe = subprocess.run(
                 [
-                    "uv",
-                    "sync",
-                    "--locked",
-                    "--no-dev",
-                    "--no-install-project",
-                    "--python",
-                    sys.executable,
+                    str(python),
+                    "-c",
+                    "import importlib.metadata as m; print(m.version('infra2-sdk'))",
                 ],
-                cwd=repo_path,
                 capture_output=True,
                 text=True,
-                env=uv_env,
-                timeout=REF_ENV_SYNC_TIMEOUT,
+                timeout=60,
             )
-        except subprocess.TimeoutExpired:
-            env.error = f"uv sync --locked timed out after {REF_ENV_SYNC_TIMEOUT}s"
-        except OSError as exc:
-            env.error = f"uv sync --locked could not start: {exc}"
+        except (OSError, subprocess.SubprocessError) as exc:
+            env.error = f"the ref venv interpreter does not run: {exc}"
         else:
-            if result.returncode != 0:
+            env.sdk_version = probe.stdout.strip()
+            if probe.returncode != 0 or not env.sdk_version:
                 env.error = (
-                    f"uv sync --locked failed (exit {result.returncode}): "
-                    f"{_tail_text(result.stderr.strip(), 1500)}"
+                    f"the ref venv has no infra2-sdk: {probe.stderr.strip()[-500:]}"
                 )
-        if env.error:
-            env.seconds = round(time.monotonic() - started, 3)
-            return env
-    try:
-        probe = subprocess.run(
-            [
-                str(python),
-                "-c",
-                "import importlib.metadata as m; print(m.version('infra2-sdk'))",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        env.error = f"the ref venv interpreter does not run: {exc}"
-    else:
-        env.sdk_version = probe.stdout.strip()
-        if probe.returncode != 0 or not env.sdk_version:
-            env.error = f"the ref venv has no infra2-sdk: {probe.stderr.strip()[-500:]}"
-    if not env.error:
-        marker.write_text(env.lock_sha256 + "\n", encoding="utf-8")
-        os.utime(venv)
-        env.python = str(python)
-        try:
-            _prune_ref_envs(venv)
-        except OSError as exc:
-            logger.warning("ref venv prune failed: %s", exc)
+        if not env.error:
+            marker.write_text(env.lock_sha256 + "\n", encoding="utf-8")
+            os.utime(venv)
+            env.python = str(python)
+            try:
+                _prune_ref_envs(venv)
+            except OSError as exc:
+                logger.warning("ref venv prune failed: %s", exc)
     env.seconds = round(time.monotonic() - started, 3)
     return env
 
@@ -1113,15 +1143,23 @@ def sync_services(
 ) -> SyncResult:
     """Sync the specified services with deployment lock."""
     requested_services = sorted(services)
-    with file_lock(DEPLOYMENT_LOCK_FILE, "deployment"):
+    repo_path, workspace_lock, deployment_lock = _deploy_target(deploy_env)
+    with file_lock(deployment_lock, f"deployment ({deploy_env})"):
         logger.info(
             f"Starting sync for services: {services} (env={deploy_env}, ref={ref})"
         )
 
-        repo_path = WORKSPACE / REPO_NAME
         current_head = resolve_checkout_head(repo_path) if repo_path.exists() else None
 
-        if not update_repo(ref=ref):
+        updated = (
+            _update_repo_checkout(repo_path, workspace_lock, ref=ref)
+            if (
+                deploy_env.strip().lower() == "preview"
+                and update_repo is _DEFAULT_UPDATE_REPO
+            )
+            else update_repo(ref=ref)
+        )
+        if not updated:
             logger.error("Failed to update repo, aborting sync")
             return SyncResult(
                 env=deploy_env,

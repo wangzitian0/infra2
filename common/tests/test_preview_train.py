@@ -124,7 +124,7 @@ def test_preview_train_and_deploy_check_workflow_wiring():
         (root / ".github/workflows/preview-train.yml").read_text(encoding="utf-8")
     )
     on_block = preview_wf.get(True, preview_wf.get("on"))
-    assert on_block["schedule"] == [{"cron": "*/30 * * * *"}]
+    assert on_block["schedule"] == [{"cron": "*/15 * * * *"}]
     setup_step = next(
         s
         for s in preview_wf["jobs"]["plan"]["steps"]

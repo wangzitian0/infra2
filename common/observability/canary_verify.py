@@ -357,7 +357,14 @@ def _evaluate_llm_pillar(
     sections: dict[str, str],
     domain: str,
     require_llm: bool,
+    sso_probe: tuple[bool, int | str] | None = None,
 ) -> PillarResult:
+    if sso_probe is not None and not sso_probe[0]:
+        return PillarResult(
+            ok=False,
+            summary=f"Public /api/todos/summary unprotected (status={sso_probe[1]})",
+            details={"sso_ok": False, "sso_status": sso_probe[1]},
+        )
     if "LLM_SUMMARY" not in sections:
         if require_llm:
             return PillarResult(
@@ -366,7 +373,9 @@ def _evaluate_llm_pillar(
             )
         return PillarResult(ok=True, summary="LLM summary not sampled")
 
-    sso_ok, sso_detail = _probe_public_summary_sso(domain)
+    sso_ok, sso_detail = (
+        sso_probe if sso_probe is not None else _probe_public_summary_sso(domain)
+    )
 
     def _load_json(name: str) -> dict[str, Any]:
         raw = sections.get(name, "").strip()
@@ -1390,9 +1399,13 @@ def verify_canary(
         )
     )
 
-    # 2. In-container Canary Status & ClickHouse Telemetry via SSH
-    llm_block = ""
+    # 2. In-container Canary Status & ClickHouse Telemetry via SSH.
+    # Run the zero-token public SSO pre-probe before any paid in-container LLM call (#2428).
+    sso_probe: tuple[bool, int | str] | None = None
     if require_llm:
+        sso_probe = _probe_public_summary_sso(domain)
+    llm_block = ""
+    if require_llm and (sso_probe is None or sso_probe[0]):
         llm_non_stream_cmd = _summary_probe_command(container, stream=False)
         llm_stream_cmd = _summary_probe_command(container, stream=True)
         llm_block = (
@@ -1563,6 +1576,7 @@ def verify_canary(
         sections=sections,
         domain=domain,
         require_llm=require_llm,
+        sso_probe=sso_probe,
     )
     from common.observability.openpanel import openpanel_env
 

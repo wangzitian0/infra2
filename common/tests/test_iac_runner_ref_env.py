@@ -42,6 +42,7 @@ def runner(monkeypatch, tmp_path):
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "REF_ENV_ROOT", tmp_path / ".ref-envs")
     monkeypatch.setattr(module, "UV_CACHE_DIR", tmp_path / ".uv-cache")
+    monkeypatch.setattr(module, "REF_ENV_LOCK_FILE", tmp_path / "ref-venv.lock")
     return module
 
 
@@ -165,7 +166,7 @@ def test_partial_venv_is_rebuilt(runner, monkeypatch, tmp_path) -> None:
 
 def test_old_venvs_are_pruned(runner, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(runner.subprocess, "run", FakeUv())
-    for n in range(5):
+    for n in range(runner.REF_ENV_KEEP + 2):
         runner.prepare_ref_env(_checkout(tmp_path, f"version = 1\n# {n}\n"))
     assert len(list(runner.REF_ENV_ROOT.iterdir())) == runner.REF_ENV_KEEP
 
@@ -252,3 +253,69 @@ def test_update_repo_skips_fetch_when_exact_sha_is_already_local(
     git_calls.clear()
     assert runner.update_repo("main") is True
     assert any(call[0] == "fetch" for call in git_calls)
+
+
+def test_preview_and_staging_use_isolated_checkouts_and_locks(
+    runner, monkeypatch, tmp_path
+) -> None:
+    """#2428: preview uses /workspace/infra2-preview + preview locks while sharing .ref-envs."""
+    assert runner.REF_ENV_KEEP == 8
+    assert runner.PREVIEW_WORKSPACE_LOCK_FILE == Path("/tmp/workspace-preview.lock")
+    assert runner.PREVIEW_DEPLOYMENT_LOCK_FILE == Path("/tmp/deployment-preview.lock")
+    assert (
+        'REF_ENV_LOCK_FILE = Path("/tmp/infra2-ref-venv.lock")'
+        in SYNC_RUNNER.read_text(encoding="utf-8")
+    )
+    assert runner.REF_ENV_LOCK_FILE == tmp_path / "ref-venv.lock"
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    monkeypatch.setattr(runner, "WORKSPACE", ws)
+    monkeypatch.setattr(runner, "REPO_NAME", "infra2")
+
+    preview_target = runner._deploy_target("preview")
+    assert preview_target == (
+        ws / "infra2-preview",
+        runner.PREVIEW_WORKSPACE_LOCK_FILE,
+        runner.PREVIEW_DEPLOYMENT_LOCK_FILE,
+    )
+    for env in ("staging", "production"):
+        assert runner._deploy_target(env) == (
+            ws / "infra2",
+            runner.WORKSPACE_LOCK_FILE,
+            runner.DEPLOYMENT_LOCK_FILE,
+        )
+
+    acquired_locks: list[Path] = []
+
+    @contextmanager
+    def record_lock(lock_path: Path, _desc: str):
+        acquired_locks.append(lock_path)
+        yield
+
+    monkeypatch.setattr(runner, "file_lock", record_lock)
+    monkeypatch.setattr(runner, "_update_repo_checkout", lambda *_a, **_k: True)
+    monkeypatch.setattr(runner, "resolve_checkout_head", lambda _p: None)
+    monkeypatch.setattr(runner.subprocess, "run", FakeUv())
+    monkeypatch.setattr(
+        runner, "_service_task_map", lambda: {"finance_report/app": "fr.sync"}
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_invoke_task",
+        lambda task, repo_path, *_a, **_k: {
+            "task": task,
+            "success": repo_path == ws / "infra2-preview",
+            "stdout": "",
+            "stderr": "",
+        },
+    )
+    (ws / "infra2-preview").mkdir(parents=True)
+    (ws / "infra2-preview" / "uv.lock").write_text("version = 1\n")
+
+    res = runner.sync_services({"finance_report/app"}, ref="main", deploy_env="preview")
+    assert res.success is True
+    assert acquired_locks == [
+        runner.PREVIEW_DEPLOYMENT_LOCK_FILE,
+        runner.REF_ENV_LOCK_FILE,
+    ]

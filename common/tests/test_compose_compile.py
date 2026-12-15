@@ -844,3 +844,26 @@ services:
             vault_template="secret/data/todo_v4_15/{{env}}/app",
             mode="preview",
         )
+
+
+def test_app_postgres_compose_files_carry_4g_tuning_flags() -> None:
+    """#2428: truealpha and finance_report PG16 stacks pass 4 GiB memory/I/O flags and compile."""
+    expected_flags = [
+        "shared_buffers=1GB",
+        "effective_cache_size=3GB",
+        "work_mem=16MB",
+        "maintenance_work_mem=256MB",
+        "random_page_cost=1.1",
+        "effective_io_concurrency=200",
+    ]
+    for path in (
+        "truealpha/truealpha/01.postgres/compose.yaml",
+        "finance_report/finance_report/01.postgres/compose.yaml",
+    ):
+        stack = load_stack(path)
+        compiled = yaml.safe_load(stack.compiled)
+        cmd = compiled["services"]["postgres"]["command"]
+        assert cmd[:2] == ["docker-entrypoint.sh", "postgres"], path
+        for flag in expected_flags:
+            idx = cmd.index(flag)
+            assert idx > 0 and cmd[idx - 1] == "-c", (path, flag)

@@ -17,6 +17,7 @@ from typing import Any
 
 DEFAULT_TRUEALPHA_PROD_URL = "https://truealpha.club"
 DEFAULT_VERDICT_MAX_AGE_HOURS = 36.0
+DEFAULT_USER_AGENT = "infra2-ops-audit/1.0"
 _MCP_INIT_BODY = json.dumps(
     {
         "jsonrpc": "2.0",
@@ -42,7 +43,8 @@ def default_http_request(
     body: bytes | None,
     timeout: float = 15.0,
 ) -> tuple[int, str]:
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    req_headers = {"User-Agent": DEFAULT_USER_AGENT, **headers}
+    req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
             return int(resp.status), resp.read().decode("utf-8", errors="replace")
@@ -86,8 +88,9 @@ def verify_truealpha_prod_surface(
     verdict_cutoff = current - timedelta(hours=verdict_max_age_hours)
 
     health_url = f"{base}/api/health"
+    health_headers = {"User-Agent": DEFAULT_USER_AGENT}
     try:
-        status, body = requester("GET", health_url, {}, None, timeout)
+        status, body = requester("GET", health_url, health_headers, None, timeout)
     except Exception as exc:  # noqa: BLE001
         problems.append(f"{health_url} request failed: {type(exc).__name__}: {exc}")
         status, body = 0, ""
@@ -147,6 +150,7 @@ def verify_truealpha_prod_surface(
     mcp_headers = {
         "Accept": "application/json, text/event-stream",
         "Content-Type": "application/json",
+        "User-Agent": DEFAULT_USER_AGENT,
     }
     try:
         mcp_status, _ = requester("POST", mcp_url, mcp_headers, _MCP_INIT_BODY, timeout)
