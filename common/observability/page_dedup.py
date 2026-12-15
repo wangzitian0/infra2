@@ -1428,6 +1428,31 @@ def _preset_resolve_params(
     raise ValueError(f"unknown preset: {preset}")
 
 
+_RELEASE_TAG_REF = re.compile(r"refs/tags/(v\d+\.\d+\.\d+)")
+
+
+def _stage_dedup_mode(
+    eff_env: Mapping[str, str], records: Sequence[StageRecord]
+) -> str | None:
+    """Resolve explicit dedup mode for stage-alert/stage-resolve (#2367, #2402)."""
+    event = eff_env.get("GITHUB_EVENT_NAME")
+    if event == "push":
+        return FULL
+    if (
+        event == "workflow_dispatch"
+        and issue_trail_mode(eff_env) != OFF
+        and not (eff_env.get(BOUND_CAP_ENV) or "").strip()
+        and (m := _RELEASE_TAG_REF.fullmatch(eff_env.get("GITHUB_REF", ""))) is not None
+    ):
+        expected_subject = f"tag:{m.group(1)}"
+        if any(
+            rec.phase == "operation" and rec.subject == expected_subject
+            for rec in records
+        ):
+            return FULL
+    return None
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1578,7 +1603,7 @@ def main(
     env_prefix = "prod" if promote_prod else "staging"
     records = load_stage_records(args.records_dir, env_prefix=env_prefix)
     job = "reconcile-iac-inputs-" + ("production" if promote_prod else "staging")
-    mode = FULL if eff_env.get("GITHUB_EVENT_NAME") == "push" else None
+    mode = _stage_dedup_mode(eff_env, records)
 
     if args.command == "stage-alert":
         reconcile_phase = (

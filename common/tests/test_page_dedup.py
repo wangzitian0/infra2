@@ -2026,6 +2026,248 @@ def test_page_dedup_cli_alert_resolve_and_stage_bus(
     assert api.open_titles() == []
 
 
+def test_stage_dispatch_tag_ref_resolves_full_only_with_operation_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2367/#2402: tag-ref workflow_dispatch runs FULL in stage-alert/resolve with matching operation StageRecord."""
+    import common.alerting.delivery as alert_delivery
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+    from common.observability import page_dedup
+
+    api = FakeIssues()
+    pages: list[str] = []
+    monkeypatch.setattr(page_dedup, "_api_from_env", lambda _env: api)
+    monkeypatch.setattr(
+        alert_delivery,
+        "deliver_out_of_band_alert",
+        lambda _env, text: pages.append(text),
+    )
+
+    records_dir = tmp_path / "stage-records"
+    records_dir.mkdir()
+    record_file = (
+        records_dir / "stage-staging.release_validation-operation-tag-v4.10.17.json"
+    )
+    red_op = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.17",
+        ref="refs/tags/v4.10.17",
+        event="dispatch",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/100",
+        started_at="2026-12-15T00:00:00Z",
+        finished_at="2026-12-15T00:01:00Z",
+        checks=(CheckVerdict("app:todo_v4_15/app", False, "deploy failed"),),
+        alert_text="🚨 IaC reconcile FAILED for v4.10.17 (staging soak): deploy failed.",
+    )
+    record_file.write_text(json.dumps(red_op.to_dict()), encoding="utf-8")
+
+    tag_dispatch_env = {
+        **SCHEDULED,
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/tags/v4.10.17",
+        "GITHUB_REF_NAME": "v4.10.17",
+        "INPUT_AFTER": "v4.10.17",
+        "INPUT_PROMOTE_PROD": "false",
+        "RECONCILE_PHASE": "reconcile-deploy",
+        "FAILED_JOB": "operation",
+    }
+    assert (
+        page_dedup.main(
+            ["stage-alert", "--records-dir", str(records_dir)],
+            env=tag_dispatch_env,
+        )
+        == 0
+    )
+    assert len(pages) == 1
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+    green_op = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.17",
+        ref="refs/tags/v4.10.17",
+        event="dispatch",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/101",
+        started_at="2026-12-15T00:02:00Z",
+        finished_at="2026-12-15T00:03:00Z",
+        checks=(CheckVerdict("app:todo_v4_15/app", True, "ok"),),
+    )
+    record_file.write_text(json.dumps(green_op.to_dict()), encoding="utf-8")
+    resolve_env = {
+        **tag_dispatch_env,
+        "FAILED_JOB": "",
+    }
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env=resolve_env,
+        )
+        == 0
+    )
+    assert len(pages) == 2 and pages[-1].startswith("✅ [已恢复]")
+    assert api.open_titles() == []
+
+
+def test_stage_dispatch_partial_post_or_branch_stays_open_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Partial `post`-only tag dispatch, branch dispatch, or bounded/override runs stay OPEN_ONLY/OFF."""
+    import common.alerting.delivery as alert_delivery
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+    from common.observability import page_dedup
+    from common.observability.estate_scheduler_liveness import BOUND_CAP_ENV
+
+    api = FakeIssues()
+    pages: list[str] = []
+    monkeypatch.setattr(page_dedup, "_api_from_env", lambda _env: api)
+    monkeypatch.setattr(
+        alert_delivery,
+        "deliver_out_of_band_alert",
+        lambda _env, text: pages.append(text),
+    )
+
+    records_dir = tmp_path / "stage-records"
+    records_dir.mkdir()
+    red_op = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.16",
+        ref="refs/tags/v4.10.16",
+        event="tag",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/90",
+        started_at="2026-12-14T23:00:00Z",
+        finished_at="2026-12-14T23:01:00Z",
+        checks=(CheckVerdict("app:todo_v4_15/app", False, "deploy failed"),),
+        alert_text="🚨 IaC reconcile FAILED for v4.10.16 (staging soak): deploy failed.",
+    )
+    op_file = (
+        records_dir / "stage-staging.release_validation-operation-tag-v4.10.16.json"
+    )
+    op_file.write_text(json.dumps(red_op.to_dict()), encoding="utf-8")
+    assert (
+        page_dedup.main(
+            ["stage-alert", "--records-dir", str(records_dir)],
+            env={
+                **SCHEDULED,
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/tags/v4.10.16",
+                "INPUT_AFTER": "v4.10.16",
+                "INPUT_PROMOTE_PROD": "false",
+                "RECONCILE_PHASE": "reconcile-deploy",
+                "FAILED_JOB": "operation",
+            },
+        )
+        == 0
+    )
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+    op_file.unlink()
+    capsys.readouterr()
+
+    # 1. Partial `phase="post"` only (no `operation` record) on tag workflow_dispatch stays OPEN_ONLY.
+    post_only = StageRecord(
+        env="staging.release_validation",
+        phase="post",
+        subject="tag:v4.10.17",
+        ref="refs/tags/v4.10.17",
+        event="dispatch",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/102",
+        started_at="2026-12-15T00:04:00Z",
+        finished_at="2026-12-15T00:05:00Z",
+        checks=(CheckVerdict("truealpha/app:staging_gate", True, "[v0.3.2] ok"),),
+    )
+    post_file = records_dir / "stage-staging.release_validation-post-tag-v4.10.17.json"
+    post_file.write_text(json.dumps(post_only.to_dict()), encoding="utf-8")
+
+    tag_dispatch_env = {
+        **SCHEDULED,
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/tags/v4.10.17",
+        "INPUT_PROMOTE_PROD": "false",
+    }
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env=tag_dispatch_env,
+        )
+        == 0
+    )
+    assert (
+        "open-only run (drill or branch dispatch) never resolves"
+        in capsys.readouterr().out
+    )
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+    assert len(pages) == 1
+
+    # 2. Branch workflow_dispatch stays OPEN_ONLY even when an operation record exists.
+    green_op = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v4.10.17",
+        ref="refs/tags/v4.10.17",
+        event="dispatch",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/103",
+        started_at="2026-12-15T00:06:00Z",
+        finished_at="2026-12-15T00:07:00Z",
+        checks=(CheckVerdict("app:todo_v4_15/app", True, "ok"),),
+    )
+    op_v17 = (
+        records_dir / "stage-staging.release_validation-operation-tag-v4.10.17.json"
+    )
+    op_v17.write_text(json.dumps(green_op.to_dict()), encoding="utf-8")
+
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env={**BRANCH_DISPATCH, "INPUT_PROMOTE_PROD": "false"},
+        )
+        == 0
+    )
+    assert (
+        "open-only run (drill or branch dispatch) never resolves"
+        in capsys.readouterr().out
+    )
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+    # 3. Bound-cap or SSH-override on tag dispatch also stays non-FULL.
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env={**tag_dispatch_env, BOUND_CAP_ENV: "5"},
+        )
+        == 0
+    )
+    assert (
+        "open-only run (drill or branch dispatch) never resolves"
+        in capsys.readouterr().out
+    )
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+    assert (
+        page_dedup.main(
+            ["stage-resolve", "--records-dir", str(records_dir)],
+            env={**tag_dispatch_env, "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1"},
+        )
+        == 0
+    )
+    assert "dedup is off for this run" in capsys.readouterr().out
+    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+
+def test_dedup_run_mode_stays_open_only_for_ops_checks_tag_dispatch() -> None:
+    """_dedup_run_mode remains OPEN_ONLY for ops-checks workflow_dispatch on tags."""
+    assert (
+        pd._dedup_run_mode(
+            {
+                **SCHEDULED,
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REF": "refs/tags/v4.10.17",
+            }
+        )
+        == OPEN_ONLY
+    )
+
+
 def test_e2e_regressions_smoke_steps_page_report_and_resolve(step_env, capsys) -> None:
     api, ch, _ = step_env
     alert, resolve = "Alert on confirmed failure", "Resolve the paged failures"
