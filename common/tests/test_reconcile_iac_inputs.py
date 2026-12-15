@@ -2147,6 +2147,49 @@ _REAL_FR_HOOKS_MANIFEST_JSON = r"""{
           }
         }
       }
+    },
+    {
+      "id": "prod_readonly_smoke",
+      "argv": [
+        "env",
+        "STRICT_E2E_GATES=1",
+        "python",
+        "-m",
+        "pytest",
+        "tests/e2e/test_production_readonly_smoke.py",
+        "-v",
+        "--tb=short",
+        "-o",
+        "addopts="
+      ],
+      "needs": [
+        "code",
+        "running_service"
+      ],
+      "writes": false,
+      "accepts_scale": false,
+      "timeout_seconds": 120,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
+      "required_env": [
+        "PROD_SMOKE_EMAIL",
+        "PROD_SMOKE_PASSWORD"
+      ],
+      "cells": {
+        "remove": {
+          "preview.post": {
+            "reason": "prod-only",
+            "issue": "wangzitian0/infra2#2474"
+          },
+          "staging.post": {
+            "reason": "prod-only",
+            "issue": "wangzitian0/infra2#2474"
+          },
+          "scheduled_audit": {
+            "reason": "prod-only",
+            "issue": "wangzitian0/infra2#2474"
+          }
+        }
+      }
     }
   ]
 }
@@ -2204,7 +2247,7 @@ _REAL_TA_HOOKS_MANIFEST_JSON = r"""{
       ],
       "writes": false,
       "accepts_scale": false,
-      "timeout_seconds": 240,
+      "timeout_seconds": 150,
       "bootstrap": "cd apps/app-web && bun install --frozen-lockfile && bunx playwright install --with-deps --only-shell chromium",
       "required_env": [
         "APP_URL",
@@ -2215,10 +2258,6 @@ _REAL_TA_HOOKS_MANIFEST_JSON = r"""{
       ],
       "cells": {
         "remove": {
-          "prod.post": {
-            "reason": "staging test accounts",
-            "issue": "wangzitian0/truealpha#1745"
-          },
           "scheduled_audit": {
             "reason": "staging walk runs on deploy",
             "issue": "wangzitian0/truealpha#1745"
@@ -3213,11 +3252,12 @@ def _hook_slot_steps(
 
 
 def _unsupplied_runner_env(
-    workflows: dict[str, dict], table: dict[str, str]
+    workflows: dict[str, dict], table_by_runner: dict[tuple[str, str], dict[str, str]]
 ) -> list[str]:
     """Return one line per hook-slot step that lacks a table name or uses the wrong secret."""
     problems: list[str] = []
     for file_name, job_id, step_name, env in _hook_slot_steps(workflows):
+        table = table_by_runner[(file_name, job_id)]
         for name, secret in table.items():
             if _secret_name(env.get(name, "")) != secret:
                 problems.append(
@@ -3262,39 +3302,52 @@ def _load_workflows() -> dict[str, dict]:
 
 
 def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> None:
-    """#1529: each step that runs an App hook slot gets each name of
-    HOOK_RUNNER_SECRET_NAMES from the secret of the same name. Run 42809042184 failed with
-    ``missing required hook env: AI_API_KEY`` because reconcile-iac-inputs.yml did not."""
+    """#1529 / #2474: gated `operation` gets every HOOK_RUNNER_SECRET_NAMES secret, while
+    ungated `post` and `scheduled-app-audit` receive PREVIEW_WALK_SECRET_NAMES only and never
+    expose PROD_ONLY_HOOK_SECRET_NAMES."""
     from common.deploy import app_contract
 
-    table = {name: name for name in app_contract.HOOK_RUNNER_SECRET_NAMES}
+    all_table = {name: name for name in app_contract.HOOK_RUNNER_SECRET_NAMES}
+    ungated_table = {name: name for name in app_contract.PREVIEW_WALK_SECRET_NAMES}
+    table_by_runner = {
+        ("reconcile-iac-inputs.yml", "operation"): all_table,
+        ("reconcile-iac-inputs.yml", "post"): ungated_table,
+        ("ops-checks.yml", "scheduled-app-audit"): ungated_table,
+    }
     workflows = _load_workflows()
 
-    # The scan must find both known runners. An empty scan would pass without checking.
+    # The scan must find all known runners. An empty scan would pass without checking.
     runners = {(file_name, job) for file_name, job, _, _ in _hook_slot_steps(workflows)}
-    assert {
-        ("reconcile-iac-inputs.yml", "operation"),
-        ("reconcile-iac-inputs.yml", "post"),
-        ("ops-checks.yml", "scheduled-app-audit"),
-    } <= runners
-    assert table
-    assert _unsupplied_runner_env(workflows, table) == []
+    assert set(table_by_runner) <= runners
+    assert all_table and ungated_table
+    assert _unsupplied_runner_env(workflows, table_by_runner) == []
+
+    # Ungated hook runners must never receive prod-only smoke secrets.
+    for file_name, job_id, step_name, env in _hook_slot_steps(workflows):
+        if (file_name, job_id) != ("reconcile-iac-inputs.yml", "operation"):
+            for name in app_contract.PROD_ONLY_HOOK_SECRET_NAMES:
+                assert _secret_name(env.get(name, "")) is None, (
+                    file_name,
+                    job_id,
+                    step_name,
+                    name,
+                )
 
     # Mutation proof 1: a job env without the name fails, in each train job that runs hooks.
     for job in ("operation", "post"):
         mutated = yaml.safe_load(yaml.safe_dump(workflows))
         del mutated["reconcile-iac-inputs.yml"]["jobs"][job]["env"]["TA_EMAIL"]
-        problems = _unsupplied_runner_env(mutated, table)
+        problems = _unsupplied_runner_env(mutated, table_by_runner)
         assert len(problems) == 1
         assert f"reconcile-iac-inputs.yml job {job!r}" in problems[0]
         assert "TA_EMAIL must be ${{ secrets.TA_EMAIL }}" in problems[0]
 
-    # Mutation proof 2: the name from another secret fails.
+    # Mutation proof 2: the name from another secret fails (including PROD_SMOKE_EMAIL on operation).
     mutated = yaml.safe_load(yaml.safe_dump(workflows))
-    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"]["TA_EMAIL"] = (
-        "${{ secrets.OTHER_API_KEY }}"
-    )
-    assert len(_unsupplied_runner_env(mutated, table)) == 1
+    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"][
+        "PROD_SMOKE_EMAIL"
+    ] = "${{ secrets.OTHER_API_KEY }}"
+    assert len(_unsupplied_runner_env(mutated, table_by_runner)) == 1
 
 
 def _manifest_required_names() -> set[str]:
@@ -3318,8 +3371,8 @@ def test_hook_runner_secret_env_names_only_required_names() -> None:
 
 
 def test_workflow_hook_secret_names_equal_the_allow_list() -> None:
-    """#1633: in each hook-slot step, the env names that an App manifest requires come from a
-    secret of the same name, and these names are the allow-list."""
+    """#1633 / #2474: gated `operation` supplies every name in HOOK_RUNNER_SECRET_NAMES;
+    ungated hook steps supply PREVIEW_WALK_SECRET_NAMES only."""
     from common.deploy import app_contract
 
     required = _manifest_required_names()
@@ -3327,7 +3380,12 @@ def test_workflow_hook_secret_names_equal_the_allow_list() -> None:
     assert steps
     for file_name, job_id, step_name, env in steps:
         supplied = {name for name in required if _secret_name(env.get(name)) == name}
-        assert supplied == set(app_contract.HOOK_RUNNER_SECRET_NAMES), (
+        expected = (
+            set(app_contract.HOOK_RUNNER_SECRET_NAMES)
+            if (file_name, job_id) == ("reconcile-iac-inputs.yml", "operation")
+            else set(app_contract.PREVIEW_WALK_SECRET_NAMES)
+        )
+        assert supplied == expected, (
             file_name,
             job_id,
             step_name,

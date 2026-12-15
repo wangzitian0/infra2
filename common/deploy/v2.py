@@ -69,7 +69,7 @@ from common.deploy.preflight import (
 from common.deploy.env_config import env_config, preview_service_config
 from common.core.registry import domain_for_service
 from common.deploy.app_contract import (
-    HOOK_RUNNER_SECRET_NAMES,
+    PREVIEW_WALK_SECRET_NAMES,
     encode_rendered_templates,
     verify_app_manifests,
 )
@@ -881,7 +881,7 @@ def preview_walk_env(opt: DeployOptions) -> dict[str, str]:
     """
     if not opt.walk_env:
         return {}
-    values = {name: os.environ.get(name, "") for name in HOOK_RUNNER_SECRET_NAMES}
+    values = {name: os.environ.get(name, "") for name in PREVIEW_WALK_SECRET_NAMES}
     missing = sorted(name for name, value in values.items() if not value)
     if missing:
         raise ValueError(f"--walk-env needs {', '.join(missing)} in the environment")

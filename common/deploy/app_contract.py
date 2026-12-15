@@ -75,10 +75,18 @@ APP_HOOKS_MANIFEST_PATH = "runtime-hooks.manifest.json"
 #: An App manifest lists each name in ``required_env`` or ``optional_env``. Each workflow step
 #: that runs an App hook slot sets each name from its secret (#1529); a test parses the
 #: workflows and fails on a step that does not.
-HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = (
+PREVIEW_WALK_SECRET_NAMES: tuple[str, ...] = (
     "TA_EMAIL",
     "TA_MEMBER_EMAIL",
     "TA_PASSWORD",
+)
+PROD_ONLY_HOOK_SECRET_NAMES: tuple[str, ...] = (
+    "PROD_SMOKE_EMAIL",
+    "PROD_SMOKE_PASSWORD",
+)
+HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = (
+    *PREVIEW_WALK_SECRET_NAMES,
+    *PROD_ONLY_HOOK_SECRET_NAMES,
 )
 
 
@@ -986,6 +994,8 @@ __all__ = [
     "HOOK_SLOTS",
     "HookRunResult",
     "IGNORED_ATTRIBUTES",
+    "PREVIEW_WALK_SECRET_NAMES",
+    "PROD_ONLY_HOOK_SECRET_NAMES",
     "PRODUCTION_DEPLOY_BUDGET_SECONDS",
     "PRODUCTION_REQUEST_MAX_AGE_SECONDS",
     "RuntimeHooksManifest",
