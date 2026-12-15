@@ -24,6 +24,7 @@ from common.core.constants import REPO_ROOT
 Runner = Callable[..., subprocess.CompletedProcess]
 
 WORKFLOW_FILE = "reconcile-iac-inputs.yml"
+OPS_CHECKS_WORKFLOW_FILE = "ops-checks.yml"
 ACTIVE_STATUSES = ("requested", "queued", "pending", "waiting", "in_progress")
 # The `run-name` of the workflow is `Reconcile IaC Inputs (PROD <tag>)` for a promotion.
 PROD_TITLE = re.compile(r"\(PROD\s+(?P<tag>[^\s)]+)\)")
@@ -33,6 +34,9 @@ STAGING_TAG_TITLE = re.compile(r"\(staging\s+(?P<tag>v\d+\.\d+\.\d+)\)")
 STAGING_ANY_TITLE = re.compile(r"\(staging\s+[^\s)]+\)")
 PEER_WAIT_STEP_NAME = "Wait for peer train operation on shared host"
 OPERATION_PHASE_STEP_NAME = "Operation phase"
+OPS_CHECKS_AUDIT_JOB_NAME = "Run scheduled App runtime audits and Canary verification"
+OPS_CHECKS_CACHE_STEP_NAME = "Restore App tool caches"
+OPS_CHECKS_AUDIT_STEP_NAME = "Run scheduled App runtime audits (#1493)"
 API_TIMEOUT_SECONDS = 30
 
 EXIT_EMPTY = 0
@@ -191,6 +195,129 @@ def _staging_train_active(job: Mapping[str, Any]) -> bool:
     )
 
 
+def _ops_checks_audit_holds_staging(job: Mapping[str, Any]) -> bool:
+    """True when ops-checks `scheduled-app-audit` is past cache setup (not dry-run skipped).
+
+    Asymmetric tie-breaker against `wait_for_staging_train_idle`: `scheduled-app-audit`
+    yields only to Staging `pre`, host-holding `operation`, or `post` (never to a Staging
+    `operation` waiting inside `PEER_WAIT_STEP_NAME`). Conversely, Staging `operation` yields
+    to `scheduled-app-audit` once `Restore App tool caches` completes (non-skipped), so
+    manual `workflow_dispatch inputs.task == 'all'` cannot deadlock (#2428).
+    """
+    if (
+        str(job.get("name") or "") != OPS_CHECKS_AUDIT_JOB_NAME
+        or job.get("status") != "in_progress"
+    ):
+        return False
+    steps = job.get("steps") or ()
+    for step in steps:
+        if (
+            isinstance(step, Mapping)
+            and step.get("name") == OPS_CHECKS_AUDIT_STEP_NAME
+            and str(step.get("conclusion") or "").lower() == "skipped"
+        ):
+            return False
+    return any(
+        isinstance(step, Mapping)
+        and (
+            (
+                step.get("name") == OPS_CHECKS_CACHE_STEP_NAME
+                and step.get("status") == "completed"
+                and str(step.get("conclusion") or "").lower() != "skipped"
+            )
+            or (
+                step.get("name") == OPS_CHECKS_AUDIT_STEP_NAME
+                and step.get("status") in ("in_progress", "completed")
+                and str(step.get("conclusion") or "").lower() != "skipped"
+            )
+        )
+        for step in steps
+    )
+
+
+def find_active_ops_checks_audits(
+    root: Path,
+    *,
+    exclude_run_id: int | None = None,
+    runner: Runner = subprocess.run,
+) -> tuple[list[int], str]:
+    """Return active `ops-checks.yml` run IDs running `scheduled-app-audit` past setup (#2428)."""
+    endpoint = (
+        f"repos/{{owner}}/{{repo}}/actions/workflows/{OPS_CHECKS_WORKFLOW_FILE}/runs"
+        "?status=in_progress&per_page=20"
+    )
+    try:
+        completed = runner(
+            ["gh", "api", endpoint],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=API_TIMEOUT_SECONDS,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
+            return [], f"gh api ops-checks in_progress failed: {detail}"
+        workflow_runs = json.loads(completed.stdout).get("workflow_runs") or ()
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        return [], f"{type(exc).__name__}: {exc}"
+
+    active_ids: list[int] = []
+    for raw in workflow_runs:
+        if not isinstance(raw, Mapping):
+            continue
+        if raw.get("status") != "in_progress":
+            continue
+        title = str(raw.get("display_title") or "")
+        if PROD_TITLE.search(title) or STAGING_ANY_TITLE.search(title):
+            continue
+        wf_path = str(raw.get("path") or "")
+        if wf_path and wf_path != f".github/workflows/{OPS_CHECKS_WORKFLOW_FILE}":
+            continue
+        run_id = int(raw["id"])
+        if exclude_run_id is not None and run_id == exclude_run_id:
+            continue
+        jobs_endpoint = (
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=30"
+        )
+        try:
+            jobs_completed = runner(
+                ["gh", "api", jobs_endpoint],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=API_TIMEOUT_SECONDS,
+            )
+            if jobs_completed.returncode != 0:
+                detail = (
+                    jobs_completed.stderr or ""
+                ).strip() or f"exit {jobs_completed.returncode}"
+                return [], f"gh api jobs failed for {run_id}: {detail}"
+            jobs = json.loads(jobs_completed.stdout).get("jobs") or ()
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            subprocess.TimeoutExpired,
+        ) as exc:
+            return [], f"{type(exc).__name__}: {exc}"
+        if any(
+            _ops_checks_audit_holds_staging(job)
+            for job in jobs
+            if isinstance(job, Mapping)
+        ):
+            active_ids.append(run_id)
+    return active_ids, ""
+
+
 def find_active_train_operations(
     root: Path,
     *,
@@ -336,18 +463,28 @@ def wait_for_peer_train_operation(
         if err:
             print(f"peer-wait: UNREADABLE ({err})")
             return EXIT_UNREADABLE
+        wait_label = f"{peer_env} operation"
+        if not active_ids and current_env == "staging":
+            active_ids, err = find_active_ops_checks_audits(
+                root,
+                exclude_run_id=current_run_id,
+                runner=runner,
+            )
+            if err:
+                print(f"peer-wait: UNREADABLE ({err})")
+                return EXIT_UNREADABLE
+            if active_ids:
+                wait_label = "scheduled-app-audit"
         if not active_ids:
             print(f"peer-wait: clear (no active {peer_env} operation)")
             return EXIT_EMPTY
         remaining = deadline - monotonic()
         if remaining <= 0:
             joined = ", ".join(str(run_id) for run_id in active_ids)
-            print(
-                f"peer-wait: TIMED OUT waiting for {peer_env} operation run(s): {joined}"
-            )
+            print(f"peer-wait: TIMED OUT waiting for {wait_label} run(s): {joined}")
             return EXIT_OCCUPIED
         joined = ", ".join(str(run_id) for run_id in active_ids)
-        print(f"peer-wait: waiting for {peer_env} operation run(s): {joined}")
+        print(f"peer-wait: waiting for {wait_label} run(s): {joined}")
         sleeper(min(max(1, poll_seconds), remaining))
 
 
@@ -505,6 +642,10 @@ __all__ = [
     "ACTIVE_STATUSES",
     "API_TIMEOUT_SECONDS",
     "OPERATION_PHASE_STEP_NAME",
+    "OPS_CHECKS_AUDIT_JOB_NAME",
+    "OPS_CHECKS_AUDIT_STEP_NAME",
+    "OPS_CHECKS_CACHE_STEP_NAME",
+    "OPS_CHECKS_WORKFLOW_FILE",
     "PEER_WAIT_STEP_NAME",
     "PROD_TITLE",
     "STAGING_ANY_TITLE",
@@ -512,6 +653,7 @@ __all__ = [
     "ProductionQueue",
     "ProductionRun",
     "active_host_train_runs_via_api",
+    "find_active_ops_checks_audits",
     "find_active_train_operations",
     "has_active_production_operation",
     "main",

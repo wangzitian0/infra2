@@ -295,3 +295,65 @@ def test_down_detects_container_survivors():
     )
     assert result.containers_cleared is False
     assert client.call_count == 3
+
+
+def test_down_cleans_orphan_preview_containers_via_ssh_with_strict_regex(monkeypatch):
+    """#2424: --down removes matching -branch-/-pr-/-sha- containers via SSH and never touches staging/prod."""
+    import shlex
+    from types import SimpleNamespace
+
+    calls: list[list[str]] = []
+
+    def fake_runner(argv, **_kwargs):
+        calls.append(list(argv))
+        if "docker ps -a" in argv[-1]:
+            stdout = "\n".join(
+                [
+                    "finance_report-backend-branch-main",
+                    "finance_report-frontend-branch-main",
+                    "finance_report-backend-staging",
+                    "finance_report-backend",
+                    "finance_report-backend-pr-77",
+                    "truealpha-llm-branch-main",
+                ]
+            )
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setenv("VPS_HOST", "vps.example")
+    monkeypatch.setattr(pl.subprocess, "run", fake_runner)
+    monkeypatch.setattr(
+        pl.schema_gate,
+        "_ssh_args",
+        lambda host: ["ssh", f"root@{host}"],
+    )
+
+    alias = pl.preview_alias("branch", "main", slug_prefix="finance-report-preview")
+    removed = pl.cleanup_orphan_preview_containers(
+        "finance_report/app", alias, runner=fake_runner
+    )
+    assert removed == [
+        "finance_report-backend-branch-main",
+        "finance_report-frontend-branch-main",
+    ]
+    assert len(calls) == 2
+    rm_argv = shlex.split(calls[1][-1])
+    assert rm_argv == [
+        "docker",
+        "rm",
+        "-f",
+        "finance_report-backend-branch-main",
+        "finance_report-frontend-branch-main",
+    ]
+
+    # When VPS_HOST and INFRA2_WATCHDOG_SSH_HOST are unset -> clean no-op.
+    calls.clear()
+    monkeypatch.delenv("VPS_HOST", raising=False)
+    monkeypatch.delenv("INFRA2_WATCHDOG_SSH_HOST", raising=False)
+    assert (
+        pl.cleanup_orphan_preview_containers(
+            "finance_report/app", alias, runner=fake_runner
+        )
+        == []
+    )
+    assert calls == []

@@ -485,3 +485,53 @@ def test_detect_flags_stale_ephemeral_branch_main_and_keeps_fresh() -> None:
     ] == [("bm_stale", True)]
     plc.remediate(client, result["leaks"])
     assert client.deleted == [("bm_stale", True)]
+
+
+def test_detect_flags_orphan_preview_containers_via_dokploy_http_only(
+    monkeypatch,
+) -> None:
+    """#2424: client.get_containers() detects orphan preview containers without SSH or flagging staging/prod."""
+    from common.deploy import dokploy_client as dokploy_module
+
+    class _ContainerClient(_FakeClient):
+        def __init__(self, projects, containers):
+            super().__init__(projects)
+            self._containers = containers
+
+        def get_containers(self):
+            return self._containers
+
+    projects = [
+        {
+            "name": "finance_report",
+            "environments": [
+                {
+                    "name": "preview",
+                    "compose": [
+                        {
+                            "name": "finance-report-preview-branch-main",
+                            "composeId": "bm",
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    containers = [
+        {"name": "/finance_report-backend-branch-main"},  # backed by active compose
+        {"name": "/finance_report-backend-staging"},  # staging, never flagged
+        {"name": "/finance_report-backend"},  # prod, never flagged
+        {"name": "/finance_report-backend-pr-999"},  # orphan!
+        {"name": "/truealpha-llm-sha-abc1234"},  # orphan!
+    ]
+    client = _ContainerClient(projects, containers)
+    result = plc.detect(client, token=None)
+    assert result["leaks"] == []
+    assert [name for name, _why in result["orphan_containers"]] == [
+        "finance_report-backend-pr-999",
+        "truealpha-llm-sha-abc1234",
+    ]
+
+    monkeypatch.setattr(dokploy_module, "get_dokploy", lambda *a, **k: client)
+    assert plc.main(["--token", ""]) == 1
+    assert client.deleted == []

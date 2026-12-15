@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import os
+import re
 import secrets
+import shlex
+import subprocess
 import time
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
@@ -15,6 +18,7 @@ import httpx
 
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
+from common.deploy import schema_gate
 from common.deploy.app_contract import APP_SOURCES, HOOK_RUNNER_SECRET_NAMES
 from common.deploy.compose_compile import SOURCE_RAW, load_stack
 from common.deploy.compose_lock import compose_write_lock
@@ -576,6 +580,73 @@ def execute_preview_up(
     )
 
 
+_ORPHAN_PREVIEW_CONTAINER_RE = re.compile(
+    r"^[a-z0-9][a-z0-9_-]*-(?:branch|pr|sha)-[a-z0-9][a-z0-9._-]*$"
+)
+
+
+def cleanup_orphan_preview_containers(
+    service: str,
+    alias: PreviewAlias,
+    *,
+    runner=subprocess.run,
+    timeout: float = 30.0,
+) -> list[str]:
+    """Remove orphaned `-branch-` / `-pr-` / `-sha-` containers for ``alias`` via SSH.
+
+    Cleanly no-ops when ``INFRA2_WATCHDOG_SSH_HOST`` and ``VPS_HOST`` are unset, and
+    only removes containers matching the project prefix, strict preview allowlist regex,
+    and ``-{alias.alias}`` (never matching staging/prod stacks).
+    """
+    host = (
+        os.environ.get("INFRA2_WATCHDOG_SSH_HOST", "").strip()
+        or os.environ.get("VPS_HOST", "").strip()
+    )
+    if not host:
+        return []
+    service_project = service.split("/", 1)[0]
+    project_hyphen = service_project.replace("_", "-")
+    prefixes = (f"{service_project}-", f"{project_hyphen}-")
+    suffix = f"-{alias.alias}"
+    try:
+        listed = runner(
+            [*schema_gate._ssh_args(host), "docker ps -a --format '{{.Names}}'"],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if listed.returncode != 0:
+        return []
+    targets = sorted(
+        {
+            name
+            for line in (listed.stdout or "").splitlines()
+            for name in (line.strip().lstrip("/"),)
+            if name
+            and name.startswith(prefixes)
+            and name.endswith(suffix)
+            and _ORPHAN_PREVIEW_CONTAINER_RE.fullmatch(name)
+        }
+    )
+    if not targets:
+        return []
+    try:
+        removed = runner(
+            [
+                *schema_gate._ssh_args(host),
+                shlex.join(["docker", "rm", "-f", *targets]),
+            ],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return targets if removed.returncode == 0 else []
+
+
 def execute_preview_down(
     kind: str,
     value: int | str | None,
@@ -598,6 +669,11 @@ def execute_preview_down(
     cleared = wait_for_containers_absent(
         client, service, f"-{alias.alias}", attempts=attempts, _sleep=_sleep
     )
+    removed_orphans = cleanup_orphan_preview_containers(service, alias)
+    if not cleared and removed_orphans:
+        cleared = wait_for_containers_absent(
+            client, service, f"-{alias.alias}", attempts=2, _sleep=_sleep
+        )
     return PreviewSlotResult(
         action="down",
         alias=alias.alias,

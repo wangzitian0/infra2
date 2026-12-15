@@ -29,9 +29,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -280,6 +282,66 @@ def remediate(client, leaks: list[tuple[PreviewCompose, str]]) -> list[str]:
     return lines
 
 
+_PREVIEW_CONTAINER_RE = re.compile(
+    r"^(?P<prefix>[a-z0-9][a-z0-9_-]*)-(?P<alias>(?:branch|pr|sha)-[a-z0-9][a-z0-9._-]*)$"
+)
+
+
+def _preview_project_prefixes() -> list[tuple[str, str]]:
+    """Return ``(container_prefix, project_name)`` sorted longest-prefix-first."""
+    from common.deploy.env_config import _PREVIEW_SERVICE_CONFIGS
+
+    projects = sorted(
+        {*PROJECT_REPOS.keys(), *(c.project for c in _PREVIEW_SERVICE_CONFIGS.values())}
+    )
+    pairs: dict[str, str] = {}
+    for proj in projects:
+        pairs[proj] = proj
+        pairs[proj.replace("_", "-")] = proj
+    return sorted(pairs.items(), key=lambda item: -len(item[0]))
+
+
+def detect_orphan_containers(
+    containers: Sequence[dict], composes: Sequence[PreviewCompose]
+) -> list[tuple[str, str]]:
+    """Find preview containers returned by Dokploy ``get_containers()`` with no compose record."""
+    known_slots = {(c.project, c.alias) for c in composes}
+    prefixes = _preview_project_prefixes()
+    orphans: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for row in containers:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            continue
+        cname = row["name"].strip().lstrip("/")
+        if not cname or cname in seen:
+            continue
+        match = _PREVIEW_CONTAINER_RE.fullmatch(cname)
+        if match is None:
+            continue
+        prefix_part = match.group("prefix")
+        alias = match.group("alias")
+        project = next(
+            (
+                proj
+                for pfx, proj in prefixes
+                if prefix_part == pfx or prefix_part.startswith(f"{pfx}-")
+            ),
+            None,
+        )
+        if project is None:
+            continue
+        if (project, alias) in known_slots:
+            continue
+        seen.add(cname)
+        orphans.append(
+            (
+                cname,
+                f"orphan preview container ({project}/{alias}, no Dokploy compose)",
+            )
+        )
+    return sorted(orphans)
+
+
 def _parse_iso_epoch(raw: object) -> float | None:
     if not isinstance(raw, str):
         return None
@@ -378,6 +440,14 @@ def detect(
         )
         if reason is not None:
             leaks.append((c, reason))
+    orphan_containers: list[tuple[str, str]] = []
+    if callable(getattr(client, "get_containers", None)):
+        try:
+            raw_containers = client.get_containers()
+        except Exception:  # noqa: BLE001 - unreadable -> fail safe
+            raw_containers = None
+        if isinstance(raw_containers, list):
+            orphan_containers = detect_orphan_containers(raw_containers, composes)
     fetch_ok = (
         all(v is not None for v in open_prs_by_project.values())
         if open_prs_by_project
@@ -387,6 +457,7 @@ def detect(
         "preview_composes_seen": len(composes),
         "open_pr_fetch": "ok" if fetch_ok else "unavailable (PR leaks not flagged)",
         "leaks": leaks,
+        "orphan_containers": orphan_containers,
     }
 
 
@@ -410,10 +481,14 @@ def main(argv: list[str] | None = None) -> int:
 
     result = detect(get_dokploy(), token=args.token)
     leaks = result["leaks"]
+    orphan_containers = result.get("orphan_containers") or []
     if leaks and args.remediate:
         result["log"] = remediate(get_dokploy(), leaks)
     else:
         result["log"] = [f"LEAK {c.compose_name} — {why}" for c, why in leaks]
+    for cname, why in orphan_containers:
+        suffix = " (manual host cleanup required)" if args.remediate else ""
+        result["log"].append(f"ORPHAN_CONTAINER {cname} — {why}{suffix}")
     for line in result["log"]:
         print(line)
     print(
@@ -422,6 +497,7 @@ def main(argv: list[str] | None = None) -> int:
                 "preview_composes_seen": result["preview_composes_seen"],
                 "open_pr_fetch": result["open_pr_fetch"],
                 "leaks": len(leaks),
+                "orphan_containers": len(orphan_containers),
                 "remediated": bool(leaks and args.remediate),
             },
             sort_keys=True,
@@ -430,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     # Detect mode: a leak is an exception -> exit non-zero so the ops-checks job
     # fails and fires the out-of-band alert. Remediate mode: we just deleted the
     # confirmed leaks, so report success.
-    if leaks and not args.remediate:
+    if (leaks or orphan_containers) and not args.remediate:
         return 1
     return 0
 

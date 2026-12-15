@@ -32,6 +32,7 @@ from common.core.constants import REPO_ROOT
 from common.core.ref_worktree import run_at_ref
 
 _ROOT = REPO_ROOT
+MANIFEST_REL_PATH = "docs/ssot/deploy-dependencies.yaml"
 DEFAULT_MANIFEST = _ROOT / "docs" / "ssot" / "deploy-dependencies.yaml"
 CANONICAL_SERVICE_ROOTS: tuple[str, ...] = (
     "platform",
@@ -98,12 +99,118 @@ def load_dependency_manifest(
     if not p.exists():
         return {}
     raw = safe_load_text(yaml, p.read_text(encoding="utf-8")) or {}
+    return manifest_from_raw(raw)
+
+
+def manifest_from_raw(raw: dict | None) -> dict[str, list[str]]:
+    """Convert parsed ``deploy-dependencies.yaml`` mapping into ``{service: [globs]}``."""
+    if not isinstance(raw, dict):
+        return {}
     services = raw.get("services") or {}
+    if not isinstance(services, dict):
+        return {}
     result: dict[str, list[str]] = {}
     for key, spec in services.items():
         deps = (spec or {}).get("depends_on") or []
-        result[key] = [str(g) for g in deps]
+        result[str(key)] = [str(g) for g in deps]
     return result
+
+
+def _load_manifest_yaml_at_ref(
+    repo_root: Path,
+    rev: str | None = None,
+    *,
+    runner=subprocess.run,
+) -> dict | None:
+    """Parse ``docs/ssot/deploy-dependencies.yaml`` at ``rev`` (or working tree when None)."""
+    import yaml
+
+    text: str | None = None
+    if _is_valid_git_ref(rev):
+        try:
+            shown = runner(
+                ["git", "show", f"{rev}:{MANIFEST_REL_PATH}"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if shown.returncode != 0:
+            return None
+        text = shown.stdout or ""
+    elif rev is not None:
+        return None
+    else:
+        target = Path(repo_root) / MANIFEST_REL_PATH
+        if not target.is_file():
+            return None
+        text = target.read_text(encoding="utf-8")
+
+    try:
+        parsed = safe_load_text(yaml, text)
+    except Exception:  # noqa: BLE001 - malformed YAML falls back fail-closed
+        return None
+    if parsed is None:
+        return {}
+    return parsed if isinstance(parsed, dict) else None
+
+
+def resolve_after_manifest(
+    repo_root: Path = _ROOT,
+    *,
+    after: str | None = None,
+    runner=subprocess.run,
+) -> tuple[dict | None, dict[str, list[str]]]:
+    """Return ``(after_raw, after_manifest)`` preferring ``after`` ref, falling back to working tree."""
+    after_raw = _load_manifest_yaml_at_ref(repo_root, after, runner=runner)
+    if after_raw is None and after is not None:
+        after_raw = _load_manifest_yaml_at_ref(repo_root, None, runner=runner)
+    if after_raw is not None:
+        return after_raw, manifest_from_raw(after_raw)
+    return None, load_dependency_manifest()
+
+
+def diff_manifest_changed_services(
+    repo_root: Path = _ROOT,
+    *,
+    before: str | None = None,
+    after: str | None = None,
+    runner=subprocess.run,
+) -> tuple[list[str] | None, dict[str, list[str]]]:
+    """Return ``(changed_service_keys_or_None, after_manifest)`` for ``deploy-dependencies.yaml``.
+
+    Returns ``None`` for ``changed_service_keys`` (fail-closed -> select all ``iac_pinned``)
+    when ``before`` is absent/unreadable, either YAML is invalid/non-mapping, top-level
+    non-``services`` keys changed, or ``services`` is not a mapping.
+    """
+    after_raw, after_manifest = resolve_after_manifest(
+        repo_root, after=after, runner=runner
+    )
+    if not _is_valid_git_ref(before):
+        return None, after_manifest
+    before_raw = _load_manifest_yaml_at_ref(repo_root, before, runner=runner)
+    if before_raw is None or after_raw is None:
+        return None, after_manifest
+    before_other = {k: v for k, v in before_raw.items() if k != "services"}
+    after_other = {k: v for k, v in after_raw.items() if k != "services"}
+    if before_other != after_other:
+        return None, after_manifest
+    before_services = before_raw.get("services")
+    after_services = after_raw.get("services")
+    if before_services is None:
+        before_services = {}
+    if after_services is None:
+        after_services = {}
+    if not isinstance(before_services, dict) or not isinstance(after_services, dict):
+        return None, after_manifest
+    all_keys = sorted(set(before_services) | set(after_services))
+    changed_keys = [
+        str(key)
+        for key in all_keys
+        if before_services.get(key) != after_services.get(key)
+    ]
+    return changed_keys, after_manifest
 
 
 def extra_dependency_globs(
