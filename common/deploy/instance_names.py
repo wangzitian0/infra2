@@ -505,9 +505,8 @@ def platform_host_labels(root: Path = REPO_ROOT) -> frozenset[str]:
 def platform_database_names(root: Path = REPO_ROOT) -> frozenset[str]:
     """Each database of a platform service (rule 3 of §4.8.1).
 
-    The onboarding database ``<project>_<service>_db`` (``common/core/service_onboard.py``)
-    needs no entry: rule 3 refuses the prefix ``platform_`` and rule 2 refuses an App id
-    that starts with another App id and ``_``.
+    Rule 3 refuses the prefix ``platform_`` and rule 2 refuses an App id that starts
+    with another App id and ``_``.
     """
     literal = re.compile(r"CREATE DATABASE ([a-z_][a-z0-9_]*)")
     names: set[str] = set(_BUILT_IN_DATABASES)

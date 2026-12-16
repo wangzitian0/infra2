@@ -37,7 +37,7 @@ def _strip_anchor(path: str) -> str:
 # --- Generated indexes: committed output must equal generator output. ---
 
 
-@pytest.mark.parametrize("generator", ["gen_project_index", "gen_ssot_index"])
+@pytest.mark.parametrize("generator", ["gen_ssot_index"])
 def test_generated_index_equals_committed(generator: str) -> None:
     """The generator check mode exits 1 when the committed index is stale."""
     script = ROOT / "tools" / f"{generator}.py"

@@ -361,8 +361,8 @@ _HISTORY = "docs/project/archive/"
 def _pin_scan_texts() -> list[tuple[str, str]]:
     """(path, text) of every tracked text file that must not repeat the pin.
 
-    Live project notes under docs/project/ are in scope. A scan that reads 100 files or
-    fewer reads nothing, and both pin tests would pass on an empty set.
+    Live docs under docs/ (excluding the archive) are in scope. A scan that reads
+    100 files or fewer reads nothing, and both pin tests would pass on an empty set.
     """
     texts = []
     for rel in _tracked_files():
@@ -384,7 +384,7 @@ def test_the_pin_scan_fails_when_it_reads_nothing(monkeypatch) -> None:
 
 def test_the_pin_scan_reads_live_project_notes_but_not_the_archive() -> None:
     paths = {rel for rel, _ in _pin_scan_texts()}
-    assert "docs/project/README.md" in paths
+    assert "docs/README.md" in paths
     assert not any(rel.startswith(_HISTORY) for rel in paths)
 
 

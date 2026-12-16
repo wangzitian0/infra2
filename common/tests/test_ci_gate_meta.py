@@ -641,7 +641,7 @@ jobs:
       - name: Upload coverage
         # gate-exempt: reports a number, does not check one
         continue-on-error: true
-        uses: coverallsapp/github-action@v2
+        uses: third-party/coverage-report@v1
 """
 
 
@@ -717,7 +717,7 @@ jobs:
       - name: Upload coverage
         # gate-exempt: reports a number, does not check one
         continue-on-error: true
-        uses: coverallsapp/github-action@v2
+        uses: third-party/coverage-report@v1
 """
 
 EXEMPTED_JOB = """
@@ -867,7 +867,7 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: coverallsapp/github-action@v2
+      - uses: third-party/coverage-report@v1
         # gate-exempt: reports a number, does not check one
         continue-on-error: true
 """

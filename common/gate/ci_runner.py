@@ -65,7 +65,6 @@ def run_preflight(verbose: bool = False) -> int:
 
     gates: list[tuple[str, Sequence[str]]] = [
         ("SSOT README index", [sys.executable, "tools/gen_ssot_index.py"]),
-        ("Project README index", [sys.executable, "tools/gen_project_index.py"]),
         (
             "Watchdog consistency audit",
             [sys.executable, "tools/watchdog_consistency_audit.py"],

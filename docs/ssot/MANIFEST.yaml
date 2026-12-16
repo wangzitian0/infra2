@@ -329,10 +329,9 @@ entries:
     owner: docs/ssot/ops.service-lifecycle.md
     summary: 服务准入与退役：安全原则与代码入口
     description: >-
-      Service onboarding and offboarding: the security principle, the production
-      boundary of a run, and the code of each step (common/core/service_onboard.py,
-      common/core/service_offboard.py).
+      App onboarding via harness/apps.yaml and fail-closed App retirement
+      (common/deploy/app_retire.py).
     proofs:
-      - common/tests/test_service_onboard.py
+      - common/tests/test_app_retire.py
       - common/tests/test_dynamic_vault_targets.py
 

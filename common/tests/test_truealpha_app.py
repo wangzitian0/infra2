@@ -390,34 +390,18 @@ def _compose_seconds(value: str) -> float:
     )
 
 
-def test_the_llm_start_period_is_not_below_the_sdk_standard(tmp_path: Path) -> None:
-    """truealpha#1513: the llm container applies the schema before it serves, as the SDK
-    scaffold prescribes (entrypoint secrets sync, then migrations). The scaffold gives an
-    app with a Vault sidecar a start period of 120 s. The llm container had 30 s and
-    gave up at about 60 s. On 2026-10-23 a busy host stretched the boot to 69 s, and the
-    deploy gate rolled back a server that was ready 10 s later. The number comes from the
-    SDK here, so the standard has one source."""
-    from common.core.scaffold import scaffold_service
-
-    scaffold_service("standard", tmp_path, profile="infra2")
-    scaffolded = yaml.safe_load((tmp_path / "compose.yaml").read_text(encoding="utf-8"))
-    app_services = [
-        service
-        for name, service in scaffolded["services"].items()
-        if name != "vault-agent"
-    ]
-    assert len(app_services) == 1, "the SDK scaffold holds one app service"
-    standard = _compose_seconds(app_services[0]["healthcheck"]["start_period"])
-    assert standard >= 120, (
-        f"the SDK standard changed to {standard} s: review this test"
-    )
+def test_the_llm_start_period_is_not_below_the_sdk_standard() -> None:
+    """truealpha#1513: the llm container applies the schema before it serves (entrypoint
+    secrets sync, then migrations). A Vault-sidecar app that migrates at start requires a
+    start_period of at least 120 s (60 s failed on a busy host on 2026-10-23)."""
+    standard = 120.0
     for path in (SERVICE_DIR / "compose.yaml",):
         compose = yaml.safe_load(path.read_text(encoding="utf-8"))
         llm = _compose_seconds(
             compose["services"]["llm"]["healthcheck"]["start_period"]
         )
         assert llm >= standard, (
-            f"{path.relative_to(ROOT)} llm start period is {llm} s; the SDK standard "
+            f"{path.relative_to(ROOT)} llm start period is {llm} s; minimum standard "
             f"for an app that migrates at start is {standard} s"
         )
 

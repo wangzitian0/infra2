@@ -9,19 +9,17 @@
 
 A run with `--env production` writes production secrets and data. It is a production change (Root section `Production reservation`).
 
-## 2. 服务接入原子 Saga (Onboarding Saga)
+## 2. 应用准入 (App Onboarding)
 
-An external App does not use this saga. It onboards through its row in `harness/apps.yaml` and [`07.new-service-sop.md`](../onboarding/07.new-service-sop.md).
-
-Retired monolith services only (#2306): steps, order and limits are in `common/core/service_onboard.py`. Options: `python -m common.core.service_onboard --help`. The same task runs as `invoke service.onboard`.
+An external App onboards through its row in `harness/apps.yaml` and [`07.new-service-sop.md`](../onboarding/07.new-service-sop.md).
 
 ## 3. 动态 Vault 目标发现契约 (Dynamic Discovery Contract)
 
 The AppRole targets come from the file tree, not from a fixed list: `_vault_token_targets` in `bootstrap/05.vault/tasks.py`. Base `vault-agent` config: `bootstrap/05.vault/templates/vault-agent.base.hcl`.
 
-## 4. 服务安全退役与注销 (Offboarding Teardown)
+## 4. 应用安全退役与注销 (Fail-Closed App Retirement)
 
-Steps of the default mode and of `--purge-data`: `common/core/service_offboard.py`. Options: `python -m common.core.service_offboard --help`. The same task runs as `invoke service.offboard`. The default mode keeps the database, the volumes and the Vault secrets. `--purge-data` deletes them permanently.
+Steps of the default mode and of `--purge-data`: `common/deploy/app_retire.py`. Options: `python -m common.deploy.app_retire --help`. The same task runs as `invoke service.offboard`. The default mode keeps the database, S3 bucket, volumes and Vault secrets while locking Postgres roles and disabling S3 users. `--purge-data` deletes them permanently.
 
 ## 5. 证据与防漂移守卫 (Proofs & Guards)
 

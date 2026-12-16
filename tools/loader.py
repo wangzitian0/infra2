@@ -150,10 +150,7 @@ def _load_tools(ns, root):
 
     coll = Collection()
     _load_tasks_into_collection(
-        root / "common/core/service_onboard.py", "common.core.service_onboard", coll
-    )
-    _load_tasks_into_collection(
-        root / "common/core/service_offboard.py", "common.core.service_offboard", coll
+        root / "common/deploy/app_retire.py", "common.deploy.app_retire", coll
     )
     if coll.tasks:
         ns.add_collection(coll, name="service")

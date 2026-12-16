@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import tomllib
@@ -24,11 +23,6 @@ def canonical_json_bytes(payload: Any) -> bytes:
     return json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode()
-
-
-def canonical_sha256(payload: Any) -> str:
-    """Return lowercase hex SHA-256 of canonical UTF-8 JSON bytes."""
-    return hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
 def require_contract_version(value: Any, expected: int, *, description: str) -> int:
@@ -381,7 +375,6 @@ __all__ = [
     "StageRecord",
     "_yaml",
     "canonical_json_bytes",
-    "canonical_sha256",
     "failed_hook_detail",
     "failed_hook_line",
     "field_rendered",

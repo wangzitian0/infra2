@@ -516,18 +516,6 @@ jobs:
           path: coverage/infra2-coverage.xml
           if-no-files-found: error
 
-      - name: Upload infra coverage to Coveralls
-        # gate-exempt: reporting a number to a third party, not checking one —
-        # Coveralls being down must not fail the job that proves the deployer.
-        # The gate this job carries is `Run infra unit tests`, above.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.reuse_run_id == ''
-        uses: coverallsapp/github-action@v2
-        continue-on-error: true
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          format: cobertura
-          file: coverage/infra2-coverage.xml
-
       # Shift-left: surface what this PR would re-deploy once released, and prove the
       # reconcile plan BUILDS on these changes (deploy-dependencies fan-out + service
       # contracts resolve) — so 'release-time only' failures fail here, in the PR, instead.
