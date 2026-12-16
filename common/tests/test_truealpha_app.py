@@ -420,6 +420,8 @@ def test_web_service_is_zero_db_and_does_not_wait_on_vault_secrets(
     env = raw_environment(web)
     assert "LLM_SERVICE_URL" in env and "truealpha-llm" in env["LLM_SERVICE_URL"]
     assert "DATABASE_URL" not in env
+    assert "S3_ENDPOINT" not in env
     assert "x-vault" not in web
     assert "/secrets/.env" not in str(web.get("entrypoint", ""))
     assert not any(str(v).startswith("secrets:") for v in web.get("volumes", ()))
+    assert "NODE_ENV" not in raw_environment(raw["services"]["llm"])

@@ -33,8 +33,8 @@ x-dagster-service: &dagster-service
       condition: service_healthy
   environment: &dagster-env
     ENVIRONMENT: ${ENV}
-    # Host-loopback MinIO (#602); was derived inside the hand-written secrets.ctmpl.
-    S3_ENDPOINT: http://127.0.0.1:${TA_MINIO_S3_PORT}
+    # Host-loopback S3 (#602); was derived inside the hand-written secrets.ctmpl.
+    S3_ENDPOINT: http://127.0.0.1:${TA_S3_PORT}
     GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
     INFRA_SERVICE_ID: ${INFRA_SERVICE_ID:-}
     SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}

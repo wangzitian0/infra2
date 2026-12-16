@@ -269,7 +269,7 @@ def test_validate_runs_sh_n_on_rendered_shell_scripts(capsys):
 
 
 @pytest.mark.parametrize(
-    "key", ["APP_HOST", "FREE_PATH", "INFRA_SERVICE_ID", "TA_MINIO_S3_PORT"]
+    "key", ["APP_HOST", "FREE_PATH", "INFRA_SERVICE_ID", "TA_S3_PORT"]
 )
 def test_ci_compose_env_includes_previously_unset_compose_vars(key):
     assert CI_COMPOSE_ENV[key]

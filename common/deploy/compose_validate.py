@@ -64,7 +64,7 @@ CI_COMPOSE_ENV: dict[str, str] = {
     "APP_HOST": "app.example.test",
     "FREE_PATH": "/api/v1/free-sub",
     "INFRA_SERVICE_ID": "ci/service",
-    "TA_MINIO_S3_PORT": "19000",
+    "TA_S3_PORT": "19000",
 }
 
 
