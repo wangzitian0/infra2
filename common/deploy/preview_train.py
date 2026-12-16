@@ -153,14 +153,10 @@ def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
 _RELEASE_TAG_NAME_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 
 
-def _release_tag_shas(
-    repository: str, token: str, opener: Opener
-) -> set[str]:
+def _release_tag_shas(repository: str, token: str, opener: Opener) -> set[str]:
     """Return dereferenced commit SHAs carrying a ``vX.Y.Z`` tag on ``repository``."""
     try:
-        raw = get_json(
-            f"/repos/{repository}/tags?per_page=30", token, opener, AGENT
-        )
+        raw = get_json(f"/repos/{repository}/tags?per_page=30", token, opener, AGENT)
     except Exception:  # noqa: BLE001 - best-effort tag priority; never starve plan
         return set()
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
@@ -593,6 +589,8 @@ def audit_tips(
             if not matching:
                 continue
             ok, detail = _read_record_verdict(matching[0], token, opener)
+            if ok is None:
+                continue
             if ok is False:
                 findings[f"preview-tip:{service}"] = (
                     f"{service} {sha[:7]} failed preview.runtime ({detail})"

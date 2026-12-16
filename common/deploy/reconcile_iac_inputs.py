@@ -917,6 +917,7 @@ def _cochange_contract_exempt(
     if not base or _has_executed_failed_preview_gate(getattr(reading, "record", None)):
         return False
     from common.deploy.app_contract import verify_app_manifests
+    from common.security.manifest_model import BindingGap
 
     try:
         verify_app_manifests(
@@ -928,11 +929,9 @@ def _cochange_contract_exempt(
             runner=runner,
         )
         return False
-    except ValueError as exc:
-        msg = str(exc)
-        if msg.startswith("failed to fetch manifest"):
-            return False
-    except Exception:  # noqa: BLE001 - unreadable manifest or transport issue must not exempt
+    except BindingGap:
+        pass
+    except Exception:  # noqa: BLE001 - non-BindingGap error or transport issue must not exempt
         return False
     try:
         verify_app_manifests(

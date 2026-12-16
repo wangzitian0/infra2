@@ -778,9 +778,18 @@ def test_check_staging_nightly_verdicts_passes_when_critical_checks_ok() -> None
                 {"check": "nightly_backtest", "ok": True, "ran_at": fresh},
                 {"check": "topt_baseline", "ok": True, "ran_at": fresh},
                 {"check": "question_coverage@topt", "ok": True, "ran_at": fresh},
-                {"check": "datahub_confidence_report@topt", "ok": True, "ran_at": fresh},
+                {
+                    "check": "datahub_confidence_report@topt",
+                    "ok": True,
+                    "ran_at": fresh,
+                },
                 {"check": "job_run_health", "ok": False, "ran_at": fresh},
-                {"check": "theme_purity@topt", "kind": "fact", "ok": False, "ran_at": fresh},
+                {
+                    "check": "theme_purity@topt",
+                    "kind": "fact",
+                    "ok": False,
+                    "ran_at": fresh,
+                },
             ],
         }
     )
@@ -853,9 +862,15 @@ def test_check_staging_nightly_verdicts_refuses_failing_missing_or_http_error() 
     stale_pointer_payload = json.dumps(
         {
             "governed_pointers": [
-                {"universe_id": "topt", "freshness": "stale", "availability": "available"}
+                {
+                    "universe_id": "topt",
+                    "freshness": "stale",
+                    "availability": "available",
+                }
             ],
-            "nightly_verdicts": [{"check": "output_invariants", "ok": True, "ran_at": fresh}],
+            "nightly_verdicts": [
+                {"check": "output_invariants", "ok": True, "ran_at": fresh}
+            ],
         }
     )
     ptr_refusals = guard.check_staging_nightly_verdicts(

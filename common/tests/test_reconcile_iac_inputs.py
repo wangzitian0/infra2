@@ -8385,7 +8385,9 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
             {"checks": [{"name": "preview_gate", "ok": False, "detail": "HTTP 500"}]},
         ),
     )
-    with pytest.raises(reconcile.UnverifiedPreviewError, match="failed check preview_gate"):
+    with pytest.raises(
+        reconcile.UnverifiedPreviewError, match="failed check preview_gate"
+    ):
         reconcile.assert_app_preview_verified(
             [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
         )

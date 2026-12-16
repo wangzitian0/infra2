@@ -505,25 +505,25 @@ def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
 
     findings_file = tmp_path / "findings.json"
     monkeypatch.setenv("RECORDED_CHECK_FINDINGS", str(findings_file))
-    monkeypatch.setattr(
-        train, "preview_apps", lambda: {"truealpha/app": "o/ta"}
-    )
+    monkeypatch.setattr(train, "preview_apps", lambda: {"truealpha/app": "o/ta"})
     monkeypatch.setattr(
         train,
         "get_json",
-        lambda path, *a: _commits(("b", "11:00"), ("a", "10:00"))
-        if "/repos/o/ta/" in path
-        else {
-            "total_count": 1,
-            "artifacts": [
-                {
-                    "name": train.record_name("a" * 40),
-                    "expired": False,
-                    "created_at": "2026-12-16T10:05:00Z",
-                    "archive_download_url": "https://example.invalid/a.zip",
-                }
-            ],
-        },
+        lambda path, *a: (
+            _commits(("b", "11:00"), ("a", "10:00"))
+            if "/repos/o/ta/" in path
+            else {
+                "total_count": 1,
+                "artifacts": [
+                    {
+                        "name": train.record_name("a" * 40),
+                        "expired": False,
+                        "created_at": "2026-12-16T10:05:00Z",
+                        "archive_download_url": "https://example.invalid/a.zip",
+                    }
+                ],
+            }
+        ),
     )
 
     def _zip_bytes(checks: list[dict[str, object]]) -> bytes:
@@ -534,7 +534,9 @@ def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
 
     monkeypatch.setattr(
         "common.deploy.stage_record_reader._download",
-        lambda *_a: _zip_bytes([{"name": "preview_gate", "ok": False, "detail": "failed"}]),
+        lambda *_a: _zip_bytes(
+            [{"name": "preview_gate", "ok": False, "detail": "failed"}]
+        ),
     )
     rc, findings = train.audit_tips("o/infra2", "t")
     assert rc == 1

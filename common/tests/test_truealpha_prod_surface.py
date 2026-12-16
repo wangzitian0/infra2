@@ -225,7 +225,9 @@ def test_truealpha_prod_surface_enforces_144h_expiry_and_per_item_max_age() -> N
     assert any("nightly_verdict 'output_invariants' expired" in p for p in problems)
 
 
-def test_truealpha_prod_surface_rejects_unknown_empty_missing_ran_at_and_stale_pending() -> None:
+def test_truealpha_prod_surface_rejects_unknown_empty_missing_ran_at_and_stale_pending() -> (
+    None
+):
     def req_unknown(_method, url, _headers, _body, _timeout):
         if url.endswith("/api/health"):
             return 200, _health_payload(
@@ -265,5 +267,9 @@ def test_truealpha_prod_surface_rejects_unknown_empty_missing_ran_at_and_stale_p
     p_items = verify_truealpha_prod_surface(
         "https://truealpha.club", requester=req_bad_items, now=NOW
     )
-    assert any("output_invariants" in p and "missing valid ran_at" in p for p in p_items)
-    assert any("research_cards" in p and "without fresh last_ok_at" in p for p in p_items)
+    assert any(
+        "output_invariants" in p and "missing valid ran_at" in p for p in p_items
+    )
+    assert any(
+        "research_cards" in p and "without fresh last_ok_at" in p for p in p_items
+    )

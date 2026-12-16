@@ -8,6 +8,7 @@ question: may this tag go to production? The `pre` job of the release train call
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import urllib.request
@@ -265,7 +266,12 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
 
 def _staging_verdict_max_age_hours(entry: Mapping[str, Any], name: str) -> float:
     raw = entry.get("max_age_hours")
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and math.isfinite(float(raw))
+        and raw > 0
+    ):
         return float(raw)
     if name in _EXTENDED_STAGING_VERDICT_NAMES:
         return _EXTENDED_STAGING_VERDICT_MAX_AGE_HOURS
