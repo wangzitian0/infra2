@@ -863,3 +863,80 @@ def test_require_upstream_post_blocks_on_failing_staging_nightly_verdicts(
             releases=lambda *_a: [TAG],
             env=env,
         )
+
+
+def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
+    tmp_path: Path,
+) -> None:
+    """Promoting an App locking 4.16.x fails while todo_v4_16 still has not_yet_in_production=True."""
+    repo = tmp_path / "repo"
+    (repo / "harness").mkdir(parents=True)
+    (repo / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\n"
+        "apps:\n"
+        "  - id: finance_report\n"
+        "    repository: finance-report\n"
+        "    path: .\n"
+        "    stores: {postgres: own, redis: own}\n"
+        "    images: [finance_report-backend]\n"
+        "  - id: todo_v4_16\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.16\n",
+        encoding="utf-8",
+    )
+    (repo / "harness" / "repos.yaml").write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: infra2-sdk\n"
+        "    role: cross-repository-contract\n"
+        "    app_releases:\n"
+        "      todo_v4_16/app:\n"
+        "        release_tag: v4.16.4\n",
+        encoding="utf-8",
+    )
+    deploy_py = repo / "todo_v4_16" / "todo_v4_16" / "10.app" / "deploy.py"
+    deploy_py.parent.mkdir(parents=True)
+    deploy_py.write_text(
+        "class AppDeployer(Deployer):\n    not_yet_in_production = True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "canary staging only")
+    _git(repo, "tag", "v4.10.28")
+
+    # Blocking case: finance_report locks 4.16.2 while todo_v4_16 is staging-only.
+    with pytest.raises(SystemExit, match="not_yet_in_production=True"):
+        guard.assert_promoted_apps_canary_in_production(
+            "v4.10.28",
+            repo,
+            required={"finance_report/app": "v0.3.54"},
+            sdk_resolver=lambda _svc, _tag: "4.16.2",
+        )
+
+    # Allowed case: App locking 4.15.x passes because 4.15 is not in ungraduated lines.
+    guard.assert_promoted_apps_canary_in_production(
+        "v4.10.28",
+        repo,
+        required={"finance_report/app": "v0.3.40"},
+        sdk_resolver=lambda _svc, _tag: "4.15.16",
+    )
+
+    # Graduation case: flipping not_yet_in_production = False in candidate ref unblocks 4.16.x.
+    deploy_py.write_text(
+        "class AppDeployer(Deployer):\n    not_yet_in_production = False\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "graduate todo_v4_16 to production")
+    _git(repo, "tag", "v4.10.29")
+
+    guard.assert_promoted_apps_canary_in_production(
+        "v4.10.29",
+        repo,
+        required={"finance_report/app": "v0.3.54"},
+        sdk_resolver=lambda _svc, _tag: "4.16.2",
+    )

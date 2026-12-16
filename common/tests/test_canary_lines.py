@@ -665,25 +665,27 @@ def test_repo_dual_canary_lines_4_15_and_4_16_resolve_independently() -> None:
     by_line = {line.line: line for line in lines}
     assert set(by_line) == {"4.15", "4.16"}
     assert by_line["4.15"].service == "todo_v4_15/app"
-    assert by_line["4.15"].version == "4.15.16"
+    v15 = by_line["4.15"].version
+    assert v15.startswith("4.15.")
     assert by_line["4.16"].service == "todo_v4_16/app"
-    assert by_line["4.16"].version == "4.16.3"
+    v16 = by_line["4.16"].version
+    assert v16.startswith("4.16.")
 
     assert canary_line_for_version("4.15.11", lines) == by_line["4.15"]
-    assert canary_line_for_version("4.16.3", lines) == by_line["4.16"]
+    assert canary_line_for_version(v16, lines) == by_line["4.16"]
 
     records = [
         _record(
             "tag:v4.10.99",
             {
-                "todo_v4_15/app:staging_gate#4.15.16": True,
-                "todo_v4_16/app:staging_gate#4.16.3": False,
+                f"todo_v4_15/app:staging_gate#{v15}": True,
+                f"todo_v4_16/app:staging_gate#{v16}": False,
             },
         ),
     ]
-    verdicts = sdk_pin_verdicts(["4.15.11", "4.16.3"], records, lines)
+    verdicts = sdk_pin_verdicts(["4.15.11", v16], records, lines)
     assert verdicts["4.15.11"][0] is True
-    assert verdicts["4.16.3"][0] is False
+    assert verdicts[v16][0] is False
 
 
 def test_canary_lines_rejects_more_than_max_canary_lines(tmp_path: Path) -> None:

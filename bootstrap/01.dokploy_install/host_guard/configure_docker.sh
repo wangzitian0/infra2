@@ -16,11 +16,21 @@ import json
 import pathlib
 import sys
 
+# Keys incompatible with Docker Swarm mode (dockerd aborts cold boot on reboot, #2478).
+FORBIDDEN_SWARM_KEYS = frozenset({"live-restore", "cluster-store", "cluster-advertise"})
+
 target, desired_path, output = map(pathlib.Path, sys.argv[1:])
 current = json.loads(target.read_text()) if target.exists() else {}
 if not isinstance(current, dict):
     raise SystemExit("existing Docker daemon config must be a JSON object")
 desired = json.loads(desired_path.read_text())
+if not isinstance(desired, dict):
+    raise SystemExit("desired Docker daemon config must be a JSON object")
+bad_desired = sorted(FORBIDDEN_SWARM_KEYS & set(desired))
+if bad_desired:
+    raise SystemExit(
+        f"desired daemon.json declares Swarm-incompatible key(s): {', '.join(bad_desired)}"
+    )
 if current.get("log-driver", "json-file") != "json-file":
     raise SystemExit("existing Docker log driver is not json-file; manual review required")
 opts = current.get("log-opts", {})
@@ -29,7 +39,8 @@ if not isinstance(opts, dict):
 current["log-opts"] = {**opts, **desired["log-opts"]}
 current["log-driver"] = desired["log-driver"]
 # Dokploy runs Docker Swarm mode, where `--live-restore` aborts dockerd startup on reboot.
-current.pop("live-restore", None)
+for forbidden in FORBIDDEN_SWARM_KEYS:
+    current.pop(forbidden, None)
 output.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
 PY
 
@@ -60,6 +71,7 @@ _apply_docker_config() {
 install -m 0644 "${CANDIDATE}" "${TARGET}"
 if ! _apply_docker_config || [[ "$(docker info --format '{{.LiveRestoreEnabled}}')" != "false" ]]; then
   echo "Docker apply or non-live-restore Swarm check failed; restoring prior config" >&2
+  systemctl reset-failed docker.socket docker.service 2>/dev/null || true
   if [[ -n "${BACKUP}" ]]; then
     cp -p "${BACKUP}" "${TARGET}"
   else
@@ -68,4 +80,5 @@ if ! _apply_docker_config || [[ "$(docker info --format '{{.LiveRestoreEnabled}}
   _apply_docker_config || true
   exit 1
 fi
+install -m 0644 "${CANDIDATE}" "${TARGET}.infra2-last-good"
 echo "Docker daemon applied; live-restore is disabled (Swarm-safe). New-container log limits require a separate creation probe."

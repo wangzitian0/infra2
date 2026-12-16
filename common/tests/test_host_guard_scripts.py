@@ -31,6 +31,8 @@ def guard_host(tmp_path: Path) -> dict[str, str]:
         ),
         "docker": (
             '#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$GUARD_COMMANDS"\n'
+            'if [ "$1" = info ] && [ "$2" = "--format" ] && [ "$3" = "{{.LiveRestoreEnabled}}" ]; then '
+            'printf "%s\\n" "${FAKE_LIVE_RESTORE:-false}"; exit 0; fi\n'
             'if [ "$1" = info ]; then printf "%s\\n" "${FAKE_DOCKER_ROOT:-/var/lib/docker}"; exit 0; fi\n'
             'if [ -n "${FAKE_DISK_PERCENT_AFTER_PRUNE:-}" ]; then '
             'printf "%s" "$FAKE_DISK_PERCENT_AFTER_PRUNE" > "$FAKE_DISK_PERCENT_FILE"; fi\n'
@@ -38,6 +40,11 @@ def guard_host(tmp_path: Path) -> dict[str, str]:
         ),
         "dockerd": '#!/bin/sh\ncp "$3" "$GUARD_CAPTURE_CONFIG"\n',
         "curl": '#!/bin/sh\nprintf "curl %s\\n" "$*" >> "$GUARD_COMMANDS"\n',
+        "systemctl": (
+            '#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$GUARD_COMMANDS"\n'
+            'if [ "$1" = "is-active" ]; then test "${FAKE_DOCKER_ACTIVE:-1}" = 1; exit $?; fi\n'
+            "exit 0\n"
+        ),
         "stat": (
             '#!/bin/sh\nfor arg do file="$arg"; done\n'
             'if [ "$1" = -c ] && [ "$2" = "%a:%u:%g" ]; then echo 600:0:0; exit 0; fi\n'
@@ -327,3 +334,115 @@ def test_docker_config_check_preserves_unrelated_settings(
         "log-driver": "json-file",
         "log-opts": {"labels": "team", "max-size": "50m", "max-file": "3"},
     }
+
+
+def test_configure_docker_rejects_swarm_incompatible_desired_daemon_json(
+    guard_host, tmp_path: Path
+) -> None:
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    orig = ROOT / "bootstrap/01.dokploy_install/host_guard/configure_docker.sh"
+    (guard_dir / "configure_docker.sh").write_text(
+        orig.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (guard_dir / "daemon.json").write_text(
+        json.dumps(
+            {
+                "log-driver": "json-file",
+                "log-opts": {"max-size": "50m", "max-file": "3"},
+                "live-restore": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    target = tmp_path / "daemon.json"
+    target.write_text("{}", encoding="utf-8")
+    guard_host["INFRA2_DAEMON_JSON"] = str(target)
+
+    result = subprocess.run(
+        ["bash", str(guard_dir / "configure_docker.sh"), "--check"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode != 0
+    assert "Swarm-incompatible" in result.stderr
+
+
+def test_docker_recover_quarantines_poisoned_config_and_alerts(
+    guard_host, tmp_path: Path
+) -> None:
+    target = tmp_path / "daemon.json"
+    target.write_text(
+        json.dumps({"data-root": "/data/docker", "live-restore": True}),
+        encoding="utf-8",
+    )
+    env_file = tmp_path / "host-guard.env"
+    env_file.write_text(f"HOST_HEARTBEAT_PING_URL={HOST_PING_URL}\n", encoding="utf-8")
+    guard_host["INFRA2_DAEMON_JSON"] = str(target)
+    guard_host["INFRA2_HOST_GUARD_ENV"] = str(env_file)
+    script = ROOT / "bootstrap/01.dokploy_install/host_guard/docker_recover.sh"
+
+    result = subprocess.run(
+        ["bash", str(script), "--recover"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    recovered = json.loads(target.read_text(encoding="utf-8"))
+    assert "live-restore" not in recovered
+    assert list(tmp_path.glob("daemon.json.failed-*"))
+    commands = _commands(guard_host)
+    assert "systemctl reset-failed docker.socket docker.service" in commands
+    assert "systemctl start docker.service" in commands
+    assert f"{HOST_PING_URL}/fail" in commands
+    assert HOST_PING_URL not in result.stdout + result.stderr
+
+
+def test_configure_unattended_upgrades_check_and_apply(
+    guard_host, tmp_path: Path
+) -> None:
+    conf = tmp_path / "52infra2-unattended-reboot"
+    guard_host["INFRA2_APT_NORESTART_CONF"] = str(conf)
+    script = (
+        ROOT
+        / "bootstrap/01.dokploy_install/host_guard/configure_unattended_upgrades.sh"
+    )
+
+    missing = subprocess.run(
+        ["bash", str(script), "--check"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert missing.returncode == 1
+
+    applied = subprocess.run(
+        ["bash", str(script), "--apply"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert applied.returncode == 0, applied.stderr
+    assert 'Unattended-Upgrade::Automatic-Reboot "false";' in conf.read_text(
+        encoding="utf-8"
+    )
+
+    checked = subprocess.run(
+        ["bash", str(script), "--check"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert checked.returncode == 0, checked.stderr

@@ -72,6 +72,7 @@ jobs:
       has_vault: ${{ steps.check.outputs.has_vault }}
       has_deployers: ${{ steps.check.outputs.has_deployers }}
       has_promotion_guard: ${{ steps.check.outputs.has_promotion_guard }}
+      has_host_guard: ${{ steps.check.outputs.has_host_guard }}
       reuse_run_id: ${{ steps.reuse.outputs.run_id }}
     steps:
       - name: Checkout
@@ -105,6 +106,7 @@ jobs:
             echo "has_vault=true" >> "$GITHUB_OUTPUT"
             echo "has_deployers=true" >> "$GITHUB_OUTPUT"
             echo "has_promotion_guard=true" >> "$GITHUB_OUTPUT"
+            echo "has_host_guard=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$base" "$head")
@@ -124,6 +126,7 @@ jobs:
             echo "has_vault=true" >> "$GITHUB_OUTPUT"
             echo "has_deployers=true" >> "$GITHUB_OUTPUT"
             echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
+            echo "has_host_guard=true" >> "$GITHUB_OUTPUT"
           else
             if echo "$changed" | grep -qE '^(bootstrap/04\.1password/|\.github/workflows/infra-ci\.yml$)'; then
               echo "has_1password=true" >> "$GITHUB_OUTPUT"
@@ -144,6 +147,11 @@ jobs:
               echo "has_promotion_guard=true" >> "$GITHUB_OUTPUT"
             else
               echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
+            fi
+            if echo "$changed" | grep -qE '^(bootstrap/01\.dokploy_install/|tools/(disk_guardian|host_heartbeat)\.sh$|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_host_guard=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_host_guard=false" >> "$GITHUB_OUTPUT"
             fi
           fi
 
@@ -235,6 +243,41 @@ jobs:
           fi
           git fetch --no-tags --no-recurse-submodules --depth=1 origin "$base"
           python3 -m tools.compose_compile check --base "$base"
+
+      - name: Verify Docker Swarm cold-boot and crash self-heal
+        if: needs.detect-changes.outputs.has_host_guard == 'true'
+        run: |
+          set -euo pipefail
+          # 1. Negative gate: desired daemon.json with live-restore must fail --check
+          bad_dir="$(mktemp -d)"
+          cp bootstrap/01.dokploy_install/host_guard/configure_docker.sh "$bad_dir/"
+          printf '{"log-driver":"json-file","log-opts":{"max-size":"50m","max-file":"3"},"live-restore":true}\n' > "$bad_dir/daemon.json"
+          if bash "$bad_dir/configure_docker.sh" --check >/dev/null 2>&1; then
+            echo "::error::configure_docker.sh --check accepted Swarm-incompatible live-restore"
+            exit 1
+          fi
+          rm -rf "$bad_dir"
+          # 2. Positive Swarm cold-boot: apply config on an active Swarm node and cold-restart dockerd
+          if [ "$(sudo docker info --format '{{.Swarm.LocalNodeState}}')" != "active" ]; then
+            sudo docker swarm init --advertise-addr 127.0.0.1
+          fi
+          sudo bash bootstrap/01.dokploy_install/host_guard/configure_docker.sh --apply
+          sudo systemctl stop docker.socket docker.service
+          sudo systemctl start docker.service
+          sudo systemctl is-active --quiet docker
+          [ "$(sudo docker info --format '{{.LiveRestoreEnabled}}')" = "false" ]
+          [ "$(sudo docker info --format '{{.Swarm.LocalNodeState}}')" = "active" ]
+          # 3. Crash self-heal: poison daemon.json with live-restore on Swarm, confirm cold start fails, then recover
+          sudo python3 -c 'import json, pathlib; p = pathlib.Path("/etc/docker/daemon.json"); d = json.loads(p.read_text()); d["live-restore"] = True; p.write_text(json.dumps(d))'
+          sudo systemctl stop docker.socket docker.service
+          if sudo systemctl start docker.service >/dev/null 2>&1; then
+            echo "::error::expected dockerd cold start to fail with live-restore on Swarm"
+            exit 1
+          fi
+          sudo bash bootstrap/01.dokploy_install/host_guard/docker_recover.sh --recover
+          sudo systemctl is-active --quiet docker
+          [ "$(sudo docker info --format '{{.LiveRestoreEnabled}}')" = "false" ]
+          [ "$(sudo docker info --format '{{.Swarm.LocalNodeState}}')" = "active" ]
 
   harness-check:
     name: Validate Workspace Harness

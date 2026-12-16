@@ -359,7 +359,6 @@ def test_preflight_counts_a_variable_that_a_stack_manifest_supplies(
         ("empty_ok", True, False),
         ("store_key", "OTHER", ""),
         ("scope", "project", "env"),
-        ("group", "Other", "Application"),
         ("injected", True, False),
         ("aliases", ("OLD_NAME",), ()),
     ],
@@ -382,6 +381,7 @@ def test_preflight_refuses_a_compose_field_whose_supply_attribute_differs(
     "attribute, theirs",
     [
         ("description", "now documented"),
+        ("group", "analytics"),
         ("sensitive", True),
         ("has_default", False),
         ("ci", "allowed"),
@@ -1082,7 +1082,6 @@ def test_unmet_uses_one_way_required_supply_implication_and_keeps_other_attrs_st
         "store_key": "",
         "empty_ok": False,
         "required": False,
-        "group": "",
         "injected": False,
         "aliases": (),
     }
@@ -1120,3 +1119,18 @@ def test_unmet_uses_one_way_required_supply_implication_and_keeps_other_attrs_st
     strict_gaps = app_contract.unmet(release_req_decision, [infra_empty_ok])
     assert len(strict_gaps) == 1
     assert "empty_ok: release False, infra2 True" in strict_gaps[0].detail
+
+
+def test_unmet_ignores_presentation_group_relabeling() -> None:
+    """Presentation metadata (`group`) renames do not trigger manifest contract deadlocks."""
+    release_body = _manifest(
+        _field("OPENPANEL_CLIENT_ID", "decision", group="analytics")
+    )
+    stack_body = _manifest(
+        _field("OPENPANEL_CLIENT_ID", "decision", group="frontend_telemetry")
+    )
+    gaps = app_contract.unmet(
+        app_contract.parse_contract(release_body, label="release"),
+        [app_contract.parse_contract(stack_body, label="stack")],
+    )
+    assert gaps == []
