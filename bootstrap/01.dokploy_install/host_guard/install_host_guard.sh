@@ -17,6 +17,9 @@ fi
 for script in disk_guardian.sh host_heartbeat.sh; do
   bash -n "${REPO_ROOT}/tools/${script}"
 done
+for script in docker_recover.sh configure_unattended_upgrades.sh; do
+  bash -n "${SCRIPT_DIR}/${script}"
+done
 if [[ ! -f "${ENV_FILE}" ]]; then
   echo "missing root-only host guard environment file: ${ENV_FILE}" >&2
   exit 1
@@ -59,11 +62,16 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+mkdir -p /etc/infra2 /etc/systemd/system/docker.service.d
 install -m 0755 "${REPO_ROOT}/tools/disk_guardian.sh" /usr/local/sbin/infra2-disk-guardian.sh
 install -m 0755 "${REPO_ROOT}/tools/host_heartbeat.sh" /usr/local/sbin/infra2-host-heartbeat.sh
-for unit in infra2-disk-guardian.service infra2-disk-guardian.timer infra2-host-heartbeat.service infra2-host-heartbeat.timer; do
+install -m 0755 "${SCRIPT_DIR}/docker_recover.sh" /usr/local/sbin/infra2-docker-recover.sh
+install -m 0644 "${SCRIPT_DIR}/daemon.json" /etc/infra2/docker-daemon.fallback.json
+for unit in infra2-disk-guardian.service infra2-disk-guardian.timer infra2-host-heartbeat.service infra2-host-heartbeat.timer infra2-docker-recover.service; do
   install -m 0644 "${SCRIPT_DIR}/${unit}" "/etc/systemd/system/${unit}"
 done
+install -m 0644 "${SCRIPT_DIR}/docker-service-onfailure.conf" /etc/systemd/system/docker.service.d/infra2-onfailure.conf
+"${SCRIPT_DIR}/configure_unattended_upgrades.sh" --apply
 systemctl daemon-reload
 systemctl enable --now infra2-disk-guardian.timer infra2-host-heartbeat.timer
 systemctl list-timers --no-pager infra2-disk-guardian.timer infra2-host-heartbeat.timer

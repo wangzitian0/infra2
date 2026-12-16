@@ -100,12 +100,17 @@ def required_staging_gates(plan: Any, repo_root: Path | None = None) -> dict[str
 
 
 def _not_yet_in_production_at_ref(
-    service: str, repo_root: Path | None, ref: str
+    service: str,
+    repo_root: Path | None,
+    ref: str,
+    *,
+    fallback_to_registry: bool = True,
 ) -> bool:
     """Read ``not_yet_in_production`` for ``service`` from ``ref``'s deploy.py via AST.
 
-    Falls back to ``service_spec(service).not_yet_in_production`` only when the git ref
-    cannot be read or carries no deploy.py for ``service`` (e.g. minimal test repos).
+    Falls back to ``service_spec(service).not_yet_in_production`` only when ``fallback_to_registry``
+    is True and the git ref cannot be read or carries no deploy.py for ``service`` (e.g. minimal
+    test repos).
     """
     import ast
 
@@ -140,6 +145,8 @@ def _not_yet_in_production_at_ref(
                         return bool(_class_attr(tree, "not_yet_in_production") or False)
                     except SyntaxError:
                         pass
+    if not fallback_to_registry:
+        return False
     try:
         return service_spec(service).not_yet_in_production
     except (KeyError, ValueError):
@@ -326,6 +333,66 @@ def assert_uv_lock_sdk_verified(
         )
 
 
+def assert_promoted_apps_canary_in_production(
+    after: str,
+    repo_root: Path,
+    *,
+    required: Mapping[str, str],
+    sdk_resolver: Callable[[str, str], str] | None = None,
+) -> None:
+    """Refuse promoting a business App locking SDK line X.Y while that Canary line is staging-only."""
+    from common.deploy.canary_lines import canary_line_for_version
+    from common.deploy.reconcile_iac_inputs import (
+        load_app_release_tags,
+        locked_sdk_version_for_app_ref,
+    )
+
+    canary_services = _canary_services_in_checkout(repo_root)
+    if not canary_services:
+        return
+    lines = canary_lines(repo_root, ref=after)
+    ungraduated = {
+        line.line: line
+        for line in lines
+        if _not_yet_in_production_at_ref(
+            line.service, repo_root, after, fallback_to_registry=False
+        )
+    }
+    if not ungraduated:
+        return
+    pinned_at_after = load_app_release_tags(repo_root, rev=after) or {}
+    promoted_in_required = {
+        svc.split(":", 1)[0]: tag for svc, tag in required.items() if tag
+    }
+    merged_targets = {**pinned_at_after, **promoted_in_required}
+    app_targets = sorted(
+        (svc, tag)
+        for svc, tag in merged_targets.items()
+        if svc in APP_SOURCES and svc not in canary_services and tag
+    )
+    if not app_targets:
+        return
+    resolve_sdk = sdk_resolver or (
+        lambda svc, tag: locked_sdk_version_for_app_ref(svc, tag, repo_root=repo_root)
+    )
+    for svc, app_tag in app_targets:
+        try:
+            sdk_ver = resolve_sdk(svc, app_tag)
+        except Exception as exc:  # noqa: BLE001 - fail closed on unreadable app SDK lock
+            raise SystemExit(
+                f"::error::upstream_post refused: cannot verify SDK line of {svc}@{app_tag} "
+                f"against ungraduated Canary lines {sorted(ungraduated)} ({exc})"
+            ) from exc
+        governing = canary_line_for_version(sdk_ver, lines)
+        if governing is not None and governing.line in ungraduated:
+            raise SystemExit(
+                f"::error::upstream_post refused: {svc}@{app_tag} locks infra2-sdk {sdk_ver} "
+                f"(line {governing.line}), but Canary {governing.service} still sets "
+                f"not_yet_in_production=True at {after}; graduate {governing.service} to "
+                "production first or in the same release"
+            )
+
+
 def require_upstream_post(
     after: str,
     repo_root: Path,
@@ -362,6 +429,7 @@ def require_upstream_post(
     ):
         check_prod_canary_health(served_ref=before or after, repo_root=repo_root)
     assert_uv_lock_sdk_verified(after, repo_root, repo=repo, token=token)
+    assert_promoted_apps_canary_in_production(after, repo_root, required=required)
     staging_env = stage_hook_plan("staging").stage_id
 
     def staging(tag: str):

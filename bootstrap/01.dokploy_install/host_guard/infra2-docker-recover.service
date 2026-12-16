@@ -1,0 +1,8 @@
+[Unit]
+Description=Infra2 Docker daemon cold-boot recovery
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/infra2-docker-recover.sh --recover
+TimeoutStartSec=60

@@ -116,6 +116,52 @@ def _app_in_production_marker(
     return any(isinstance(r, dict) and r.get("id") == app_id for r in rows)
 
 
+def _not_yet_in_production_at_marker(
+    root: Path,
+    app_service: str,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """True when ``app_service`` declares ``not_yet_in_production = True`` at the production marker."""
+    import ast
+
+    from common.core.registry import _class_attr
+
+    marker = production_marker(root, runner)
+    if not marker:
+        return False
+    layer, _, svc_name = app_service.partition("/")
+    if not (layer and svc_name):
+        return False
+    ls = runner(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", marker, f"{layer}/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ls.returncode != 0:
+        return False
+    suffix = f".{svc_name}/deploy.py"
+    deploy_rel = next(
+        (p for p in sorted(ls.stdout.splitlines()) if p.endswith(suffix)),
+        None,
+    )
+    if not deploy_rel:
+        return False
+    shown = runner(
+        ["git", "-C", str(root), "show", f"{marker}:{deploy_rel}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0 or not shown.stdout.strip():
+        return False
+    try:
+        tree = ast.parse(shown.stdout)
+    except SyntaxError:
+        return False
+    return bool(_class_attr(tree, "not_yet_in_production") or False)
+
+
 def _cached(fetch: Callable[[str], bytes]) -> Callable[[str], bytes]:
     """Fetch each URL once: the 12 calls read only 6 distinct manifest sets."""
     seen: dict[str, bytes] = {}
@@ -148,6 +194,10 @@ def verify_all(
     for label, tags in release_sets.items():
         for service in VERIFIED_SERVICES:
             app_service = app_service_for(service)
+            if label == "production" and _not_yet_in_production_at_marker(
+                root, service
+            ):
+                continue
             tag = tags.get(app_service, "")
             if not tag:
                 if label == "production" and not _app_in_production_marker(

@@ -31,6 +31,11 @@ SETS = {"pinned": TAGS, "production": TAGS}
 def _fetcher(url: str) -> bytes:
     for entries in APP_UPSTREAM_MANIFESTS.values():
         for service_id, path in entries:
+            tag = TAGS.get(service_id.split("/")[0] + "/app", "")
+            if tag and f"/{tag}/{path}" in url:
+                return (ROOT / service_stack_manifest(service_id)).read_bytes()
+    for entries in APP_UPSTREAM_MANIFESTS.values():
+        for service_id, path in entries:
             if url.endswith("/" + path):
                 return (ROOT / service_stack_manifest(service_id)).read_bytes()
     raise SystemExit(f"404 {url}")
@@ -234,3 +239,47 @@ def test_production_set_skips_service_absent_from_production_apps_yaml(
         fetcher=_fetcher,
     )
     assert "pinned truealpha/app: no App release tag" in pinned_problems
+
+
+def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
+    tmp_path: Path,
+) -> None:
+    """Staging-only Canary lines (`not_yet_in_production = True` at prod marker) skip prod verification."""
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/apps.yaml").write_text(
+        "schema_version: 1\napps:\n  - id: finance_report\n  - id: todo_v4_16\n",
+        encoding="utf-8",
+    )
+    deploy_py = tmp_path / "todo_v4_16" / "todo_v4_16" / "10.app" / "deploy.py"
+    deploy_py.parent.mkdir(parents=True)
+    deploy_py.write_text(
+        "class AppDeployer(Deployer):\n    not_yet_in_production = True\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "prod marker with staging-only canary")
+    _git(tmp_path, "tag", "production/v4.10.23")
+
+    verified_services: list[str] = []
+
+    def spy(service, **kw):
+        verified_services.append(service)
+        return {service: "ok"}
+
+    problems = verify.verify_all(
+        {
+            "production": {
+                "finance_report/app": "v0.3.54",
+                "truealpha/app": "v0.3.62",
+                "todo_v4_15/app": "v4.15.16",
+                "todo_v4_16/app": "v4.16.2",
+            }
+        },
+        root=tmp_path,
+        verifier=spy,
+        fetcher=_fetcher,
+    )
+    assert problems == []
+    assert "todo_v4_16/app" not in verified_services
+    assert "todo_v4_15/app" in verified_services
