@@ -234,8 +234,11 @@ def test_each_ops_checks_schedule_and_task_has_a_known_run_group() -> None:
         assert deadlocks({**workflow, "jobs": job}) != []
 
 
-def test_ops_checks_scheduled_app_audit_shares_staging_train_mutex() -> None:
-    """#2428: cron 42 2 * * * and workflow_dispatch scheduled-app-audit share iac-input-reconcile-main."""
+def test_ops_checks_scheduled_app_audit_isolated_from_staging_train_cancellation() -> (
+    None
+):
+    """Ops Checks must never share iac-input-reconcile-main (pending-slot eviction)
+    or trigger scheduled-app-audit on deploy-guard-audit dispatches (#2486)."""
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "ops-checks.yml").read_text(encoding="utf-8")
     )
@@ -250,9 +253,12 @@ def test_ops_checks_scheduled_app_audit_shares_staging_train_mutex() -> None:
     assert "37 2 * * *" in jobs["audit"]["if"]
     assert "42 2 * * *" in jobs["scheduled-app-audit"]["if"]
     assert "37 2 * * *" not in jobs["scheduled-app-audit"]["if"]
+    assert (
+        "inputs.task == 'deploy-guard-audit'" not in jobs["scheduled-app-audit"]["if"]
+    )
 
     group_expr = _group(workflow["concurrency"])
-    assert "'iac-input-reconcile-main'" in group_expr
+    assert "'iac-input-reconcile-main'" not in group_expr
     inner = group_expr.strip().removeprefix("${{").removesuffix("}}").strip()
     py_expr = (
         inner.replace("&&", " and ")
@@ -276,17 +282,17 @@ def test_ops_checks_scheduled_app_audit_shares_staging_train_mutex() -> None:
             )
         )
 
-    assert eval_group("schedule", "42 2 * * *") == "iac-input-reconcile-main"
+    assert eval_group("schedule", "42 2 * * *") == "infra2-scheduled-app-audit"
     assert (
         eval_group("workflow_dispatch", task="scheduled-app-audit")
-        == "iac-input-reconcile-main"
+        == "infra2-scheduled-app-audit"
     )
+    assert eval_group("workflow_dispatch", task="all") == "infra2-scheduled-app-audit"
+    assert eval_group("schedule", "37 2 * * *") == "infra2-deploy-guard-audit"
     assert (
         eval_group("workflow_dispatch", task="deploy-guard-audit")
-        == "iac-input-reconcile-main"
+        == "ops-checks-deploy-guard-audit"
     )
-    assert eval_group("workflow_dispatch", task="all") == "iac-input-reconcile-main"
-    assert eval_group("schedule", "37 2 * * *") == "infra2-scheduled-app-audit"
     assert (
         eval_group("workflow_dispatch", task="facet-reconcile")
         == "ops-checks-facet-reconcile"
