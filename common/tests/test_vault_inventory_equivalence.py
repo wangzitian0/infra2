@@ -54,8 +54,10 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     frozen snapshot — a snapshot here goes stale the moment rollout state moves
     (exactly what broke the previous version of this test)."""
     excluded = inventory_ids_not_in_production()
-    # todo_v4_16 is staging-only until promoted to production; truealpha services left this set.
-    assert excluded == frozenset({"todo_v4_16/app", "todo_v4_16/preview"})
+    # todo_v4_16 graduated to production alongside truealpha, so this derived set is empty.
+    assert excluded == frozenset()
+    assert "todo_v4_16/app" not in excluded
+    assert "todo_v4_16/preview" not in excluded
     # flip property 1: an app without the Deployer flag is not in the set, and its
     # on-behalf preview surface is not in the set, with no audit-side change
     assert "truealpha/app" not in excluded

@@ -3236,32 +3236,9 @@ def _alert_payload(
 
 def _assert_observability_dry_run(repo_root: Path) -> None:
     """Validate checked-in SigNoz alerts/dashboards and OpenPanel analytics offline (#2189, #2464)."""
-    from common.observability_dashboards import (
-        build_dashboard_import_payload,
-        load_openpanel_analytics,
-        render_alert_payloads,
-    )
+    from common.observability.definitions import assert_observability_dry_run
 
-    ignored_roots = {"repos"}
-    for pattern, validator in (
-        ("observability/dashboard*.json", build_dashboard_import_payload),
-        ("observability/openpanel_analytics.json", load_openpanel_analytics),
-    ):
-        for path in sorted(repo_root.glob(f"**/{pattern}")):
-            rel = path.relative_to(repo_root)
-            if rel.parts[0] in ignored_roots or any(
-                p.startswith(".") for p in rel.parts
-            ):
-                continue
-            validator(path)
-    platform_dash = repo_root / "platform" / "12.alerting" / "dashboard.json"
-    if platform_dash.is_file():
-        build_dashboard_import_payload(platform_dash)
-    if (repo_root / "harness" / "apps.yaml").is_file() and (
-        repo_root / "platform"
-    ).is_dir():
-        render_alert_payloads("production")
-        render_alert_payloads("staging")
+    assert_observability_dry_run(repo_root)
 
 
 def run_pre(

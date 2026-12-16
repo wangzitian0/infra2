@@ -375,13 +375,19 @@ def _by_source(
     return tuple(f for f in manifest.fields if f.source in wanted)
 
 
+def _env_in_required_in(env: str | None, required_in: Collection[str]) -> bool:
+    if not env or not required_in:
+        return False
+    keys = {"prod", "production"} if env in ("prod", "production") else {env}
+    return any(r in keys for r in required_in)
+
+
 def _effective_empty_ok(field: EnvironmentField, env: str | None) -> bool:
     if not field.empty_ok:
         return False
     if not env or not field.required_in:
         return True
-    keys = {"prod", "production"} if env in ("prod", "production") else {env}
-    return not any(r in keys for r in field.required_in)
+    return not _env_in_required_in(env, field.required_in)
 
 
 def _reconcile(
@@ -534,7 +540,11 @@ class SecretsResolver:
             src = self.release if f.source == "release" else self.decisions
             if val := src.get(f.env, ""):
                 out[f.env] = val
-            elif f.required or self.env in f.required_in or not f.empty_ok:
+            elif (
+                f.required
+                or _env_in_required_in(self.env, f.required_in)
+                or not f.empty_ok
+            ):
                 missing.append(f.env)
         if missing:
             raise SecretsError(

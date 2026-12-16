@@ -457,6 +457,11 @@ def execute_preview_up(
         effective_repo = dep.repo
     sha = resolve_to_sha(code, repo=effective_repo)
     image_tag = opt.image_ref or sha[:7]
+    secret_vars = (
+        render_throwaway_secrets(config)
+        if config.throwaway_secrets
+        else source_app_vault_creds(dep.client, config.project, config.secret_env)
+    )
     image_digest = (
         ""
         if config.throwaway_secrets
@@ -475,12 +480,7 @@ def execute_preview_up(
         iac_ref=opt.iac_ref,
         _now=dep.now,
     )
-    if config.throwaway_secrets:
-        env_vars.update(render_throwaway_secrets(config))
-    else:
-        env_vars.update(
-            source_app_vault_creds(dep.client, config.project, config.secret_env)
-        )
+    env_vars.update(secret_vars)
     env_vars.update(
         (name, value)
         for name, value in opt.walk_env

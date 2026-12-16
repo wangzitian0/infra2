@@ -556,6 +556,21 @@ def read_preview_ancestor_record(
         pool: list[dict[str, Any]]
         if artifacts_cache:
             pool = artifacts_cache
+            if (
+                not any(a.get("name") in wanted_names for a in pool)
+                and len(pool) == 100
+            ):
+                page2 = get_json(
+                    f"/repos/{infra_repo}/actions/artifacts?per_page=100&page=2",
+                    token,
+                    opener,
+                    AGENT,
+                )
+                seen_ids = {a.get("id") for a in pool if a.get("id") is not None}
+                for art in page2.get("artifacts", ()):
+                    if isinstance(art, dict) and art.get("id") not in seen_ids:
+                        seen_ids.add(art.get("id"))
+                        pool.append(art)
         else:
             page1 = get_json(
                 f"/repos/{infra_repo}/actions/artifacts?per_page=100",
@@ -634,17 +649,16 @@ def read_preview_ancestor_record(
                 via = (
                     f" via descendant {cand_sha[:12]}" if cand_sha != target_sha else ""
                 )
-                for record in valid:
-                    checks = record.get("checks") or ()
-                    if checks and all(
-                        isinstance(c, dict) and c.get("ok") is True for c in checks
-                    ):
-                        return Reading(
-                            EXIT_PASS,
-                            f"{label}: pass{via} ({record.get('run_url')})",
-                            record,
-                        )
                 first = valid[0]
+                checks = first.get("checks") or ()
+                if checks and all(
+                    isinstance(c, dict) and c.get("ok") is True for c in checks
+                ):
+                    return Reading(
+                        EXIT_PASS,
+                        f"{label}: pass{via} ({first.get('run_url')})",
+                        first,
+                    )
                 failed = [
                     str(c.get("name"))
                     for c in (first.get("checks") or ())
