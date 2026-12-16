@@ -149,7 +149,7 @@ template {
   # A required key missing in Vault must fail the render instead of rendering `%!q(<nil>)`.
   error_on_missing_key = true
   exec {
-    command = ["sh", "-c", "cp /vault/secrets/.env.tmp /vault/secrets/.env.stage && mv -f /vault/secrets/.env.stage /vault/secrets/.env && printf '%s' \"$VAULT_EXPECTED_STAMP\" > /vault/secrets/.env.sha256.stage && mv -f /vault/secrets/.env.sha256.stage /vault/secrets/.env.sha256"]
+    command = ["sh", "-c", "cp /vault/secrets/.env.tmp /vault/secrets/.env.stage && mv -f /vault/secrets/.env.stage /vault/secrets/.env && printf '%s' \\\"$VAULT_EXPECTED_STAMP\\\" > /vault/secrets/.env.sha256.stage && mv -f /vault/secrets/.env.sha256.stage /vault/secrets/.env.sha256"]
   }
 }
 """
