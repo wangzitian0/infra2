@@ -605,7 +605,9 @@ def test_run_schema_gate_raises_for_a_service_with_no_registered_backend_image()
     runner = FakeRunner([])
     with pytest.raises(sg.SchemaGateError, match="no registered backend image"):
         sg.run_schema_gate(
-            **_gate_kwargs(service="not/registered-but-gated", runner=runner, timeout=5)
+            **_gate_kwargs(
+                service="not/registered-but-gated", spec=None, runner=runner, timeout=5
+            )
         )
     assert runner.calls == []  # never even attempted SSH
 

@@ -267,7 +267,9 @@ def poll_until_healthy(
             continue
         if expected_version:
             candidates = _present_values(parsed, version_json_keys) if parsed else ()
-            if not any(_version_prefix_matches(v, expected_version) for v in candidates):
+            if not any(
+                _version_prefix_matches(v, expected_version) for v in candidates
+            ):
                 actual = candidates[0] if candidates else ""
                 streak = streak + 1 if actual == last_mismatch else 1
                 last_mismatch = actual

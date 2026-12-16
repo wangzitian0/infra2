@@ -375,24 +375,34 @@ def _by_source(
     return tuple(f for f in manifest.fields if f.source in wanted)
 
 
+def _effective_empty_ok(field: EnvironmentField, env: str | None) -> bool:
+    if not field.empty_ok:
+        return False
+    if not env or not field.required_in:
+        return True
+    keys = {"prod", "production"} if env in ("prod", "production") else {env}
+    return not any(r in keys for r in field.required_in)
+
+
 def _reconcile(
     manifest: EnvironmentManifest,
     values: Mapping[str, str],
     *,
     expected: Mapping[str, str] | None = None,
     ignore_prefixes: tuple[str, ...] = ("_",),
+    env: str | None = None,
 ) -> _ReconcileReport:
     missing = [
         field_store_key(f)
         for f in manifest.store_backed()
-        if field_store_key(f) not in values and not f.empty_ok
+        if field_store_key(f) not in values and not _effective_empty_ok(f, env)
     ]
     empty = [
         field_store_key(f)
         for f in manifest.store_backed()
         if field_store_key(f) in values
         and not values[field_store_key(f)].strip()
-        and not f.empty_ok
+        and not _effective_empty_ok(f, env)
     ]
     declared = {field_store_key(f) for f in manifest.fields}
     unclassified = [
@@ -473,7 +483,9 @@ class SecretsResolver:
             sorted(
                 field_store_key(f)
                 for f in _by_source(self.manifest, "human")
-                if f.store_backed and field_store_key(f) not in exp and not f.empty_ok
+                if f.store_backed
+                and field_store_key(f) not in exp
+                and not _effective_empty_ok(f, self.env)
             )
         )
         return self._apply(exp, missing=missing)
@@ -484,7 +496,7 @@ class SecretsResolver:
         fresh = {
             field_store_key(f): self._generate(f)
             for f in rt
-            if not f.empty_ok and not cur.get(field_store_key(f))
+            if not _effective_empty_ok(f, self.env) and not cur.get(field_store_key(f))
         }
         present = tuple(
             sorted(field_store_key(f) for f in rt if field_store_key(f) not in fresh)
@@ -522,7 +534,7 @@ class SecretsResolver:
             src = self.release if f.source == "release" else self.decisions
             if val := src.get(f.env, ""):
                 out[f.env] = val
-            elif f.required or not f.empty_ok:
+            elif f.required or self.env in f.required_in or not f.empty_ok:
                 missing.append(f.env)
         if missing:
             raise SecretsError(
@@ -532,7 +544,9 @@ class SecretsResolver:
 
     def reconcile(self) -> _ReconcileReport:
         exp = self.human_expected() if self.human is not None else None
-        return _reconcile(self.manifest, self.store.read(self.path), expected=exp)
+        return _reconcile(
+            self.manifest, self.store.read(self.path), expected=exp, env=self.env
+        )
 
     def _apply(
         self, desired: Mapping[str, str], *, missing: tuple[str, ...]

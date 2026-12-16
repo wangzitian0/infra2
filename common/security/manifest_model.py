@@ -46,6 +46,10 @@ _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _ENV_PLACEHOLDER_RE = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 _IDENT_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _ENV_VAR_RE = re.compile(r"\A[A-Z][A-Z0-9_]*\Z")
+_VALID_TIERS = frozenset(
+    {"local_dev", "local_test", "github_ci", "preview", "staging", "production"}
+)
+_DEPLOYED_TIERS = frozenset({"preview", "staging", "production"})
 #: The attributes that decide how one variable renders. ``merge`` compares them.
 _RENDER_KEYS = (
     "source",
@@ -139,6 +143,22 @@ class EnvironmentField(_ContractModel):
     composed_from: str = ""
     store_key: str = ""
     ci: str = "forbidden"
+    required_in: tuple[str, ...] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_required_in_type(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and "required_in" in data:
+            req_in = data["required_in"]
+            if isinstance(req_in, str | bytes) or not isinstance(req_in, Sequence):
+                raise ValueError("required_in must be a list of environment tier names")
+        return data
+
+    def to_dict(self) -> dict[str, Any]:
+        dumped = super().to_dict()
+        if not self.required_in:
+            dumped.pop("required_in", None)
+        return dumped
 
     @model_validator(mode="after")
     def _validate_field(self) -> EnvironmentField:
@@ -153,6 +173,10 @@ class EnvironmentField(_ContractModel):
             )
         if self.ci not in _CI_POLICIES:
             raise ValueError(f"{self.field}: ci must be one of {sorted(_CI_POLICIES)}")
+        if unknown_tiers := sorted(set(self.required_in) - _VALID_TIERS):
+            raise ValueError(
+                f"{self.field}: unknown tier(s) in required_in: {unknown_tiers}"
+            )
         if self.provided_by and not _PROVIDED_BY_RE.match(self.provided_by):
             raise ValueError(
                 f"{self.field}: provided_by must look like project/service:KEY"
@@ -188,6 +212,12 @@ class EnvironmentManifest(_ContractModel):
 
     source: str
     fields: tuple[EnvironmentField, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        dumped = super().to_dict()
+        dumped["fields"] = [fld.to_dict() for fld in self.fields]
+        return dumped
+
     contract_version: int = MANIFEST_CONTRACT_VERSION
 
     @field_validator("contract_version", mode="before")
@@ -313,6 +343,7 @@ APPLICATION_KEYS: Final[tuple[str, ...]] = (
     "empty_ok",
     "group",
     "description",
+    "required_in",
 )
 #: The supply facts of one variable. infra2 owns them for a version 3 manifest.
 BINDING_KEYS: Final[tuple[str, ...]] = tuple(
@@ -329,8 +360,12 @@ class BindingGap(ValueError):
 
 
 def _needs_supply(entry: EnvironmentField) -> bool:
-    """True when the application cannot start with its own default for ``entry``."""
-    return entry.required or not entry.has_default
+    """True when the application needs supply in code defaults or deployed tiers."""
+    return (
+        entry.required
+        or not entry.has_default
+        or bool(set(entry.required_in) & _DEPLOYED_TIERS)
+    )
 
 
 def binding_of(manifest: EnvironmentManifest) -> dict[str, dict[str, Any]]:

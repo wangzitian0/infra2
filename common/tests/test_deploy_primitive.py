@@ -1725,7 +1725,10 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         deps=PromoteDeps(
             client=unhealthy_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "healthy", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_unhealthy.skipped is False
@@ -1757,7 +1760,10 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         deps=PromoteDeps(
             client=forced_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "healthy", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_forced.skipped is False
@@ -1808,7 +1814,10 @@ def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
         deps=PromoteDeps(
             client=failed_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "healthy", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_failed.skipped is False
@@ -1837,7 +1846,10 @@ def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
         deps=PromoteDeps(
             client=ok_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "healthy", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_ok.skipped is True
@@ -1914,7 +1926,10 @@ def test_automatic_rollback_restores_previous_config_hash(monkeypatch):
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "healthy", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
             ),
         )
     assert len(client.updated) == 2
@@ -2084,7 +2099,10 @@ def test_automatic_rollback_restores_previous_version_and_notifies(monkeypatch):
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "healthy", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )
@@ -2127,7 +2145,10 @@ def test_pause_rollback_suppresses_automatic_rollback_with_audit_trail(
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "healthy", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )
@@ -2213,7 +2234,10 @@ def test_rollback_circuit_breaker_trips_on_third_consecutive_rollback(monkeypatc
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "healthy", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )

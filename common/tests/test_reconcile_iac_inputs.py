@@ -5536,7 +5536,9 @@ def test_run_scheduled_app_audits_does_not_prepoll_health_before_hook(
     events: list[tuple[str, object]] = []
 
     def _no_httpx_get(*_a, **_k):
-        raise AssertionError("redundant /health poll must not run before scheduled_audit")
+        raise AssertionError(
+            "redundant /health poll must not run before scheduled_audit"
+        )
 
     def _fake_exec(manifest, slot, *, app_url, environment, version_ref, cwd, **_kw):
         events.append(("hook", (manifest.service, app_url, environment)))

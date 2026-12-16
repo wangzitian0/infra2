@@ -35,6 +35,11 @@ SHORT_SHA = FULL_SHA[:7]
 @pytest.fixture(autouse=True)
 def _stub_resolver(monkeypatch):
     monkeypatch.setattr(pl, "resolve_to_sha", lambda code, repo=None: FULL_SHA)
+    monkeypatch.setattr(
+        pl,
+        "resolve_service_image_digest",
+        lambda *_a, **_k: "sha256:" + "d" * 64,
+    )
     # Teardown always polls the inventory twice; no test waits for the backoff.
     monkeypatch.setattr(pl.time, "sleep", lambda _s: None)
 
@@ -142,7 +147,10 @@ class ConvergenceFakeDokploy:
 
 
 def _ok_get(url, timeout):
-    return 200, f'{{"git_sha":"{SHORT_SHA}","version":"{SHORT_SHA}"}}'
+    return (
+        200,
+        f'{{"status":"healthy","git_sha":"{SHORT_SHA}","version":"{SHORT_SHA}"}}',
+    )
 
 
 _ALIASES = [("branch", "main")]

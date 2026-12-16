@@ -257,7 +257,8 @@ def _primary_health_image_repo(service: str) -> str | None:
             "IMAGE_DIGEST" in env
             if isinstance(env, dict)
             else any(
-                isinstance(item, str) and item.split("=", 1)[0].strip() == "IMAGE_DIGEST"
+                isinstance(item, str)
+                and item.split("=", 1)[0].strip() == "IMAGE_DIGEST"
                 for item in env
             )
         )
@@ -281,7 +282,9 @@ def resolve_service_image_digest(service: str, image_tag: str) -> str:
     if repo is None or "/" not in repo:
         return ""
     registry, _, repository = repo.partition("/")
-    return resolve_image_digest(image=repository, reference=image_tag, registry=registry)
+    return resolve_image_digest(
+        image=repository, reference=image_tag, registry=registry
+    )
 
 
 def _resolve_trace_seed_url(service: str, env_suffix: str) -> str | None:
@@ -838,7 +841,9 @@ def _handle_post_deploy_failure(
             )
         ):
             with suppress(Exception):
-                resolved_rb_sha = resolve_to_sha(previous_image_tag, repo=effective_repo)
+                resolved_rb_sha = resolve_to_sha(
+                    previous_image_tag, repo=effective_repo
+                )
         rollback_sha = resolved_rb_sha or previous_image_tag
     rollback_env = dict(env_vars)
     rollback_env["IMAGE_TAG"] = previous_image_tag

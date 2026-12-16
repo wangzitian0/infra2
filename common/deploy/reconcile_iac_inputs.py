@@ -1095,6 +1095,7 @@ def audit_app_hooks(
                     else "staging",
                     version_ref=pinned_tag or "main",
                     ambient_env=ambient_env,
+                    commit_sha=resolved.sha.lower(),
                 )
             except ValueError as exc:
                 slot_errors.append(f"{slot_name}: {exc}")
@@ -1468,6 +1469,7 @@ def _run_hook_slot_with_dedup(
         version_ref=version_ref,
         heartbeat_seconds=heartbeat_seconds,
         service_id=service,
+        commit_sha=source_sha,
         **kwargs,
     )
     _record_hook_verdict(cache_path, key, res)
@@ -4981,6 +4983,12 @@ def main(argv: list[str] | None = None) -> int:
                 else "staging"
             )
         )
+        manual_commit_sha = (
+            args.hook_source_sha
+            if args.hook_source_sha
+            and re.fullmatch(r"[0-9a-fA-F]{40}", args.hook_source_sha)
+            else ""
+        )
         try:
             hook_res = execute_app_hook_slot(
                 manifest_or_path,
@@ -4990,6 +4998,7 @@ def main(argv: list[str] | None = None) -> int:
                 version_ref=version_ref,
                 cwd=hook_cwd,
                 service_id=args.hook_service,
+                commit_sha=manual_commit_sha,
                 **({"ambient_env": {**os.environ, **line_env}} if line_env else {}),
             )
         finally:
