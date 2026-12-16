@@ -245,6 +245,7 @@ services:
       NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: ${NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT:-}
       NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT: ${ENV}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       NEXT_PUBLIC_GIT_SHA: ${GIT_COMMIT_SHA:-unknown}
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
