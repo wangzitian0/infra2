@@ -48,6 +48,24 @@ dst.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-
 PY
 }
 
+_configs_equal() {
+  local lhs="$1"
+  local rhs="$2"
+  python3 - "${lhs}" "${rhs}" <<'PY'
+import json
+import pathlib
+import sys
+
+lhs, rhs = map(pathlib.Path, sys.argv[1:])
+try:
+    a = json.loads(lhs.read_text(encoding="utf-8"))
+    b = json.loads(rhs.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(1)
+raise SystemExit(0 if a == b else 1)
+PY
+}
+
 _notify_external_fail() {
   if [[ ! -r "${HOST_GUARD_ENV}" ]]; then
     return 0
@@ -72,12 +90,14 @@ CANDIDATE="$(mktemp)"
 trap 'rm -f "${CANDIDATE}"' EXIT
 
 SOURCE_JSON="${FALLBACK}"
-if [[ -f "${LAST_GOOD}" ]] && _sanitize_json "${LAST_GOOD}" "${CANDIDATE}" 2>/dev/null; then
+if [[ -f "${LAST_GOOD}" ]] \
+  && _sanitize_json "${LAST_GOOD}" "${CANDIDATE}" 2>/dev/null \
+  && dockerd --validate --config-file "${CANDIDATE}" >/dev/null 2>&1; then
   SOURCE_JSON="${LAST_GOOD}"
 else
   _sanitize_json "${FALLBACK}" "${CANDIDATE}"
+  dockerd --validate --config-file "${CANDIDATE}"
 fi
-dockerd --validate --config-file "${CANDIDATE}"
 
 if [[ "${MODE}" == "--check" ]]; then
   echo "docker_recover validated fallback config (${SOURCE_JSON}); no host changes"
@@ -89,6 +109,13 @@ if [[ "${TARGET}" == "/etc/docker/daemon.json" && "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+if [[ -f "${TARGET}" ]] && _configs_equal "${TARGET}" "${CANDIDATE}"; then
+  # Break infinite OnFailure= restart loops when failure is caused by disk/storage rather than daemon.json.
+  _notify_external_fail
+  echo "docker_recover: ${TARGET} already matches recovered Swarm-safe config; halting retry loop" >&2
+  exit 1
+fi
+
 mkdir -p "$(dirname "${TARGET}")"
 if [[ -f "${TARGET}" ]]; then
   FAILED_COPY="${TARGET}.failed-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -97,8 +124,7 @@ if [[ -f "${TARGET}" ]]; then
 fi
 install -m 0644 "${CANDIDATE}" "${TARGET}"
 systemctl reset-failed docker.socket docker.service 2>/dev/null || true
-systemctl start docker.service
-if ! systemctl is-active --quiet docker; then
+if ! systemctl start docker.service || ! systemctl is-active --quiet docker; then
   _notify_external_fail
   echo "docker_recover: docker.service failed to start even after config recovery" >&2
   exit 1

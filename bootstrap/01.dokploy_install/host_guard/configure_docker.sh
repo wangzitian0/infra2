@@ -68,6 +68,7 @@ _apply_docker_config() {
   fi
 }
 
+mkdir -p "$(dirname "${TARGET}")"
 install -m 0644 "${CANDIDATE}" "${TARGET}"
 if ! _apply_docker_config || [[ "$(docker info --format '{{.LiveRestoreEnabled}}')" != "false" ]]; then
   echo "Docker apply or non-live-restore Swarm check failed; restoring prior config" >&2

@@ -139,7 +139,7 @@ CONTRACT_ATTRIBUTES: tuple[str, ...] = (
     "injected",
     "aliases",
 )
-#: The attributes that no infra2 code path reads when it renders, supplies or composes.
+#: Attributes ignored by non-Vault compose supply comparison (``parse_contract`` / ``unmet``).
 #: Unknown optional fields on future SDK v3 manifests are ignored by manifest_model.
 IGNORED_ATTRIBUTES: tuple[str, ...] = (
     "field",

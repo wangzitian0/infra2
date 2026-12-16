@@ -42,6 +42,7 @@ def guard_host(tmp_path: Path) -> dict[str, str]:
         "curl": '#!/bin/sh\nprintf "curl %s\\n" "$*" >> "$GUARD_COMMANDS"\n',
         "systemctl": (
             '#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$GUARD_COMMANDS"\n'
+            'if [ "$1" = "start" ]; then test "${FAKE_SYSTEMCTL_START_OK:-1}" = 1; exit $?; fi\n'
             'if [ "$1" = "is-active" ]; then test "${FAKE_DOCKER_ACTIVE:-1}" = 1; exit $?; fi\n'
             "exit 0\n"
         ),
@@ -401,6 +402,43 @@ def test_docker_recover_quarantines_poisoned_config_and_alerts(
     assert "systemctl reset-failed docker.socket docker.service" in commands
     assert "systemctl start docker.service" in commands
     assert f"{HOST_PING_URL}/fail" in commands
+    assert HOST_PING_URL not in result.stdout + result.stderr
+
+    # Second run sees target already matches recovered config -> halts retry loop and alerts.
+    loop_guard = subprocess.run(
+        ["bash", str(script), "--recover"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert loop_guard.returncode == 1
+    assert "halting retry loop" in loop_guard.stderr
+
+
+def test_docker_recover_alerts_even_when_systemctl_start_fails(
+    guard_host, tmp_path: Path
+) -> None:
+    target = tmp_path / "daemon.json"
+    target.write_text(json.dumps({"live-restore": True}), encoding="utf-8")
+    env_file = tmp_path / "host-guard.env"
+    env_file.write_text(f"HOST_HEARTBEAT_PING_URL={HOST_PING_URL}\n", encoding="utf-8")
+    guard_host["INFRA2_DAEMON_JSON"] = str(target)
+    guard_host["INFRA2_HOST_GUARD_ENV"] = str(env_file)
+    guard_host["FAKE_SYSTEMCTL_START_OK"] = "0"
+    script = ROOT / "bootstrap/01.dokploy_install/host_guard/docker_recover.sh"
+
+    result = subprocess.run(
+        ["bash", str(script), "--recover"],
+        env=guard_host,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert f"{HOST_PING_URL}/fail" in _commands(guard_host)
     assert HOST_PING_URL not in result.stdout + result.stderr
 
 

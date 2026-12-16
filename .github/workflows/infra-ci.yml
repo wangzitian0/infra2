@@ -126,7 +126,11 @@ jobs:
             echo "has_vault=true" >> "$GITHUB_OUTPUT"
             echo "has_deployers=true" >> "$GITHUB_OUTPUT"
             echo "has_promotion_guard=false" >> "$GITHUB_OUTPUT"
-            echo "has_host_guard=true" >> "$GITHUB_OUTPUT"
+            if echo "$changed" | grep -qE '^(bootstrap/01\.dokploy_install/|tools/(disk_guardian|host_heartbeat)\.sh$|\.github/workflows/infra-ci\.yml$)'; then
+              echo "has_host_guard=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_host_guard=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             if echo "$changed" | grep -qE '^(bootstrap/04\.1password/|\.github/workflows/infra-ci\.yml$)'; then
               echo "has_1password=true" >> "$GITHUB_OUTPUT"
@@ -257,11 +261,11 @@ jobs:
             exit 1
           fi
           rm -rf "$bad_dir"
-          # 2. Positive Swarm cold-boot: apply config on an active Swarm node and cold-restart dockerd
+          # 2. Positive Swarm cold-boot: apply config first (even if runner ships live-restore), then init Swarm and cold-restart dockerd
+          sudo bash bootstrap/01.dokploy_install/host_guard/configure_docker.sh --apply
           if [ "$(sudo docker info --format '{{.Swarm.LocalNodeState}}')" != "active" ]; then
             sudo docker swarm init --advertise-addr 127.0.0.1
           fi
-          sudo bash bootstrap/01.dokploy_install/host_guard/configure_docker.sh --apply
           sudo systemctl stop docker.socket docker.service
           sudo systemctl start docker.service
           sudo systemctl is-active --quiet docker

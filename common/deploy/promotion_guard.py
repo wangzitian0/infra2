@@ -342,15 +342,13 @@ def assert_promoted_apps_canary_in_production(
 ) -> None:
     """Refuse promoting a business App locking SDK line X.Y while that Canary line is staging-only."""
     from common.deploy.canary_lines import canary_line_for_version
-    from common.deploy.reconcile_iac_inputs import locked_sdk_version_for_app_ref
+    from common.deploy.reconcile_iac_inputs import (
+        load_app_release_tags,
+        locked_sdk_version_for_app_ref,
+    )
 
     canary_services = _canary_services_in_checkout(repo_root)
-    app_targets = sorted(
-        (svc, tag)
-        for svc, tag in required.items()
-        if svc in APP_SOURCES and svc not in canary_services and tag
-    )
-    if not app_targets:
+    if not canary_services:
         return
     lines = canary_lines(repo_root, ref=after)
     ungraduated = {
@@ -361,6 +359,18 @@ def assert_promoted_apps_canary_in_production(
         )
     }
     if not ungraduated:
+        return
+    pinned_at_after = load_app_release_tags(repo_root, rev=after) or {}
+    promoted_in_required = {
+        svc.split(":", 1)[0]: tag for svc, tag in required.items() if tag
+    }
+    merged_targets = {**pinned_at_after, **promoted_in_required}
+    app_targets = sorted(
+        (svc, tag)
+        for svc, tag in merged_targets.items()
+        if svc in APP_SOURCES and svc not in canary_services and tag
+    )
+    if not app_targets:
         return
     resolve_sdk = sdk_resolver or (
         lambda svc, tag: locked_sdk_version_for_app_ref(svc, tag, repo_root=repo_root)

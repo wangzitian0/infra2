@@ -195,7 +195,7 @@ def verify_all(
         for service in VERIFIED_SERVICES:
             app_service = app_service_for(service)
             if label == "production" and _not_yet_in_production_at_marker(
-                root, app_service
+                root, service
             ):
                 continue
             tag = tags.get(app_service, "")
