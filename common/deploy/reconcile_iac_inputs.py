@@ -102,7 +102,12 @@ from common.deploy.canary_lines import (
     read_sdk_pin_prior_proofs,
     read_sdk_pin_verdicts,
 )
-from common.deploy.stage_record_reader import read_record
+from common.deploy.stage_record_reader import (
+    EXIT_REFUSED,
+    read_preview_ancestor_record,
+    read_record,
+)
+from common.deploy.preview_train import preview_apps
 from common.deploy.yaml_text import safe_load_text
 from common.deploy.release_markers import (
     PRODUCTION_MARKER_PREFIX,
@@ -121,6 +126,7 @@ from common.deploy.git_refs import (
     assert_after_on_main,
     classify_ref,
     resolve_image_ref,
+    resolve_to_sha,
 )
 
 MANIFEST_PATH = "docs/ssot/deploy-dependencies.yaml"
@@ -413,6 +419,10 @@ class ProductionMarkerRejected(Exception):
 
 class UnverifiedSdkError(ValueError):
     """App release pins an infra2-sdk version without Canary staging_gate pass (#1635)."""
+
+
+class UnverifiedPreviewError(ValueError):
+    """Non-canary App release has no passing preview.runtime StageRecord on main (#2464)."""
 
 
 def _resolve_github_repo(
@@ -841,6 +851,54 @@ def assert_app_sdk_versions_verified(
         )
         for svc, tag in unique
     }
+
+
+def assert_app_preview_verified(
+    pins: Sequence[tuple[str, str]] | Mapping[str, str],
+    *,
+    repo_root: Path = REPO_ROOT,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> None:
+    """Verify non-canary App pins against ``preview.runtime`` StageRecords on ``main`` (#2464)."""
+    items = list(dict.fromkeys(pins.items() if isinstance(pins, Mapping) else pins))
+    if not items:
+        return
+    apps_yaml = repo_root / "harness" / "apps.yaml"
+    preview_map = preview_apps(apps_yaml) if apps_yaml.is_file() else dict(APP_SOURCES)
+    preview_pins = [(svc, tag) for svc, tag in items if svc in preview_map]
+    if not preview_pins:
+        return
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError(
+            "GITHUB_TOKEN is not set; cannot read preview.runtime stage records"
+        )
+    infra_repo = default_github_repository()
+    artifacts_cache: list[dict[str, Any]] = []
+    cmd_runner = runner or subprocess.run
+    for svc, tag in preview_pins:
+        app_repo = preview_map[svc]
+        try:
+            sha = resolve_to_sha(tag, repo=git_url(app_repo), runner=cmd_runner)
+        except ValueError as exc:
+            if "not found in" in str(exc):
+                raise UnverifiedPreviewError(f"{svc}@{tag}: {exc}") from exc
+            raise RuntimeError(str(exc)) from exc
+        reading = read_preview_ancestor_record(
+            infra_repo,
+            app_repo,
+            sha,
+            token,
+            env="preview.runtime",
+            phase="post",
+            event="workflow_dispatch",
+            on_main=True,
+            artifacts_cache=artifacts_cache,
+        )
+        if reading.exit_code == EXIT_REFUSED:
+            raise UnverifiedPreviewError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
+        if not reading.ok:
+            raise RuntimeError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
 
 
 def _staging_defer_red_canary_reproof(
@@ -3264,6 +3322,10 @@ def run_pre(
                         except (ValueError, RuntimeError) as defer_exc:
                             raise SystemExit(f"::error::{defer_exc}") from defer_exc
                     except (ValueError, RuntimeError) as exc:
+                        raise SystemExit(f"::error::{exc}") from exc
+                    try:
+                        assert_app_preview_verified(pins, repo_root=repo_root)
+                    except (UnverifiedPreviewError, ValueError, RuntimeError) as exc:
                         raise SystemExit(f"::error::{exc}") from exc
         if deferred_reproof_detail:
             checks.append(

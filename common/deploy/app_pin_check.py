@@ -55,17 +55,21 @@ def check_pins(
     root: Path = REPO_ROOT,
     on_main: Callable[..., None] | None = None,
     sdk_verified: Callable[..., object] | None = None,
+    preview_verified: Callable[..., object] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``(refusals, unread)``: one line for each cause of exit code 1 and for each unreadable source."""
     from common.deploy.canary_lines import NoReleaseTagError
     from common.deploy.preflight import assert_app_version_ref_on_main
     from common.deploy.reconcile_iac_inputs import (
+        UnverifiedPreviewError,
         UnverifiedSdkError,
+        assert_app_preview_verified,
         assert_app_sdk_versions_verified,
     )
 
     on_main = on_main or assert_app_version_ref_on_main
     sdk_verified = sdk_verified or assert_app_sdk_versions_verified
+    preview_verified = preview_verified or assert_app_preview_verified
     refusals: list[str] = []
     unread: list[str] = []
     for svc, tag in pins.items():
@@ -85,6 +89,12 @@ def check_pins(
         refusals.append(f"this step cannot check the infra2-sdk versions: {exc}")
     except Exception as exc:  # noqa: BLE001 - a lock or the stage records are unread
         unread.append(f"infra2-sdk versions: {type(exc).__name__}: {exc}")
+    try:
+        preview_verified(list(pins.items()), repo_root=root)
+    except UnverifiedPreviewError as exc:
+        refusals.append(f"{TRAIN_REFUSES}: {exc}")
+    except Exception as exc:  # noqa: BLE001 - preview compare/artifacts are unread
+        unread.append(f"preview.runtime records: {type(exc).__name__}: {exc}")
     return refusals, unread
 
 

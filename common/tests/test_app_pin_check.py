@@ -8,7 +8,10 @@ from unittest.mock import create_autospec
 import pytest
 
 from common.deploy import app_pin_check, preflight, reconcile_iac_inputs
-from common.deploy.reconcile_iac_inputs import UnverifiedSdkError
+from common.deploy.reconcile_iac_inputs import (
+    UnverifiedPreviewError,
+    UnverifiedSdkError,
+)
 
 REPOS_YAML = """\
 repositories:
@@ -60,10 +63,16 @@ def train(monkeypatch):
         if "sdk" in answers:
             raise answers["sdk"]
 
+    def preview_verified(pins, *, repo_root, **_kwargs):
+        calls.append(("preview", list(pins)))
+        if "preview" in answers:
+            raise answers["preview"]
+
     # autospec: a call that the real signature refuses raises TypeError here too.
     for module, name, fake in (
         (preflight, "assert_app_version_ref_on_main", on_main),
         (reconcile_iac_inputs, "assert_app_sdk_versions_verified", sdk_verified),
+        (reconcile_iac_inputs, "assert_app_preview_verified", preview_verified),
     ):
         monkeypatch.setattr(
             module, name, create_autospec(getattr(module, name), side_effect=fake)
@@ -74,7 +83,11 @@ def train(monkeypatch):
 def test_each_moved_pin_goes_to_the_two_train_checks(checkout, train, capsys) -> None:
     calls, _ = train
     assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 0
-    assert calls == [("truealpha/app", "ta-2", "staging"), [("truealpha/app", "ta-2")]]
+    assert calls == [
+        ("truealpha/app", "ta-2", "staging"),
+        [("truealpha/app", "ta-2")],
+        ("preview", [("truealpha/app", "ta-2")]),
+    ]
     assert "app pin check: ok (truealpha/app@ta-2)" in capsys.readouterr().out
 
 
@@ -131,6 +144,7 @@ def test_a_checkout_with_no_release_tag_fails_and_is_not_skipped(
         ("sdk", ValueError("failed to fetch the lock of truealpha/app")),
         ("sdk", OSError("network is unreachable")),
         ("on_main", RuntimeError("the GitHub compare API failed")),
+        ("preview", RuntimeError("preview artifacts unreadable")),
     ],
 )
 def test_an_unreadable_source_retries_then_fails_closed(
@@ -168,6 +182,11 @@ def test_transient_unreadable_source_recovers_on_retry(
         "assert_app_sdk_versions_verified",
         lambda *_a, **_k: None,
     )
+    monkeypatch.setattr(
+        reconcile_iac_inputs,
+        "assert_app_preview_verified",
+        lambda *_a, **_k: None,
+    )
     sleeps: list[float] = []
     assert (
         app_pin_check.main(["--base", "HEAD"], root=checkout, sleep=sleeps.append) == 0
@@ -175,3 +194,36 @@ def test_transient_unreadable_source_recovers_on_retry(
     assert attempts["on_main"] == 2
     assert sleeps == [app_pin_check.RETRY_BACKOFF_SECONDS]
     assert "app pin check: ok (truealpha/app@ta-2)" in capsys.readouterr().out
+
+
+def test_an_unverified_preview_fails_before_the_merge(checkout, train, capsys) -> None:
+    """#2464: non-canary pin with failed preview.runtime is refused before merge."""
+    train[1]["preview"] = UnverifiedPreviewError("truealpha/app@ta-2 preview failed")
+    assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 1
+    out = capsys.readouterr().out
+    assert (
+        "the Staging train refuses this pin: truealpha/app@ta-2 preview failed" in out
+    )
+
+
+def test_canary_pin_is_exempt_from_preview_gate_without_github_token(
+    tmp_path, monkeypatch
+) -> None:
+    """#2464: Canary todo_v4_16/app bypasses preview.runtime gate even without GITHUB_TOKEN."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v4_16\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.16\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    reconcile_iac_inputs.assert_app_preview_verified(
+        [("todo_v4_16/app", "v4.16.6")], repo_root=tmp_path
+    )

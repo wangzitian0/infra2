@@ -2424,3 +2424,130 @@ def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwis
         == 0
     )
     assert capsys.readouterr().out.strip() == "true"
+
+
+def test_read_preview_ancestor_record_walks_earliest_tested_main_descendant() -> None:
+    """#2464: Preview ancestor gate walks [S, *descendants], reuses artifacts cache,
+    accepts an untested S with a passing earliest descendant T1, and refuses S when S failed
+    even if T1 passed."""
+    from common.tests.test_stage_records import FakeGitHub, _record
+
+    s_sha = "1" * 40
+    t1_sha = "2" * 40
+    t2_sha = "3" * 40
+    gh = FakeGitHub()
+    artifact_calls: list[str] = []
+    app_compare_status = "ahead"
+
+    def opener(request, timeout=0):
+        url = request.full_url
+        if "/repos/wangzitian0/finance_report/compare/" in url:
+            if app_compare_status != "ahead":
+                return _Raw(
+                    json.dumps(
+                        {
+                            "status": app_compare_status,
+                            "merge_base_commit": {"sha": "9" * 40},
+                            "commits": [],
+                        }
+                    ).encode()
+                )
+            base_sha = url.rsplit("/compare/", 1)[1].split("...", 1)[0]
+            commits = (
+                [{"sha": t1_sha}, {"sha": t2_sha}]
+                if base_sha == s_sha
+                else [{"sha": t2_sha}]
+            )
+            return _Raw(
+                json.dumps(
+                    {
+                        "status": "ahead",
+                        "merge_base_commit": {"sha": base_sha},
+                        "commits": commits,
+                    }
+                ).encode()
+            )
+        if "/repos/o/r/actions/artifacts" in url:
+            artifact_calls.append(url)
+        return gh(request, timeout=timeout)
+
+    def _preview_rec(sha: str, *, run: int, ok: bool) -> dict:
+        rec = _record(
+            env="preview.runtime", phase="post", subject=f"sha:{sha}", run=run
+        )
+        rec["ref"] = "refs/heads/main"
+        rec["event"] = "dispatch"
+        rec["units"] = [f"app:finance_report@{sha}"]
+        rec["checks"] = [
+            {"name": "deploy", "ok": True},
+            {"name": "preview_gate", "ok": ok},
+            {"name": "teardown", "ok": True},
+        ]
+        return rec
+
+    # 1. S untested, T1 passing -> EXIT_PASS via descendant T1, 1 artifact call cached
+    gh.add(
+        _preview_rec(t1_sha, run=101, ok=True),
+        run=101,
+        path=".github/workflows/deploy.yml",
+        event="workflow_dispatch",
+        head_branch="main",
+        head_sha="a" * 40,
+    )
+    cache: list[dict] = []
+    passed = stage_records.read_preview_ancestor_record(
+        "o/r",
+        "wangzitian0/finance_report",
+        s_sha,
+        "tok",
+        artifacts_cache=cache,
+        opener=opener,
+    )
+    assert passed.exit_code == stage_records.EXIT_PASS
+    assert f"via descendant {t1_sha[:12]}" in passed.detail
+    assert len(artifact_calls) == 1
+
+    # Reusing cache for T1 itself does not issue another artifact listing request
+    direct = stage_records.read_preview_ancestor_record(
+        "o/r",
+        "wangzitian0/finance_report",
+        t1_sha,
+        "tok",
+        artifacts_cache=cache,
+        opener=opener,
+    )
+    assert direct.ok and "via descendant" not in direct.detail
+    assert len(artifact_calls) == 1
+
+    # 2. If S itself has a FAILING record, descendant T1 passing does NOT mask S!
+    gh.add(
+        _preview_rec(s_sha, run=100, ok=False),
+        run=100,
+        path=".github/workflows/deploy.yml",
+        event="workflow_dispatch",
+        head_branch="main",
+        head_sha="b" * 40,
+    )
+    cache.clear()
+    refused = stage_records.read_preview_ancestor_record(
+        "o/r",
+        "wangzitian0/finance_report",
+        s_sha,
+        "tok",
+        artifacts_cache=cache,
+        opener=opener,
+    )
+    assert refused.exit_code == stage_records.EXIT_REFUSED
+    assert "failed check preview_gate" in refused.detail
+
+    # 3. Off-main commit (diverged) is refused without touching artifacts
+    app_compare_status = "diverged"
+    off_main = stage_records.read_preview_ancestor_record(
+        "o/r",
+        "wangzitian0/finance_report",
+        s_sha,
+        "tok",
+        opener=opener,
+    )
+    assert off_main.exit_code == stage_records.EXIT_REFUSED
+    assert "not an ancestor" in off_main.detail

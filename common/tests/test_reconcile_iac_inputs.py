@@ -219,15 +219,19 @@ def test_companion_service_promoted_once_after_app_and_excluded_from_platform_ba
 def _stub_app_sdk_version_verified(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep offline tests isolated unless explicitly testing SDK verification (#1635)."""
-    if "sdk" in request.node.name.lower():
-        return
-    monkeypatch.setattr(
-        reconcile, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
-    )
-    monkeypatch.setattr(
-        reconcile, "assert_app_sdk_versions_verified", lambda *_a, **_kw: {}
-    )
+    """Keep offline tests isolated unless explicitly testing SDK or preview verification (#1635, #2464)."""
+    lowered = request.node.name.lower()
+    if "sdk" not in lowered:
+        monkeypatch.setattr(
+            reconcile, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            reconcile, "assert_app_sdk_versions_verified", lambda *_a, **_kw: {}
+        )
+    if "app_preview" not in lowered and "preview_verified" not in lowered:
+        monkeypatch.setattr(
+            reconcile, "assert_app_preview_verified", lambda *_a, **_kw: None
+        )
 
 
 def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> None:
@@ -4048,7 +4052,7 @@ def test_stage_hook_plans_ssot_and_workflow_wiring() -> None:
     assert reconcile._stage_slots_csv("staging") == "smoke,staging_gate"
     assert reconcile._stage_slots_csv("prod") == "smoke,prod_gate"
     assert reconcile._stage_slots_csv("production") == "smoke,prod_gate"
-    assert reconcile._stage_slots_csv("preview") == "smoke,preview_gate"
+    assert reconcile._stage_slots_csv("preview") == "preview_gate"
     assert reconcile._stage_slots_csv("schedule") == "scheduled_audit"
     with pytest.raises(ValueError, match="unknown"):
         reconcile._stage_slots_csv("unknown")
@@ -8211,3 +8215,60 @@ def test_run_hook_slot_preview_gate_sets_environment_preview(
 
     with pytest.raises(SystemExit, match="--env preview requires --run-hook-slot"):
         reconcile.main(["--env", "preview", "--dry-run"])
+
+
+def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2464: assert_app_preview_verified shares artifacts cache for non-Canary Apps and exempts Canary."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: finance_report\n"
+        "    repository: finance-report\n"
+        "    path: .\n"
+        "    stores: {postgres: own, redis: own}\n"
+        "    images: [finance_report-backend]\n"
+        "  - id: todo_v4_16\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.16\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(reconcile, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
+
+    seen: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda infra, app, sha, _tok, **_kw: (
+            seen.append((infra, app, sha))
+            or __import__(
+                "common.deploy.stage_record_reader", fromlist=["Reading", "EXIT_PASS"]
+            ).Reading(0, "ok")
+        ),
+    )
+    reconcile.assert_app_preview_verified(
+        [("finance_report/app", "v0.3.50"), ("todo_v4_16/app", "v4.16.6")],
+        repo_root=tmp_path,
+    )
+    assert seen == [("o/r", "wangzitian0/finance_report", "a" * 40)]
+
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda *_a, **_kw: __import__(
+            "common.deploy.stage_record_reader", fromlist=["Reading"]
+        ).Reading(1, "failed check preview_gate"),
+    )
+    with pytest.raises(
+        reconcile.UnverifiedPreviewError, match="failed check preview_gate"
+    ):
+        reconcile.assert_app_preview_verified(
+            [("finance_report/app", "v0.3.50")], repo_root=tmp_path
+        )

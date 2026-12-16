@@ -16,6 +16,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from typing import Any
+
 from common.core._sdk_wire import read_locked_sdk_version
 from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
@@ -24,6 +26,7 @@ from common.deploy.app_manifest_sync import write_copies as write_app_manifest_c
 from common.deploy.canary_lines import _line_matches
 from common.deploy.git_refs import next_patch_tag
 from common.deploy.preflight import assert_app_version_ref_on_main
+from common.deploy.preview_train import preview_apps
 from common.deploy.reconcile_iac_inputs import (
     HARNESS_REPOS_PATH,
     SERVICE_TO_APP_REPO_ID,
@@ -37,7 +40,7 @@ from common.deploy.release_markers import (
     newest_release_tag,
     version_key,
 )
-from common.deploy.stage_record_reader import read_record
+from common.deploy.stage_record_reader import read_preview_ancestor_record
 
 PREVIEW_STAGE_ENV = "preview.runtime"
 
@@ -420,9 +423,11 @@ def check_app_preview_verified(
     target_tag: str,
     target_sha: str,
     *,
+    repo_root: Path = REPO_ROOT,
+    artifacts_cache: list[dict[str, Any]] | None = None,
     verdicts: Mapping[str, tuple[bool, str]] | None = None,
 ) -> tuple[bool, str]:
-    """Check that ``target_sha`` has a passing ``preview.runtime`` StageRecord (#2321 Slice 6)."""
+    """Check that ``target_sha`` or its earliest tested main descendant passed ``preview.runtime`` (#2321, #2464)."""
     sha_label = target_sha[:12] if target_sha else "<unknown>"
     if verdicts is not None:
         entry = verdicts.get(target_sha) or verdicts.get(service)
@@ -439,6 +444,19 @@ def check_app_preview_verified(
             )
         return True, reason
 
+    apps_yaml = Path(repo_root) / "harness" / "apps.yaml"
+    app_map = (
+        preview_apps(apps_yaml)
+        if apps_yaml.is_file()
+        else {
+            k: v
+            for k, v in APP_SOURCES.items()
+            if k in ("finance_report/app", "truealpha/app")
+        }
+    )
+    app_repo = app_map.get(service)
+    if app_repo is None:
+        return True, f"{service} has no preview.runtime stage"
     if not target_sha:
         return (
             False,
@@ -453,14 +471,16 @@ def check_app_preview_verified(
             "GITHUB_TOKEN is not set; holding",
         )
     try:
-        reading = read_record(
+        reading = read_preview_ancestor_record(
             repo,
+            app_repo,
+            target_sha,
             token,
             env=PREVIEW_STAGE_ENV,
-            subject=f"sha:{target_sha}",
             phase="post",
             event="workflow_dispatch",
             on_main=True,
+            artifacts_cache=artifacts_cache,
         )
     except Exception as exc:  # noqa: BLE001 - fail closed by holding on unreadable record
         return (
@@ -506,6 +526,7 @@ def sync_app_releases(
     updates: dict[str, str] = {}
     target_shas: dict[str, str] = {}
     sdk_lock_paths: list[str] = []
+    preview_artifacts_cache: list[dict[str, Any]] = []
 
     for service in target_services:
         repo_slug = APP_SOURCES.get(service)
@@ -635,6 +656,8 @@ def sync_app_releases(
                     service,
                     target_tag,
                     target_sha,
+                    repo_root=repo_root,
+                    artifacts_cache=preview_artifacts_cache,
                     verdicts=preview_verdicts_override,
                 )
                 if not preview_ok:
