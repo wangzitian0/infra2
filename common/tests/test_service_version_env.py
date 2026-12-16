@@ -88,7 +88,7 @@ def test_every_identity_service_sets_service_version(path: str) -> None:
     ("path", "declares"),
     [
         ("todo_v4_15/todo_v4_15/10.app/compose.yaml", True),
-        ("finance_report/finance_report/10.app/compose.yaml", False),
+        ("finance_report/finance_report/10.app/compose.yaml", True),
         ("truealpha/truealpha/20.data_engine/compose.yaml", True),
     ],
 )

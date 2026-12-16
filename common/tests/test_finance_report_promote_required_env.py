@@ -68,10 +68,12 @@ def test_the_frontend_group_is_the_frontend_manifest() -> None:
         "NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT",
         "NEXT_PUBLIC_GIT_SHA",
         "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OPENPANEL_SCRIPT_URL",
         "EXTRA_CSP_SCRIPT_SRC",
         "EXTRA_CSP_CONNECT_SRC",
     ]
+    by_env = {f.env: f for f in COPY.fields}
+    assert by_env["OPENPANEL_SCRIPT_URL"].group == "analytics"
+    assert by_env["SERVICE_VERSION"].group == "runtime_identity"
 
 
 @pytest.mark.parametrize("env", ["staging", "prod"])
