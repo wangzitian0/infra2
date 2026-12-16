@@ -49,7 +49,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ ((github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'scheduled-app-audit')) && 'infra2-scheduled-app-audit' || ((github.event_name == 'schedule' && github.event.schedule == '37 2 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'deploy-guard-audit')) && 'infra2-deploy-guard-audit' || github.event_name == 'schedule' && github.event.schedule == '47 5 * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
+  group: ${{ ((github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit' || inputs.task == 'all'))) && 'infra2-scheduled-app-audit' || github.event_name == 'schedule' && github.event.schedule == '37 2 * * *' && 'infra2-deploy-guard-audit' || github.event_name == 'schedule' && github.event.schedule == '47 5 * * *' && 'infra2-preview-leak-check' || github.event_name == 'schedule' && github.event.schedule == '27 4 * * *' && 'infra2-host-hygiene-schedule' || github.event_name == 'schedule' && github.event.schedule == '17 7 * * *' && 'infra2-facet-reconcile' || github.event_name == 'schedule' && github.event.schedule == '17 8 * * *' && 'infra2-vault-self-refresh-audit' || github.event_name == 'schedule' && github.event.schedule == '27 8 * * *' && 'infra2-secrets-reconcile' || github.event_name == 'schedule' && github.event.schedule == '13 5 * * *' && 'e2e-regressions-smoke' || github.event_name == 'schedule' && 'ops-checks-scheduled-fallback' || github.event_name == 'workflow_dispatch' && format('ops-checks-{0}', inputs.task) }}
   cancel-in-progress: false
 
 env:
@@ -186,7 +186,7 @@ jobs:
   scheduled-app-audit:
     # schedule-signal-exempt: isolates slow scheduled App runtime audits and Canary reality checks from fast static deploy guards (#1877)
     name: Run scheduled App runtime audits and Canary verification
-    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'deploy-guard-audit' || inputs.task == 'scheduled-app-audit' || inputs.task == 'all')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit' || inputs.task == 'all')) }}
     # Pinned to 24.04: ubuntu-latest is 26.04, where Playwright 1.57.0 has no chromium build (#1543).
     runs-on: ubuntu-24.04
     timeout-minutes: 90
