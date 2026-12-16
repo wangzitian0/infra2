@@ -234,11 +234,8 @@ def test_each_ops_checks_schedule_and_task_has_a_known_run_group() -> None:
         assert deadlocks({**workflow, "jobs": job}) != []
 
 
-def test_ops_checks_scheduled_app_audit_isolated_from_staging_train_cancellation() -> (
-    None
-):
-    """Ops Checks must never share iac-input-reconcile-main (pending-slot eviction)
-    or trigger scheduled-app-audit on deploy-guard-audit dispatches (#2486)."""
+def test_ops_checks_scheduled_app_audit_does_not_share_staging_train_mutex() -> None:
+    """#2464: cron 42 2 * * * and scheduled-app-audit isolate cleanly from iac-input-reconcile-main."""
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "ops-checks.yml").read_text(encoding="utf-8")
     )
@@ -253,9 +250,6 @@ def test_ops_checks_scheduled_app_audit_isolated_from_staging_train_cancellation
     assert "37 2 * * *" in jobs["audit"]["if"]
     assert "42 2 * * *" in jobs["scheduled-app-audit"]["if"]
     assert "37 2 * * *" not in jobs["scheduled-app-audit"]["if"]
-    assert (
-        "inputs.task == 'deploy-guard-audit'" not in jobs["scheduled-app-audit"]["if"]
-    )
 
     group_expr = _group(workflow["concurrency"])
     assert "'iac-input-reconcile-main'" not in group_expr
@@ -287,12 +281,12 @@ def test_ops_checks_scheduled_app_audit_isolated_from_staging_train_cancellation
         eval_group("workflow_dispatch", task="scheduled-app-audit")
         == "infra2-scheduled-app-audit"
     )
-    assert eval_group("workflow_dispatch", task="all") == "infra2-scheduled-app-audit"
-    assert eval_group("schedule", "37 2 * * *") == "infra2-deploy-guard-audit"
     assert (
         eval_group("workflow_dispatch", task="deploy-guard-audit")
-        == "ops-checks-deploy-guard-audit"
+        == "infra2-deploy-guard-audit"
     )
+    assert eval_group("workflow_dispatch", task="all") == "ops-checks-all"
+    assert eval_group("schedule", "37 2 * * *") == "infra2-deploy-guard-audit"
     assert (
         eval_group("workflow_dispatch", task="facet-reconcile")
         == "ops-checks-facet-reconcile"

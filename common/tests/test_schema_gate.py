@@ -52,11 +52,13 @@ _PULLED = _ok()
 
 
 def test_gate_applies_true_for_a_registered_service():
-    assert sg.gate_applies("finance_report/app") is True
+    assert sg.gate_applies("todo_v4_15/app") is True
 
 
 def test_gate_applies_false_for_an_unregistered_service():
-    # truealpha/app has no _SCHEMA_CHECK_SPECS entry (no SQLAlchemy) -- never gated.
+    # Without source_sha + manifest declaration, only todo_v4_15/app uses legacy fallback (#2464).
+    assert sg.gate_applies("finance_report/app") is False
+    assert sg.gate_applies("todo_v4_16/app") is False
     assert sg.gate_applies("truealpha/app") is False
     assert sg.gate_applies("platform/redis") is False
 
@@ -202,6 +204,19 @@ def test_read_database_url_raises_when_key_is_absent():
 # --- run_schema_gate: the fail-closed decision ----------------------------------------
 
 
+_FINANCE_TEST_SPEC = sg.SchemaCheckSpec(
+    image_repository="ghcr.io/wangzitian0/finance_report-backend",
+    metadata="src.database:Base.metadata",
+    imports=(
+        "src.counter.extension.sql",
+        "src.identity.extension.sql",
+        "src.orm_registry",
+        "src.platform.extension.sql",
+    ),
+    alembic_config="alembic.ini",
+)
+
+
 def _gate_kwargs(**overrides):
     kwargs = dict(
         service="finance_report/app",
@@ -209,6 +224,7 @@ def _gate_kwargs(**overrides):
         env_suffix="-staging",
         image_ref="abc1234",
         host="1.2.3.4",
+        spec=_FINANCE_TEST_SPEC,
     )
     kwargs.update(overrides)
     return kwargs
@@ -1059,26 +1075,12 @@ def test_launcher_with_the_installed_sdk_and_no_url_is_not_evaluated(tmp_path):
 
 
 def test_schema_check_specs_name_a_registered_backend_image():
-    """Each gated service is a deploy_v2 service, and its image is one it publishes."""
+    """Only legacy todo_v4_15/app remains in _SCHEMA_CHECK_SPECS until retirement (#2464)."""
     from common.deploy.contract import SERVICES
 
-    assert set(sg._SCHEMA_CHECK_SPECS) == {
-        "finance_report/app",
-        "todo_v4_15/app",
-        "todo_v4_16/app",
-    }
+    assert set(sg._SCHEMA_CHECK_SPECS) == {"todo_v4_15/app"}
     for service, spec in sg._SCHEMA_CHECK_SPECS.items():
         assert spec.image_repository in SERVICES[service].image_repositories
-    spec = sg._SCHEMA_CHECK_SPECS["finance_report/app"]
-    assert spec.image_repository == "ghcr.io/wangzitian0/finance_report-backend"
-    assert spec.metadata == "src.database:Base.metadata"
-    assert spec.imports == (
-        "src.counter.extension.sql",
-        "src.identity.extension.sql",
-        "src.orm_registry",
-        "src.platform.extension.sql",
-    )
-    assert spec.alembic_config == "alembic.ini"
     todo_spec = sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
     assert todo_spec.image_repository == "ghcr.io/wangzitian0/infra2-canary-todo"
     assert todo_spec.metadata == "canary_schema:METADATA"
@@ -1115,6 +1117,21 @@ def test_schema_check_argv_lists_each_import_in_order():
         "y",
         "--alembic-config",
         "alembic.ini",
+        "--label",
+        "s/app",
+        "--timeout",
+        "30",
+    ]
+    spec_sql = sg.SchemaCheckSpec(
+        image_repository="r",
+        sql_migrations_dir="db/migrations",
+        ignore_tables=("public.schema_migrations",),
+    )
+    assert sg.schema_check_argv("s/app", spec_sql) == [
+        "--sql-migrations-dir",
+        "db/migrations",
+        "--ignore-table",
+        "public.schema_migrations",
         "--label",
         "s/app",
         "--timeout",
@@ -1180,21 +1197,33 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         "30",
     ]
 
-    # Legacy fallback when runtime-hooks.manifest.json omits schema_check
-    no_block_bytes = json.dumps(
-        {"schema_version": 3, "service": "finance_report/app", "checks": []}
+    # Legacy fallback when runtime-hooks.manifest.json omits schema_check:
+    # only todo_v4_15/app retains fallback; finance_report/app & todo_v4_16/app return None.
+    no_block_todo = json.dumps(
+        {"schema_version": 3, "service": "todo_v4_15/app", "checks": []}
     ).encode("utf-8")
     fallback = sg.resolve_schema_check_spec(
-        "finance_report/app",
+        "todo_v4_15/app",
         source_sha="a" * 40,
-        manifest_fetcher=lambda _url: no_block_bytes,
+        manifest_fetcher=lambda _url: no_block_todo,
     )
-    assert fallback == sg._SCHEMA_CHECK_SPECS["finance_report/app"]
+    assert fallback == sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
+    no_block_fr = json.dumps(
+        {"schema_version": 3, "service": "finance_report/app", "checks": []}
+    ).encode("utf-8")
+    assert (
+        sg.resolve_schema_check_spec(
+            "finance_report/app",
+            source_sha="a" * 40,
+            manifest_fetcher=lambda _url: no_block_fr,
+        )
+        is None
+    )
     assert (
         sg.gate_applies(
             "truealpha/app",
             source_sha="a" * 40,
-            manifest_fetcher=lambda _url: no_block_bytes,
+            manifest_fetcher=lambda _url: no_block_fr,
         )
         is False
     )
@@ -1258,11 +1287,19 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
 
     assert (
         sg.resolve_schema_check_spec(
+            "todo_v4_15/app",
+            source_sha=sha_with_404,
+            manifest_fetcher=_fetch_404,
+        )
+        == sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
+    )
+    assert (
+        sg.resolve_schema_check_spec(
             "finance_report/app",
             source_sha=sha_with_404,
             manifest_fetcher=_fetch_404,
         )
-        == sg._SCHEMA_CHECK_SPECS["finance_report/app"]
+        is None
     )
 
     from infra2_sdk.delivery import RuntimeHooksManifest

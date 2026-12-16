@@ -56,10 +56,11 @@ CLASS_OF_LAYER = {
 }
 
 SHA40 = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
+APP_SHA40 = "2bf43f7eaf28f3d69494ee3d1c0afbfb24dc2268"
 SHORT_SHA = SHA40[:7]
 TAG = "v0.1.74"
 #: The container value of each class when the deploy issues the values below.
-EXPECTED_VALUE = {"platform": SHA40, "app": TAG}
+EXPECTED_VALUE = {"platform": SHA40, "app": APP_SHA40}
 
 
 # --- the contract table -----------------------------------------------------------------
@@ -125,7 +126,7 @@ def issued_env(meta: reg.ServiceMeta) -> dict[str, str]:
     identity = ServiceIdentity.build(
         meta.service_id, "production", version=TAG, iac_ref=SHA40
     )
-    return {**identity.deploy_env(), "IMAGE_TAG": TAG, ENV_KEY: TAG}
+    return {**identity.deploy_env(), "IMAGE_TAG": TAG, ENV_KEY: APP_SHA40}
 
 
 def commit_env_violations(
@@ -617,4 +618,4 @@ def test_the_container_values_exist_for_both_classes() -> None:
         "truealpha/data_engine",
     }
     assert {value for _, _, value in PLATFORM_VALUES} == {SHA40}
-    assert {value for _, _, value in APP_VALUES} == {TAG}
+    assert {value for _, _, value in APP_VALUES} == {APP_SHA40}

@@ -219,9 +219,13 @@ class StageRecord:
     alert_text: str = ""
 
     def __post_init__(self) -> None:
+        from infra2_sdk.delivery import STAGE_METADATA
         from common.core.ci_contract import load_delivery_stages
 
-        if self.env not in load_delivery_stages():
+        valid_envs = set(load_delivery_stages()) | set(
+            STAGE_METADATA.get("operational_flows") or {}
+        )
+        if self.env not in valid_envs:
             raise ValueError(f"unknown env {self.env!r}")
         _kinded([self.subject], _SUBJECT_KINDS, "subject")
         if self.phase not in ("pre", "operation", "post"):

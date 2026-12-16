@@ -262,25 +262,12 @@ class PreviewServiceConfig:
         str  # e.g. "report" / "truealpha" — must match ServiceSpec.base_subdomain
     )
     readiness_probes: tuple[PreviewReadinessProbe, ...] = (
-        PreviewReadinessProbe(APP_HEALTH_PATH),
+        PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
     )
     secret_env: str = "staging"  # which env's Vault app-secrets path a preview borrows (no per-alias path)
     # Names of secrets the render generates for each slot. A non-empty tuple marks an
     # infra2 platform unit: its Preview reads no Vault, and the values die with the slot.
     throwaway_secrets: tuple[str, ...] = ()
-
-
-# The readiness probes of an App Preview that differ from the default probe.
-_PREVIEW_READINESS_PROBES: dict[str, tuple[PreviewReadinessProbe, ...]] = {
-    "finance_report/app": (
-        PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
-        PreviewReadinessProbe(
-            "/frontend-version.json",
-            ("git_sha", "version"),
-            version_source="source",
-        ),
-    ),
-}
 
 
 def _app_preview_configs() -> dict[str, PreviewServiceConfig]:
@@ -290,26 +277,18 @@ def _app_preview_configs() -> dict[str, PreviewServiceConfig]:
     ``<id>/<id>/10.app/compose.yaml`` with mode ``preview`` (#522).
     """
     configs: dict[str, PreviewServiceConfig] = {}
-    from common.core.registry import service_attrs
-
-    attrs = service_attrs()
     for row in load_app_rows():
         key = f"{row.id}/app"
-        meta = attrs.get(key)
-        health_path = (
-            meta.health_path if meta is not None else None
-        ) or APP_HEALTH_PATH
-        config = PreviewServiceConfig(
+        configs[key] = PreviewServiceConfig(
             project=row.id,
             slug_prefix=row.preview_slug,
             compose_path=f"{row.stack_directory('app')}/compose.yaml",
             db_name=row.id,
             base_subdomain=row.label,
-            readiness_probes=(PreviewReadinessProbe(health_path),),
+            readiness_probes=(
+                PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
+            ),
         )
-        if key in _PREVIEW_READINESS_PROBES:
-            config = replace(config, readiness_probes=_PREVIEW_READINESS_PROBES[key])
-        configs[key] = config
     return configs
 
 

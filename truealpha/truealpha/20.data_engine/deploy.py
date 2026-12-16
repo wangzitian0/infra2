@@ -34,6 +34,16 @@ _PIN_RESOLVE_BACKOFF_SECONDS = (2.0, 5.0)
 _TRANSPORT_ERRORS = (OSError, http.client.HTTPException)
 
 
+_FULL_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+_TRUEALPHA_REPO = "https://github.com/wangzitian0/truealpha.git"
+
+
+def _resolve_truealpha_sha(ref: str) -> str:
+    from common.deploy.git_refs import resolve_to_sha
+
+    return resolve_to_sha(ref, repo=_TRUEALPHA_REPO)
+
+
 def _registry_digest(image: str, ref: str) -> str:
     """``registry/owner/name`` + tag (or digest) → ``sha256:…`` via infra2-sdk."""
     from common.deploy.git_refs import resolve_image_digest
@@ -137,6 +147,7 @@ class DataEngineDeployer(Deployer):
         version_ref: str,
         *,
         resolve=None,
+        resolve_sha=None,
         sleep=time.sleep,
     ) -> dict[str, str]:
         """Resolve immutable data-engine release coordinates in memory without Vault writes."""
@@ -153,6 +164,11 @@ class DataEngineDeployer(Deployer):
             )
         if form == "sha":
             candidate = candidate.lower()
+        git_sha = (
+            candidate
+            if _FULL_SHA_RE.fullmatch(candidate)
+            else (resolve_sha or _resolve_truealpha_sha)(candidate)
+        )
         resolver = resolve or _registry_digest
         attempts = len(_PIN_RESOLVE_BACKOFF_SECONDS) + 1
         for attempt in range(1, attempts + 1):
@@ -178,7 +194,7 @@ class DataEngineDeployer(Deployer):
         )
         return {
             "IMAGE_DIGEST": digest,
-            "GIT_COMMIT_SHA": candidate,
+            "GIT_COMMIT_SHA": git_sha,
             "RELEASE_ID": release_id,
         }
 

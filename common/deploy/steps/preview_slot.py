@@ -43,7 +43,10 @@ from common.deploy.routing import (
     derive_preview_coordinates,
     tier_oom_score_adj,
 )
-from common.deploy.steps.app_rollout import wait_for_rollout
+from common.deploy.steps.app_rollout import (
+    resolve_service_image_digest,
+    wait_for_rollout,
+)
 from common.observability.openpanel import openpanel_env
 
 PreviewType = Literal["branch"]
@@ -83,6 +86,7 @@ class PreviewSlotDeps:
     now: Callable[[], float] = time.time
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
+    resolve_digest: Callable[[str, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +151,7 @@ def build_preview_env_vars(
     sha: str,
     domain: str,
     image_ref: str | None = None,
+    image_digest: str = "",
     iac_ref: str = "",
     _now=time.time,
 ) -> dict[str, str]:
@@ -159,7 +164,8 @@ def build_preview_env_vars(
     config_hash = f"preview-{image_tag}-{int(_now() * 1000)}"
     env_vars = {
         "IMAGE_TAG": image_tag,
-        "GIT_COMMIT_SHA": image_tag,
+        "GIT_COMMIT_SHA": sha,
+        "IMAGE_DIGEST": image_digest,
         "NEXT_PUBLIC_APP_URL": alias.app_url(
             domain=domain, base_subdomain=config.base_subdomain
         ),
@@ -400,6 +406,11 @@ def _wait_for_readiness(
                     http_get=sdk_getter,
                     expected_version=expected_ver,
                     version_json_keys=probe.version_fields or ("git_sha", "version"),
+                    require_status=(
+                        "healthy"
+                        if probe.path.endswith(("/api/health", "/health"))
+                        else None
+                    ),
                     max_attempts=1,
                     interval_seconds=0,
                     sleep=lambda _: None,
@@ -445,6 +456,14 @@ def execute_preview_up(
     else:
         effective_repo = dep.repo
     sha = resolve_to_sha(code, repo=effective_repo)
+    image_tag = opt.image_ref or sha[:7]
+    image_digest = (
+        ""
+        if config.throwaway_secrets
+        else (dep.resolve_digest or resolve_service_image_digest)(
+            opt.service, image_tag
+        )
+    )
 
     env_vars = build_preview_env_vars(
         alias,
@@ -452,6 +471,7 @@ def execute_preview_up(
         sha=sha,
         domain=dep.domain,
         image_ref=opt.image_ref,
+        image_digest=image_digest,
         iac_ref=opt.iac_ref,
         _now=dep.now,
     )
@@ -482,8 +502,8 @@ def execute_preview_up(
     healthy: bool | None = None
     url = alias.app_url(domain=dep.domain, base_subdomain=config.base_subdomain)
     expected_versions = {
-        "runtime": opt.image_ref or sha[:7],
-        "source": sha[:7],
+        "runtime": image_tag,
+        "source": sha,
     }
 
     with compose_write_lock(compose_id):
