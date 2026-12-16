@@ -873,7 +873,7 @@ _ACCESSOR_RE = re.compile(r"^[0-9A-Za-z-]{1,64}$")
 
 def _secret_id_accessors(c, venv: dict[str, str], role: str) -> list[str] | None:
     """Return every secret id accessor of ``role``, or None when Vault did not answer."""
-    return list_secret_id_accessors(c, venv, role)
+    return list_secret_id_accessors(c, venv, role, on_error=error)
 
 
 def _env_value(env_str: str, key: str) -> str:
@@ -984,7 +984,7 @@ def _destroy_secret_ids(
 
 def _token_accessors(c, venv: dict[str, str]) -> list[str] | None:
     """Return every token accessor from Vault, or None when Vault fails."""
-    return list_token_accessors(c, venv)
+    return list_token_accessors(c, venv, on_error=error)
 
 
 def _revoke_earlier_role_tokens(
@@ -992,5 +992,11 @@ def _revoke_earlier_role_tokens(
 ) -> bool:
     """Revoke every token of ``role`` whose ``secret_id_issue`` metadata tag differs."""
     return revoke_earlier_role_tokens(
-        c, venv, role, issue_tag, on_error=error, on_success=success
+        c,
+        venv,
+        role,
+        issue_tag,
+        on_error=error,
+        on_success=success,
+        include_status=True,
     )

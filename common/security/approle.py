@@ -15,6 +15,21 @@ from common.security.backends import policy_name as vault_policy_name
 APPROLE_TOKEN_TTL = "24h"
 APPROLE_TOKEN_MAX_TTL = "168h"
 _ACCESSOR_RE = re.compile(r"^[0-9A-Za-z-]{1,64}$")
+_CODE_RE = re.compile(r"\bCode:\s*(\d{3})\b")
+_TOKEN_SCRUB_RE = re.compile(r"\b(?:hv[sbr]\.[A-Za-z0-9_-]{6,}|s\.[A-Za-z0-9]{10,})\b")
+_HEADER_SCRUB_RE = re.compile(
+    r"(?i)(X-Vault-Token:\s*|Authorization:\s*Bearer\s+)(\S+)"
+)
+
+
+def _scrub_tokens(text: str, venv: dict[str, str] | None = None) -> str:
+    cleaned = _TOKEN_SCRUB_RE.sub("<redacted>", text)
+    cleaned = _HEADER_SCRUB_RE.sub(r"\1<redacted>", cleaned)
+    if venv:
+        tok = venv.get("VAULT_TOKEN")
+        if tok:
+            cleaned = cleaned.replace(tok, "<redacted>")
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -41,7 +56,11 @@ def default_approle_policy(project: str, env_name: str, service: str) -> str:
 
 
 def list_secret_id_accessors(
-    c: Any, venv: dict[str, str], role: str
+    c: Any,
+    venv: dict[str, str],
+    role: str,
+    *,
+    on_error: Callable[[str], None] | None = None,
 ) -> list[str] | None:
     """Return all secret-id accessors of ``role``, or ``None`` if Vault failed."""
     res = c.run(
@@ -53,6 +72,14 @@ def list_secret_id_accessors(
     try:
         data = json.loads(res.stdout or "")
     except ValueError:
+        if on_error:
+            detail = _last_error_line(
+                getattr(res, "stderr", None),
+                getattr(res, "stdout", None),
+                include_status=True,
+                venv=venv,
+            )
+            on_error(f"   {role}: failed to list secret ids: {detail}")
         return None
     if data == {}:
         return []
@@ -62,6 +89,14 @@ def list_secret_id_accessors(
         and all(isinstance(a, str) and _ACCESSOR_RE.match(a) for a in data)
     ):
         return data
+    if on_error:
+        detail = _last_error_line(
+            getattr(res, "stderr", None),
+            getattr(res, "stdout", None),
+            include_status=True,
+            venv=venv,
+        )
+        on_error(f"   {role}: invalid secret-id accessor response: {detail}")
     return None
 
 
@@ -77,22 +112,36 @@ def destroy_secret_ids(
     """Destroy each listed secret-id accessor of ``role``."""
     ok = True
     for accessor in accessors:
-        if not c.run(
+        res = c.run(
             f"vault write auth/approle/role/{role}/secret-id-accessor/destroy "
             f"secret_id_accessor={accessor}",
             env=venv,
             hide=True,
             warn=True,
-        ).ok:
+        )
+        if not res.ok:
             if on_error:
-                on_error(f"   {role}: failed to destroy secret id accessor {accessor}")
+                detail = _last_error_line(
+                    getattr(res, "stderr", None),
+                    getattr(res, "stdout", None),
+                    include_status=True,
+                    venv=venv,
+                )
+                on_error(
+                    f"   {role}: failed to destroy secret id accessor {accessor}: {detail}"
+                )
             ok = False
     if ok and on_success:
         on_success(f"   {role}: destroyed {len(accessors)} earlier secret id(s)")
     return ok
 
 
-def list_token_accessors(c: Any, venv: dict[str, str]) -> list[str] | None:
+def list_token_accessors(
+    c: Any,
+    venv: dict[str, str],
+    *,
+    on_error: Callable[[str], None] | None = None,
+) -> list[str] | None:
     """Return every token accessor from Vault, or ``None`` when Vault fails."""
     res = c.run(
         "vault list -format=json auth/token/accessors",
@@ -103,6 +152,14 @@ def list_token_accessors(c: Any, venv: dict[str, str]) -> list[str] | None:
     try:
         data = json.loads(res.stdout or "")
     except ValueError:
+        if on_error:
+            detail = _last_error_line(
+                getattr(res, "stderr", None),
+                getattr(res, "stdout", None),
+                include_status=True,
+                venv=venv,
+            )
+            on_error(f"   failed to list token accessors: {detail}")
         return None
     if data == {}:
         return []
@@ -112,18 +169,40 @@ def list_token_accessors(c: Any, venv: dict[str, str]) -> list[str] | None:
         and all(isinstance(a, str) and _ACCESSOR_RE.match(a) for a in data)
     ):
         return data
+    if on_error:
+        detail = _last_error_line(
+            getattr(res, "stderr", None),
+            getattr(res, "stdout", None),
+            include_status=True,
+            venv=venv,
+        )
+        on_error(f"   invalid token accessor response: {detail}")
     return None
 
 
 def _last_error_line(
-    stderr: str | None, stdout: str | None = None, *, limit: int = 200
+    stderr: str | None,
+    stdout: str | None = None,
+    *,
+    limit: int = 200,
+    include_status: bool = False,
+    venv: dict[str, str] | None = None,
 ) -> str:
     """Return the last non-empty output line (stderr first, else stdout), capped at `limit`."""
+    status_prefix = ""
+    if include_status:
+        combined = f"{stderr or ''}\n{stdout or ''}"
+        match = _CODE_RE.search(combined)
+        if match:
+            status_prefix = f"HTTP {match.group(1)}: "
     for raw in (stderr, stdout):
         lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
         if lines:
-            return lines[-1][:limit]
-    return "no error output"
+            text = _scrub_tokens(lines[-1], venv)
+            if status_prefix and not text.startswith(status_prefix):
+                text = f"{status_prefix}{text}"
+            return text[:limit]
+    return f"{status_prefix}no error output" if status_prefix else "no error output"
 
 
 def revoke_earlier_role_tokens(
@@ -134,11 +213,14 @@ def revoke_earlier_role_tokens(
     *,
     on_error: Callable[[str], None] | None = None,
     on_success: Callable[[str], None] | None = None,
+    include_status: bool = False,
 ) -> bool:
     """Revoke every token of ``role`` whose ``secret_id_issue`` metadata differs."""
-    accessors = list_token_accessors(c, venv)
+    accessors = list_token_accessors(
+        c, venv, on_error=on_error if include_status else None
+    )
     if accessors is None:
-        if on_error:
+        if on_error and not include_status:
             on_error(f"   {role}: failed to list token accessors")
         return False
     ok = True
@@ -151,9 +233,15 @@ def revoke_earlier_role_tokens(
             warn=True,
         )
         if not lookup.ok:
-            if "invalid accessor" in (lookup.stderr or "").lower():
+            combined = f"{lookup.stderr or ''}\n{getattr(lookup, 'stdout', '') or ''}"
+            if "invalid accessor" in combined.lower():
                 continue
-            detail = _last_error_line(lookup.stderr, getattr(lookup, "stdout", None))
+            detail = _last_error_line(
+                lookup.stderr,
+                getattr(lookup, "stdout", None),
+                include_status=include_status,
+                venv=venv,
+            )
             if on_error:
                 on_error(
                     f"   {role}: failed to inspect token accessor {accessor}: {detail}"
@@ -172,14 +260,26 @@ def revoke_earlier_role_tokens(
             continue
         if meta.get("secret_id_issue") == issue_tag:
             continue
-        if not c.run(
+        rev = c.run(
             f"vault write auth/token/revoke-accessor accessor={accessor}",
             env=venv,
             hide=True,
             warn=True,
-        ).ok:
+        )
+        if not rev.ok:
+            rev_text = f"{getattr(rev, 'stderr', '') or ''}\n{getattr(rev, 'stdout', '') or ''}"
+            if "invalid accessor" in rev_text.lower():
+                continue
             if on_error:
-                on_error(f"   {role}: failed to revoke token accessor {accessor}")
+                detail = _last_error_line(
+                    getattr(rev, "stderr", None),
+                    getattr(rev, "stdout", None),
+                    include_status=include_status,
+                    venv=venv,
+                )
+                on_error(
+                    f"   {role}: failed to revoke token accessor {accessor}: {detail}"
+                )
             ok = False
         else:
             revoked += 1

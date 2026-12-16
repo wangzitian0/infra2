@@ -15,6 +15,7 @@ from common.core.environ import infra_domain
 from common.deploy.yaml_text import safe_load_text
 
 _SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgtb]?b?)\s*$", re.I)
+_TIER_CPU_LIMIT_RE = re.compile(r"^\$\{TIER_CPU_LIMIT(?::-[^}]*)?\}$")
 _UNITS = {
     "": 1,
     "b": 1,
@@ -41,6 +42,22 @@ def _is_memory_ceiling(value: object) -> bool:
     return bool(
         match and float(match.group(1)) * _UNITS.get(match.group(2).lower(), 0) > 0
     )
+
+
+def _is_cpu_ceiling(value: object) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, int | float):
+        return value > 0
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if _TIER_CPU_LIMIT_RE.fullmatch(stripped):
+        return True
+    try:
+        return float(stripped) > 0
+    except ValueError:
+        return False
 
 
 def _tag_of_image_ref(ref: str) -> str:
@@ -127,20 +144,34 @@ template_config {
 
 template {
   source      = "/vault/secrets.ctmpl"
-  destination = "/vault/secrets/.env"
+  destination = "/vault/secrets/.env.tmp"
   perms       = 0644
   # A required key missing in Vault must fail the render instead of rendering `%!q(<nil>)`.
   error_on_missing_key = true
+  exec {
+    command = ["sh", "-c", "cp /vault/secrets/.env.tmp /vault/secrets/.env.stage && mv -f /vault/secrets/.env.stage /vault/secrets/.env && printf '%s' \"$VAULT_EXPECTED_STAMP\" > /vault/secrets/.env.sha256.stage && mv -f /vault/secrets/.env.sha256.stage /vault/secrets/.env.sha256"]
+  }
 }
 """
 _SIDECAR_SCRIPT = """\
-rm -f /vault/secrets/.env /vault/.token /vault/role_id /vault/secret_id 2>/dev/null || true
+rm -f /vault/.token /tmp/.vault_hc /vault/role_id /vault/secret_id /vault/secrets/.env.tmp /vault/secrets/.env.stage /vault/secrets/.env.sha256.stage /tmp/vault-agent.log /tmp/vault-agent.rc 2>/dev/null || true
+VAULT_EXPECTED_STAMP="${VAULT_TEMPLATE_SHA256}:${CONFIGURATION_SHA256:-}"
+export VAULT_EXPECTED_STAMP
+current_stamp=""
+if [ -s /vault/secrets/.env.sha256 ]; then
+  current_stamp=$(cat /vault/secrets/.env.sha256 2>/dev/null || true)
+fi
+if [ ! -s /vault/secrets/.env ] || [ "$current_stamp" != "$VAULT_EXPECTED_STAMP" ]; then
+  rm -f /vault/secrets/.env /vault/secrets/.env.sha256
+fi
 if [ -z "$VAULT_ROLE_ID" ] || [ -z "$VAULT_SECRET_ID" ]; then
   echo "VAULT_ROLE_ID and VAULT_SECRET_ID are required"
+  rm -f /vault/secrets/.env /vault/secrets/.env.sha256
   exit 1
 fi
 if [ -z "$VAULT_ADDR" ]; then
   echo "VAULT_ADDR is required"
+  rm -f /vault/secrets/.env /vault/secrets/.env.sha256
   exit 1
 fi
 echo "$VAULT_ROLE_ID" > /vault/role_id
@@ -148,10 +179,20 @@ echo "$VAULT_SECRET_ID" > /vault/secret_id
 printf '%s\\n' "$VAULT_AGENT_HCL" > /vault/agent.hcl
 printf '%s\\n' "$VAULT_SECRETS_TEMPLATE" > /vault/secrets.ctmpl
 # AppRole auto_auth: vault-agent logs in and renews the token itself.
-exec vault agent -config=/vault/agent.hcl
+(vault agent -config=/vault/agent.hcl 2>&1; echo $? > /tmp/vault-agent.rc) | tee /tmp/vault-agent.log
+rc=$(cat /tmp/vault-agent.rc 2>/dev/null || echo 1)
+case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
+if [ "$rc" -ne 0 ]; then
+  if grep -Eqi '(Code:[[:space:]]*40[03]\\b|HTTP/1\\.[01][[:space:]]+40[03]\\b|permission denied|invalid role|invalid secret)' /tmp/vault-agent.log 2>/dev/null; then
+    echo "Vault AppRole authentication failed (400/403); clearing staged secrets." >&2
+    rm -f /vault/secrets/.env /vault/secrets/.env.sha256
+  fi
+  exit "$rc"
+fi
 """
 _SIDECAR_HEALTHCHECK = (
     'test -s /vault/secrets/.env && ! grep -q "<no value>" /vault/secrets/.env'
+    ' && [ "$(cat /vault/secrets/.env.sha256 2>/dev/null)" = "${VAULT_TEMPLATE_SHA256}:${CONFIGURATION_SHA256:-}" ]'
     " && test -s /vault/.token || exit 1\n"
     'if [ -z "$(find /tmp/.vault_hc -mmin -5 2>/dev/null)" ]; then\n'
     '  wget -q -T 3 --header="X-Vault-Token: $(cat /vault/.token)"'
@@ -208,6 +249,7 @@ def _sidecar_env(template: str, forwarded: tuple[str, ...]) -> dict[str, str]:
         # A template reads it with `env "ENV_SUFFIX"`, for example to build DATABASE_URL.
         "ENV_SUFFIX": "${ENV_SUFFIX:-}",
         _SHA_KEY: _SHA_REF,
+        "VAULT_TEMPLATE_SHA256": hashlib.sha256(template.encode()).hexdigest(),
         **{key: f"${{{key}}}" for key in forwarded},
         "VAULT_AGENT_HCL": _dollar(_VAULT_AGENT_HCL),
         "VAULT_SECRETS_TEMPLATE": _dollar(template),
@@ -270,6 +312,7 @@ def _vault_sidecar(
         "container_name": f"{name}-vault-agent${{ENV_SUFFIX}}",
         "restart": "always",
         "mem_limit": "128m",
+        "cpus": 0.5,
         "cpu_shares": 256,
         "entrypoint": ["sh", "-c", _dollar(_SIDECAR_SCRIPT)],
         "environment": environment,
@@ -318,10 +361,17 @@ def _wrap_vault_service(
     ]
     depends = spec.get("depends_on", [])
     if isinstance(depends, list):
-        if _VAULT_SIDECAR not in depends:
-            spec["depends_on"] = [*depends, _VAULT_SIDECAR]
+        spec["depends_on"] = {
+            **{name: {"condition": "service_started"} for name in depends},
+            _VAULT_SIDECAR: {"condition": "service_healthy"},
+        }
     elif isinstance(depends, dict):
-        depends.setdefault(_VAULT_SIDECAR, {"condition": "service_started"})
+        entry = depends.get(_VAULT_SIDECAR)
+        if not isinstance(entry, dict) or entry.get("condition") in (
+            None,
+            "service_started",
+        ):
+            depends[_VAULT_SIDECAR] = {"condition": "service_healthy"}
     else:
         raise ComposeCompileError(f"{where}.depends_on must be a list or mapping")
     volumes = spec.setdefault("volumes", [])
@@ -611,6 +661,8 @@ def _preview_db(db_container: str) -> dict[str, Any]:
         "image": PREVIEW_DB_IMAGE,
         "container_name": db_container,
         "mem_limit": "1g",
+        "cpus": 1.0,
+        "cpu_shares": 256,
         "environment": {
             "POSTGRES_USER": "ephemeral",
             "POSTGRES_PASSWORD": "ephemeral",
@@ -634,6 +686,8 @@ def _preview_redis(redis_container: str) -> dict[str, Any]:
         "image": PREVIEW_REDIS_IMAGE,
         "container_name": redis_container,
         "mem_limit": "128m",
+        "cpus": 0.5,
+        "cpu_shares": 256,
         "command": ["redis-server", "--requirepass", "ephemeral"],
         "healthcheck": {
             "test": ["CMD", "redis-cli", "-a", "ephemeral", "ping"],
@@ -890,17 +944,21 @@ class _ComposeReport:
     compliant_services: tuple[str, ...]
     unlimited_services: tuple[str, ...]
     errors: tuple[str, ...] = ()
+    cpu_unlimited_services: tuple[str, ...] = ()
 
     @property
     def is_valid(self) -> bool:
         return not (
-            self.bare_latest_violations or self.unlimited_services or self.errors
+            self.bare_latest_violations
+            or self.unlimited_services
+            or self.cpu_unlimited_services
+            or self.errors
         )
 
 
 def _inspect_service_resource_limits(
     services: Mapping[str, Any],
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
     if (
         isinstance(services, Mapping)
         and "services" in services
@@ -910,16 +968,21 @@ def _inspect_service_resource_limits(
 
     compliant: list[str] = []
     non_compliant: list[str] = []
+    cpu_non_compliant: list[str] = []
     for name, spec in sorted(services.items()):
         if not isinstance(spec, dict):
             non_compliant.append(name)
-        elif "extends" in spec:
+            cpu_non_compliant.append(name)
             continue
-        elif _is_memory_ceiling(spec.get("mem_limit")):
+        if "extends" in spec:
+            continue
+        if _is_memory_ceiling(spec.get("mem_limit")):
             compliant.append(name)
         else:
             non_compliant.append(name)
-    return compliant, non_compliant
+        if not _is_cpu_ceiling(spec.get("cpus")):
+            cpu_non_compliant.append(name)
+    return compliant, non_compliant, cpu_non_compliant
 
 
 def inspect_compose(path_or_text: str | Path) -> _ComposeReport:
@@ -954,6 +1017,7 @@ def inspect_compose(path_or_text: str | Path) -> _ComposeReport:
 
     compliant: list[str] = []
     unlimited: list[str] = []
+    cpu_unlimited: list[str] = []
     for doc in docs:
         if not isinstance(doc, dict) or ("include" in doc and not doc.get("services")):
             continue
@@ -965,15 +1029,17 @@ def inspect_compose(path_or_text: str | Path) -> _ComposeReport:
                 return _ComposeReport(path_str, bare_violations, (), (), (str(exc),))
         services = doc.get("services")
         if isinstance(services, dict):
-            comp, unlim = _inspect_service_resource_limits(services)
+            comp, unlim, cpu_unlim = _inspect_service_resource_limits(services)
             compliant.extend(comp)
             unlimited.extend(unlim)
+            cpu_unlimited.extend(cpu_unlim)
 
     return _ComposeReport(
         path=path_str,
         bare_latest_violations=bare_violations,
         compliant_services=tuple(sorted(compliant)),
         unlimited_services=tuple(sorted(unlimited)),
+        cpu_unlimited_services=tuple(sorted(cpu_unlimited)),
     )
 
 

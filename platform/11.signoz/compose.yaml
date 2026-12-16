@@ -4,6 +4,8 @@ services:
     container_name: platform-signoz-schema-migrator${ENV_SUFFIX}
     restart: "no"
     mem_limit: 512m
+    cpus: 0.5
+    cpu_shares: 256
     command: ["sync", "--dsn", "tcp://default@platform-clickhouse${ENV_SUFFIX}:9000"]
     networks:
       - dokploy-network
@@ -15,6 +17,8 @@ services:
 
   signoz:
     mem_limit: 2g
+    cpus: 1.5
+    cpu_shares: 512
     image: signoz/signoz:v0.105.1
     container_name: platform-signoz${ENV_SUFFIX}
     hostname: signoz${ENV_SUFFIX}
@@ -62,6 +66,8 @@ services:
 
   otel-collector:
     mem_limit: 2g
+    cpus: 1.5
+    cpu_shares: 512
     image: signoz/signoz-otel-collector:v0.129.12
     container_name: platform-signoz-otel-collector${ENV_SUFFIX}
     restart: unless-stopped

@@ -1019,3 +1019,57 @@ def test_revoke_earlier_role_tokens_logs_last_error_line_on_lookup_failure() -> 
         "   todo_v4_15-production-app: failed to inspect token accessor acc-broken: * connection reset by peer",
         "   todo_v4_15-production-app: failed to inspect token accessor acc-empty: no error output",
     ]
+
+
+def test_setup_approle_token_lookup_logs_http_status_and_continues_on_error(
+    monkeypatch, capsys
+) -> None:
+    """#2318: bootstrap/05.vault/tasks.py logs HTTP status + error body and keeps processing."""
+    tasks, _exit_cls = _load_vault_tasks(monkeypatch)
+    seen: list[str] = []
+
+    class _FakeVault:
+        def run(self, cmd: str, **_kwargs):
+            seen.append(cmd)
+            if "list -format=json auth/token/accessors" in cmd:
+                return SimpleNamespace(
+                    ok=True,
+                    stdout=json.dumps(["acc-bad", "acc-stale"]),
+                    stderr="",
+                )
+            if "accessor=acc-bad" in cmd:
+                return SimpleNamespace(
+                    ok=False,
+                    stdout="",
+                    stderr="Error making API request.\nCode: 502. Errors:\n* bad gateway\n",
+                )
+            if "accessor=acc-stale" in cmd:
+                return SimpleNamespace(
+                    ok=True,
+                    stdout=json.dumps(
+                        {
+                            "data": {
+                                "meta": {
+                                    "role_name": "todo_v4_15-production-app",
+                                    "secret_id_issue": "old",
+                                }
+                            }
+                        }
+                    ),
+                    stderr="",
+                )
+            if "revoke-accessor accessor=acc-stale" in cmd:
+                return SimpleNamespace(ok=True, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+    ok = tasks._revoke_earlier_role_tokens(
+        _FakeVault(),
+        {"VAULT_TOKEN": "hvs.root-secret"},
+        "todo_v4_15-production-app",
+        "new-tag",
+    )
+    assert ok is False
+    assert any("accessor=acc-stale" in cmd for cmd in seen)
+    assert any("revoke-accessor accessor=acc-stale" in cmd for cmd in seen)
+    out = capsys.readouterr().out
+    assert "HTTP 502: * bad gateway" in out

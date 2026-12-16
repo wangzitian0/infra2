@@ -583,9 +583,8 @@ jobs:
               job="facet-reconcile",
               label="每日 facet 对账",
               findings=pairs,
-              # A section that was skipped or blocked proves nothing about its own
-              # earlier findings; the others may still be resolved.
-              observed_clean=True,
+              # A failed run without confirmed findings is transient/unproven, never clean.
+              observed_clean=bool(pairs),
               unevaluated=unevaluated,
               detail=detail,
               page_message=(

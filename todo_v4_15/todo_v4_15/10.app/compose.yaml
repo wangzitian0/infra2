@@ -16,6 +16,7 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 256m
+    cpus: 0.5
     cpu_shares: 512
     command:
       - sh

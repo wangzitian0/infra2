@@ -4,6 +4,8 @@ services:
     container_name: platform-clickhouse-init${ENV_SUFFIX}
     restart: on-failure
     mem_limit: 256m
+    cpus: 0.5
+    cpu_shares: 256
     command:
       - bash
       - -c
@@ -30,6 +32,8 @@ services:
 
   zookeeper:
     mem_limit: 2g
+    cpus: 1.0
+    cpu_shares: 512
     image: zookeeper:3.9
     container_name: platform-clickhouse-zookeeper${ENV_SUFFIX}
     restart: unless-stopped
@@ -66,6 +70,7 @@ services:
     init: true
     pids_limit: 2048
     mem_limit: 3584m
+    cpus: 2.0
     # Compete below production workloads under shared-host CPU contention.
     cpu_shares: 512
     depends_on:

@@ -563,12 +563,12 @@ def _found(*keys: str, since=day(1)) -> Lookup:
         # everything resolved
         ("resolved", (), _found("a"), FULL, True, RESOLVED),
         (
-            "resolved, marker unreadable",
+            "marker unreadable, nothing red stays open",
             (),
-            Lookup(CORRUPT, (7,)),
+            Lookup(CORRUPT, (7,), detail="#7 has no readable marker"),
             FULL,
             True,
-            RESOLVED,
+            NONE,
         ),
         ("nothing red, nothing recorded", (), Lookup(ABSENT), FULL, True, NONE),
         # a transient no-finding failure is not a recovery
@@ -2414,3 +2414,150 @@ def test_junit_findings_from_xml_splits_failures_and_falls_back(
         "prod.e2e-smoke:tests.apps.test_dns.test_tls",
         "prod.e2e-smoke:tests.apps.test_portal_sso.test_portal_login",
     )
+
+
+def test_corrupt_state_is_never_auto_resolved_even_with_empty_unevaluated() -> None:
+    """#2499 Slice 3: CORRUPT state stays open on clean run when unevaluated is empty."""
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["A"])
+    api.issues[101]["body"] = "corrupted body without marker"
+
+    out = run_day(api, ch, 2, keys=[], clean=True, unevaluated=())
+    assert out.action == NONE
+    assert api.issues[101]["state"] == "open"
+    assert len(ch.pages) == 1
+
+    # When a confirmed finding appears, it pages loud and repairs the marker.
+    out2 = run_day(api, ch, 3, keys=["B"])
+    assert out2.action == PAGE
+    assert pd.parse_marker(api.issues[101]["body"], JOB) is not None
+
+
+def test_multiple_open_state_issues_merge_findings_and_close_duplicates() -> None:
+    """#2499 Slice 3: divergent open state issues merge keys and close trailing duplicates."""
+    api, ch = FakeIssues(), Channels()
+    run_day(api, ch, 1, keys=["A"])
+    # Inject a second open state issue (#150) holding an independent finding B.
+    state_b = State(pd.fingerprint(JOB, ["B"]), ("B",), int(day(1)), int(day(1)), 1)
+    api.issues[150] = {
+        "title": pd.state_title(JOB),
+        "body": pd.state_body(
+            JOB, LABEL, state_b, pd.make_identity(JOB, [Finding("B")]), ""
+        ),
+        "labels": ["incident"],
+        "state": "open",
+        "author": BOT,
+        "comments": [],
+    }
+
+    # Day 2: both A and B are still present -> merged state reports rather than dropping B.
+    out_report = run_day(api, ch, 2, keys=["A", "B"])
+    assert out_report.action == REPORT
+
+    # Day 3: set changes to C -> #101 is updated with C (removing A and B) and #150 is cleared & closed.
+    out_page = run_day(api, ch, 3, keys=["C"])
+    assert out_page.action == PAGE and out_page.exit_code == 0
+    assert api.open_titles() == [pd.state_title(JOB)]
+    assert api.issues[101]["state"] == "open"
+    assert api.issues[150]["state"] == "closed"
+    assert pd.is_cleared(api.issues[150]["body"], JOB)
+    assert "consolidated duplicates: #150" in api.issues[101]["comments"][-1]
+    assert "removed: `A`" in api.issues[101]["comments"][-1]
+    assert "removed: `B`" in api.issues[101]["comments"][-1]
+
+    # Also verify _narrow consolidates trailing duplicates cleanly.
+    api2, ch2 = FakeIssues(), Channels()
+    st1 = State(
+        pd.fingerprint(JOB, ["app_hook:svc:staging", "other"]),
+        ("app_hook:svc:staging", "other"),
+        int(day(1)),
+        int(day(1)),
+        2,
+    )
+    st2 = State(
+        pd.fingerprint(JOB, ["app_hook:svc:prod"]),
+        ("app_hook:svc:prod",),
+        int(day(1)),
+        int(day(1)),
+        1,
+    )
+    api2.issues[201] = {
+        "title": pd.state_title(JOB),
+        "body": pd.state_body(
+            JOB,
+            LABEL,
+            st1,
+            pd.make_identity(JOB, ["app_hook:svc:staging", "other"]),
+            "",
+        ),
+        "labels": ["incident"],
+        "state": "open",
+        "author": BOT,
+        "comments": [],
+    }
+    api2.issues[202] = {
+        "title": pd.state_title(JOB),
+        "body": pd.state_body(
+            JOB, LABEL, st2, pd.make_identity(JOB, ["app_hook:svc:prod"]), ""
+        ),
+        "labels": ["incident"],
+        "state": "open",
+        "author": BOT,
+        "comments": [],
+    }
+    narrow_out = dedup_page(
+        SCHEDULED,
+        job=JOB,
+        label=LABEL,
+        findings=(),
+        page_message="",
+        deliver_page=ch2.page,
+        deliver_report=ch2.report,
+        observed_clean=True,
+        sticky_prefix="app_hook:",
+        green=(),
+        now=day(2),
+        api=api2,
+    )
+    assert narrow_out.action == NONE and narrow_out.exit_code == 0
+    assert api2.issues[201]["state"] == "open"
+    assert api2.issues[202]["state"] == "closed"
+    assert pd.is_cleared(api2.issues[202]["body"], JOB)
+    assert pd.parse_marker(api2.issues[201]["body"], JOB).keys == (
+        "app_hook:svc:prod",
+        "app_hook:svc:staging",
+    )
+
+
+def test_facet_alert_step_with_empty_pairs_does_not_resolve_open_page(
+    step_env, tmp_path
+) -> None:
+    """#2499 Slice 3: facet-reconcile Alert step uses observed_clean=bool(pairs)."""
+    import common.deploy.facet_reconcile as fr
+    import tools.facet_reconcile as entry
+
+    api, ch, monkeypatch = step_env
+    alert, _resolve = DEDUPED_JOBS["facet-reconcile"]
+    observation = tmp_path / "observation.json"
+    monkeypatch.setenv(fr.OBSERVATION_ENV, str(observation))
+
+    red_sections = [
+        fr.Section(
+            "dns",
+            confirmed=["a.example.test missing"],
+            confirmed_keys=["dns:a.example.test"],
+        )
+    ]
+    monkeypatch.setattr(entry, "run_all", lambda: red_sections)
+    fr.write_observation(red_sections)
+    assert _execute("facet-reconcile", alert) == 0
+    assert len(api.open_titles()) == 1
+
+    # Failed run with NO confirmed findings and empty unevaluated must NOT resolve!
+    empty_sections = [fr.Section("dns")]
+    monkeypatch.setattr(entry, "run_all", lambda: empty_sections)
+    fr.write_observation(empty_sections)
+    pages_before = len(ch.pages)
+    assert _execute("facet-reconcile", alert) == 0
+    assert len(api.open_titles()) == 1
+    assert len(ch.pages) == pages_before

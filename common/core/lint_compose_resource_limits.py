@@ -96,6 +96,7 @@ def main() -> int:
     baseline = set(raw)
 
     unlimited: set[str] = set()
+    cpu_unlimited: set[str] = set()
     unreadable: list[str] = []
     bare_latest: list[tuple[str, str]] = []
     default_tags: list[tuple[str, str]] = []
@@ -112,6 +113,7 @@ def main() -> int:
         ):
             default_tags.append((rel, ref))
         unlimited.update(f"{rel}::{svc}" for svc in report.unlimited_services)
+        cpu_unlimited.update(f"{rel}::{svc}" for svc in report.cpu_unlimited_services)
 
     if unreadable:
         print("compose files that could not be parsed:\n")
@@ -163,6 +165,15 @@ def main() -> int:
             print(f"  now declares a ceiling, remove: {item}")
         for item in gone:
             print(f"  file no longer exists, remove: {item}")
+        return 1
+    if cpu_unlimited:
+        print("compose services without an explicit CPU ceiling (`cpus:`):\n")
+        for item in sorted(cpu_unlimited):
+            print(f"  {item}")
+        print(
+            "\nEvery service must declare a positive `cpus:` limit (or `${TIER_CPU_LIMIT:-0}` "
+            "when tier-parameterized); `0` is treated as unlimited."
+        )
         return 1
     print(f"compose resource limits: {len(unlimited)} grandfathered, 0 new.")
     return 0
