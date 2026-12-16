@@ -466,11 +466,13 @@ def test_preflight_runs_at_the_marker_not_at_main(tmp_path: Path) -> None:
 
 
 def test_preflight_at_main_reads_the_checkout(tmp_path: Path) -> None:
+    from common.security.manifest_model import BindingGap
+
     root = _infra2_checkout(tmp_path, [(_manifest(DATABASE), ("v1.0.0",))])
     preview = {"deploy_type": "preview/branch", "version_ref": "main"}
     iac_ref, _ = _preflight(root, _manifest(DATABASE), **preview)
     assert iac_ref == "main"
-    with pytest.raises(ValueError, match="ENABLE_REALTIME_QUOTES"):
+    with pytest.raises(BindingGap, match="ENABLE_REALTIME_QUOTES"):
         _preflight(root, _manifest(DATABASE, DECISION_FLAG), **preview)
 
 

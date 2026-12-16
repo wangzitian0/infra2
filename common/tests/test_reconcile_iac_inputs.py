@@ -8332,3 +8332,62 @@ def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs
     assert "INFRA2_RELEASE_BOT_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
     assert "|*/*/10.app/deploy.py|" in workflow_text
     assert "fr-observability.shared.apply-alerts --prune" in workflow_text
+
+
+def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2500: Co-change exemption passes ONLY when base fails contract, main checkout passes,
+    and no executed failed preview_gate exists."""
+    from common.deploy.stage_record_reader import EXIT_REFUSED, Reading
+    from common.security.manifest_model import BindingGap
+
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: finance_report\n"
+        "    repository: finance-report\n"
+        "    path: .\n"
+        "    stores: {postgres: own, redis: own}\n"
+        "    images: [finance_report-backend]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(reconcile, "resolve_to_sha", lambda *_a, **_k: "b" * 40)
+    monkeypatch.setattr(reconcile, "_is_production_pin", lambda *_a, **_k: False)
+
+    def _fake_verify(_svc, *, iac_ref, **_kw):
+        if iac_ref == "HEAD^1":
+            raise BindingGap("NEW_ENV missing on base")
+        return {"finance_report/app": "rendered"}
+
+    monkeypatch.setattr("common.deploy.app_contract.verify_app_manifests", _fake_verify)
+
+    # 1) BindingGap skipped StageRecord (record=None) + base fails + main passes -> exempt!
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda *_a, **_kw: Reading(EXIT_REFUSED, "no record"),
+    )
+    reconcile.assert_app_preview_verified(
+        [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+    )
+
+    # 2) Executed failed preview_gate -> NEVER exempt even with base/main delta!
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda *_a, **_kw: Reading(
+            EXIT_REFUSED,
+            "failed check preview_gate",
+            {"checks": [{"name": "preview_gate", "ok": False, "detail": "HTTP 500"}]},
+        ),
+    )
+    with pytest.raises(
+        reconcile.UnverifiedPreviewError, match="failed check preview_gate"
+    ):
+        reconcile.assert_app_preview_verified(
+            [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+        )

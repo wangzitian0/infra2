@@ -149,6 +149,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/deploy_guard_audit.py --record-check guard:app-hooks-manifest "App runtime hooks manifests" -- python -m tools.reconcile_iac_inputs --audit-app-hooks
 
+      - name: Audit App Preview main tips (#2500)
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/deploy_guard_audit.py --record-check guard:preview-tips "App Preview main tips" -- python -m tools.preview_train audit-tips --repo "$GITHUB_REPOSITORY"
+
       - name: Audit single deploy trigger (necessity)
         if: ${{ !cancelled() }}
         run: |

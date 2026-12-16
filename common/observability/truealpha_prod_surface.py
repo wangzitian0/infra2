@@ -149,19 +149,30 @@ def verify_truealpha_prod_surface(
                         f"{health_url} governed_pointers must be a non-empty list, got {pointers!r}"
                     )
                 else:
-                    stale = [
-                        str(item.get("universe_id") or "unknown")
+                    bad_pointers = [
+                        f"{item.get('universe_id') or 'unknown'}(freshness={item.get('freshness')!r}, availability={item.get('availability')!r})"
+                        if isinstance(item, dict)
+                        else f"invalid_entry({item!r})"
                         for item in pointers
-                        if isinstance(item, dict) and item.get("freshness") == "stale"
+                        if not isinstance(item, dict)
+                        or item.get("freshness") != "fresh"
+                        or item.get("availability") != "available"
                     ]
-                    if stale:
+                    if bad_pointers:
                         problems.append(
-                            f"{health_url} has stale governed_pointers: {', '.join(stale)}"
+                            f"{health_url} unhealthy/stale governed_pointers: {', '.join(bad_pointers)}"
                         )
                 verdicts = payload.get("nightly_verdicts")
-                if isinstance(verdicts, list):
+                if not isinstance(verdicts, list) or not verdicts:
+                    problems.append(
+                        f"{health_url} nightly_verdicts must be a non-empty list, got {verdicts!r}"
+                    )
+                else:
                     for item in verdicts:
                         if not isinstance(item, dict):
+                            problems.append(
+                                f"{health_url} nightly_verdicts entry must be an object, got {item!r}"
+                            )
                             continue
                         name = str(item.get("check") or item.get("name") or "unknown")
                         kind = str(item.get("kind") or "").strip().lower() or (
@@ -170,19 +181,36 @@ def verify_truealpha_prod_surface(
                             or name.startswith("theme_purity@")
                             else "critical"
                         )
-                        if item.get("ok") is False and kind != "fact":
-                            problems.append(
-                                f"{health_url} nightly_verdict {name!r} failed"
-                            )
                         max_age_hours = _verdict_max_age_hours(
                             item, name, verdict_max_age_hours
                         )
                         ran_at = _parse_iso_utc(item.get("ran_at"))
-                        if ran_at is not None and ran_at < current - timedelta(
-                            hours=max_age_hours
-                        ):
+                        if ran_at is None:
+                            problems.append(
+                                f"{health_url} nightly_verdict {name!r} missing valid ran_at"
+                            )
+                        elif ran_at < current - timedelta(hours=max_age_hours):
                             problems.append(
                                 f"{health_url} nightly_verdict {name!r} expired ({item.get('ran_at')})"
+                            )
+                        if kind == "fact":
+                            continue
+                        ok_val = item.get("ok")
+                        if ok_val is False:
+                            problems.append(
+                                f"{health_url} nightly_verdict {name!r} failed"
+                            )
+                        elif ok_val is None:
+                            last_ok = _parse_iso_utc(item.get("last_ok_at"))
+                            if last_ok is None or last_ok < current - timedelta(
+                                hours=max_age_hours
+                            ):
+                                problems.append(
+                                    f"{health_url} nightly_verdict {name!r} pending without fresh last_ok_at"
+                                )
+                        elif ok_val is not True:
+                            problems.append(
+                                f"{health_url} nightly_verdict {name!r} has non-boolean ok={ok_val!r}"
                             )
 
     mcp_url = f"{base}/api/mcp/"

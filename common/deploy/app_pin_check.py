@@ -53,6 +53,7 @@ def check_pins(
     pins: Mapping[str, str],
     *,
     root: Path = REPO_ROOT,
+    base: str = "",
     on_main: Callable[..., None] | None = None,
     sdk_verified: Callable[..., object] | None = None,
     preview_verified: Callable[..., object] | None = None,
@@ -90,7 +91,10 @@ def check_pins(
     except Exception as exc:  # noqa: BLE001 - a lock or the stage records are unread
         unread.append(f"infra2-sdk versions: {type(exc).__name__}: {exc}")
     try:
-        preview_verified(list(pins.items()), repo_root=root)
+        preview_kwargs: dict[str, object] = {"repo_root": root}
+        if base:
+            preview_kwargs["base"] = base
+        preview_verified(list(pins.items()), **preview_kwargs)
     except UnverifiedPreviewError as exc:
         refusals.append(f"{TRAIN_REFUSES}: {exc}")
     except Exception as exc:  # noqa: BLE001 - preview compare/artifacts are unread
@@ -120,7 +124,7 @@ def main(
     refusals: list[str] = []
     unread: list[str] = []
     for attempt in range(1, attempts + 1):
-        refusals, unread = check_pins(pins, root=root)
+        refusals, unread = check_pins(pins, root=root, base=args.base)
         if refusals or not unread:
             break
         if attempt < attempts:

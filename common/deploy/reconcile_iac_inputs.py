@@ -853,10 +853,105 @@ def assert_app_sdk_versions_verified(
     }
 
 
+def _is_production_pin(
+    service: str,
+    tag: str,
+    *,
+    repo_root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+) -> bool:
+    """True when ``service`` already shipped ``tag`` under a ``production/v*.*.*`` marker."""
+    listed = runner(
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "tag",
+            "--list",
+            f"{PRODUCTION_MARKER_PREFIX}v*.*.*",
+            "--sort=-version:refname",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return False
+    for marker in listed.stdout.splitlines()[:25]:
+        cleaned = marker.strip()
+        if not cleaned:
+            continue
+        try:
+            pinned = load_app_release_tags(repo_root, rev=cleaned)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            continue
+        if pinned.get(service) == tag:
+            return True
+    return False
+
+
+def _has_executed_failed_preview_gate(record: Mapping[str, Any] | None) -> bool:
+    """True when ``record`` contains a ``preview_gate`` check that ran and failed."""
+    if not isinstance(record, Mapping):
+        return False
+    for check in record.get("checks") or ():
+        if not isinstance(check, Mapping):
+            continue
+        if str(check.get("name") or "") == "preview_gate" and check.get("ok") is False:
+            detail = str(check.get("detail") or "").strip().lower()
+            if detail != "not run":
+                return True
+    return False
+
+
+def _cochange_contract_exempt(
+    service: str,
+    sha: str,
+    reading: Any,
+    *,
+    base: str,
+    repo_root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+) -> bool:
+    """Allow a contract co-change PR only when all three deterministic conditions hold."""
+    if not base or _has_executed_failed_preview_gate(getattr(reading, "record", None)):
+        return False
+    from common.deploy.app_contract import verify_app_manifests
+    from common.security.manifest_model import BindingGap
+
+    try:
+        verify_app_manifests(
+            service,
+            source_sha=sha,
+            deploy_type="preview",
+            iac_ref=base,
+            repo_root=repo_root,
+            runner=runner,
+        )
+        return False
+    except BindingGap:
+        pass
+    except Exception:  # noqa: BLE001 - non-BindingGap error or transport issue must not exempt
+        return False
+    try:
+        verify_app_manifests(
+            service,
+            source_sha=sha,
+            deploy_type="preview",
+            iac_ref="main",
+            repo_root=repo_root,
+            runner=runner,
+        )
+    except Exception:  # noqa: BLE001 - current checkout still fails contract
+        return False
+    return True
+
+
 def assert_app_preview_verified(
     pins: Sequence[tuple[str, str]] | Mapping[str, str],
     *,
     repo_root: Path = REPO_ROOT,
+    base: str = "",
     runner: Callable[..., subprocess.CompletedProcess] | None = None,
 ) -> None:
     """Verify non-canary App pins against ``preview.runtime`` StageRecords on ``main`` (#2464)."""
@@ -896,6 +991,17 @@ def assert_app_preview_verified(
             artifacts_cache=artifacts_cache,
         )
         if reading.exit_code == EXIT_REFUSED:
+            if _is_production_pin(svc, tag, repo_root=repo_root, runner=cmd_runner):
+                continue
+            if _cochange_contract_exempt(
+                svc,
+                sha,
+                reading,
+                base=base,
+                repo_root=repo_root,
+                runner=cmd_runner,
+            ):
+                continue
             raise UnverifiedPreviewError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
         if not reading.ok:
             raise RuntimeError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")

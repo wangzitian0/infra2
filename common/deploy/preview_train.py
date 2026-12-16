@@ -41,7 +41,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -102,10 +102,38 @@ def has_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
     return int(data.get("total_count") or 0) > 0
 
 
-def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
-    """True when ``sha`` has a non-expired Preview artifact whose checks all passed."""
+def _read_record_verdict(
+    artifact: Mapping[str, Any], token: str, opener: Opener
+) -> tuple[bool | None, str]:
+    """Return ``(ok, detail)`` for one non-expired Preview artifact; ``ok is None`` if unreadable."""
     from common.deploy.stage_record_reader import _download
 
+    url = str(artifact.get("archive_download_url") or "")
+    if not url or artifact.get("expired") is not False:
+        return None, ""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(_download(url, token, opener)))
+        files = [n for n in archive.namelist() if n.endswith(".json")]
+        if not files:
+            return None, ""
+        record = json.loads(archive.read(files[0]).decode("utf-8"))
+    except Exception:  # noqa: BLE001 - unreadable or corrupt artifact stays retryable
+        return None, ""
+    checks = record.get("checks") if isinstance(record, Mapping) else None
+    if not isinstance(checks, Sequence) or len(checks) == 0:
+        return None, ""
+    failed = [
+        f"{c.get('name') or '?'}: {c.get('detail') or 'failed'}"
+        for c in checks
+        if isinstance(c, Mapping) and not bool(c.get("ok"))
+    ]
+    if failed or not all(isinstance(c, Mapping) and bool(c.get("ok")) for c in checks):
+        return False, "; ".join(failed) or "failed check"
+    return True, "ok"
+
+
+def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
+    """True when ``sha`` has a non-expired Preview artifact whose checks all passed."""
     expected = record_name(sha)
     data = get_json(
         f"/repos/{repo}/actions/artifacts?name={urllib.parse.quote(expected)}&per_page=10",
@@ -116,25 +144,34 @@ def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
     for artifact in data.get("artifacts") or []:
         if artifact.get("name") != expected or artifact.get("expired") is not False:
             continue
-        url = str(artifact.get("archive_download_url") or "")
-        if not url:
-            continue
-        try:
-            archive = zipfile.ZipFile(io.BytesIO(_download(url, token, opener)))
-            files = [n for n in archive.namelist() if n.endswith(".json")]
-            if not files:
-                continue
-            record = json.loads(archive.read(files[0]).decode("utf-8"))
-        except Exception:  # noqa: BLE001 - unreadable or corrupt artifact stays retryable
-            continue
-        checks = record.get("checks") if isinstance(record, Mapping) else None
-        if (
-            isinstance(checks, Sequence)
-            and len(checks) > 0
-            and all(isinstance(c, Mapping) and bool(c.get("ok")) for c in checks)
-        ):
+        ok, _ = _read_record_verdict(artifact, token, opener)
+        if ok is True:
             return True
     return False
+
+
+_RELEASE_TAG_NAME_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def _release_tag_shas(repository: str, token: str, opener: Opener) -> set[str]:
+    """Return dereferenced commit SHAs carrying a ``vX.Y.Z`` tag on ``repository``."""
+    try:
+        raw = get_json(f"/repos/{repository}/tags?per_page=30", token, opener, AGENT)
+    except Exception:  # noqa: BLE001 - best-effort tag priority; never starve plan
+        return set()
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return set()
+    shas: set[str] = set()
+    for row in raw:
+        if not isinstance(row, Mapping):
+            continue
+        name = str(row.get("name") or "")
+        commit = row.get("commit")
+        if _RELEASE_TAG_NAME_RE.fullmatch(name) and isinstance(commit, Mapping):
+            sha = str(commit.get("sha") or "")
+            if sha:
+                shas.add(sha)
+    return shas
 
 
 def _when(text: str) -> datetime:
@@ -144,8 +181,10 @@ def _when(text: str) -> datetime:
 def candidates(
     commits: Mapping[str, tuple[str, Sequence[Mapping[str, Any]]]],
     recorded: Callable[[str], bool],
+    *,
+    release_shas: Mapping[str, Collection[str]] | None = None,
 ) -> list[Candidate]:
-    """The newest unchecked commit of each App, the App that waits longest first.
+    """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
     ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
     asked from the newest commit down and stops at the first ``True``."""
@@ -156,13 +195,18 @@ def candidates(
         )
         pending = rows[:last] if last is not None else rows
         if pending:
-            tip, oldest = pending[0], pending[-1]
+            tagged = release_shas.get(service) if release_shas else None
+            picked_row = next(
+                (row for row in pending if tagged and str(row["sha"]) in tagged),
+                pending[0],
+            )
+            oldest = pending[-1]
             found.append(
                 Candidate(
                     service,
                     repository,
-                    str(tip["sha"]),
-                    _when(tip["commit"]["committer"]["date"]),
+                    str(picked_row["sha"]),
+                    _when(picked_row["commit"]["committer"]["date"]),
                     _when(oldest["commit"]["committer"]["date"]),
                 )
             )
@@ -282,8 +326,12 @@ def plan(
             return True
         return has_record(repo, sha, token, opener) if truncated else False
 
+    release_shas = {
+        service: _release_tag_shas(repository, token, opener)
+        for service, (repository, _) in commits.items()
+    }
     reasons = []
-    for candidate in candidates(commits, _recorded):
+    for candidate in candidates(commits, _recorded, release_shas=release_shas):
         start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
         started = (
             _when(str(start_rows[0]["created_at"]))
@@ -484,12 +532,90 @@ def check(
     return 0 if teardown == 0 and all(v.ok for v in checks) else 1
 
 
+def audit_tips(
+    repo: str,
+    token: str,
+    *,
+    apps: Mapping[str, str] | None = None,
+    opener: Opener = urllib.request.urlopen,
+) -> tuple[int, dict[str, str]]:
+    """Audit each App's latest recorded ``main`` Preview check; page red tips cleanly."""
+    from common.deploy.deploy_guard_audit import write_findings
+
+    target_apps = apps or preview_apps()
+    commits = {
+        service: (
+            repository,
+            get_json(
+                f"/repos/{repository}/commits?sha=main&per_page={WINDOW}",
+                token,
+                opener,
+                AGENT,
+            ),
+        )
+        for service, repository in target_apps.items()
+    }
+    record_names_by_app = {
+        service: {record_name(str(row["sha"])) for row in rows}
+        for service, (_, rows) in commits.items()
+    }
+
+    def _covered(rows: Sequence[Mapping[str, Any]]) -> bool:
+        seen = {str(r.get("name") or "") for r in rows if r.get("expired") is False}
+        return all(names & seen for names in record_names_by_app.values() if names)
+
+    artifacts = fetch_workflow_artifacts(
+        repo, token, opener, max_pages=5, stop_when=_covered
+    )
+    by_name: dict[str, list[Mapping[str, Any]]] = {}
+    for row in artifacts:
+        if row.get("expired") is not False:
+            continue
+        name = str(row.get("name") or "")
+        if name:
+            by_name.setdefault(name, []).append(row)
+
+    findings: dict[str, str] = {}
+    for service, (_, rows) in sorted(commits.items()):
+        for row in rows:
+            sha = str(row.get("sha") or "")
+            if not sha:
+                continue
+            matching = sorted(
+                by_name.get(record_name(sha), ()),
+                key=lambda a: str(a.get("created_at") or ""),
+                reverse=True,
+            )
+            if not matching:
+                continue
+            ok, detail = _read_record_verdict(matching[0], token, opener)
+            if ok is None:
+                continue
+            if ok is False:
+                findings[f"preview-tip:{service}"] = (
+                    f"{service} {sha[:7]} failed preview.runtime ({detail})"
+                )
+            break
+
+    write_findings(findings)
+    if findings:
+        for line in findings.values():
+            print(f"::error::{line}", file=sys.stderr)
+        return 1, findings
+    print("preview_train audit-tips: all latest recorded App Preview tips are green")
+    return 0, {}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser(
         "plan", help="print service= and sha= of the commit to check, or nothing"
+    )
+    sub.add_parser(
+        "audit-tips",
+        help="fail with per-App findings when an App's latest recorded main Preview is red",
     )
     one = sub.add_parser("check", help="deploy, gate and tear down one App main commit")
     one.add_argument("--service", required=True)
@@ -513,6 +639,9 @@ def main(argv: list[str] | None = None) -> int:
             token=token,
             force=args.force,
         )
+    if args.command == "audit-tips":
+        rc, _ = audit_tips(args.repo, token)
+        return rc
     candidate, reason = plan(args.repo, token)
     print(f"plan: {reason}", file=sys.stderr)
     if candidate:

@@ -14,7 +14,13 @@ def _health_payload(**overrides):
     base = {
         "status": "healthy",
         "ok": True,
-        "governed_pointers": [{"universe_id": "topt", "freshness": "fresh"}],
+        "governed_pointers": [
+            {
+                "universe_id": "topt",
+                "freshness": "fresh",
+                "availability": "available",
+            }
+        ],
         "nightly_verdicts": [
             {
                 "check": "canary_pit",
@@ -62,7 +68,7 @@ def test_truealpha_prod_surface_fails_on_stale_pointer_red_verdict_or_open_mcp()
     problems = verify_truealpha_prod_surface(
         "https://truealpha.club", requester=requester_bad_health, now=NOW
     )
-    assert any("stale governed_pointers: topt" in p for p in problems), problems
+    assert any("topt" in p and "governed_pointers" in p for p in problems), problems
     assert any("nightly_verdict 'canary_pit' failed" in p for p in problems), problems
     assert any("nightly_verdict 'canary_pit' expired" in p for p in problems), problems
     assert any("expected 401" in p for p in problems), problems
@@ -217,3 +223,53 @@ def test_truealpha_prod_surface_enforces_144h_expiry_and_per_item_max_age() -> N
     assert any("nightly_verdict 'nightly_backtest' failed" in p for p in problems)
     assert any("nightly_verdict 'nightly_backtest' expired" in p for p in problems)
     assert any("nightly_verdict 'output_invariants' expired" in p for p in problems)
+
+
+def test_truealpha_prod_surface_rejects_unknown_empty_missing_ran_at_and_stale_pending() -> (
+    None
+):
+    def req_unknown(_method, url, _headers, _body, _timeout):
+        if url.endswith("/api/health"):
+            return 200, _health_payload(
+                governed_pointers=[
+                    {
+                        "universe_id": "topt",
+                        "freshness": "fresh",
+                        "availability": "unavailable",
+                    }
+                ],
+                nightly_verdicts="unknown",
+            )
+        return 401, '{"error":"invalid_token"}'
+
+    p_unknown = verify_truealpha_prod_surface(
+        "https://truealpha.club", requester=req_unknown, now=NOW
+    )
+    assert any("governed_pointers" in p for p in p_unknown)
+    assert any("nightly_verdicts must be a non-empty list" in p for p in p_unknown)
+
+    def req_bad_items(_method, url, _headers, _body, _timeout):
+        if url.endswith("/api/health"):
+            return 200, _health_payload(
+                nightly_verdicts=[
+                    {"check": "output_invariants", "ok": True},
+                    {
+                        "check": "research_cards",
+                        "kind": "critical",
+                        "ok": None,
+                        "ran_at": (NOW - timedelta(hours=2)).isoformat(),
+                        "last_ok_at": (NOW - timedelta(hours=40)).isoformat(),
+                    },
+                ]
+            )
+        return 401, '{"error":"invalid_token"}'
+
+    p_items = verify_truealpha_prod_surface(
+        "https://truealpha.club", requester=req_bad_items, now=NOW
+    )
+    assert any(
+        "output_invariants" in p and "missing valid ran_at" in p for p in p_items
+    )
+    assert any(
+        "research_cards" in p and "without fresh last_ok_at" in p for p in p_items
+    )
