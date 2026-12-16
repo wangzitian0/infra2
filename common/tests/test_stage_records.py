@@ -147,6 +147,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
         "provenance",
         "public_edge",
         "app_pins",
+        "observability_dry_run",
     ]
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)
     lines = canary_lines()
