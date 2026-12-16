@@ -672,6 +672,7 @@ def verify_app_manifests(
             ) from None
         bodies_by_service.setdefault(service_id, []).append((label, body))
 
+    preview = eff_deploy_type not in FIXED_DEPLOY_TYPES
     gaps = _contract_gaps(read, iac_ref, compose_release)
     if gaps:
         lines = [
@@ -684,9 +685,11 @@ def verify_app_manifests(
                 eff_deploy_type, read=read, iac_ref=iac_ref, release=compose_release
             )
         )
-        raise ValueError("\n".join(lines))
+        msg = "\n".join(lines)
+        if preview:
+            raise BindingGap(msg)
+        raise ValueError(msg)
 
-    preview = eff_deploy_type not in FIXED_DEPLOY_TYPES
     rendered_templates: dict[str, str] = {}
     for service_id, service_bodies in bodies_by_service.items():
         is_preview = preview and service_id == service
@@ -694,14 +697,22 @@ def verify_app_manifests(
         policy_path = service_vault_policy(service_id, preview=is_preview)
         stack_body = read(iac_ref, stack_path)
         policy_body = read(iac_ref, policy_path)
-        template, _policy = render_release_template(
-            service_id,
-            service_bodies,
-            stack_manifest_body=stack_body,
-            committed_policy=policy_body,
-            preview=is_preview,
-            binding=bindings.get(service_id),
-        )
+        try:
+            template, _policy = render_release_template(
+                service_id,
+                service_bodies,
+                stack_manifest_body=stack_body,
+                committed_policy=policy_body,
+                preview=is_preview,
+                binding=bindings.get(service_id),
+            )
+        except ValueError as exc:
+            if preview and (
+                "requires Vault path" in str(exc)
+                or "is not a valid Vault policy" in str(exc)
+            ):
+                raise BindingGap(str(exc)) from None
+            raise
         rendered_templates[service_id] = template
     return rendered_templates
 

@@ -13,6 +13,7 @@ import subprocess
 import urllib.request
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +43,23 @@ STAGING_NIGHTLY_VERDICT_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
             "report_surface_proof",
             "macro_freshness",
             "market_data_freshness",
+            "model_key_health",
+            "research_cards",
+            "nightly_backtest",
+            "topt_baseline",
         ),
     ),
 }
+_STAGING_CRITICAL_VERDICT_PREFIXES = (
+    "question_coverage@",
+    "datahub_confidence_report@",
+)
+_STAGING_EXCLUDED_ROLLING_VERDICTS = frozenset({"job_run_health"})
+_DEFAULT_STAGING_VERDICT_MAX_AGE_HOURS = 36.0
+_EXTENDED_STAGING_VERDICT_MAX_AGE_HOURS = 144.0
+_EXTENDED_STAGING_VERDICT_NAMES = frozenset(
+    {"market_data_freshness", "nightly_backtest"}
+)
 
 
 def _canary_services_in_checkout(repo_root: Path | None = None) -> set[str]:
@@ -231,13 +246,41 @@ def _fetch_health_json(
         return int(resp.status), resp.read().decode("utf-8", errors="replace")
 
 
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return (
+        parsed.replace(tzinfo=timezone.utc)
+        if parsed.tzinfo is None
+        else parsed.astimezone(timezone.utc)
+    )
+
+
+def _staging_verdict_max_age_hours(entry: Mapping[str, Any], name: str) -> float:
+    raw = entry.get("max_age_hours")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+        return float(raw)
+    if name in _EXTENDED_STAGING_VERDICT_NAMES:
+        return _EXTENDED_STAGING_VERDICT_MAX_AGE_HOURS
+    return _DEFAULT_STAGING_VERDICT_MAX_AGE_HOURS
+
+
 def check_staging_nightly_verdicts(
     required_gates: Mapping[str, str],
     *,
     http_get: Callable[[str, float], tuple[int, str]] | None = None,
+    now: datetime | None = None,
 ) -> list[str]:
-    """Verify critical Staging ``nightly_verdicts`` for promoted target services (#2251)."""
+    """Verify Staging governed_pointers and critical data-plane verdicts (#2251, #2500)."""
     refusals: list[str] = []
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     for svc, (url, critical_checks) in STAGING_NIGHTLY_VERDICT_TARGETS.items():
         if svc not in required_gates and not any(
             k.startswith(f"{svc}:") for k in required_gates
@@ -260,8 +303,28 @@ def check_staging_nightly_verdicts(
                 f"staging nightly_verdicts {svc} {url} invalid JSON ({exc})"
             )
             continue
+        pointers = body.get("governed_pointers") if isinstance(body, dict) else None
+        if not isinstance(pointers, list) or not pointers:
+            refusals.append(
+                f"staging nightly_verdicts {svc} missing non-empty governed_pointers"
+            )
+            continue
+        bad_pointers = [
+            str(item.get("universe_id") or "unknown")
+            if isinstance(item, Mapping)
+            else "invalid"
+            for item in pointers
+            if not isinstance(item, Mapping)
+            or item.get("freshness") != "fresh"
+            or item.get("availability") != "available"
+        ]
+        if bad_pointers:
+            refusals.append(
+                f"staging nightly_verdicts {svc} unhealthy governed_pointers: {', '.join(bad_pointers)}"
+            )
+            continue
         entries = body.get("nightly_verdicts") if isinstance(body, dict) else None
-        if not isinstance(entries, list):
+        if not isinstance(entries, list) or not entries:
             refusals.append(
                 f"staging nightly_verdicts {svc} missing nightly_verdicts list"
             )
@@ -276,8 +339,50 @@ def check_staging_nightly_verdicts(
             entry = by_check.get(check_name)
             if entry is None:
                 failing.append(f"{check_name}=missing")
+                continue
+            ran_at = _parse_iso_utc(entry.get("ran_at"))
+            if ran_at is None or ran_at < current - timedelta(
+                hours=_staging_verdict_max_age_hours(entry, check_name)
+            ):
+                failing.append(f"{check_name}=stale")
             elif entry.get("ok") is not True:
                 failing.append(f"{check_name}=fail")
+        for prefix in _STAGING_CRITICAL_VERDICT_PREFIXES:
+            matched = [
+                (name, item)
+                for name, item in sorted(by_check.items())
+                if name.startswith(prefix)
+            ]
+            if not matched:
+                failing.append(f"{prefix}*=missing")
+                continue
+            for name, item in matched:
+                ran_at = _parse_iso_utc(item.get("ran_at"))
+                if ran_at is None or ran_at < current - timedelta(
+                    hours=_staging_verdict_max_age_hours(item, name)
+                ):
+                    failing.append(f"{name}=stale")
+                elif item.get("ok") is not True:
+                    failing.append(f"{name}=fail")
+        # Catch any other non-fact critical verdict present except the 7-day rolling window.
+        seen_names = set(critical_checks)
+        for name, item in sorted(by_check.items()):
+            if (
+                name in seen_names
+                or any(name.startswith(p) for p in _STAGING_CRITICAL_VERDICT_PREFIXES)
+                or name in _STAGING_EXCLUDED_ROLLING_VERDICTS
+            ):
+                continue
+            kind = str(item.get("kind") or "").strip().lower()
+            if kind == "fact":
+                continue
+            ran_at = _parse_iso_utc(item.get("ran_at"))
+            if ran_at is None or ran_at < current - timedelta(
+                hours=_staging_verdict_max_age_hours(item, name)
+            ):
+                failing.append(f"{name}=stale")
+            elif item.get("ok") is not True:
+                failing.append(f"{name}=fail")
         if failing:
             refusals.append(
                 f"staging nightly_verdicts {svc} failed: {', '.join(failing)}"

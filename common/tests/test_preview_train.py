@@ -477,3 +477,75 @@ def test_plan_yields_to_active_host_train_and_ignores_skipped_hook_slot(monkeypa
 
     monkeypatch.setattr(train, "get_json", hook_only_get_json)
     assert train.active_host_train_runs("o/infra2", "t", lambda *_: None) == []
+
+
+def test_candidates_prioritize_unrecorded_release_tag_over_tip() -> None:
+    commits = {
+        "truealpha/app": (
+            "o/ta",
+            _commits(("d", "11:30"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    done = {"a" * 40}
+    picked = train.candidates(
+        commits,
+        done.__contains__,
+        release_shas={"truealpha/app": {"c" * 40}},
+    )
+    assert len(picked) == 1
+    assert picked[0].sha == "c" * 40
+    assert picked[0].waiting_since.hour == 10
+
+
+def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
+    monkeypatch, tmp_path
+) -> None:
+    import io
+    import zipfile
+
+    findings_file = tmp_path / "findings.json"
+    monkeypatch.setenv("RECORDED_CHECK_FINDINGS", str(findings_file))
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {"truealpha/app": "o/ta"}
+    )
+    monkeypatch.setattr(
+        train,
+        "get_json",
+        lambda path, *a: _commits(("b", "11:00"), ("a", "10:00"))
+        if "/repos/o/ta/" in path
+        else {
+            "total_count": 1,
+            "artifacts": [
+                {
+                    "name": train.record_name("a" * 40),
+                    "expired": False,
+                    "created_at": "2026-12-16T10:05:00Z",
+                    "archive_download_url": "https://example.invalid/a.zip",
+                }
+            ],
+        },
+    )
+
+    def _zip_bytes(checks: list[dict[str, object]]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("record.json", json.dumps({"checks": checks}))
+        return buf.getvalue()
+
+    monkeypatch.setattr(
+        "common.deploy.stage_record_reader._download",
+        lambda *_a: _zip_bytes([{"name": "preview_gate", "ok": False, "detail": "failed"}]),
+    )
+    rc, findings = train.audit_tips("o/infra2", "t")
+    assert rc == 1
+    assert "preview-tip:truealpha/app" in findings
+    assert json.loads(findings_file.read_text(encoding="utf-8")) == findings
+
+    monkeypatch.setattr(
+        "common.deploy.stage_record_reader._download",
+        lambda *_a: _zip_bytes([{"name": "preview_gate", "ok": True, "detail": "ok"}]),
+    )
+    rc_ok, findings_ok = train.audit_tips("o/infra2", "t")
+    assert rc_ok == 0
+    assert findings_ok == {}
+    assert json.loads(findings_file.read_text(encoding="utf-8")) == {}

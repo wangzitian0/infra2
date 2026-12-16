@@ -754,15 +754,33 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
 
 
 def test_check_staging_nightly_verdicts_passes_when_critical_checks_ok() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+    fresh = (now - timedelta(hours=4)).isoformat()
     payload = json.dumps(
         {
             "ok": True,
+            "governed_pointers": [
+                {
+                    "universe_id": "topt",
+                    "freshness": "fresh",
+                    "availability": "available",
+                }
+            ],
             "nightly_verdicts": [
-                {"check": "output_invariants", "ok": True},
-                {"check": "report_surface_proof", "ok": True},
-                {"check": "macro_freshness", "ok": True},
-                {"check": "market_data_freshness", "ok": True},
-                {"check": "job_run_health", "ok": False},
+                {"check": "output_invariants", "ok": True, "ran_at": fresh},
+                {"check": "report_surface_proof", "ok": True, "ran_at": fresh},
+                {"check": "macro_freshness", "ok": True, "ran_at": fresh},
+                {"check": "market_data_freshness", "ok": True, "ran_at": fresh},
+                {"check": "model_key_health", "ok": True, "ran_at": fresh},
+                {"check": "research_cards", "ok": True, "ran_at": fresh},
+                {"check": "nightly_backtest", "ok": True, "ran_at": fresh},
+                {"check": "topt_baseline", "ok": True, "ran_at": fresh},
+                {"check": "question_coverage@topt", "ok": True, "ran_at": fresh},
+                {"check": "datahub_confidence_report@topt", "ok": True, "ran_at": fresh},
+                {"check": "job_run_health", "ok": False, "ran_at": fresh},
+                {"check": "theme_purity@topt", "kind": "fact", "ok": False, "ran_at": fresh},
             ],
         }
     )
@@ -774,7 +792,7 @@ def test_check_staging_nightly_verdicts_passes_when_critical_checks_ok() -> None
 
     assert (
         guard.check_staging_nightly_verdicts(
-            {"truealpha/app": "v0.1.0"}, http_get=fake_get
+            {"truealpha/app": "v0.1.0"}, http_get=fake_get, now=now
         )
         == []
     )
@@ -798,22 +816,55 @@ def test_check_staging_nightly_verdicts_skips_unrelated_services() -> None:
 
 
 def test_check_staging_nightly_verdicts_refuses_failing_missing_or_http_error() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+    fresh = (now - timedelta(hours=4)).isoformat()
+    stale = (now - timedelta(hours=48)).isoformat()
     bad_payload = json.dumps(
         {
+            "governed_pointers": [
+                {
+                    "universe_id": "topt",
+                    "freshness": "fresh",
+                    "availability": "available",
+                }
+            ],
             "nightly_verdicts": [
-                {"check": "output_invariants", "ok": False},
-                {"check": "report_surface_proof", "ok": True},
-                {"check": "macro_freshness", "ok": True},
-            ]
+                {"check": "output_invariants", "ok": False, "ran_at": fresh},
+                {"check": "report_surface_proof", "ok": True, "ran_at": fresh},
+                {"check": "macro_freshness", "ok": True, "ran_at": stale},
+                {"check": "research_cards", "ok": False, "ran_at": fresh},
+            ],
         }
     )
     refusals = guard.check_staging_nightly_verdicts(
         {"truealpha/app:staging_gate": "v0.1.0"},
         http_get=lambda _u, _t: (200, bad_payload),
+        now=now,
     )
     assert len(refusals) == 1
     assert "output_invariants=fail" in refusals[0]
+    assert "macro_freshness=stale" in refusals[0]
+    assert "research_cards=fail" in refusals[0]
     assert "market_data_freshness=missing" in refusals[0]
+    assert "question_coverage@*=missing" in refusals[0]
+
+    stale_pointer_payload = json.dumps(
+        {
+            "governed_pointers": [
+                {"universe_id": "topt", "freshness": "stale", "availability": "available"}
+            ],
+            "nightly_verdicts": [{"check": "output_invariants", "ok": True, "ran_at": fresh}],
+        }
+    )
+    ptr_refusals = guard.check_staging_nightly_verdicts(
+        {"truealpha/app": "v0.1.0"},
+        http_get=lambda _u, _t: (200, stale_pointer_payload),
+        now=now,
+    )
+    assert len(ptr_refusals) == 1
+    assert "governed_pointers" in ptr_refusals[0]
 
     http_refusals = guard.check_staging_nightly_verdicts(
         {"truealpha/app": "v0.1.0"},
