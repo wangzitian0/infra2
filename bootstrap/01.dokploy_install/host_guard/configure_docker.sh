@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate and install infra2's Docker defaults without restarting the daemon.
+# Validate and install infra2's Docker defaults for Swarm-compatible log rotation.
 set -euo pipefail
 
 case "${1:---check}" in
@@ -28,7 +28,8 @@ if not isinstance(opts, dict):
     raise SystemExit("existing Docker log-opts must be a JSON object")
 current["log-opts"] = {**opts, **desired["log-opts"]}
 current["log-driver"] = desired["log-driver"]
-current["live-restore"] = desired["live-restore"]
+# Dokploy runs Docker Swarm mode, where `--live-restore` aborts dockerd startup on reboot.
+current.pop("live-restore", None)
 output.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
 PY
 
@@ -47,15 +48,24 @@ if [[ -f "${TARGET}" ]]; then
   BACKUP="${TARGET}.infra2-backup-$(date -u +%Y%m%dT%H%M%SZ)"
   cp -p "${TARGET}" "${BACKUP}"
 fi
+_apply_docker_config() {
+  if systemctl is-active --quiet docker; then
+    systemctl reload docker
+  else
+    systemctl reset-failed docker.socket docker.service 2>/dev/null || true
+    systemctl start docker
+  fi
+}
+
 install -m 0644 "${CANDIDATE}" "${TARGET}"
-if ! systemctl reload docker || [[ "$(docker info --format '{{.LiveRestoreEnabled}}')" != "true" ]]; then
-  echo "Docker reload or live-restore verification failed; restoring prior config" >&2
+if ! _apply_docker_config || [[ "$(docker info --format '{{.LiveRestoreEnabled}}')" != "false" ]]; then
+  echo "Docker apply or non-live-restore Swarm check failed; restoring prior config" >&2
   if [[ -n "${BACKUP}" ]]; then
     cp -p "${BACKUP}" "${TARGET}"
   else
     rm -f "${TARGET}"
   fi
-  systemctl reload docker || true
+  _apply_docker_config || true
   exit 1
 fi
-echo "Docker daemon reloaded; live-restore is enabled. New-container log limits require a separate creation probe."
+echo "Docker daemon applied; live-restore is disabled (Swarm-safe). New-container log limits require a separate creation probe."

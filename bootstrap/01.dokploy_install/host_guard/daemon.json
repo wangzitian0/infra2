@@ -3,6 +3,5 @@
   "log-opts": {
     "max-size": "50m",
     "max-file": "3"
-  },
-  "live-restore": true
+  }
 }

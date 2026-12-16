@@ -292,7 +292,13 @@ def test_docker_config_check_preserves_unrelated_settings(
 ) -> None:
     current = tmp_path / "daemon.json"
     current.write_text(
-        json.dumps({"data-root": "/data/docker", "log-opts": {"labels": "team"}}),
+        json.dumps(
+            {
+                "data-root": "/data/docker",
+                "live-restore": True,
+                "log-opts": {"labels": "team"},
+            }
+        ),
         encoding="utf-8",
     )
     guard_host["INFRA2_DAEMON_JSON"] = str(current)
@@ -310,6 +316,7 @@ def test_docker_config_check_preserves_unrelated_settings(
     assert result.returncode == 0, result.stderr
     assert json.loads(current.read_text(encoding="utf-8")) == {
         "data-root": "/data/docker",
+        "live-restore": True,
         "log-opts": {"labels": "team"},
     }
     candidate = json.loads(
@@ -317,7 +324,6 @@ def test_docker_config_check_preserves_unrelated_settings(
     )
     assert candidate == {
         "data-root": "/data/docker",
-        "live-restore": True,
         "log-driver": "json-file",
         "log-opts": {"labels": "team", "max-size": "50m", "max-file": "3"},
     }
