@@ -61,7 +61,6 @@ services:
       # Was defaulted by the hand-written secrets.ctmpl; the generated template renders
       # only human / runtime values, so the deployment states these here.
       ENVIRONMENT: ${ENV}
-      NODE_ENV: production
       # Preview walk accounts (passed via --walk-env); empty in fixed staging/prod.
       TA_EMAIL: ${TA_EMAIL:-}
       TA_MEMBER_EMAIL: ${TA_MEMBER_EMAIL:-}
@@ -135,8 +134,6 @@ services:
       # The app-web origin resolver reads it (truealpha v0.2.132); no fixed host.
       LLM_SERVICE_URL: http://truealpha-llm${ENV_SUFFIX}:8000
       NODE_ENV: production
-      # Kept for stack-level 10.app/env.manifest.json injected contract parity; only llm uses S3.
-      S3_ENDPOINT: ${S3_ENDPOINT:-http://platform-s3${ENV_SUFFIX}:9000}
       HOSTNAME: 0.0.0.0
       PORT: "3000"
     healthcheck:

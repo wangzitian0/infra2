@@ -172,7 +172,7 @@ def test_source_identity_is_release_recomputable_without_vault(monkeypatch):
     source = deployer.source_config_env_base(environment)
 
     assert source["TA_POSTGRES_PORT"] == "15433"
-    assert source["TA_MINIO_S3_PORT"] == "19001"
+    assert source["TA_S3_PORT"] == "19001"
     assert "DAGSTER_WEBSERVER_PORT" not in source
     assert deployer.runtime_only_config_keys
     assert not deployer.runtime_only_config_keys.intersection(source)
@@ -219,7 +219,7 @@ def test_the_dialled_s3_port_matches_the_one_minio_publishes():
     stayed broken after the publish landed.
     """
     published = _load_s3_deploy_module().S3Deployer._S3_HOST_PORTS
-    dialled = _load_deploy_module().DataEngineDeployer._MINIO_S3_PORTS
+    dialled = _load_deploy_module().DataEngineDeployer._S3_PORTS
     assert set(published) == set(dialled)
     for env, addr in published.items():
         assert addr.endswith(":" + dialled[env]), (
@@ -341,7 +341,7 @@ def test_s3_endpoint_is_derived_not_taken_from_vault():
         "S3_ENDPOINT must not come from Vault"
     )
     compose = (SERVICE_DIR / "compose.yaml").read_text()
-    assert "S3_ENDPOINT: http://127.0.0.1:${TA_MINIO_S3_PORT}" in compose
+    assert "S3_ENDPOINT: http://127.0.0.1:${TA_S3_PORT}" in compose
     assert (
         "S3_ENDPOINT"
         not in _load_deploy_module().DataEngineDeployer._REQUIRED_SECRET_KEYS
@@ -846,9 +846,28 @@ def test_truealpha_compose_services_provide_every_injected_contract_variable():
     for contract_path, compose_path, template_text, roles in checks:
         contract_data = json.loads(contract_path.read_text(encoding="utf-8"))
         compose_data = {"services": compose_services(compose_path)}
-        missing = _missing_injected_contract_vars(
-            contract_data, compose_data, roles, template_text
-        )
+        if contract_path.parent.name == "10.app":
+            # web is zero-S3 (`x-capabilities.s3` lives exclusively on llm); only llm receives S3_ENDPOINT.
+            missing = _missing_injected_contract_vars(
+                contract_data, compose_data, ("llm",), template_text
+            )
+            web_contract = {
+                **contract_data,
+                "fields": [
+                    f
+                    for f in contract_data.get("fields", ())
+                    if f.get("env") != "S3_ENDPOINT"
+                ],
+            }
+            missing.update(
+                _missing_injected_contract_vars(
+                    web_contract, compose_data, ("web",), template_text
+                )
+            )
+        else:
+            missing = _missing_injected_contract_vars(
+                contract_data, compose_data, roles, template_text
+            )
         assert not missing, (
             f"{compose_path.relative_to(ROOT)} and its Vault template miss injected "
             f"contract vars from {contract_path.relative_to(ROOT)}: {missing}"

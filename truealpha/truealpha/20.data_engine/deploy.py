@@ -114,12 +114,12 @@ class DataEngineDeployer(Deployer):
     )
 
     _POSTGRES_PORTS = {"staging": "15432", "production": "15433"}
-    # MinIO's S3 host-loopback publish (platform/03.minio `_S3_HOST_PORTS`, #602).
+    # Platform S3's host-loopback publish (platform/03.s3 `_S3_HOST_PORTS`, #602).
     # This service runs `network_mode: host` for OpenD, so it reaches platform
     # services only through the host loopback, never the dokploy overlay. Mirrored
     # rather than imported: the two stacks deploy independently, and a shared
     # constant would imply an ordering that does not exist. A test asserts they agree.
-    _MINIO_S3_PORTS = {"staging": "19000", "production": "19001"}
+    _S3_PORTS = {"staging": "19000", "production": "19001"}
     # S3_ENDPOINT is deliberately absent: the template does not read it (#637, #1279).
     # SEC_USER_AGENT is optional: the template renders it from the data_engine path when
     # the key is present. Requiring a Vault key nothing consumes is worse than
@@ -308,7 +308,7 @@ class DataEngineDeployer(Deployer):
     def _release_recomputable_env(cls, environment: str) -> dict[str, str]:
         return {
             "TA_POSTGRES_PORT": cls._POSTGRES_PORTS.get(environment, "0"),
-            "TA_MINIO_S3_PORT": cls._MINIO_S3_PORTS.get(environment, "0"),
+            "TA_S3_PORT": cls._S3_PORTS.get(environment, "0"),
             # truealpha#854: the moomoo origins soaked on staging and were proven on a
             # manual forced TOPT tick there (2026-09-16 11:08Z, truealpha#874). Production
             # turns them on through this reviewed change (part of CONFIGURATION_SHA256: a
