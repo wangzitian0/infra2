@@ -251,7 +251,6 @@ services:
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       NEXT_PUBLIC_GIT_SHA: ${GIT_COMMIT_SHA:-unknown}
-      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
       start_period: 30s
