@@ -41,7 +41,7 @@ repositories:
           staging: https://todo-v4-15-staging.zitian.party/api/health
           production: https://todo-v4-15.zitian.party/api/health
       todo_v4_16/app:
-        release_tag: v4.16.8
+        release_tag: v4.16.6
         health:
           staging: https://todo-v4-16-staging.zitian.party/api/health
           production: https://todo-v4-16.zitian.party/api/health
