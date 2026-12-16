@@ -187,10 +187,63 @@ def test_sidecar_deletes_env_and_fails_closed_on_400_or_403_approle_error(
     assert not stamp_file.exists()
 
 
+def _extract_hcl_command_elements(hcl: str) -> list[str]:
+    """Parse HCL double-quoted strings inside `command = [...]` strictly (no unescaped inner quotes)."""
+    match = re.search(r"command\s*=\s*\[(.*?)\]", hcl, re.S)
+    assert match is not None, f"missing command = [...] in HCL:\n{hcl}"
+    body = match.group(1)
+    idx = 0
+    items: list[str] = []
+    while idx < len(body):
+        while idx < len(body) and body[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= len(body):
+            break
+        assert body[idx] == '"', (
+            f"expected '\"' at offset {idx} of command list: {body!r}"
+        )
+        idx += 1
+        chars: list[str] = []
+        while idx < len(body):
+            ch = body[idx]
+            if ch == "\\":
+                assert idx + 1 < len(body), (
+                    f"trailing backslash in HCL string: {body!r}"
+                )
+                chars.append(body[idx + 1])
+                idx += 2
+                continue
+            if ch == '"':
+                idx += 1
+                break
+            chars.append(ch)
+            idx += 1
+        else:
+            raise AssertionError(f"unterminated HCL string in command list: {body!r}")
+        while idx < len(body) and body[idx] in " \t\r\n":
+            idx += 1
+        assert idx == len(body) or body[idx] == ",", (
+            f"unexpected trailing characters after HCL string at offset {idx}: {body[idx:]!r}"
+        )
+        items.append("".join(chars))
+    assert items, f"empty command list in HCL:\n{hcl}"
+    return items
+
+
+def test_vault_agent_hcl_command_quotes_are_valid_hcl() -> None:
+    doc = _compiled_vault_stack()
+    hcl = doc["services"]["vault-agent"]["environment"]["VAULT_AGENT_HCL"].replace(
+        "$$", "$"
+    )
+    elements = _extract_hcl_command_elements(hcl)
+    assert elements[:2] == ["sh", "-c"]
+    assert '"$VAULT_EXPECTED_STAMP"' in elements[2]
+
+
 def test_sidecar_atomic_write_and_healthcheck_enforce_expected_stamp(
     tmp_path: Path,
 ) -> None:
-    # Fake vault agent: renders destination .env.tmp and runs the HCL exec command.
+    # Fake vault agent: renders destination .env.tmp and runs the strictly parsed HCL exec command.
     fake_vault = """#!/bin/sh
 set -e
 cfg=""
@@ -201,8 +254,40 @@ for arg in "$@"; do
 done
 dest=$(sed -n 's/.*destination *= *"\\([^"]*\\)".*/\\1/p' "$cfg")
 printf 'API_KEY=fresh\\n' > "$dest"
-cmd=$(sed -n 's/.*command *= *\\["sh", "-c", "\\(.*\\)"\\]/\\1/p' "$cfg" | sed 's/\\\\"/"/g')
-sh -c "$cmd"
+python3 - "$cfg" <<'PY'
+import re, subprocess, sys
+from pathlib import Path
+hcl = Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r"command\\s*=\\s*\\[(.*?)\\]", hcl, re.S)
+assert m, f"missing command in {hcl}"
+body = m.group(1)
+i = 0
+args = []
+while i < len(body):
+    while i < len(body) and body[i] in " \\t\\r\\n,":
+        i += 1
+    if i >= len(body):
+        break
+    assert body[i] == '"', f"invalid HCL token at {i}: {body[i:]!r}"
+    i += 1
+    buf = []
+    while i < len(body):
+        c = body[i]
+        if c == "\\\\":
+            buf.append(body[i + 1])
+            i += 2
+        elif c == '"':
+            i += 1
+            break
+        else:
+            buf.append(c)
+            i += 1
+    while i < len(body) and body[i] in " \\t\\r\\n":
+        i += 1
+    assert i == len(body) or body[i] == ",", f"unescaped inner quote near {body[i:]!r}"
+    args.append("".join(buf))
+subprocess.run(args, check=True)
+PY
 exit 0
 """
     root, proc_env, script = _setup_sandbox(tmp_path, fake_vault)
