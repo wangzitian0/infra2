@@ -11,6 +11,8 @@ x-infra2:
 services:
   redis:
     mem_limit: 1g
+    cpus: 1.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     image: redis:alpine
     container_name: platform-redis${ENV_SUFFIX}
     restart: always

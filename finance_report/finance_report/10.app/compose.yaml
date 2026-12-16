@@ -60,6 +60,7 @@ services:
     restart: always
     # ops.standards §5: fixed memory ceiling per service.
     mem_limit: 768m
+    cpus: 1.5
     cpu_shares: ${TIER_CPU_SHARES:-1024}
     logging:
       driver: json-file
@@ -140,6 +141,7 @@ services:
     restart: always
     # Observed 540 MiB RSS+Swap working set during prefect.engine flow execution (2026-10-27).
     mem_limit: 1g
+    cpus: 1.5
     cpu_shares: ${TIER_CPU_SHARES:-1024}
     logging:
       driver: json-file
@@ -199,6 +201,7 @@ services:
     container_name: finance_report-frontend${ENV_SUFFIX}
     restart: always
     mem_limit: 768m
+    cpus: 1.0
     cpu_shares: ${TIER_CPU_SHARES:-1024}
     logging:
       driver: json-file
@@ -248,7 +251,6 @@ services:
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       NEXT_PUBLIC_GIT_SHA: ${GIT_COMMIT_SHA:-unknown}
-      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
       start_period: 30s

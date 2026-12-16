@@ -11,6 +11,8 @@ x-infra2:
 services:
   redis:
     mem_limit: 1g
+    cpus: 1.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     image: redis:alpine
     container_name: finance_report-redis${ENV_SUFFIX}
     # x-vault waits for /secrets/.env, exports it, then runs this command. PASSWORD comes

@@ -36,6 +36,8 @@ services:
     # own max_server_memory_usage (2 GiB, in op-config.xml below) so CH rejects an
     # oversized query/merge before the kernel OOM-kills the container (or a neighbor).
     mem_limit: 2560m
+    cpus: 2.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     # The three ClickHouse files are inline: a raw Dokploy stack has no checkout to
     # bind-mount from (#1822). The wrapper writes each file, then runs the image
     # entrypoint with no arguments, as the image default does. The image entrypoint
@@ -162,6 +164,8 @@ services:
     container_name: platform-openpanel-api${ENV_SUFFIX}
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     depends_on:
       vault-agent:
         condition: service_healthy
@@ -231,9 +235,11 @@ services:
     container_name: platform-openpanel-dashboard${ENV_SUFFIX}
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     depends_on:
       vault-agent:
-        condition: service_started
+        condition: service_healthy
       op-api:
         condition: service_healthy
     x-vault: {}
@@ -270,9 +276,11 @@ services:
     container_name: platform-openpanel-worker${ENV_SUFFIX}
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
+    cpu_shares: ${TIER_CPU_SHARES:-1024}
     depends_on:
       vault-agent:
-        condition: service_started
+        condition: service_healthy
       op-api:
         condition: service_healthy
     x-vault: {}

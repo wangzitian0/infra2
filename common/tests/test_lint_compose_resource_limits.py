@@ -217,3 +217,57 @@ def test_openpanel_capability_uses_infra_domain(monkeypatch):
         env["OPENPANEL_SCRIPT_URL"]
         == "${OPENPANEL_SCRIPT_URL:-https://openpanel.infra.example/op1.js}"
     )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["0", '"0"', '""', "null", '"unlimited"', "false", "-1", "${OTHER_VAR:-0}"],
+)
+def test_a_value_that_does_not_cap_cpu_is_not_a_cpu_ceiling(tmp_path, value):
+    path = _write(
+        tmp_path,
+        f"services:\n  app:\n    image: nginx\n    mem_limit: 256m\n    cpus: {value}\n",
+    )
+    report = inspect_compose(path)
+    assert list(report.cpu_unlimited_services) == ["app"], value
+    assert not report.is_valid
+
+
+@pytest.mark.parametrize("value", ["0.5", '"1.5"', "2", "${TIER_CPU_LIMIT:-0}"])
+def test_a_real_cpu_quota_or_tier_limit_is_a_cpu_ceiling(tmp_path, value):
+    path = _write(
+        tmp_path,
+        f"services:\n  app:\n    image: nginx\n    mem_limit: 256m\n    cpus: {value}\n",
+    )
+    report = inspect_compose(path)
+    assert list(report.cpu_unlimited_services) == [], value
+    assert report.is_valid
+
+
+def test_deploy_resources_cpus_does_not_satisfy_top_level_cpu_ceiling(tmp_path):
+    path = _write(
+        tmp_path,
+        "services:\n  app:\n    image: nginx\n    mem_limit: 256m\n"
+        "    deploy:\n      resources:\n        limits:\n          cpus: '1.0'\n",
+    )
+    assert list(inspect_compose(path).cpu_unlimited_services) == ["app"]
+
+
+def test_every_tracked_compose_service_declares_explicit_cpu_limits():
+    tracked = lint._tracked_composes()
+    assert len(tracked) >= 22
+    for rel in tracked:
+        report = inspect_compose(lint.ROOT / rel)
+        assert list(report.cpu_unlimited_services) == [], rel
+    assert lint.main() == 0
+
+
+def test_lint_rejects_a_compose_missing_cpu_limits(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "svc" / "compose.yaml"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("services:\n  app:\n    image: nginx\n    mem_limit: 256m\n")
+    monkeypatch.setattr(lint, "ROOT", tmp_path)
+    monkeypatch.setattr(lint, "BASELINE_PATH", lint.BASELINE_PATH)
+    monkeypatch.setattr(lint, "_tracked_composes", lambda: ["svc/compose.yaml"])
+    assert lint.main() == 1
+    assert "svc/compose.yaml::app" in capsys.readouterr().out

@@ -298,10 +298,36 @@ def find_state(api: StateApi, job: str, trusted: frozenset[str]) -> Lookup:
     if not mine:
         return Lookup(ABSENT)
     numbers = tuple(issue["number"] for issue in mine)
-    state = parse_marker(str(mine[0].get("body") or ""), job)
-    if state is None:
-        return Lookup(CORRUPT, numbers, detail=f"#{numbers[0]} has no readable marker")
-    return Lookup(FOUND, numbers, state)
+    states: list[State] = []
+    for issue, number in zip(mine, numbers, strict=True):
+        parsed = parse_marker(str(issue.get("body") or ""), job)
+        if parsed is None:
+            return Lookup(CORRUPT, numbers, detail=f"#{number} has no readable marker")
+        states.append(parsed)
+    if len(states) == 1:
+        return Lookup(FOUND, numbers, states[0])
+    merged_keys = tuple(sorted({key for st in states for key in st.keys}))
+    same_keys = all(st.keys == states[0].keys for st in states)
+    merged_fp = states[0].fingerprint if same_keys else fingerprint(job, merged_keys)
+    merged_total = (
+        max(st.total for st in states)
+        if same_keys
+        else max(
+            len(merged_keys),
+            sum(st.total for st in states)
+            if any(st.total > len(st.keys) for st in states)
+            else len(merged_keys),
+        )
+    )
+    merged_state = State(
+        merged_fp,
+        merged_keys[:MAX_STORED_KEYS],
+        min(st.since for st in states),
+        min(st.incident_since for st in states),
+        merged_total,
+        next((st.run for st in reversed(states) if st.run), ""),
+    )
+    return Lookup(FOUND, numbers, merged_state)
 
 
 # --- the decision ------------------------------------------------------------------------
@@ -383,7 +409,7 @@ def decide(
                 "no confirmed finding, but the run did not prove there are none: "
                 "recorded state kept",
             )
-        if lookup.kind in (FOUND, CORRUPT):
+        if lookup.kind == FOUND:
             if mode == OPEN_ONLY:
                 return Decision(
                     NONE, "open-only run (drill or branch dispatch) never resolves"
@@ -409,6 +435,11 @@ def decide(
                 )
             removed = lookup.state.keys if lookup.state else ()
             return Decision(RESOLVED, "every paged finding is gone", removed=removed)
+        if lookup.kind == CORRUPT:
+            return Decision(
+                NONE,
+                f"recorded state is unreadable ({lookup.detail}): keeping open",
+            )
         return Decision(NONE, "nothing is red and no page is outstanding")
     if lookup.kind == UNREADABLE:
         return Decision(
@@ -558,6 +589,40 @@ def state_body(
     return "\n".join(lines)
 
 
+def _consolidate_duplicates(
+    api: StateApi,
+    job: str,
+    primary_number: int,
+    duplicate_numbers: Sequence[int],
+    *,
+    run_url: str,
+) -> None:
+    """Clear and close trailing duplicate state issues after updating ``primary_number``."""
+    if not duplicate_numbers:
+        return
+    note = (
+        f"Consolidated into #{primary_number} by page_dedup "
+        f"({run_url or 'no run URL'})."
+    )
+    cleared = "\n".join([note, "", encode_cleared_marker(job)])
+    failures: list[str] = []
+    for dup in duplicate_numbers:
+        api.update_body(dup, cleared)
+        for step, call in (
+            ("comment", lambda n=dup: api.comment(n, note)),
+            ("close", lambda n=dup: api.close(n)),
+        ):
+            try:
+                call()
+            except Exception as exc:  # noqa: BLE001 - cleared already; keep going.
+                failures.append(f"#{dup} {step}: {type(exc).__name__}: {exc}")
+        print(
+            f"page dedup: consolidated #{dup} into #{primary_number} ({state_title(job)})"
+        )
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+
 def _record(
     api: StateApi,
     job: str,
@@ -584,8 +649,14 @@ def _record(
     body = state_body(job, label, state, identity, run_url)
     if lookup.numbers:
         number = lookup.numbers[0]
+        duplicates = lookup.numbers[1:]
         api.update_body(number, body)
-        api.comment(number, _change_comment(decision, identity, run_url))
+        comment_body = _change_comment(decision, identity, run_url)
+        if duplicates:
+            dup_list = ", ".join(f"#{dup}" for dup in duplicates)
+            comment_body += f"\n- consolidated duplicates: {dup_list}"
+        api.comment(number, comment_body)
+        _consolidate_duplicates(api, job, number, duplicates, run_url=run_url)
         print(f"page dedup: updated #{number} ({state_title(job)})")
     else:
         number = api.create(state_title(job), body, ISSUE_LABELS)
@@ -614,12 +685,19 @@ def _narrow(
         old.run,
     )
     number = lookup.numbers[0]
+    duplicates = lookup.numbers[1:]
     api.update_body(number, state_body(job, label, state, identity, run_url))
+    dup_note = (
+        f" Consolidated duplicates: {', '.join(f'#{d}' for d in duplicates)}."
+        if duplicates
+        else ""
+    )
     api.comment(
         number,
         f"Recovered, no longer recorded: {', '.join(f'`{k}`' for k in decision.removed)}. "
-        f"Still red: {len(identity.keys)}. Run: {run_url or '(no run URL)'}",
+        f"Still red: {len(identity.keys)}.{dup_note} Run: {run_url or '(no run URL)'}",
     )
+    _consolidate_duplicates(api, job, number, duplicates, run_url=run_url)
     print(f"page dedup: narrowed #{number} ({state_title(job)})")
 
 
