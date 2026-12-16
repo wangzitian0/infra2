@@ -570,28 +570,36 @@ def _sync_token_violations(workflow: dict) -> list[str]:
             "sync_args invocation must override GITHUB_TOKEN and GH_TOKEN with SYNC_PR_TOKEN"
         )
     op = workflow["jobs"]["operation"]
-    marker_step = next(
-        (
-            s
-            for s in op["steps"]
-            if s.get("name") == "Record production marker and stage records"
-        ),
-        None,
+    step_names = [str(s.get("name") or "") for s in op["steps"]]
+    allowed_bot_token_steps = (
+        "Verify production marker push permission",
+        "Record production marker and stage records",
     )
+    for step_name in allowed_bot_token_steps:
+        step = next((s for s in op["steps"] if s.get("name") == step_name), None)
+        if (
+            step is None
+            or (step.get("env") or {}).get("INFRA2_RELEASE_BOT_TOKEN")
+            != "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+        ):
+            found.append(
+                f"operation step {step_name!r} must read INFRA2_RELEASE_BOT_TOKEN (#2294, #2464)"
+            )
     if (
-        marker_step is None
-        or (marker_step.get("env") or {}).get("INFRA2_RELEASE_BOT_TOKEN")
-        != "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+        "Verify production marker push permission" in step_names
+        and "Operation phase" in step_names
+        and step_names.index("Verify production marker push permission")
+        >= step_names.index("Operation phase")
     ):
-        found.append("operation marker step must read INFRA2_RELEASE_BOT_TOKEN (#2294)")
+        found.append(
+            "Verify production marker push permission must precede Operation phase"
+        )
     other_op_steps = [
-        s
-        for s in op["steps"]
-        if s.get("name") != "Record production marker and stage records"
+        s for s in op["steps"] if s.get("name") not in allowed_bot_token_steps
     ]
     if "INFRA2_RELEASE_BOT_TOKEN" in yaml.safe_dump(other_op_steps):
         found.append(
-            "operation steps other than marker step must not read INFRA2_RELEASE_BOT_TOKEN"
+            "operation steps other than marker steps must not read INFRA2_RELEASE_BOT_TOKEN"
         )
     return found
 

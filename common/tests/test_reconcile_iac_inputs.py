@@ -3468,7 +3468,7 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
     ] == [
-        ("pre", ["provenance", "public_edge", "app_pins"]),
+        ("pre", ["provenance", "public_edge", "app_pins", "observability_dry_run"]),
         ("operation", ["hook_env"]),
     ]
 
@@ -5866,12 +5866,12 @@ def test_marker_written_only_after_prod_gate_passes(
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
     assert main(_TRAIN_ARGV) == 0
     assert order == ["deploy", gate, "marker"]
-    # 4. the post phase alone for a production run is refused: no marker, no hook
+    # 4. explicit --phase post --promote-prod replays read-only prod_gate without deploy or marker
     order = _train_stubs(monkeypatch, tmp_path / "d")
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
-    with pytest.raises(SystemExit, match="production post runs inside operation"):
-        main(["--phase", "post", *_TRAIN_ARGV])
-    assert order == []
+    assert main(["--phase", "post", *_TRAIN_ARGV]) == 0
+    assert "hooks:prod_gate" in order
+    assert "deploy" not in order and "marker" not in order
     # 5. a failed prod_gate: the marker is NOT written (#1563)
     order = _train_stubs(monkeypatch, tmp_path / "e")
     monkeypatch.setattr(
@@ -6150,10 +6150,10 @@ def test_each_phase_writes_its_own_stage_record_for_the_alert_job(
     monkeypatch.undo()
     order = _train_stubs(monkeypatch, tmp_path / "g")
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
-    # a production run has no post phase: `operation` ran `prod_gate`
-    with pytest.raises(SystemExit, match="production post runs inside operation"):
-        main(["--phase", "post", *_TRAIN_ARGV])
-    assert order == [] and not (tmp_path / "g" / "records").exists()
+    # explicit `--phase post --promote-prod` replays read-only `prod_gate` without deploy or marker
+    assert main(["--phase", "post", *_TRAIN_ARGV]) == 0
+    assert "hooks:prod_gate" in order
+    assert "deploy" not in order and "marker" not in order
 
 
 def _tagged_repo(tmp_path: Path, tags: list[str], markers: list[str]) -> Path:
@@ -8272,3 +8272,42 @@ def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
         reconcile.assert_app_preview_verified(
             [("finance_report/app", "v0.3.50")], repo_root=tmp_path
         )
+
+
+def test_observability_dry_run_rejects_malformed_dashboard_in_pre(
+    tmp_path: Path,
+) -> None:
+    """#2464: _assert_observability_dry_run catches broken dashboard JSON before deploy."""
+    from common.observability_dashboards import ObservabilityDefinitionError
+
+    bad_dash = (
+        tmp_path
+        / "finance_report"
+        / "finance_report"
+        / "observability"
+        / "dashboard.json"
+    )
+    bad_dash.parent.mkdir(parents=True)
+    bad_dash.write_text('{"title": "broken", "version": "v4"}', encoding="utf-8")
+    with pytest.raises(ObservabilityDefinitionError):
+        reconcile._assert_observability_dry_run(tmp_path)
+
+
+def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs_trigger() -> (
+    None
+):
+    """#2464: Operation job verifies release tag push permission before Operation phase cleanly
+    (without exposing INFRA2_RELEASE_BOT_TOKEN to Operation phase), deploy.py triggers SigNoz,
+    and apply-alerts prunes."""
+    workflow_text = WORKFLOW.read_text(encoding="utf-8")
+    op_steps = yaml.safe_load(workflow_text)["jobs"]["operation"]["steps"]
+    step_names = [s.get("name") for s in op_steps]
+    verify_idx = step_names.index("Verify production marker push permission")
+    op_idx = step_names.index("Operation phase")
+    assert verify_idx < op_idx
+    verify_step = op_steps[verify_idx]
+    assert "INFRA2_RELEASE_BOT_TOKEN" in verify_step["env"]
+    assert "push --dry-run origin" in verify_step["run"]
+    assert "INFRA2_RELEASE_BOT_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
+    assert "|*/*/10.app/deploy.py|" in workflow_text
+    assert "fr-observability.shared.apply-alerts --prune" in workflow_text

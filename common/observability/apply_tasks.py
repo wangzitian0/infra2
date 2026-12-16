@@ -13,6 +13,7 @@ passes it in, because a domain package must not import a flat module
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from types import ModuleType
@@ -20,6 +21,7 @@ from typing import Callable
 from urllib.parse import quote
 
 from common.alerting import AlertingError
+from common.core._sdk_wire import canonical_json_bytes
 
 # Residue left by the alert-rule canary (tools/signoz_alert_rule_probe.py) is also ours.
 _CANARY_RULE_PREFIX = "CanarySigNozPromqlPayload-"
@@ -124,6 +126,7 @@ def _apply_dashboard_file(catalog, c, path, delete_duplicates):
     """
     from invoke.exceptions import Exit
 
+    from common.alerting import _iter_signoz_items
     from common.console import error, info, success, warning
 
     alerting = _alerting_shared()
@@ -141,6 +144,22 @@ def _apply_dashboard_file(catalog, c, path, delete_duplicates):
     target, duplicates = (stored[0], stored[1:]) if stored else (None, [])
 
     if target:
+        stored_rows = [
+            item
+            for item in _iter_signoz_items(
+                listed.get("data"), collection_keys=("dashboards",)
+            )
+            if isinstance(item, dict)
+            and str(item.get("id") or item.get("uuid") or "") == target.id
+        ]
+        if (
+            not duplicates
+            and not target.legacy
+            and stored_rows
+            and stored_rows[0].get("data") == payload
+        ):
+            success(f"SigNoz dashboard unchanged: {title}")
+            return True
         result = alerting._signoz_request(
             c,
             method="PUT",
@@ -252,7 +271,11 @@ def make_observability_tasks(
         from invoke.exceptions import Exit
 
         from common.console import error, info, success
-        from common.alerting import find_signoz_rule_id, _iter_signoz_items
+        from common.alerting import (
+            _iter_signoz_items,
+            find_signoz_rule_id,
+            signoz_rule_channel_problems,
+        )
 
         alerting = _alerting_shared()
         definitions = catalog.load_alert_definitions()
@@ -280,7 +303,12 @@ def make_observability_tasks(
                 payload = catalog.require_rule_channel(
                     definition.to_signoz_payload([channel_name]), channel_name
                 )
-                payload.setdefault("labels", {})["source"] = managed_alert_source
+                labels = payload.setdefault("labels", {})
+                labels["source"] = managed_alert_source
+                labels.pop("infra2_payload_sha256", None)
+                labels["infra2_payload_sha256"] = hashlib.sha256(
+                    canonical_json_bytes(payload)
+                ).hexdigest()
                 rendered.append((definition.alert_name, payload))
         except (AlertingError, catalog.ObservabilityDefinitionError) as exc:
             error("Cannot render the alert catalog; nothing was changed", str(exc))
@@ -316,6 +344,28 @@ def make_observability_tasks(
                     + ", ".join(name for name, _ in rendered[position:])
                 )
                 break
+            matching = [
+                rule
+                for rule in _iter_signoz_items(
+                    existing_rules, collection_keys=("rules", "items")
+                )
+                if isinstance(rule, dict)
+                and alert_name in (rule.get("alert"), rule.get("name"))
+            ]
+            expected_sha = str(
+                (payload.get("labels") or {}).get("infra2_payload_sha256") or ""
+            )
+            if (
+                len(matching) == 1
+                and not matching[0].get("disabled")
+                and (matching[0].get("labels") or {}).get("source")
+                == managed_alert_source
+                and (matching[0].get("labels") or {}).get("infra2_payload_sha256")
+                == expected_sha
+                and not signoz_rule_channel_problems(matching[0], channel_name)
+            ):
+                success(f"SigNoz alert rule unchanged: {alert_name}")
+                continue
             existing_id = find_signoz_rule_id(existing_rules, alert_name)
             if existing_id and not _delete_signoz_rule(alerting, c, str(existing_id)):
                 all_ok = False

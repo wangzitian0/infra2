@@ -31,9 +31,9 @@ from common.alerting import (
 )
 from common.alerting.standard_rules import (
     ENVIRONMENTS,
-    STANDARD_RULES,
     STANDARD_RUNBOOK_URL,
     expand_rules,
+    standard_rules,
 )
 from common.core.registry import _LAYERS
 
@@ -225,7 +225,7 @@ def load_alert_definitions(
         [
             (
                 "common/alerting/standard_rules.py",
-                {"rules": list(STANDARD_RULES), "runbook_url": STANDARD_RUNBOOK_URL},
+                {"rules": list(standard_rules()), "runbook_url": STANDARD_RUNBOOK_URL},
             )
         ]
         if path is None

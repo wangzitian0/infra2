@@ -3234,6 +3234,36 @@ def _alert_payload(
     }
 
 
+def _assert_observability_dry_run(repo_root: Path) -> None:
+    """Validate checked-in SigNoz alerts/dashboards and OpenPanel analytics offline (#2189, #2464)."""
+    from common.observability_dashboards import (
+        build_dashboard_import_payload,
+        load_openpanel_analytics,
+        render_alert_payloads,
+    )
+
+    ignored_roots = {"repos"}
+    for pattern, validator in (
+        ("observability/dashboard*.json", build_dashboard_import_payload),
+        ("observability/openpanel_analytics.json", load_openpanel_analytics),
+    ):
+        for path in sorted(repo_root.glob(f"**/{pattern}")):
+            rel = path.relative_to(repo_root)
+            if rel.parts[0] in ignored_roots or any(
+                p.startswith(".") for p in rel.parts
+            ):
+                continue
+            validator(path)
+    platform_dash = repo_root / "platform" / "12.alerting" / "dashboard.json"
+    if platform_dash.is_file():
+        build_dashboard_import_payload(platform_dash)
+    if (repo_root / "harness" / "apps.yaml").is_file() and (
+        repo_root / "platform"
+    ).is_dir():
+        render_alert_payloads("production")
+        render_alert_payloads("staging")
+
+
 def run_pre(
     args: argparse.Namespace,
     repo_root: Path,
@@ -3340,6 +3370,9 @@ def run_pre(
                     required=required_staging_gates(train.plan, repo_root),
                     releases=releases_between,
                 )
+        if not args.dry_run:
+            with timed_check(checks, "observability_dry_run"):
+                _assert_observability_dry_run(repo_root)
     except BaseException as exc:
         if all(check.ok for check in checks):
             checks.append(CheckVerdict("plan", False, str(exc)[:300]))
@@ -4522,6 +4555,8 @@ def _post_needs_app_caches(
         args, repo_root, before=before, promote_prod=promote_prod, target_env=target_env
     )
     _, post_slots = split_hook_slots(train.slots, target_env)
+    if promote_prod and args.phase == "post" and not post_slots:
+        post_slots = stage_hook_plan(target_env).post_slot or ""
     if not train.applied or not post_slots:
         return False
     stage = StageRun(
@@ -4560,6 +4595,8 @@ def run_post(
     """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
+    if promote_prod and args.phase == "post" and not post_slots:
+        post_slots = stage_hook_plan(target_env).post_slot or ""
     hook_results: list[dict[str, object]] = []
     all_applied = applied_services(train.applied)
     skipped_services = _skipped_services_for_post(
@@ -4569,7 +4606,7 @@ def run_post(
     op_record = _load_operation_stage_record(stage)
     del op_record
     canary_services = _canary_app_services(repo_root)
-    canary_post = not promote_prod
+    canary_post = (not promote_prod) or args.phase == "post"
     if (train.applied or canary_post) and not args.dry_run and post_slots:
         run_hooks = functools.partial(
             run_post_deploy_app_hooks,
@@ -4613,17 +4650,23 @@ def run_post(
                     provers - {str(item["service"]) for item in proofs}
                 )
             ]
-        # #2265: every Staging tag gates Canary lines even when Canary services stayed unchanged.
+        # #2265: every Staging tag (and Prod --phase post replay) gates live Canary lines.
         if canary_post:
             try:
                 post_canary_services = sorted(
                     {
                         line.service
                         for line in deployed_canary_lines(args.after, repo_root)
+                        if not promote_prod or _canary_line_in_production(line)
                     }
                 )
             except ValueError:
-                post_canary_services = sorted(canary_services)
+                post_canary_services = sorted(
+                    svc
+                    for svc in canary_services
+                    if not promote_prod
+                    or not getattr(service_spec(svc), "not_yet_in_production", False)
+                )
             missing_canary_post = {
                 svc for svc in post_canary_services if svc not in hooked
             }
@@ -4674,8 +4717,6 @@ def run_train(
     target_env: str,
 ) -> int:
     """Run the phases of ``--phase`` for ``args.after``; the exit code is 1 when one fails."""
-    if args.phase == "post" and promote_prod:
-        raise SystemExit("::error::production post runs inside operation")
     phases = PHASES if args.phase == "all" else (args.phase,)
     stage = StageRun(
         env=stage_hook_plan(target_env).stage_id,
@@ -4702,8 +4743,13 @@ def run_train(
     facts: dict[str, object] = {"plan": train.plan.to_dict(), "target_env": target_env}
     failed_job = ""
     for name, run in (("operation", run_operation), ("post", run_post)):
-        # a production run executes its gate in `operation`; it has no `post` phase
-        if name not in phases or failed_job or (name == "post" and promote_prod):
+        # a full production train executes its gate inside `operation`, while explicit
+        # `--phase post --promote-prod` runs read-only `prod_gate` replay cleanly.
+        if (
+            name not in phases
+            or failed_job
+            or (name == "post" and promote_prod and args.phase != "post")
+        ):
             continue
         outcome = run(args, repo_root, stage, train, **kwargs)
         results += outcome.results
