@@ -659,9 +659,9 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
 def test_reconcile_excludes_production_for_not_yet_in_production_services(
     tmp_path, monkeypatch
 ) -> None:
-    """#2314: todo_v4_16/app and any service with not_yet_in_production=True skip production."""
+    """#2314/#2464: todo_v4_16/app includes production; any service with not_yet_in_production=True skips production."""
     todo_v4_16 = next(s for s in SERVICES if s.id == "todo_v4_16/app")
-    assert todo_v4_16.environments == ("staging",)
+    assert todo_v4_16.environments == ("production", "staging")
 
     manifest = {"contract_version": 2, "source": "t", "fields": []}
     (tmp_path / "m.json").write_text(json.dumps(manifest), encoding="utf-8")

@@ -442,20 +442,35 @@ def test_env_shared_services_skip_staging() -> None:
     assert "todo_v4_15/app" in plan.prod_services
 
 
-def test_not_yet_in_production_services_skip_prod() -> None:
-    """#542 (the v1.1.34 2/14 prod-promote failure): an iac_pinned service whose
-    Deployer declares `not_yet_in_production = True` must fan out to staging
-    only, and be surfaced in the plan rather than silently dropped.
+def test_not_yet_in_production_services_skip_prod(monkeypatch) -> None:
+    """#542/#2464: an iac_pinned service whose Deployer declares `not_yet_in_production = True`
+    fans out to staging only and is surfaced in the plan; todo_v4_16/app graduated to production."""
+    from dataclasses import replace
 
-    The exclusion set is DERIVED from Deployer attrs, so this test is the flag's
-    changelog: todo_v4_16/app is staging-only until promoted to production."""
     plan = build_plan(["common/deploy/deployer.py"])
 
     assert "todo_v4_16/app" in plan.selected
     assert "todo_v4_16/app" in plan.staging_services
-    assert "todo_v4_16/app" not in plan.prod_services
-    assert plan.not_yet_in_production == ["todo_v4_16/app"]
+    assert "todo_v4_16/app" in plan.prod_services
+    assert plan.not_yet_in_production == []
 
+    # Verify the derived not_yet_in_production exclusion mechanism with a synthetic flag.
+    real_spec = reconcile.service_spec
+    monkeypatch.setattr(
+        reconcile,
+        "service_spec",
+        lambda svc: (
+            replace(real_spec(svc), not_yet_in_production=True)
+            if svc == "todo_v4_16/app"
+            else real_spec(svc)
+        ),
+    )
+    gated_plan = build_plan(["common/deploy/deployer.py"])
+    assert "todo_v4_16/app" in gated_plan.staging_services
+    assert "todo_v4_16/app" not in gated_plan.prod_services
+    assert gated_plan.not_yet_in_production == ["todo_v4_16/app"]
+
+    monkeypatch.undo()
     iac_plan = build_plan([MANIFEST_PATH])  # selects every iac_pinned service
     for service in ("truealpha/data_engine", "truealpha/postgres"):
         assert service in iac_plan.selected
@@ -483,6 +498,7 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
         "staging",
         "prod",
         "prod",
+        "prod",
     ]
     assert commands[0].argv[:3] == ["python", "-m", "tools.deploy_v2"]
     assert (
@@ -498,6 +514,8 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
     assert "--iac-ref" not in commands[3].argv
     assert commands[4].service == "todo_v4_15/app"
     assert "--code-reviewed" in commands[4].argv
+    assert commands[5].service == "todo_v4_16/app"
+    assert "--code-reviewed" in commands[5].argv
 
 
 def test_deploy_commands_batch_services_by_environment() -> None:
@@ -521,6 +539,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
         "staging",
         "prod",
         "prod",
+        "prod",
     ]
     assert (
         commands[0].argv[commands[0].argv.index("--service") + 1]
@@ -530,6 +549,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
     assert commands[1].service == "todo_v4_15/app"
     assert commands[2].service == "todo_v4_16/app"
     assert commands[4].service == "todo_v4_15/app"
+    assert commands[5].service == "todo_v4_16/app"
 
 
 def test_run_deploy_commands_stops_on_first_failure() -> None:
@@ -606,12 +626,13 @@ def test_default_applies_staging_only() -> None:
 
 
 def test_promote_prod_applies_prod_only() -> None:
-    # prod is a separate, explicit promotion step; todo_v4_16/app skips prod while not_yet_in_production.
+    # prod is a separate, explicit promotion step; graduated todo_v4_16/app rides prod too (#2464).
     applied = commands_to_apply(_alerting_commands(), dry_run=False, promote_prod=True)
-    assert [c.deploy_type for c in applied] == ["prod", "prod"]
+    assert [c.deploy_type for c in applied] == ["prod", "prod", "prod"]
     assert [c.service for c in applied] == [
         "platform/alerting",
         "todo_v4_15/app",
+        "todo_v4_16/app",
     ]
 
 
@@ -1275,7 +1296,7 @@ def test_env_flag_selects_staging_or_prod_commands(monkeypatch, capsys) -> None:
     assert [
         c.deploy_type
         for c in commands_to_apply(commands, dry_run=False, target_env="prod")
-    ] == ["prod", "prod"]
+    ] == ["prod", "prod", "prod"]
 
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_k: "v1.2.2"
@@ -7916,8 +7937,7 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
         lambda host, **_k: ingress_hosts.append(host) or (True, f"{host}: ok"),
     )
     reconcile.check_public_ingress("prod")
-    assert "todo-v4-15.zitian.party" in ingress_hosts
-    assert "todo-v4-16.zitian.party" not in ingress_hosts
+    assert {"todo-v4-15.zitian.party", "todo-v4-16.zitian.party"} <= set(ingress_hosts)
 
     edge_hosts: list[str] = []
     monkeypatch.setattr(
@@ -7926,8 +7946,7 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
         lambda host, **_k: edge_hosts.append(host) or (True, f"{host}: ok"),
     )
     reconcile.check_public_edge("prod")
-    assert "todo-v4-15.zitian.party" in edge_hosts
-    assert "todo-v4-16.zitian.party" not in edge_hosts
+    assert {"todo-v4-15.zitian.party", "todo-v4-16.zitian.party"} <= set(edge_hosts)
 
     health_urls: list[str] = []
     promotion_guard.check_prod_canary_health(
@@ -7936,10 +7955,12 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
             health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
         ),
     )
-    assert "https://todo-v4-15.zitian.party/api/health" in health_urls
-    assert "https://todo-v4-16.zitian.party/api/health" not in health_urls
+    assert {
+        "https://todo-v4-15.zitian.party/api/health",
+        "https://todo-v4-16.zitian.party/api/health",
+    } <= set(health_urls)
     assert (
-        reconcile.hook_prover("platform/redis", target_env="prod") == "todo_v4_15/app"
+        reconcile.hook_prover("platform/redis", target_env="prod") == "todo_v4_16/app"
     )
     assert (
         reconcile.hook_prover("platform/redis", target_env="staging")
