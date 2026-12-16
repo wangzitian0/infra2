@@ -2005,6 +2005,25 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
         slots="staging_gate",
         before="v0.0.0-nonexistent-tag",
     )
+    # 0. Empty or zero-SHA train.before fails closed (False, #2485)
+    for bad_before in ("", "0" * 40):
+        assert (
+            reconcile._service_hash_skip_allowed(
+                "truealpha/app",
+                outcomes={"truealpha/app": "skipped"},
+                train=reconcile.TrainPlan(
+                    plan=plan,
+                    commands=[],
+                    applied=[],
+                    slots="staging_gate",
+                    before=bad_before,
+                ),
+                after="v9.9.2",
+                repo_root=ROOT,
+            )
+            is False
+        )
+
     # 1. Missing git revision in repo_root -> fail closed (False)
     assert (
         reconcile._service_hash_skip_allowed(
@@ -2182,6 +2201,73 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
         [stale_app_record, matching_app_record], {"truealpha/app": "v0.3.20"}
     )
     assert ok_match is True and "truealpha/app@v0.3.20" in detail_match
+
+    # 1c. #2485: changed_gates refuses hash_skip for changed versions and allows unchanged ones
+    ok_changed_skip, detail_changed_skip = stage_records.staging_gates_verdict(
+        [matching_app_record],
+        {"truealpha/app": "v0.3.20"},
+        changed_gates={"truealpha/app"},
+    )
+    assert (
+        ok_changed_skip is False
+        and "missing staging_gate for truealpha/app@v0.3.20" in detail_changed_skip
+    )
+    real_gate_record = {
+        "subject": "tag:v3.2.105",
+        "checks": [
+            {
+                "name": "truealpha/app:staging_gate",
+                "ok": True,
+                "detail": "[v0.3.20] gate ok",
+                "seconds": 5.0,
+            }
+        ],
+    }
+    ok_changed_real, _ = stage_records.staging_gates_verdict(
+        [matching_app_record, real_gate_record],
+        {"truealpha/app": "v0.3.20"},
+        changed_gates={"truealpha/app"},
+    )
+    assert ok_changed_real is True
+
+    # Canary line changed vs unchanged: changed line rejects hash_skip, unchanged line accepts it.
+    canary_mixed_record = {
+        "subject": "tag:v3.2.106",
+        "checks": [
+            {
+                "name": "todo_v4_15/app:hash_skip",
+                "ok": True,
+                "detail": "[v4.15.6] skipped",
+                "seconds": 0.0,
+            },
+            {
+                "name": "todo_v4_16/app:hash_skip",
+                "ok": True,
+                "detail": "[v4.16.1] skipped",
+                "seconds": 0.0,
+            },
+        ],
+    }
+    canary_req = {
+        "todo_v4_15/app:staging_gate#4.15.6": "v4.15.6",
+        "todo_v4_16/app:staging_gate#4.16.1": "v4.16.1",
+    }
+    ok_canary_skip, detail_canary_skip = stage_records.staging_gates_verdict(
+        [canary_mixed_record],
+        canary_req,
+        changed_gates={"todo_v4_15/app:staging_gate#4.15.6"},
+    )
+    assert (
+        ok_canary_skip is False
+        and "missing staging_gate for todo_v4_15/app#4.15.6@v4.15.6"
+        in detail_canary_skip
+    )
+    ok_canary_unchanged, _ = stage_records.staging_gates_verdict(
+        [canary_mixed_record],
+        canary_req,
+        changed_gates=set(),
+    )
+    assert ok_canary_unchanged is True
 
     # 2. The proof scan reads past the hash_skip of v3.2.100 to the gate of v3.2.98
     gh = FakeGitHub()

@@ -24,14 +24,14 @@ runs:
         set -uo pipefail
         resolve_ref() {
           local repo="$1"
-          awk -v target="repos/${repo}" '
+          awk -v target="https://github.com/wangzitian0/${repo}" '
             /^[[:space:]]*- id:/ {
-              if (cur_path == target && cur_tag != "") { print cur_tag; found=1; exit }
-              cur_tag=""; cur_path=""
+              if (cur_source == target && cur_tag != "") { print cur_tag; found=1; exit }
+              cur_tag=""; cur_source=""
             }
-            $1 == "path:" { gsub(/["'\'']/, "", $2); cur_path=$2 }
+            $1 == "source:" { gsub(/["'\'']/, "", $2); cur_source=$2 }
             $1 == "release_tag:" { gsub(/["'\'']/, "", $2); cur_tag=$2 }
-            END { if (!found && cur_path == target && cur_tag != "") print cur_tag }
+            END { if (!found && cur_source == target && cur_tag != "") print cur_tag }
           ' harness/repos.yaml
         }
         fp() {

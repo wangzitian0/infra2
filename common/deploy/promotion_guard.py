@@ -474,7 +474,25 @@ def require_upstream_post(
         if not reading.ok:
             refusals.append(f"{name}: {reading.detail}")
     if required and not refusals:
-        gates_ok, gates = staging_gates_verdict(window, required)
+        from common.deploy.reconcile_iac_inputs import (
+            is_zero_sha,
+            load_app_release_tags,
+        )
+
+        before_tags: dict[str, str] = {}
+        if before and not is_zero_sha(before):
+            try:
+                before_tags = load_app_release_tags(repo_root, rev=before) or {}
+            except Exception:  # noqa: BLE001 - fail closed when before_tags cannot be loaded
+                before_tags = {}
+        changed_gates = (
+            {g for g, v in required.items() if before_tags.get(g.split(":", 1)[0]) != v}
+            if before_tags
+            else set(required)
+        )
+        gates_ok, gates = staging_gates_verdict(
+            window, required, changed_gates=changed_gates
+        )
         print(f"upstream_post: staging_gate since {before}: {gates}")
         if not gates_ok:
             refusals.append(f"staging_gate: {gates}")

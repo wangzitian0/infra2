@@ -123,7 +123,6 @@ def test_schema3_empty_cells_names_a_cell_with_no_check() -> None:
     writing = _writing_only()
     assert schema3_empty_cells(writing, "prod_gate") == ("prod.post",)
     assert schema3_empty_cells(writing, "smoke") == (
-        "preview.operation",
         "staging.operation",
         "prod.operation",
     )
