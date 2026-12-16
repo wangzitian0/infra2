@@ -23,6 +23,7 @@ from common.tests.test_deploy_primitive import (
     FIXED_FINANCE_REPORT_COMPOSE,
     FULL_SHA,
     FakeDokploy,
+    _stub_image_digest,  # noqa: F401  fixture: no registry lookup in deploy()
     _stub_public_health,  # noqa: F401  fixture: no live HTTP in deploy()
     _stub_schema_gate,  # noqa: F401  fixture: no SSH in deploy()
     _stub_secret_provisioning,  # noqa: F401  fixture: no Vault in deploy()

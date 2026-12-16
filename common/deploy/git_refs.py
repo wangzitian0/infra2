@@ -7,6 +7,7 @@ import re
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlencode
 
@@ -117,7 +118,12 @@ def _remote_ref_for(form: str, cleaned: str) -> str:
     return f"refs/tags/{cleaned}"
 
 
-def _resolve_remote_sha(
+@lru_cache(maxsize=256)
+def _cached_remote_tag_sha(repo: str, cleaned: str) -> str | None:
+    return _uncached_remote_sha(repo, "tag", cleaned, runner=subprocess.run)
+
+
+def _uncached_remote_sha(
     repo: str, form: str, cleaned: str, *, runner: _CommandRunner
 ) -> str | None:
     rref = _remote_ref_for(form, cleaned)
@@ -129,6 +135,14 @@ def _resolve_remote_sha(
         )
     )
     return (rows.get(peeled) if peeled else None) or rows.get(rref)
+
+
+def _resolve_remote_sha(
+    repo: str, form: str, cleaned: str, *, runner: _CommandRunner
+) -> str | None:
+    if runner is subprocess.run and form == "tag":
+        return _cached_remote_tag_sha(repo, cleaned)
+    return _uncached_remote_sha(repo, form, cleaned, runner=runner)
 
 
 def _ls_remote_rows(

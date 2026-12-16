@@ -74,46 +74,19 @@ VERDICT_NO_VERDICT = "NO VERDICT"
 
 @dataclass(frozen=True)
 class SchemaCheckSpec:
-    """Where one service's code-side enum truth lives, as the SDK CLI options name it.
-
-    ``image_repository`` is the image that carries the ORM. ``metadata`` is a SQLAlchemy
-    ``MetaData`` as ``module:attribute.path``. ``imports`` are imported first, so that
-    every mapped class registers on that metadata. The image WORKDIR must put the
-    ``metadata`` package on ``sys.path`` (``python3 -c`` puts the working directory
-    first).
-    """
+    """Where one service's code-side schema truth lives, as the SDK CLI options name it."""
 
     image_repository: str
-    metadata: str
+    metadata: str | None = None
     imports: tuple[str, ...] = ()
     alembic_config: str | None = None
+    sql_migrations_dir: str | None = None
     ignore_tables: tuple[str, ...] = ()
 
 
-# The single declaration of the gated services. The finance_report image ships no file
-# that declares its metadata, so infra2 keeps the declaration (#1824 follow-up: the
-# service declares it in its own repository). Only the backend image carries the ORM;
-# the frontend image in ServiceSpec.image_repositories does not. Every Postgres enum in
-# src.database:Base.metadata has an explicit ``name=`` (``account_type_enum``).
+# Legacy fallback spec retained solely for todo_v4_15/app until its retirement (#2464).
 _SCHEMA_CHECK_SPECS: dict[str, SchemaCheckSpec] = {
-    "finance_report/app": SchemaCheckSpec(
-        image_repository="ghcr.io/wangzitian0/finance_report-backend",
-        metadata="src.database:Base.metadata",
-        imports=(
-            "src.counter.extension.sql",
-            "src.identity.extension.sql",
-            "src.orm_registry",
-            "src.platform.extension.sql",
-        ),
-        alembic_config="alembic.ini",
-    ),
     "todo_v4_15/app": SchemaCheckSpec(
-        image_repository="ghcr.io/wangzitian0/infra2-canary-todo",
-        metadata="canary_schema:METADATA",
-        imports=(),
-        alembic_config="alembic.ini",
-    ),
-    "todo_v4_16/app": SchemaCheckSpec(
         image_repository="ghcr.io/wangzitian0/infra2-canary-todo",
         metadata="canary_schema:METADATA",
         imports=(),
@@ -321,6 +294,7 @@ def schema_check_spec_from_hooks_manifest(
         metadata=parsed_spec.metadata,
         imports=tuple(parsed_spec.imports),
         alembic_config=parsed_spec.alembic_config,
+        sql_migrations_dir=parsed_spec.sql_migrations_dir,
         ignore_tables=tuple(parsed_spec.ignore_tables),
     )
 
@@ -402,11 +376,15 @@ _SCHEMA_CHECK_TIMEOUT_SECONDS = "30"
 
 def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
     """The SDK ``schema_check`` options for ``spec``; ``_LAUNCHER`` adds ``--db-url``."""
-    argv = ["--metadata", spec.metadata]
+    argv: list[str] = []
+    if spec.metadata:
+        argv += ["--metadata", spec.metadata]
     for module in spec.imports:
         argv += ["--import", module]
     if spec.alembic_config:
         argv += ["--alembic-config", spec.alembic_config]
+    if spec.sql_migrations_dir:
+        argv += ["--sql-migrations-dir", spec.sql_migrations_dir]
     for table in spec.ignore_tables:
         argv += ["--ignore-table", table]
     return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]

@@ -984,13 +984,25 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     # 2. FakeGitHub missing record -> held.
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+
+    def _preview_opener(base_gh):
+        def _open(request, timeout=0):
+            if "/repos/wangzitian0/finance_report/compare/" in request.full_url:
+                from common.tests.test_stage_records import _Raw
+
+                return _Raw(b'{"status": "identical"}')
+            return base_gh(request, timeout=timeout)
+
+        return _open
+
     gh = FakeGitHub()
     monkeypatch.setattr(
         pin_sync_bot,
-        "read_record",
+        "read_preview_ancestor_record",
         lambda *a, **kw: __import__(
-            "common.deploy.stage_record_reader", fromlist=["read_record"]
-        ).read_record(*a, opener=gh, **kw),
+            "common.deploy.stage_record_reader",
+            fromlist=["read_preview_ancestor_record"],
+        ).read_preview_ancestor_record(*a, opener=_preview_opener(gh), **kw),
     )
     missing_res = pin_sync_bot.sync_app_releases(
         tmp_path, services=("finance_report/app",)
@@ -1031,7 +1043,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     # 4. FakeGitHub unreadable (exception raised) -> held, never crashes.
     monkeypatch.setattr(
         pin_sync_bot,
-        "read_record",
+        "read_preview_ancestor_record",
         lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("api 503")),
     )
     err_res = pin_sync_bot.sync_app_releases(tmp_path, services=("finance_report/app",))
@@ -1062,10 +1074,11 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     )
     monkeypatch.setattr(
         pin_sync_bot,
-        "read_record",
+        "read_preview_ancestor_record",
         lambda *a, **kw: __import__(
-            "common.deploy.stage_record_reader", fromlist=["read_record"]
-        ).read_record(*a, opener=gh_ok, **kw),
+            "common.deploy.stage_record_reader",
+            fromlist=["read_preview_ancestor_record"],
+        ).read_preview_ancestor_record(*a, opener=_preview_opener(gh_ok), **kw),
     )
     pass_res = pin_sync_bot.sync_app_releases(
         tmp_path, services=("finance_report/app",)

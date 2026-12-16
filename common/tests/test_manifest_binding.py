@@ -79,7 +79,8 @@ def _version_3(copy: dict[str, object]) -> dict[str, object]:
         "contract_version": 3,
         "source": copy["source"],
         "fields": [
-            {key: entry[key] for key in APPLICATION_KEYS} for entry in copy["fields"]
+            {key: entry[key] for key in APPLICATION_KEYS if key in entry}
+            for entry in copy["fields"]
         ],
     }
 
@@ -160,7 +161,10 @@ def test_a_manifest_that_the_sdk_writes_joins_with_the_binding() -> None:
     raw = json.loads(_SDK_MANIFEST)
     assert is_application_manifest(_SDK_MANIFEST)
     assert sorted(raw) == ["contract_version", "fields", "source"]
-    assert all(set(APPLICATION_KEYS) <= set(entry) for entry in raw["fields"])
+    assert all(
+        (set(APPLICATION_KEYS) - {"required_in"}) <= set(entry)
+        for entry in raw["fields"]
+    )
 
     binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
     joined = parse_env_manifest_dict(raw, binding=binding)
@@ -730,17 +734,23 @@ def test_v3_manifest_accepts_optional_preview_exclude() -> None:
         parse_env_manifest_dict(bad, binding=binding)
 
 
-def test_v3_manifest_ignores_unknown_non_infra_fields_and_rejects_reserved() -> None:
-    """Consumer v3 parsing ignores unknown non-infra App fields while rejecting infra-owned keys."""
+def test_v3_manifest_ignores_unknown_non_infra_fields_preserves_required_in_and_rejects_reserved() -> (
+    None
+):
+    """Consumer v3 parsing drops unknown non-infra keys, keeps & enforces required_in, and rejects infra keys."""
     raw = json.loads(_SDK_MANIFEST)
     raw["fields"][0]["future_attr"] = "x"
     raw["fields"][1]["required_in"] = ["staging", "production"]
 
     binding = {"DATABASE_URL": {"source": "runtime", "store_key": "database_url"}}
-    joined = parse_env_manifest_dict(raw, binding=binding)
-    expected = parse_env_manifest_dict(json.loads(_SDK_MANIFEST), binding=binding)
-    assert joined == expected
-    assert joined.to_dict() == expected.to_dict()
+    with pytest.raises(BindingGap, match="LOG_LEVEL"):
+        parse_env_manifest_dict(raw, binding=binding)
+
+    bound = {**binding, "LOG_LEVEL": {"source": "decision", "injected": True}}
+    joined = parse_env_manifest_dict(raw, binding=bound)
+    assert joined.fields[1].required_in == ("staging", "production")
+    assert joined.to_dict()["fields"][1]["required_in"] == ["staging", "production"]
+    assert "required_in" not in joined.to_dict()["fields"][0]
 
     for reserved_key, reserved_val in (
         ("store_key", "override"),
@@ -752,3 +762,26 @@ def test_v3_manifest_ignores_unknown_non_infra_fields_and_rejects_reserved() -> 
             ValueError, match=f"that infra2 owns: \\['{reserved_key}'\\]"
         ):
             parse_env_manifest_dict(colliding, binding=binding)
+
+
+def test_required_in_enforces_reconcile_in_target_tiers_only() -> None:
+    """required_in enforces non-empty vault values in matching tiers (incl. prod/production)."""
+    from common.security.backends import _reconcile
+    from common.security.manifest_model import EnvironmentField, EnvironmentManifest
+
+    manifest = EnvironmentManifest(
+        source="apps/test",
+        fields=(
+            EnvironmentField(
+                field="api_key",
+                env="API_KEY",
+                source="human",
+                empty_ok=True,
+                required_in=("staging", "production"),
+            ),
+        ),
+    )
+    assert _reconcile(manifest, {}, env="preview").missing == ()
+    assert _reconcile(manifest, {}, env="staging").missing == ("API_KEY",)
+    assert _reconcile(manifest, {}, env="prod").missing == ("API_KEY",)
+    assert _reconcile(manifest, {"API_KEY": ""}, env="prod").empty == ("API_KEY",)

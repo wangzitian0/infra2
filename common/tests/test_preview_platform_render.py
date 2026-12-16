@@ -90,6 +90,11 @@ def _stub_resolver(request, monkeypatch, tmp_path: Path):
             ),
         )
     monkeypatch.setattr(pl, "resolve_to_sha", lambda code, repo=None: FULL_SHA)
+    monkeypatch.setattr(
+        pl,
+        "resolve_service_image_digest",
+        lambda *_a, **_k: "sha256:" + "d" * 64,
+    )
     # Teardown always polls the inventory twice; no test waits for the backoff.
     monkeypatch.setattr(pl.time, "sleep", lambda _s: None)
 
@@ -116,7 +121,10 @@ def _render() -> tuple[NoVaultDokploy, dict[str, str]]:
             client=client,
             domain="zitian.party",
             repo="https://github.com/wangzitian0/infra2",
-            http_get=lambda url, timeout: (200, "{}"),
+            http_get=lambda url, timeout: (
+                200,
+                f'{{"status":"healthy","git_sha":"{FULL_SHA}","version":"{FULL_SHA[:7]}"}}',
+            ),
             sleep=lambda _s: None,
         ),
     )
@@ -183,7 +191,7 @@ def test_app_preview_still_reads_the_source_env_creds():
             domain="zitian.party",
             http_get=lambda url, timeout: (
                 200,
-                '{"git_sha":"1af32e6","version":"1af32e6"}',
+                '{"status":"healthy","git_sha":"1af32e6","version":"1af32e6"}',
             ),
             sleep=lambda _s: None,
         ),

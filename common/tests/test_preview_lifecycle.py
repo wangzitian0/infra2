@@ -37,6 +37,11 @@ SHORT_SHA = "1af32e6"
 @pytest.fixture(autouse=True)
 def _stub_resolver(monkeypatch):
     monkeypatch.setattr(pl, "resolve_to_sha", lambda code, repo=None: FULL_SHA)
+    monkeypatch.setattr(
+        pl,
+        "resolve_service_image_digest",
+        lambda *_a, **_k: "sha256:" + "d" * 64,
+    )
     # Teardown always polls the inventory twice; no test waits for the backoff.
     monkeypatch.setattr(pl.time, "sleep", lambda _s: None)
 
@@ -144,7 +149,10 @@ class FakeDokploy:
 
 
 def _ok_get(url, timeout):
-    return 200, f'{{"git_sha":"{SHORT_SHA}","version":"{SHORT_SHA}"}}'
+    return (
+        200,
+        f'{{"status":"healthy","git_sha":"{FULL_SHA}","version":"{SHORT_SHA}"}}',
+    )
 
 
 def test_up_fast_fails_when_dokploy_reports_deploy_error():
@@ -227,15 +235,13 @@ def test_up_waits_for_own_terminal_rollout_before_public_readiness():
     assert client.deployment_queries >= 2
 
 
-def test_finance_preview_requires_exact_version_on_backend_and_frontend():
+def test_preview_readiness_requires_healthy_status_and_exact_version_on_api_health():
     client = FakeDokploy(existing={"composeId": "cmp-existing"})
     seen: list[str] = []
 
-    def stale_frontend(url, timeout):
+    def stale_api(url, timeout):
         seen.append(url)
-        if url.endswith("/api/health"):
-            return _ok_get(url, timeout)
-        return 200, '{"git_sha":"old0000","version":"old0000"}'
+        return 200, '{"status":"healthy","git_sha":"old0000","version":"old0000"}'
 
     with pytest.raises(TimeoutError, match="requested deployment identity"):
         pl.execute_preview_up(
@@ -246,14 +252,13 @@ def test_finance_preview_requires_exact_version_on_backend_and_frontend():
             deps=PreviewDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=stale_frontend,
+                http_get=stale_api,
                 sleep=lambda _s: None,
                 monotonic=iter([0, 700]).__next__,
             ),
         )
 
-    assert "https://report-branch-main.zitian.party/api/health" in seen
-    assert "https://report-branch-main.zitian.party/frontend-version.json" in seen
+    assert seen == ["https://report-branch-main.zitian.party/api/health"]
 
 
 def test_preview_backend_health_budget_covers_measured_cold_start():
@@ -397,7 +402,7 @@ def test_up_env_has_short_sha_suffix_and_ephemeral_db_knobs():
     # asserted on the env_update, not on create.
     _cid, env = client.env_updates[0]
     assert env["IMAGE_TAG"] == SHORT_SHA
-    assert env["GIT_COMMIT_SHA"] == SHORT_SHA
+    assert env["GIT_COMMIT_SHA"] == FULL_SHA
     assert env["ENV_SUFFIX"] == "-branch-feat-test-branch"
     assert env["ENV_DOMAIN_SUFFIX"] == "-branch-feat-test-branch"
     assert (
@@ -863,14 +868,17 @@ def test_http_get_reads_enough_body_for_version_metadata(monkeypatch):
 
 
 def test_up_image_ref_overrides_short_sha_for_releases():
-    # a release pulls its retained TAG, not the (pruned) short sha
+    # a release pulls its retained TAG, not the (pruned) short sha, while GIT_COMMIT_SHA
+    # stays the full 40-hex commit SHA.
     client = FakeDokploy(existing=None)
     seen: list[str] = []
 
     def release_get(url, _timeout):
         seen.append(url)
-        version = "v1.2.3" if url.endswith("/api/health") else SHORT_SHA
-        return 200, f'{{"git_sha":"{version}","version":"{version}"}}'
+        return (
+            200,
+            f'{{"status":"healthy","git_sha":"{FULL_SHA}","version":"v1.2.3"}}',
+        )
 
     pl.execute_preview_up(
         "branch",
@@ -880,9 +888,8 @@ def test_up_image_ref_overrides_short_sha_for_releases():
         deps=PreviewDeps(client=client, domain="z.p", http_get=release_get),
     )
     _cid, env = client.env_updates[0]
-    assert env["IMAGE_TAG"] == "v1.2.3" and env["GIT_COMMIT_SHA"] == "v1.2.3"
-    assert any(url.endswith("/api/health") for url in seen)
-    assert any(url.endswith("/frontend-version.json") for url in seen)
+    assert env["IMAGE_TAG"] == "v1.2.3" and env["GIT_COMMIT_SHA"] == FULL_SHA
+    assert seen == ["https://report-branch-main.z.p/api/health"]
 
 
 def test_compiled_preview_overrides_environment_and_db_after_secrets_env():

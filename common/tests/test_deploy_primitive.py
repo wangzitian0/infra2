@@ -158,17 +158,41 @@ def _stub_secret_provisioning(monkeypatch):
 @pytest.fixture(autouse=True)
 def _stub_schema_gate(monkeypatch):
     """deploy() now runs the #698 pre-deploy schema gate over SSH before mutating
-    (common.deploy.schema_gate) for any registered service (finance_report/app today).
+    (common.deploy.schema_gate) for any gated service.
     That is real SSH/docker, a different external system than the Dokploy `client`
     this whole file fakes — neutralize it by default (a passing ROLLBACK_CLASS); the
     dedicated tests in the "pre-deploy schema gate" section re-arm it via their own
     monkeypatch on the schema_gate module itself.
     """
+    finance_spec = dp.schema_gate.SchemaCheckSpec(
+        image_repository="ghcr.io/wangzitian0/finance_report-backend",
+        metadata="src.database:Base.metadata",
+        imports=(
+            "src.counter.extension.sql",
+            "src.identity.extension.sql",
+            "src.orm_registry",
+            "src.platform.extension.sql",
+        ),
+        alembic_config="alembic.ini",
+    )
     monkeypatch.setattr(dp.schema_gate, "run_schema_gate", lambda *a, **k: "A")
     monkeypatch.setattr(
         dp.schema_gate,
         "resolve_schema_check_spec",
-        lambda service, **_k: dp.schema_gate._SCHEMA_CHECK_SPECS.get(service),
+        lambda service, **_k: (
+            finance_spec
+            if service == "finance_report/app"
+            else dp.schema_gate._SCHEMA_CHECK_SPECS.get(service)
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _stub_image_digest(monkeypatch):
+    monkeypatch.setattr(
+        dp,
+        "resolve_service_image_digest",
+        lambda *_a, **_k: "sha256:" + "d" * 64,
     )
 
 
@@ -184,7 +208,7 @@ def _stub_public_health(monkeypatch):
         lambda **_kw: (
             lambda _url: (
                 200,
-                '{"status": "ok", "version": "deadbeef", "git_sha": "deadbeef"}',
+                f'{{"status": "healthy", "version": "{SHORT_SHA}", "git_sha": "deadbeef"}}',
             )
         ),
     )
@@ -207,7 +231,7 @@ def test_staging_deploy_assembles_axes_and_triggers():
     cid, env = client.updated[0]
     assert cid == "A6V-hbJlgHMwgPDoTDnhH"
     assert env["IMAGE_TAG"] == SHORT_SHA
-    assert env["GIT_COMMIT_SHA"] == SHORT_SHA
+    assert env["GIT_COMMIT_SHA"] == FULL_SHA
     assert env["NEXT_PUBLIC_APP_URL"] == "https://report-staging.zitian.party"
     assert env["ENV_SUFFIX"] == "-staging"
     assert env["INFRA_IDENTITY_SCHEMA"] == "v1"
@@ -1652,7 +1676,7 @@ def test_deploy_skips_when_hash_and_image_match_and_live_health_passes(monkeypat
             domain="zitian.party",
             http_get=lambda _u: (
                 200,
-                f'{{"status": "ok", "version": "{SHORT_SHA}"}}',
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
             ),
         ),
     )
@@ -1701,7 +1725,10 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         deps=PromoteDeps(
             client=unhealthy_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_unhealthy.skipped is False
@@ -1716,7 +1743,7 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         deps=PromoteDeps(
             client=stale_http_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, '{"status": "ok", "version": "0000000"}'),
+            http_get=lambda _u: (200, '{"status": "healthy", "version": "0000000"}'),
         ),
     )
     assert plan_stale.skipped is False
@@ -1733,7 +1760,10 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         deps=PromoteDeps(
             client=forced_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_forced.skipped is False
@@ -1784,7 +1814,10 @@ def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
         deps=PromoteDeps(
             client=failed_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_failed.skipped is False
@@ -1813,7 +1846,10 @@ def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
         deps=PromoteDeps(
             client=ok_client,
             domain="zitian.party",
-            http_get=lambda _u: (200, f'{{"status": "ok", "version": "{SHORT_SHA}"}}'),
+            http_get=lambda _u: (
+                200,
+                f'{{"status": "healthy", "version": "{SHORT_SHA}"}}',
+            ),
         ),
     )
     assert plan_ok.skipped is True
@@ -1890,7 +1926,10 @@ def test_automatic_rollback_restores_previous_config_hash(monkeypatch):
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "ok", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
             ),
         )
     assert len(client.updated) == 2
@@ -1909,7 +1948,7 @@ def test_deploy_with_wait_verifies_public_health_version_identity(monkeypatch):
 
     def fake_http_get(url: str) -> tuple[int, str]:
         probed_urls.append(url)
-        return 200, '{"status": "ok", "git_sha": "v0.0.42"}'
+        return 200, '{"status": "healthy", "git_sha": "v0.0.42"}'
 
     client = FakeDokploy(deployments=_rollout_done)
     dp.execute_fixed_rollout(
@@ -1931,7 +1970,7 @@ def test_truealpha_prod_deploy_probes_the_host_that_traefik_routes(monkeypatch):
 
     def fake_http_get(url: str) -> tuple[int, str]:
         probed_urls.append(url)
-        return 200, '{"status": "ok", "git_sha": "v0.0.42"}'
+        return 200, '{"status": "healthy", "git_sha": "v0.0.42"}'
 
     client = FakeDokploy(deployments=_rollout_done)
     dp.execute_fixed_rollout(
@@ -1968,7 +2007,7 @@ def test_deploy_with_wait_fails_closed_and_emits_snapshot_when_public_health_ser
     )
 
     def stale_http_get(_url: str) -> tuple[int, str]:
-        return 200, '{"status": "ok", "version": "v0.0.41"}'
+        return 200, '{"status": "healthy", "version": "v0.0.41"}'
 
     client = FakeDokploy(deployments=_rollout_done)
     with pytest.raises(
@@ -2060,7 +2099,10 @@ def test_automatic_rollback_restores_previous_version_and_notifies(monkeypatch):
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "ok", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )
@@ -2103,7 +2145,10 @@ def test_pause_rollback_suppresses_automatic_rollback_with_audit_trail(
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "ok", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )
@@ -2169,7 +2214,7 @@ def test_rollback_circuit_breaker_trips_on_third_consecutive_rollback(monkeypatc
                     domain="zitian.party",
                     http_get=lambda _u: (
                         200,
-                        '{"status": "ok", "version": "v0.1.40"}',
+                        '{"status": "healthy", "version": "v0.1.40"}',
                     ),
                     rollback_notifier=notifications.append,
                 ),
@@ -2189,7 +2234,10 @@ def test_rollback_circuit_breaker_trips_on_third_consecutive_rollback(monkeypatc
             deps=PromoteDeps(
                 client=client,
                 domain="zitian.party",
-                http_get=lambda _u: (200, '{"status": "ok", "version": "v0.1.40"}'),
+                http_get=lambda _u: (
+                    200,
+                    '{"status": "healthy", "version": "v0.1.40"}',
+                ),
                 rollback_notifier=notifications.append,
             ),
         )
@@ -2203,8 +2251,7 @@ def test_rollback_circuit_breaker_trips_on_third_consecutive_rollback(monkeypatc
 
 
 def test_verify_public_health_accepts_healthy_status_from_fastapi_init_service():
-    """#569: FastAPI init_service /api/health returns status='healthy'; verify_public_health
-    must accept both 'ok' and 'healthy' while still rejecting 'unhealthy'."""
+    """#569/#2464: verify_public_health enforces status=='healthy' and rejects 'ok'/'unhealthy'."""
     dp.verify_public_health(
         "https://report-staging.zitian.party/api/health",
         expected_version="v0.2.11",
@@ -2212,22 +2259,23 @@ def test_verify_public_health_accepts_healthy_status_from_fastapi_init_service()
         interval=1,
         http_get=lambda _u: (
             200,
-            '{"status": "healthy", "version": "v0.2.11", "git_sha": "v0.2.11"}',
+            f'{{"status": "healthy", "version": "v0.2.11", "git_sha": "{FULL_SHA}"}}',
         ),
         _sleep=lambda _s: None,
     )
-    with pytest.raises(RuntimeError, match="did not become healthy"):
-        dp.verify_public_health(
-            "https://report-staging.zitian.party/api/health",
-            expected_version="v0.2.11",
-            timeout=1,
-            interval=1,
-            http_get=lambda _u: (
-                200,
-                '{"status": "unhealthy", "version": "v0.2.11"}',
-            ),
-            _sleep=lambda _s: None,
-        )
+    for bad_status in ("ok", "unhealthy"):
+        with pytest.raises(RuntimeError, match="did not become healthy"):
+            dp.verify_public_health(
+                "https://report-staging.zitian.party/api/health",
+                expected_version="v0.2.11",
+                timeout=1,
+                interval=1,
+                http_get=lambda _u, _s=bad_status: (
+                    200,
+                    f'{{"status": "{_s}", "version": "v0.2.11"}}',
+                ),
+                _sleep=lambda _s: None,
+            )
 
 
 def test_promote_reuses_dokploy_adapter_deployment_ids_ssot():

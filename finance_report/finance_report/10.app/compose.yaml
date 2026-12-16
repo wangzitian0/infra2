@@ -80,6 +80,7 @@ services:
     environment:
       DEBUG: ${DEBUG:-false}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       # BE->OpenPanel (server-side product analytics). Same non-secret per-env
@@ -247,6 +248,7 @@ services:
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       NEXT_PUBLIC_GIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
       start_period: 30s

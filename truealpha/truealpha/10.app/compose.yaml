@@ -55,6 +55,7 @@ services:
         exec uvicorn llm_service.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120
     environment:
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       INFRA_SERVICE_ID: ${INFRA_SERVICE_ID:-}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}

@@ -268,6 +268,24 @@ jobs:
           key-name: infra2_schema_gate
           private-key: ${{ env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY }}
 
+      - name: Verify production marker push permission
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot }}
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_AFTER: ${{ inputs.after || '' }}
+          INFRA2_RELEASE_BOT_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          after="${INPUT_AFTER:-$REF_NAME}"
+          if [[ -z "${INFRA2_RELEASE_BOT_TOKEN:-}" ]]; then
+            echo "::error::INFRA2_RELEASE_BOT_TOKEN is required for production promotion."
+            exit 1
+          fi
+          deploy_sha="$(git rev-parse "${after}^{commit}")"
+          auth_b64="$(printf 'x-access-token:%s' "$INFRA2_RELEASE_BOT_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            push --dry-run origin "${deploy_sha}:refs/tags/production/${after}"
+
       - name: Operation phase
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -409,7 +427,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              */*/observability/*|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
+              */*/observability/*|*/*/10.app/deploy.py|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
                 obs_changed="true"
                 break
                 ;;
@@ -423,7 +441,7 @@ jobs:
             fi
             # Only the install gets more attempts (#2166); `--no-sync` keeps it out of the applies.
             scripts/ci_retry.sh uv sync --locked
-            uv run --locked --no-sync python -m invoke fr-observability.shared.apply-alerts
+            uv run --locked --no-sync python -m invoke fr-observability.shared.apply-alerts --prune
             uv run --locked --no-sync python -m invoke fr-observability.shared.apply-dashboard
           fi
 

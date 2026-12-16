@@ -35,7 +35,6 @@ class AppDeployer(Deployer):
     service_name = "app"
     telemetry_service_name = "todo-v4-16-app"
     health_path = "/health"
-    not_yet_in_production = True
 
     probes = (
         ProbeFacet(

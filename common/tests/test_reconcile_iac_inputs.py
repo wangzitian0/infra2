@@ -219,15 +219,19 @@ def test_companion_service_promoted_once_after_app_and_excluded_from_platform_ba
 def _stub_app_sdk_version_verified(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep offline tests isolated unless explicitly testing SDK verification (#1635)."""
-    if "sdk" in request.node.name.lower():
-        return
-    monkeypatch.setattr(
-        reconcile, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
-    )
-    monkeypatch.setattr(
-        reconcile, "assert_app_sdk_versions_verified", lambda *_a, **_kw: {}
-    )
+    """Keep offline tests isolated unless explicitly testing SDK or preview verification (#1635, #2464)."""
+    lowered = request.node.name.lower()
+    if "sdk" not in lowered:
+        monkeypatch.setattr(
+            reconcile, "assert_app_sdk_version_verified", lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            reconcile, "assert_app_sdk_versions_verified", lambda *_a, **_kw: {}
+        )
+    if "app_preview" not in lowered and "preview_verified" not in lowered:
+        monkeypatch.setattr(
+            reconcile, "assert_app_preview_verified", lambda *_a, **_kw: None
+        )
 
 
 def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> None:
@@ -438,20 +442,35 @@ def test_env_shared_services_skip_staging() -> None:
     assert "todo_v4_15/app" in plan.prod_services
 
 
-def test_not_yet_in_production_services_skip_prod() -> None:
-    """#542 (the v1.1.34 2/14 prod-promote failure): an iac_pinned service whose
-    Deployer declares `not_yet_in_production = True` must fan out to staging
-    only, and be surfaced in the plan rather than silently dropped.
+def test_not_yet_in_production_services_skip_prod(monkeypatch) -> None:
+    """#542/#2464: an iac_pinned service whose Deployer declares `not_yet_in_production = True`
+    fans out to staging only and is surfaced in the plan; todo_v4_16/app graduated to production."""
+    from dataclasses import replace
 
-    The exclusion set is DERIVED from Deployer attrs, so this test is the flag's
-    changelog: todo_v4_16/app is staging-only until promoted to production."""
     plan = build_plan(["common/deploy/deployer.py"])
 
     assert "todo_v4_16/app" in plan.selected
     assert "todo_v4_16/app" in plan.staging_services
-    assert "todo_v4_16/app" not in plan.prod_services
-    assert plan.not_yet_in_production == ["todo_v4_16/app"]
+    assert "todo_v4_16/app" in plan.prod_services
+    assert plan.not_yet_in_production == []
 
+    # Verify the derived not_yet_in_production exclusion mechanism with a synthetic flag.
+    real_spec = reconcile.service_spec
+    monkeypatch.setattr(
+        reconcile,
+        "service_spec",
+        lambda svc: (
+            replace(real_spec(svc), not_yet_in_production=True)
+            if svc == "todo_v4_16/app"
+            else real_spec(svc)
+        ),
+    )
+    gated_plan = build_plan(["common/deploy/deployer.py"])
+    assert "todo_v4_16/app" in gated_plan.staging_services
+    assert "todo_v4_16/app" not in gated_plan.prod_services
+    assert gated_plan.not_yet_in_production == ["todo_v4_16/app"]
+
+    monkeypatch.undo()
     iac_plan = build_plan([MANIFEST_PATH])  # selects every iac_pinned service
     for service in ("truealpha/data_engine", "truealpha/postgres"):
         assert service in iac_plan.selected
@@ -479,6 +498,7 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
         "staging",
         "prod",
         "prod",
+        "prod",
     ]
     assert commands[0].argv[:3] == ["python", "-m", "tools.deploy_v2"]
     assert (
@@ -494,6 +514,8 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
     assert "--iac-ref" not in commands[3].argv
     assert commands[4].service == "todo_v4_15/app"
     assert "--code-reviewed" in commands[4].argv
+    assert commands[5].service == "todo_v4_16/app"
+    assert "--code-reviewed" in commands[5].argv
 
 
 def test_deploy_commands_batch_services_by_environment() -> None:
@@ -517,6 +539,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
         "staging",
         "prod",
         "prod",
+        "prod",
     ]
     assert (
         commands[0].argv[commands[0].argv.index("--service") + 1]
@@ -526,6 +549,7 @@ def test_deploy_commands_batch_services_by_environment() -> None:
     assert commands[1].service == "todo_v4_15/app"
     assert commands[2].service == "todo_v4_16/app"
     assert commands[4].service == "todo_v4_15/app"
+    assert commands[5].service == "todo_v4_16/app"
 
 
 def test_run_deploy_commands_stops_on_first_failure() -> None:
@@ -602,12 +626,13 @@ def test_default_applies_staging_only() -> None:
 
 
 def test_promote_prod_applies_prod_only() -> None:
-    # prod is a separate, explicit promotion step; todo_v4_16/app skips prod while not_yet_in_production.
+    # prod is a separate, explicit promotion step; graduated todo_v4_16/app rides prod too (#2464).
     applied = commands_to_apply(_alerting_commands(), dry_run=False, promote_prod=True)
-    assert [c.deploy_type for c in applied] == ["prod", "prod"]
+    assert [c.deploy_type for c in applied] == ["prod", "prod", "prod"]
     assert [c.service for c in applied] == [
         "platform/alerting",
         "todo_v4_15/app",
+        "todo_v4_16/app",
     ]
 
 
@@ -1271,7 +1296,7 @@ def test_env_flag_selects_staging_or_prod_commands(monkeypatch, capsys) -> None:
     assert [
         c.deploy_type
         for c in commands_to_apply(commands, dry_run=False, target_env="prod")
-    ] == ["prod", "prod"]
+    ] == ["prod", "prod", "prod"]
 
     monkeypatch.setattr(
         reconcile, "assert_production_marker_advances", lambda *_a, **_k: "v1.2.2"
@@ -3464,7 +3489,7 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
     ] == [
-        ("pre", ["provenance", "public_edge", "app_pins"]),
+        ("pre", ["provenance", "public_edge", "app_pins", "observability_dry_run"]),
         ("operation", ["hook_env"]),
     ]
 
@@ -4048,7 +4073,7 @@ def test_stage_hook_plans_ssot_and_workflow_wiring() -> None:
     assert reconcile._stage_slots_csv("staging") == "smoke,staging_gate"
     assert reconcile._stage_slots_csv("prod") == "smoke,prod_gate"
     assert reconcile._stage_slots_csv("production") == "smoke,prod_gate"
-    assert reconcile._stage_slots_csv("preview") == "smoke,preview_gate"
+    assert reconcile._stage_slots_csv("preview") == "preview_gate"
     assert reconcile._stage_slots_csv("schedule") == "scheduled_audit"
     with pytest.raises(ValueError, match="unknown"):
         reconcile._stage_slots_csv("unknown")
@@ -5527,24 +5552,18 @@ def test_the_schedule_branch_runs_the_canary_pin_bot() -> None:
     assert "--sync-sdk-pins" not in script
 
 
-def test_run_scheduled_app_audits_waits_for_staging_health_when_enabled(
+def test_run_scheduled_app_audits_does_not_prepoll_health_before_hook(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#1708: WAIT_FOR_STAGING_READY=1 polls /health before launching staging scheduled_audit."""
+    """#2464: WAIT_FOR_STAGING_READY=1 waits for active train without redundant /health pre-poll."""
     from common.deploy.stage_hooks import HookRunResult
 
     events: list[tuple[str, object]] = []
-    attempts = {"count": 0}
 
-    def _fake_get(url, timeout=5.0):
-        attempts["count"] += 1
-        events.append(("health", attempts["count"]))
-        if attempts["count"] < 3:
-            raise httpx.ConnectError("restarting")
-        return httpx.Response(200, json={"status": "ok"})
-
-    def _no_urlopen(*_a, **_k):
-        raise AssertionError("the staging health wait must not use urllib (#1988)")
+    def _no_httpx_get(*_a, **_k):
+        raise AssertionError(
+            "redundant /health poll must not run before scheduled_audit"
+        )
 
     def _fake_exec(manifest, slot, *, app_url, environment, version_ref, cwd, **_kw):
         events.append(("hook", (manifest.service, app_url, environment)))
@@ -5562,8 +5581,7 @@ def test_run_scheduled_app_audits_waits_for_staging_health_when_enabled(
     from common.deploy.git_refs import ResolvedRef
 
     monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
-    monkeypatch.setattr("urllib.request.urlopen", _no_urlopen)
-    monkeypatch.setattr(reconcile.httpx, "get", _fake_get)
+    monkeypatch.setattr(reconcile.httpx, "get", _no_httpx_get)
     monkeypatch.setattr(
         reconcile,
         "resolve_image_ref",
@@ -5589,9 +5607,6 @@ def test_run_scheduled_app_audits_waits_for_staging_health_when_enabled(
     )
     assert len(res) == 1 and res[0]["ok"] is True
     assert events == [
-        ("health", 1),
-        ("health", 2),
-        ("health", 3),
         (
             "hook",
             ("todo_v4_15/app", "https://todo-v4-15-staging.zitian.party", "staging"),
@@ -5738,94 +5753,6 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
     assert seen_revs[:2] == [None, None]
 
 
-# The Cloudflare edge body for a refused client (measured 2026-11-25 with urllib).
-_CLOUDFLARE_403 = httpx.Response(
-    403, text="error code: 1010", headers={"server": "cloudflare"}
-)
-_CLOUDFLARE_403_HTML = httpx.Response(
-    403,
-    text="<!DOCTYPE html><html><title>Attention Required! | Cloudflare</title></html>",
-    headers={"content-type": "text/html", "server": "cloudflare"},
-)
-
-
-@pytest.mark.parametrize(
-    ("response", "answered"),
-    [
-        (httpx.Response(200, json={"status": "ok"}), True),
-        (httpx.Response(302, headers={"location": "https://sso-staging.x/"}), True),
-        (httpx.Response(401, text="unauthorized"), True),
-        (httpx.Response(404, text="<!DOCTYPE html><html>Next.js 404</html>"), True),
-        (_CLOUDFLARE_403, False),
-        (_CLOUDFLARE_403_HTML, False),
-        (httpx.Response(429, text="error code: 1015"), False),
-        (httpx.Response(404, text="404 page not found\n"), False),
-        (httpx.Response(502, text="Bad Gateway"), False),
-        (httpx.Response(503, json={"status": "starting"}), False),
-    ],
-)
-def test_staging_health_answered_verdict(
-    response: httpx.Response, answered: bool
-) -> None:
-    """#1708: only an answer from the App counts; a Cloudflare 403 page does not."""
-    assert reconcile._staging_health_answered(response) is answered
-
-
-def _drive_staging_wait(
-    monkeypatch: pytest.MonkeyPatch,
-    replies: list[httpx.Response],
-    *,
-    timeout_seconds: float = 90.0,
-) -> list[str]:
-    """Run the wait against ``replies``; return the URLs it read."""
-    calls: list[str] = []
-    clock = {"now": 0.0}
-
-    def _fake_get(url, timeout=5.0):
-        calls.append(url)
-        return replies[min(len(calls), len(replies)) - 1]
-
-    def _no_urlopen(*_a, **_k):
-        raise AssertionError("the staging health wait must not use urllib (#1988)")
-
-    def _sleep(seconds):
-        clock["now"] += seconds
-
-    monkeypatch.setattr("urllib.request.urlopen", _no_urlopen)
-    monkeypatch.setattr(reconcile.httpx, "get", _fake_get)
-    monkeypatch.setattr(reconcile.time, "sleep", _sleep)
-    monkeypatch.setattr(reconcile.time, "monotonic", lambda: clock["now"])
-    reconcile._wait_for_staging_app_ready(
-        "https://todo-staging.zitian.party/", timeout_seconds=timeout_seconds
-    )
-    return calls
-
-
-def test_staging_wait_does_not_count_cloudflare_403_as_up(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1708: a Cloudflare 403 page and a Traefik no-route 404 keep the wait polling."""
-    calls = _drive_staging_wait(
-        monkeypatch,
-        [
-            _CLOUDFLARE_403_HTML,
-            _CLOUDFLARE_403,
-            httpx.Response(404, text="404 page not found\n"),
-            httpx.Response(503, text="starting"),
-            httpx.Response(200, json={"status": "ok"}),
-        ],
-    )
-    assert calls == ["https://todo-staging.zitian.party/health"] * 5
-
-
-def test_staging_wait_stops_at_timeout_when_cloudflare_always_refuses(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1708: a refusal that never ends returns at the timeout: 10 s / 2 s gives 6 reads."""
-    calls = _drive_staging_wait(monkeypatch, [_CLOUDFLARE_403], timeout_seconds=10.0)
-    assert len(calls) == 6
-
-
 def test_preview_gate_touched_files_survives_build_hook_env(tmp_path) -> None:
     """Real execute_app_hook_slot passes INFRA2_TOUCHED_FILES to the subprocess even if manifest omits it."""
     from common.deploy import app_contract
@@ -5960,12 +5887,12 @@ def test_marker_written_only_after_prod_gate_passes(
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
     assert main(_TRAIN_ARGV) == 0
     assert order == ["deploy", gate, "marker"]
-    # 4. the post phase alone for a production run is refused: no marker, no hook
+    # 4. explicit --phase post --promote-prod replays read-only prod_gate without deploy or marker
     order = _train_stubs(monkeypatch, tmp_path / "d")
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
-    with pytest.raises(SystemExit, match="production post runs inside operation"):
-        main(["--phase", "post", *_TRAIN_ARGV])
-    assert order == []
+    assert main(["--phase", "post", *_TRAIN_ARGV]) == 0
+    assert "hooks:prod_gate" in order
+    assert "deploy" not in order and "marker" not in order
     # 5. a failed prod_gate: the marker is NOT written (#1563)
     order = _train_stubs(monkeypatch, tmp_path / "e")
     monkeypatch.setattr(
@@ -6244,10 +6171,10 @@ def test_each_phase_writes_its_own_stage_record_for_the_alert_job(
     monkeypatch.undo()
     order = _train_stubs(monkeypatch, tmp_path / "g")
     monkeypatch.setattr(reconcile, "run_post_deploy_app_hooks", _hooks_by_slot(order))
-    # a production run has no post phase: `operation` ran `prod_gate`
-    with pytest.raises(SystemExit, match="production post runs inside operation"):
-        main(["--phase", "post", *_TRAIN_ARGV])
-    assert order == [] and not (tmp_path / "g" / "records").exists()
+    # explicit `--phase post --promote-prod` replays read-only `prod_gate` without deploy or marker
+    assert main(["--phase", "post", *_TRAIN_ARGV]) == 0
+    assert "hooks:prod_gate" in order
+    assert "deploy" not in order and "marker" not in order
 
 
 def _tagged_repo(tmp_path: Path, tags: list[str], markers: list[str]) -> Path:
@@ -8010,8 +7937,7 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
         lambda host, **_k: ingress_hosts.append(host) or (True, f"{host}: ok"),
     )
     reconcile.check_public_ingress("prod")
-    assert "todo-v4-15.zitian.party" in ingress_hosts
-    assert "todo-v4-16.zitian.party" not in ingress_hosts
+    assert {"todo-v4-15.zitian.party", "todo-v4-16.zitian.party"} <= set(ingress_hosts)
 
     edge_hosts: list[str] = []
     monkeypatch.setattr(
@@ -8020,8 +7946,7 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
         lambda host, **_k: edge_hosts.append(host) or (True, f"{host}: ok"),
     )
     reconcile.check_public_edge("prod")
-    assert "todo-v4-15.zitian.party" in edge_hosts
-    assert "todo-v4-16.zitian.party" not in edge_hosts
+    assert {"todo-v4-15.zitian.party", "todo-v4-16.zitian.party"} <= set(edge_hosts)
 
     health_urls: list[str] = []
     promotion_guard.check_prod_canary_health(
@@ -8030,10 +7955,12 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
             health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
         ),
     )
-    assert "https://todo-v4-15.zitian.party/api/health" in health_urls
-    assert "https://todo-v4-16.zitian.party/api/health" not in health_urls
+    assert {
+        "https://todo-v4-15.zitian.party/api/health",
+        "https://todo-v4-16.zitian.party/api/health",
+    } <= set(health_urls)
     assert (
-        reconcile.hook_prover("platform/redis", target_env="prod") == "todo_v4_15/app"
+        reconcile.hook_prover("platform/redis", target_env="prod") == "todo_v4_16/app"
     )
     assert (
         reconcile.hook_prover("platform/redis", target_env="staging")
@@ -8309,3 +8236,99 @@ def test_run_hook_slot_preview_gate_sets_environment_preview(
 
     with pytest.raises(SystemExit, match="--env preview requires --run-hook-slot"):
         reconcile.main(["--env", "preview", "--dry-run"])
+
+
+def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2464: assert_app_preview_verified shares artifacts cache for non-Canary Apps and exempts Canary."""
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    (harness / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: finance_report\n"
+        "    repository: finance-report\n"
+        "    path: .\n"
+        "    stores: {postgres: own, redis: own}\n"
+        "    images: [finance_report-backend]\n"
+        "  - id: todo_v4_16\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.16\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(reconcile, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
+
+    seen: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda infra, app, sha, _tok, **_kw: (
+            seen.append((infra, app, sha))
+            or __import__(
+                "common.deploy.stage_record_reader", fromlist=["Reading", "EXIT_PASS"]
+            ).Reading(0, "ok")
+        ),
+    )
+    reconcile.assert_app_preview_verified(
+        [("finance_report/app", "v0.3.50"), ("todo_v4_16/app", "v4.16.6")],
+        repo_root=tmp_path,
+    )
+    assert seen == [("o/r", "wangzitian0/finance_report", "a" * 40)]
+
+    monkeypatch.setattr(
+        reconcile,
+        "read_preview_ancestor_record",
+        lambda *_a, **_kw: __import__(
+            "common.deploy.stage_record_reader", fromlist=["Reading"]
+        ).Reading(1, "failed check preview_gate"),
+    )
+    with pytest.raises(
+        reconcile.UnverifiedPreviewError, match="failed check preview_gate"
+    ):
+        reconcile.assert_app_preview_verified(
+            [("finance_report/app", "v0.3.50")], repo_root=tmp_path
+        )
+
+
+def test_observability_dry_run_rejects_malformed_dashboard_in_pre(
+    tmp_path: Path,
+) -> None:
+    """#2464: _assert_observability_dry_run catches broken dashboard JSON before deploy."""
+    from common.observability_dashboards import ObservabilityDefinitionError
+
+    bad_dash = (
+        tmp_path
+        / "finance_report"
+        / "finance_report"
+        / "observability"
+        / "dashboard.json"
+    )
+    bad_dash.parent.mkdir(parents=True)
+    bad_dash.write_text('{"title": "broken", "version": "v4"}', encoding="utf-8")
+    with pytest.raises(ObservabilityDefinitionError):
+        reconcile._assert_observability_dry_run(tmp_path)
+
+
+def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs_trigger() -> (
+    None
+):
+    """#2464: Operation job verifies release tag push permission before Operation phase cleanly
+    (without exposing INFRA2_RELEASE_BOT_TOKEN to Operation phase), deploy.py triggers SigNoz,
+    and apply-alerts prunes."""
+    workflow_text = WORKFLOW.read_text(encoding="utf-8")
+    op_steps = yaml.safe_load(workflow_text)["jobs"]["operation"]["steps"]
+    step_names = [s.get("name") for s in op_steps]
+    verify_idx = step_names.index("Verify production marker push permission")
+    op_idx = step_names.index("Operation phase")
+    assert verify_idx < op_idx
+    verify_step = op_steps[verify_idx]
+    assert "INFRA2_RELEASE_BOT_TOKEN" in verify_step["env"]
+    assert "push --dry-run origin" in verify_step["run"]
+    assert "INFRA2_RELEASE_BOT_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
+    assert "|*/*/10.app/deploy.py|" in workflow_text
+    assert "fr-observability.shared.apply-alerts --prune" in workflow_text

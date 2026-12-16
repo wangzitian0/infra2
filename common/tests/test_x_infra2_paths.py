@@ -109,6 +109,11 @@ def _preview_up(monkeypatch, service: str, client, compose_path: str | None = No
     from common.deploy.steps import preview_slot as pl
 
     monkeypatch.setattr(pl, "resolve_to_sha", lambda code, repo=None: FULL_SHA)
+    monkeypatch.setattr(
+        pl,
+        "resolve_service_image_digest",
+        lambda *_a, **_k: "sha256:" + "d" * 64,
+    )
     if compose_path is not None:
         config = dataclasses.replace(
             pl.preview_service_config(service), compose_path=compose_path

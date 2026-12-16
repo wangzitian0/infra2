@@ -1134,3 +1134,30 @@ def test_unmet_ignores_presentation_group_relabeling() -> None:
         [app_contract.parse_contract(stack_body, label="stack")],
     )
     assert gaps == []
+
+
+def test_app_commit_sha_propagates_to_hook_env() -> None:
+    """build_hook_env and run_cell export APP_COMMIT_SHA (fallback version_ref)."""
+    from common.deploy import stage_hooks
+
+    env = stage_hooks.build_hook_env(
+        slot="staging_gate",
+        app_url="https://report-staging.example",
+        environment="staging",
+        version_ref="v0.3.19",
+        artifacts_dir=".artifacts/hooks",
+        ambient_env={"PATH": "/usr/bin:/bin"},
+        commit_sha="a" * 40,
+    )
+    assert env["APP_VERSION_REF"] == "v0.3.19"
+    assert env["APP_COMMIT_SHA"] == "a" * 40
+
+    fallback = stage_hooks.build_hook_env(
+        slot="staging_gate",
+        app_url="https://report-staging.example",
+        environment="staging",
+        version_ref="v0.3.19",
+        artifacts_dir=".artifacts/hooks",
+        ambient_env={"PATH": "/usr/bin:/bin"},
+    )
+    assert fallback["APP_COMMIT_SHA"] == "v0.3.19"

@@ -357,11 +357,11 @@ def _signoz_signal_entries() -> list[dict[str, Any]]:
     from common.alerting.delivery import is_report_only_environment
     from common.alerting.standard_rules import (
         ENVIRONMENTS,
-        STANDARD_RULES,
         expand_rules,
+        standard_rules,
     )
 
-    catalogs: list[dict[str, Any]] = [{"rules": list(STANDARD_RULES)}]
+    catalogs: list[dict[str, Any]] = [{"rules": list(standard_rules())}]
     for path in sorted(ROOT.glob("**/alert_rules.json")):
         relative = path.relative_to(ROOT)
         if relative.parts[0] == "repos" or any(

@@ -27,6 +27,7 @@
 | `infra_probe_runner.py` | The resident probe loop of the alerting sidecar: probe rounds, alert bridge, heartbeat, resident watchers (entry: `tools/infra_probe_runner.py`) | `main()`, `run_once()` |
 | `observability_roundtrip_probe.py` | Synthetic write-then-query probes for SigNoz and OpenPanel (entry: `tools/observability_roundtrip_probe.py`) | `main()` |
 | `apply_tasks.py` | One factory for the SigNoz alert and dashboard invoke tasks of an app; the app passes the flat loader `common.observability_dashboards` as `catalog` (#1825) | `make_observability_tasks()` |
+| `definitions.py` | Rank-0 loader and offline validator for checked-in SigNoz alerts/dashboards and OpenPanel analytics (#373, #2464) | `ObservabilityDefinitionError`, `load_alert_definitions()`, `render_alert_payloads()`, `load_dashboard()`, `load_openpanel_analytics()`, `assert_observability_dry_run()` |
 | `canary_verify.py` | Canary Todo touch-reality verification across endpoints, SDK version, telemetry traces, logs, metrics, ledger, LLM and OpenPanel (entry: `tools/canary_verify.py`) | `main()`, `verify_canary()` |
 | `watchers/` | Alerting sidecar resident watcher plugins: `resident.py` (base and registry), `deploy_queue_guard.py`, `breakdown_watch.py` | `ResidentWatcher`, `build_watchers()`, `DeployQueueGuard`, `BreakdownWatch` |
 

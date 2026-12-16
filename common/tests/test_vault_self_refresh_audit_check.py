@@ -121,9 +121,9 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     check.run(env="production")
 
     excluded = check.inventory_ids_not_in_production()
-    # todo_v4_16 is staging-only until promoted to production, so production sweep excludes it.
-    assert excluded == frozenset({"todo_v4_16/app", "todo_v4_16/preview"})
-    assert "todo_v4_16/app" not in captured["ids"]
+    # todo_v4_16/app graduated to production (#2464).
+    assert excluded == frozenset()
+    assert "todo_v4_16/app" in captured["ids"]
     assert "finance_report/app" in captured["ids"]  # real prod services untouched
     assert "truealpha/app" in captured["ids"]  # in prod since 2026-07-19 -> now swept
     assert (

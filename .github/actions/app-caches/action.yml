@@ -6,6 +6,10 @@ inputs:
     description: "Install the tools on a cache miss and save the cache. Only a run on main saves a cache that a tag run can restore."
     required: false
     default: "false"
+  app:
+    description: "Optional app filter ('truealpha', 'finance_report'/'finance-report', or '' / 'all' for both)."
+    required: false
+    default: ""
 
 outputs:
   browsers-hit:
@@ -20,18 +24,21 @@ runs:
     - name: Fingerprint App lockfiles
       id: keys
       shell: bash
+      env:
+        APP_FILTER: ${{ inputs.app }}
       run: |
         set -uo pipefail
         resolve_ref() {
-          local repo="$1"
-          awk -v target="https://github.com/wangzitian0/${repo}" '
-            /^[[:space:]]*- id:/ {
-              if (cur_source == target && cur_tag != "") { print cur_tag; found=1; exit }
-              cur_tag=""; cur_source=""
+          local target="$1"
+          awk -v target="$target" '
+            /^[[:space:]]*- id:[[:space:]]*/ {
+              if (cur_id == target && cur_tag != "") { print cur_tag; found=1; exit }
+              cur_id=$3; gsub(/["'\'']/, "", cur_id); cur_tag=""
             }
-            $1 == "source:" { gsub(/["'\'']/, "", $2); cur_source=$2 }
-            $1 == "release_tag:" { gsub(/["'\'']/, "", $2); cur_tag=$2 }
-            END { if (!found && cur_source == target && cur_tag != "") print cur_tag }
+            cur_id == target && $1 == "release_tag:" {
+              val=$2; gsub(/["'\'']/, "", val); cur_tag=val
+            }
+            END { if (!found && cur_id == target && cur_tag != "") print cur_tag }
           ' harness/repos.yaml
         }
         fp() {
@@ -43,13 +50,29 @@ runs:
             echo "unknown-${GITHUB_RUN_ID}"
           fi
         }
-        ta_ref="$(resolve_ref truealpha)"
-        fr_ref="$(resolve_ref finance_report)"
+        want_ta=true
+        want_fr=true
+        case "${APP_FILTER:-}" in
+          truealpha) want_fr=false ;;
+          finance_report|finance-report) want_ta=false ;;
+        esac
+        ta_ref=""
+        fr_ref=""
+        ta_key="skipped"
+        fr_key="skipped"
+        if [[ "$want_ta" == "true" ]]; then
+          ta_ref="$(resolve_ref truealpha)"
+          ta_key="$(fp truealpha apps/app-web/bun.lock "$ta_ref")"
+        fi
+        if [[ "$want_fr" == "true" ]]; then
+          fr_ref="$(resolve_ref finance-report)"
+          fr_key="$(fp finance_report tests/e2e/requirements.txt "$fr_ref")"
+        fi
         {
           echo "ta_ref=${ta_ref}"
           echo "fr_ref=${fr_ref}"
-          echo "truealpha=$(fp truealpha apps/app-web/bun.lock "$ta_ref")"
-          echo "finance=$(fp finance_report tests/e2e/requirements.txt "$fr_ref")"
+          echo "truealpha=${ta_key}"
+          echo "finance=${fr_key}"
         } >> "$GITHUB_OUTPUT"
 
     # Each action is fixed to a commit SHA because the job env of `post` holds secrets.
@@ -85,14 +108,19 @@ runs:
         ta_ref="${TA_REF}"
         fr_ref="${FR_REF}"
         work="$(mktemp -d)"
-        mkdir -p "$work/ta" "$work/fr"
-        curl -fsSL --retry 3 -o "$work/ta/package.json" "$base/truealpha/${ta_ref}/apps/app-web/package.json"
-        curl -fsSL --retry 3 -o "$work/ta/bun.lock" "$base/truealpha/${ta_ref}/apps/app-web/bun.lock"
-        (cd "$work/ta" && bun install --frozen-lockfile && bunx playwright install --only-shell chromium)
-        curl -fsSL --retry 3 -o "$work/fr/requirements.txt" "$base/finance_report/${fr_ref}/tests/e2e/requirements.txt"
-        uv venv "$work/fr/venv" --quiet
-        scripts/ci_retry.sh uv pip install --python "$work/fr/venv/bin/python" --quiet -r "$work/fr/requirements.txt"
-        "$work/fr/venv/bin/playwright" install chromium
+        if [[ -n "$ta_ref" ]]; then
+          mkdir -p "$work/ta"
+          curl -fsSL --retry 3 -o "$work/ta/package.json" "$base/truealpha/${ta_ref}/apps/app-web/package.json"
+          curl -fsSL --retry 3 -o "$work/ta/bun.lock" "$base/truealpha/${ta_ref}/apps/app-web/bun.lock"
+          (cd "$work/ta" && bun install --frozen-lockfile && bunx playwright install --only-shell chromium)
+        fi
+        if [[ -n "$fr_ref" ]]; then
+          mkdir -p "$work/fr"
+          curl -fsSL --retry 3 -o "$work/fr/requirements.txt" "$base/finance_report/${fr_ref}/tests/e2e/requirements.txt"
+          uv venv "$work/fr/venv" --quiet
+          scripts/ci_retry.sh uv pip install --python "$work/fr/venv/bin/python" --quiet -r "$work/fr/requirements.txt"
+          "$work/fr/venv/bin/playwright" install chromium
+        fi
 
     - name: Save Playwright browsers
       if: ${{ inputs.warm == 'true' && steps.browsers.outputs.cache-hit != 'true' && !startsWith(steps.keys.outputs.truealpha, 'unknown') && !startsWith(steps.keys.outputs.finance, 'unknown') }}
@@ -102,7 +130,7 @@ runs:
         key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}-fr-${{ steps.keys.outputs.finance }}
 
     - name: Save bun cache
-      if: ${{ inputs.warm == 'true' && steps.bun.outputs.cache-hit != 'true' && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
+      if: ${{ inputs.warm == 'true' && steps.bun.outputs.cache-hit != 'true' && steps.keys.outputs.truealpha != 'skipped' && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
       with:
         path: ~/.bun/install/cache

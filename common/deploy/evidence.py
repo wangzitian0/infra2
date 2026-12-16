@@ -210,12 +210,33 @@ def _parse_json_object(body: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+_HEX_SHA_RE = re.compile(r"\A[0-9a-fA-F]{7,40}\Z")
+
+
+def _present_values(parsed: dict[str, Any], keys: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(
+        stripped
+        for k in keys
+        if isinstance(v := parsed.get(k), str)
+        and (stripped := v.strip())
+        and stripped.lower() != "unknown"
+    )
+
+
 def _first_present(parsed: dict[str, Any], keys: tuple[str, ...]) -> str:
-    return next((v for k in keys if isinstance(v := parsed.get(k), str) and v), "")
+    values = _present_values(parsed, keys)
+    return values[0] if values else ""
 
 
 def _version_prefix_matches(actual: str, expected: str) -> bool:
-    return bool(actual) and (actual.startswith(expected) or expected.startswith(actual))
+    if not actual or not expected:
+        return False
+    if _HEX_SHA_RE.fullmatch(expected):
+        if not _HEX_SHA_RE.fullmatch(actual):
+            return False
+        act_l, exp_l = actual.lower(), expected.lower()
+        return act_l == exp_l or act_l.startswith(exp_l) or exp_l.startswith(act_l)
+    return actual == expected
 
 
 def poll_until_healthy(
@@ -245,14 +266,17 @@ def poll_until_healthy(
             _maybe_sleep(sleep, interval_seconds, attempt, max_attempts)
             continue
         if expected_version:
-            actual = _first_present(parsed, version_json_keys) if parsed else ""
-            if not _version_prefix_matches(actual, expected_version):
+            candidates = _present_values(parsed, version_json_keys) if parsed else ()
+            if not any(
+                _version_prefix_matches(v, expected_version) for v in candidates
+            ):
+                actual = candidates[0] if candidates else ""
                 streak = streak + 1 if actual == last_mismatch else 1
                 last_mismatch = actual
                 if streak >= budget:
                     raise RuntimeError(
                         f"{url}: still reporting version {actual!r} (expected "
-                        f"{expected_version!r} or a prefix match) after {streak} stable mismatches"
+                        f"{expected_version!r}) after {streak} stable mismatches"
                     )
                 _maybe_sleep(sleep, interval_seconds, attempt, max_attempts)
                 continue

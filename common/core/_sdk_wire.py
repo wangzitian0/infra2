@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 APP_HOOK_KEY_PREFIX = "app-hook:"
@@ -219,9 +226,13 @@ class StageRecord:
     alert_text: str = ""
 
     def __post_init__(self) -> None:
+        from infra2_sdk.delivery import STAGE_METADATA
         from common.core.ci_contract import load_delivery_stages
 
-        if self.env not in load_delivery_stages():
+        valid_envs = set(load_delivery_stages()) | set(
+            STAGE_METADATA.get("operational_flows") or {}
+        )
+        if self.env not in valid_envs:
             raise ValueError(f"unknown env {self.env!r}")
         _kinded([self.subject], _SUBJECT_KINDS, "subject")
         if self.phase not in ("pre", "operation", "post"):
@@ -364,16 +375,468 @@ def sdk_requirement_from_lock_text(text: str, *, label: str = "uv.lock") -> str:
     return f"infra2-sdk @ {url}#{wheel_hash.replace(':', '=', 1)}"
 
 
+_WARNING_MARKERS = (
+    "DeprecationWarning:",
+    "PytestDeprecationWarning:",
+    "PendingDeprecationWarning:",
+    "UserWarning:",
+    "FutureWarning:",
+    "warnings.warn(",
+)
+_DIAG_PREFIXES = ("FAILED ", "ERROR ", "E   ", "AssertionError", "RuntimeError")
+_ERR_RE = re.compile(r"^(?:E {3,}\S|[✗×] |(?:error|fatal)(?:\[\w+\])?:\s*\S)")
+_EXC_RE = re.compile(r"^[\w.]*(?:Error|Exception)(?:\s*\[[^\]]*\])?:\s*\S")
+_LOC_RE = re.compile(
+    r"^(?!https?://)(?:(?:(?:file://|node:)\S+|\S*/\S*|\S+\.[A-Za-z]\w*):\d+(?::\d+)?|\S+\.[A-Za-z]\w*:\d+: in \S+)$"
+)
+_NOISE_RE = re.compile(
+    r"^(?:[=\-_*#~^+|. ]{3,}|\^+|at (?:async )?(?:[\w.$<>\[\] ]+ )?\(?(?:\S+:\d+(?::\d+)?|<anonymous>|native)\)?)$"
+)
+
+
+def _strip_stream(v: str | bytes | None) -> str:
+    return (
+        ""
+        if v is None
+        else (v.decode("utf-8", "replace") if isinstance(v, bytes) else v).strip()
+    )
+
+
+def _first_diagnostic_line(
+    stderr: str | bytes | None, stdout: str | bytes | None, fallback: str
+) -> str:
+    """Return the highest-signal diagnostic line across stderr and stdout."""
+    ranked: list[list[str]] = [[], [], [], []]
+    all_lines: list[str] = []
+    for stream in (stderr, stdout):
+        in_warning = skip_src = False
+        for raw in _strip_stream(stream).splitlines():
+            if not (line := raw.strip()):
+                continue
+            all_lines.append(line)
+            rank = (
+                0
+                if _ERR_RE.match(line)
+                else (
+                    1
+                    if _EXC_RE.match(line)
+                    else (2 if line.startswith(_DIAG_PREFIXES) else 3)
+                )
+            )
+            if skip_src:
+                skip_src = False
+                if rank == 3:
+                    continue
+            if any(m in line for m in _WARNING_MARKERS):
+                in_warning = "warnings.warn(" not in line
+                continue
+            if in_warning and rank == 3 and not line.startswith("Traceback"):
+                continue
+            in_warning = False
+            if _LOC_RE.match(line):
+                skip_src = True
+            elif not _NOISE_RE.match(line):
+                ranked[rank].append(line)
+    return next(
+        (lines[0] for lines in ranked if lines), all_lines[0] if all_lines else fallback
+    )
+
+
 def read_locked_sdk_version(lock: Path) -> str:
     """Read the pinned ``infra2-sdk`` version from a ``uv.lock`` file path."""
     return sdk_version_from_lock_text(lock.read_text(encoding="utf-8"), label=str(lock))
 
 
+FORBIDDEN_HOOK_ENV_NAMES: frozenset[str] = frozenset(
+    "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY DATABASE_URL GITHUB_TOKEN GH_TOKEN "
+    "LLM_API_KEY OP_SERVICE_ACCOUNT_TOKEN REDIS_URL S3_ACCESS_KEY S3_SECRET_KEY".split()
+)
+FORBIDDEN_HOOK_ENV_PREFIXES: tuple[str, ...] = tuple(
+    "AWS_ CLOUDFLARE_ DOKPLOY_ INFRA2_SECRET_ OP_ PRIVATE_ SECRET_ SSH_ VAULT_".split()
+)
+_HOOK_PASSTHROUGH_KEYS = frozenset(
+    "PATH HOME LANG LC_ALL TERM TMPDIR USER VIRTUAL_ENV UV_CACHE_DIR "
+    "PLAYWRIGHT_BROWSERS_PATH".split()
+)
+_SECRET_ENV_NAME = re.compile(
+    r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|WEBHOOK|DSN|EMAIL)(?:_URL)?$"
+    r"|^(?:DATABASE|REDIS)_URL$",
+    re.I,
+)
+_HOOK_FAILED_STEPS = frozenset({"", "env", "bootstrap", "run", "timeout"})
+_HOOK_STDERR_TAIL_LIMIT = 2000
+HOOK_VENV_STAMP = ".infra2-sdk-stamp"
+
+
+@dataclass(frozen=True)
+class HookRunResult:
+    """Result payload emitted by a stage hook cell run."""
+
+    service: str
+    slot: str
+    environment: str
+    app_url: str
+    version_ref: str
+    status: str
+    exit_code: int
+    duration_seconds: float
+    failed_step: str = ""
+    summary: str = ""
+    stderr_tail: str = ""
+    checks: tuple[CheckVerdict, ...] = field(default=(), kw_only=True)
+    bootstrap_seconds: float = field(default=0.0, kw_only=True)
+    cell: str = field(default="", kw_only=True)
+    policy_version: int = field(default=2, kw_only=True)
+
+    def __post_init__(self) -> None:
+        if self.status not in ("pass", "fail"):
+            raise ValueError(f"status must be 'pass' or 'fail', got {self.status!r}")
+        if self.failed_step not in _HOOK_FAILED_STEPS:
+            raise ValueError(
+                f"failed_step must be one of {sorted(_HOOK_FAILED_STEPS)}, got {self.failed_step!r}"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **asdict(self),
+            "duration_seconds": round(self.duration_seconds, 3),
+            "bootstrap_seconds": round(self.bootstrap_seconds, 3),
+        }
+
+
+def build_hook_env(
+    *,
+    required_env: tuple[str, ...] = (),
+    optional_env: tuple[str, ...] = (),
+    slot: str,
+    app_url: str,
+    environment: str,
+    version_ref: str,
+    artifacts_dir: str,
+    ambient_env: Mapping[str, str],
+    extra_env: Mapping[str, str] = MappingProxyType({}),
+    service_id: str = "",
+    commit_sha: str = "",
+) -> dict[str, str]:
+    """Assemble isolated environment dict for one hook check."""
+    clean = {
+        k: ambient_env[k]
+        for k in ambient_env
+        if k in _HOOK_PASSTHROUGH_KEYS and ambient_env[k]
+    }
+    clean["PYTHONPATH"] = "."
+    if missing := [k for k in required_env if not ambient_env.get(k, "").strip()]:
+        raise ValueError(f"missing required hook env: {', '.join(missing)}")
+    for k in required_env:
+        clean[k] = ambient_env[k]
+    for k in optional_env:
+        if (v := ambient_env.get(k, "")).strip():
+            clean[k] = v
+    for k, v in (
+        *((("APP_URL", app_url),) if app_url else ()),
+        *((("INFRA_SERVICE_ID", service_id),) if service_id else ()),
+        ("ENVIRONMENT", environment),
+        ("APP_VERSION_REF", version_ref),
+        ("APP_COMMIT_SHA", commit_sha or version_ref),
+        ("HOOK_SLOT", slot),
+        ("HOOK_ARTIFACTS_DIR", artifacts_dir),
+    ):
+        clean[k] = v
+    return {**clean, **extra_env}
+
+
+def _format_tail(
+    stdout: str | bytes | None, stderr: str | bytes | None, fallback: str
+) -> str:
+    out, err = _strip_stream(stdout), _strip_stream(stderr)
+    if out and err:
+        lim = (_HOOK_STDERR_TAIL_LIMIT - 34) // 2
+        return f"--- stdout ---\n{out[-lim:]}\n--- stderr ---\n{err[-lim:]}"
+    return (err or out)[-_HOOK_STDERR_TAIL_LIMIT:] if (err or out) else fallback
+
+
+def _prepare_hook_venv(
+    venv_dir: Path, clean_env: dict[str, str], sdk_requirement: str
+) -> tuple[list[list[str]], str, dict[str, str]]:
+    base_py = (
+        shutil.which("python3", path=clean_env.get("PATH"))
+        or sys.executable
+        or "python3"
+    )
+    venv_stamp, stamp_file = (
+        f"{sdk_requirement}\n{base_py}\n",
+        venv_dir / HOOK_VENV_STAMP,
+    )
+    steps: list[list[str]] = []
+    if not (
+        (venv_dir / "bin" / "python").is_file()
+        and stamp_file.is_file()
+        and stamp_file.read_text(encoding="utf-8") == venv_stamp
+    ):
+        shutil.rmtree(venv_dir, ignore_errors=True)
+        pth = (
+            f"base_py={shlex.quote(base_py)}; "
+            'parent_site=$("$base_py" -c "import sys, sysconfig; '
+            "print(sysconfig.get_path('purelib') if sys.prefix != sys.base_prefix else '')\" "
+            "2>/dev/null || true); "
+            'if [ -n "$parent_site" ]; then "$1" -c "import pathlib, sys, sysconfig; '
+            "pathlib.Path(sysconfig.get_path('purelib')).joinpath('_runner_venv.pth')"
+            '.write_text(sys.argv[1] + chr(10), encoding=\'utf-8\')" "$parent_site"; fi'
+        )
+        steps = [
+            [
+                "uv",
+                "venv",
+                "--quiet",
+                "--system-site-packages",
+                "--python",
+                base_py,
+                str(venv_dir),
+            ],
+            [
+                "sh",
+                "-c",
+                'for i in 1 2 3; do uv pip install --quiet --python "$1" "$0" && break; '
+                '[ "$i" = 3 ] && exit 1; sleep 3; done; ' + pth,
+                sdk_requirement,
+                str(venv_dir / "bin" / "python"),
+            ],
+        ]
+    return (
+        steps,
+        venv_stamp,
+        {
+            **clean_env,
+            "PATH": f"{venv_dir / 'bin'}{os.pathsep}{clean_env.get('PATH', '')}",
+            "VIRTUAL_ENV": str(venv_dir),
+        },
+    )
+
+
+def _run_hook_step(
+    argv: Sequence[str],
+    sname: str,
+    check_id: str,
+    timeout: float,
+    stall_timeout_seconds: float,
+    clean_env: Mapping[str, str],
+    cwd: Path | None,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    hook_process_fn: Callable[..., tuple[int, str, str, str]],
+    slot: str,
+    done: list[CheckVerdict],
+    checks_file: Path,
+    lbl: str,
+) -> tuple[bool, int, str, str, float, str]:
+    t0, tkind = time.monotonic(), ""
+    try:
+        if runner is subprocess.run:
+            code, out, err, tkind = hook_process_fn(
+                list(argv),
+                timeout_seconds=timeout,
+                env=clean_env,
+                cwd=cwd or Path(),
+                stall_seconds=stall_timeout_seconds,
+            )
+        else:
+            proc = runner(
+                list(argv),
+                env=clean_env,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            code, out, err = proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        code, out, err, tkind = 124, exc.stdout, exc.stderr, "overall"
+    except BaseException as exc:
+        done.append(
+            CheckVerdict(
+                check_id or slot,
+                False,
+                redact_text(str(exc), clean_env, _SECRET_ENV_NAME),
+                seconds=time.monotonic() - t0,
+            )
+        )
+        checks_file.parent.mkdir(parents=True, exist_ok=True)
+        record_verdicts(checks_file, source=slot, checks=done)
+        raise
+    dur = time.monotonic() - t0
+    if tkind:
+        msg = (
+            f"{sname} stalled with no output for {stall_timeout_seconds:g}s"
+            if tkind == "stall"
+            else f"{sname} timed out {lbl}"
+        )
+        done.append(CheckVerdict(check_id or slot, False, msg, seconds=dur))
+        return False, 124, "timeout", _format_tail(out, err, msg), dur, msg
+    if code != 0:
+        msg = f"{sname} exited with code {code}"
+        diag = redact_text(
+            _first_diagnostic_line(err, out, msg), clean_env, _SECRET_ENV_NAME
+        )
+        done.append(CheckVerdict(check_id or slot, False, diag, seconds=dur))
+        return False, code, sname, _format_tail(out, err, msg), dur, msg
+    return True, 0, "", "", dur, ""
+
+
+def _finish_hook_run(
+    res: HookRunResult,
+    checks_file: Path,
+    result_path: Path | None,
+) -> HookRunResult:
+    checks_file.parent.mkdir(parents=True, exist_ok=True)
+    record_verdicts(checks_file, source=res.slot, checks=res.checks)
+    if result_path is not None:
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result_path.write_text(
+            json.dumps(res.to_dict(), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    return res
+
+
+def _execute_cell_steps(
+    *,
+    service: str,
+    slot: str,
+    cid: str,
+    environment: str,
+    url: str,
+    version_ref: str,
+    active: Sequence[Any],
+    clean_env: dict[str, str],
+    cwd: Path | None,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    hook_process_fn: Callable[..., tuple[int, str, str, str]],
+    sdk_requirement: str,
+    hook_venv_dir: str,
+    checks_file: Path,
+    result_path: Path | None,
+    bootstrap_cap: int,
+    budget: int,
+    stop_on_fail: bool,
+    stall_timeout_seconds: float,
+    policy_version: int,
+    start: float,
+) -> HookRunResult:
+    done: list[CheckVerdict] = []
+    boot_s = 0.0
+
+    def done_res(
+        st: str, code: int, fstep: str, summary: str, tail: str = ""
+    ) -> HookRunResult:
+        if st == "fail" and not done:
+            done.append(
+                CheckVerdict(slot, False, summary, seconds=time.monotonic() - start)
+            )
+        res = HookRunResult(
+            service,
+            slot,
+            environment,
+            url,
+            version_ref,
+            st,
+            code,
+            time.monotonic() - start,
+            fstep,
+            summary,
+            tail,
+            checks=tuple(done),
+            bootstrap_seconds=boot_s,
+            cell=cid,
+            policy_version=policy_version,
+        )
+        return _finish_hook_run(res, checks_file, result_path)
+
+    venv_dir = (cwd or Path()) / hook_venv_dir if sdk_requirement else None
+    steps, stamp, clean_env = (
+        _prepare_hook_venv(venv_dir, clean_env, sdk_requirement)
+        if venv_dir is not None
+        else ([], "", clean_env)
+    )
+    boot_start, boot_lbl = (
+        time.monotonic(),
+        f"after {bootstrap_cap}s (bootstrap cap {bootstrap_cap}s)",
+    )
+    boot_cmds = list(
+        dict.fromkeys(r.bootstrap.strip() for r in active if r.bootstrap.strip())
+    )
+    for idx, argv in enumerate([*steps, *(["sh", "-lc", cmd] for cmd in boot_cmds)]):
+        rem_boot = max(boot_start + bootstrap_cap - time.monotonic(), 0.001)
+        ok, code, fstep, tail, _, msg = _run_hook_step(
+            argv,
+            "bootstrap",
+            "",
+            rem_boot,
+            stall_timeout_seconds,
+            clean_env,
+            cwd,
+            runner,
+            hook_process_fn,
+            slot,
+            done,
+            checks_file,
+            boot_lbl,
+        )
+        boot_s = time.monotonic() - boot_start
+        if not ok:
+            return done_res("fail", code, fstep, msg, tail)
+        if (
+            venv_dir is not None
+            and idx + 1 == len(steps)
+            and (venv_dir / "bin" / "python").is_file()
+        ):
+            (venv_dir / HOOK_VENV_STAMP).write_text(stamp, encoding="utf-8")
+    end, first_fail = time.monotonic() + budget, None
+    for r in active:
+        rem = max(end - time.monotonic(), 0.001)
+        t_lbl = (
+            f"after {r.timeout_seconds}s (check timeout {r.timeout_seconds}s)"
+            if r.timeout_seconds < budget and r.timeout_seconds <= rem
+            else f"after {budget}s (cell budget {budget}s)"
+        )
+        ok, code, fstep, tail, dur, msg = _run_hook_step(
+            r.argv,
+            "run",
+            r.id,
+            min(r.timeout_seconds, rem),
+            stall_timeout_seconds,
+            clean_env,
+            cwd,
+            runner,
+            hook_process_fn,
+            slot,
+            done,
+            checks_file,
+            t_lbl,
+        )
+        if not ok:
+            if first_fail is None:
+                first_fail = (code, fstep, msg, tail)
+            if stop_on_fail or (fstep == "timeout" and end - time.monotonic() <= 0):
+                return done_res("fail", *first_fail)
+        else:
+            done.append(CheckVerdict(r.id, True, seconds=dur))
+    return (
+        done_res("fail", *first_fail)
+        if first_fail is not None
+        else done_res("pass", 0, "", f"{slot} passed")
+    )
+
+
 __all__ = [
     "APP_HOOK_KEY_PREFIX",
     "CheckVerdict",
+    "FORBIDDEN_HOOK_ENV_NAMES",
+    "FORBIDDEN_HOOK_ENV_PREFIXES",
+    "HOOK_VENV_STAMP",
+    "HookRunResult",
     "StageRecord",
     "_yaml",
+    "build_hook_env",
     "canonical_json_bytes",
     "failed_hook_detail",
     "failed_hook_line",

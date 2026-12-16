@@ -380,11 +380,13 @@ def test_release_request_resolves_digest_in_memory_without_vault_write(monkeypat
         "release-manifest:"
         + hashlib.sha256(f"v0.0.46:{new_digest}".encode()).hexdigest()
     )
-    resolved = deployer.resolve_release_env("v0.0.46", resolve=resolve)
+    resolved = deployer.resolve_release_env(
+        "v0.0.46", resolve=resolve, resolve_sha=lambda _ref: "a" * 40
+    )
     assert asked == [("ghcr.io/wangzitian0/truealpha-data-engine", "v0.0.46")]
     assert resolved == {
         "IMAGE_DIGEST": new_digest,
-        "GIT_COMMIT_SHA": "v0.0.46",
+        "GIT_COMMIT_SHA": "a" * 40,
         "RELEASE_ID": expected_release,
     }
     assert secrets.writes == []
@@ -392,12 +394,13 @@ def test_release_request_resolves_digest_in_memory_without_vault_write(monkeypat
     from common.deploy import git_refs as refs
 
     monkeypatch.setattr(refs, "resolve_image_digest", lambda **_kw: new_digest)
+    monkeypatch.setattr(refs, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
     env = deployer.compose_env_base(
         {"ENV": "staging", "DATA_PATH": "/tmp/x", "ENV_SUFFIX": "-staging"}
     )
     assert (
         env["IMAGE_DIGEST"] == new_digest
-        and env["GIT_COMMIT_SHA"] == "v0.0.46"
+        and env["GIT_COMMIT_SHA"] == "a" * 40
         and env["RELEASE_ID"] == expected_release
     )
     assert secrets.writes == []
@@ -418,6 +421,7 @@ def test_resolve_release_env_fails_closed_on_a_bad_ref_or_unresolvable_tag():
             resolve=lambda image, ref: (_ for _ in ()).throw(
                 RuntimeError("no such tag")
             ),
+            resolve_sha=lambda _ref: "a" * 40,
         )
 
 
@@ -440,7 +444,12 @@ def test_resolve_release_env_retries_a_lookup_that_got_no_answer(monkeypatch):
         return digest
 
     slept: list[float] = []
-    out = deployer.resolve_release_env("v0.0.83", resolve=resolve, sleep=slept.append)
+    out = deployer.resolve_release_env(
+        "v0.0.83",
+        resolve=resolve,
+        resolve_sha=lambda _ref: "b" * 40,
+        sleep=slept.append,
+    )
     assert out["IMAGE_DIGEST"] == digest
     assert slept == list(deploy._PIN_RESOLVE_BACKOFF_SECONDS)
 
@@ -458,7 +467,12 @@ def test_resolve_release_env_gives_up_after_the_last_transport_failure(monkeypat
         raise ConnectionResetError("reset by peer")
 
     with pytest.raises(ConnectionResetError):
-        deployer.resolve_release_env("v0.0.83", resolve=resolve, sleep=lambda _s: None)
+        deployer.resolve_release_env(
+            "v0.0.83",
+            resolve=resolve,
+            resolve_sha=lambda _ref: "b" * 40,
+            sleep=lambda _s: None,
+        )
     assert len(calls) == len(deploy._PIN_RESOLVE_BACKOFF_SECONDS) + 1
 
 
@@ -475,7 +489,12 @@ def test_resolve_release_env_never_retries_a_registry_answer():
         raise refs.ReleaseError("does not exist in the registry")
 
     with pytest.raises(refs.ReleaseError):
-        deployer.resolve_release_env("v9.9.9", resolve=resolve, sleep=lambda _s: None)
+        deployer.resolve_release_env(
+            "v9.9.9",
+            resolve=resolve,
+            resolve_sha=lambda _ref: "b" * 40,
+            sleep=lambda _s: None,
+        )
     assert calls == ["v9.9.9"]
 
 
@@ -498,6 +517,7 @@ def test_ensure_runtime_secrets_refuses_the_deploy_when_the_pin_fails(monkeypatc
         "resolve_image_digest",
         lambda **kw: (_ for _ in ()).throw(refs.ReleaseError("does not exist")),
     )
+    monkeypatch.setattr(refs, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
     assert deployer.ensure_runtime_secrets() is False
     assert secrets.writes == []
 
@@ -516,6 +536,7 @@ def test_ensure_runtime_secrets_reads_deploy_version_ref_from_process_env(monkey
     from common.deploy import git_refs as refs
 
     monkeypatch.setattr(refs, "resolve_image_digest", lambda **kw: "sha256:" + "9" * 64)
+    monkeypatch.setattr(refs, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
     monkeypatch.setattr(deploy, "success", lambda *_a, **_k: None)
     assert deployer.ensure_runtime_secrets() is True
     assert secrets.writes == []
@@ -563,6 +584,7 @@ def test_ensure_runtime_secrets_accepts_env_parameter(monkeypatch):
     from common.deploy import git_refs as refs
 
     monkeypatch.setattr(refs, "resolve_image_digest", lambda **kw: "sha256:" + "8" * 64)
+    monkeypatch.setattr(refs, "resolve_to_sha", lambda *_a, **_k: "a" * 40)
     monkeypatch.setattr(deploy, "success", lambda *_a, **_k: None)
 
     # Calling with env="staging" must succeed and never write to Vault

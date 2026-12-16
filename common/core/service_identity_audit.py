@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.core.service_identity import ServiceIdentity  # noqa: E402
-from common.alerting.standard_rules import ENVIRONMENTS, STANDARD_RULES  # noqa: E402
+from common.alerting.standard_rules import ENVIRONMENTS, standard_rules  # noqa: E402
 from common.core.registry import all_services, service_attrs  # noqa: E402
 from common.observability.watchdog_audit import (  # noqa: E402
     audit as audit_watchdog,
@@ -68,7 +68,7 @@ def audit() -> list[str]:
         (str(path.relative_to(ROOT)), json.loads(path.read_text(encoding="utf-8")))
         for path in _owned_alert_catalogs()
     ]
-    catalogs.append(("common/alerting/standard_rules.py", {"rules": STANDARD_RULES}))
+    catalogs.append(("common/alerting/standard_rules.py", {"rules": standard_rules()}))
     for label, data in catalogs:
         # Rules of the standard table carry their own service_id; a catalog has one.
         service_ids = {

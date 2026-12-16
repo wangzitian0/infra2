@@ -18,8 +18,8 @@ The board reports. It gates nothing. Each number has one source:
 The board reads no stage record: one record is one artifact download, and a daily read of
 three weeks does not fit a 10-minute job. A run makes about 40 API calls (37 measured on
 2026-11-27): the run list, the markers, one commit for each promoted tag, and the PR pages.
-The SDK board (``infra2_sdk.delivery.BOARD_METRICS``) holds the goal, the direction and
-the window of each number; ``BoardMetric.meets`` compares a value with its goal.
+The board holds the goal, direction, and window of each metric directly;
+``_BoardMetric.meets`` compares a value with its goal.
 ``docs/ssot/ops.pipeline.md`` section 2.0 names the board; ``tools/delivery_board.py`` is
 the entry point.
 """
@@ -37,11 +37,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-try:
-    from infra2_sdk.delivery import BOARD_METRICS
-except ImportError:  # pragma: no cover - defensive fallback if SDK drops BOARD_METRICS
-    BOARD_METRICS = {}  # type: ignore[assignment]
-
 from common.alerting import build_feishu_report_card
 from common.core.service_identity import ServiceIdentity
 from common.deploy.github_api import API, get_json, github_headers, with_retry
@@ -56,12 +51,12 @@ AGENT = "infra2-delivery-board/1.0"
 TRAIN_WORKFLOW = "reconcile-iac-inputs.yml"
 #: The ``run-name`` of the train workflow names a production promotion this way.
 PROD_TITLE = re.compile(r"\(PROD (v[0-9]+\.[0-9]+\.[0-9]+)\)")
-_DEFAULT_LAST_TRAINS = 20
-_DEFAULT_WINDOW_DAYS = 7
+LAST_TRAINS = 20
+WINDOW_DAYS = 7
 
 
 @dataclass(frozen=True)
-class _MetricDisplayFallback:
+class _BoardMetric:
     goal: float | None
     direction: str
     unit: str
@@ -74,32 +69,14 @@ class _MetricDisplayFallback:
         )
 
 
-_DEFAULT_METRICS: dict[str, _MetricDisplayFallback] = {
-    "staging_pass_rate": _MetricDisplayFallback(0.7, "at_least", "ratio"),
-    "merge_to_production_p90_hours": _MetricDisplayFallback(24.0, "at_most", "hours"),
-    "version_only_share": _MetricDisplayFallback(0.1, "at_most", "ratio"),
-    "test_code_ratio": _MetricDisplayFallback(0.6, "at_most", "ratio"),
-    "new_app_hours": _MetricDisplayFallback(4.0, "at_most", "hours"),
-    "production_queue_prs": _MetricDisplayFallback(None, "at_most", "count"),
+_METRICS: dict[str, _BoardMetric] = {
+    "staging_pass_rate": _BoardMetric(0.7, "at_least", "ratio"),
+    "merge_to_production_p90_hours": _BoardMetric(24.0, "at_most", "hours"),
+    "version_only_share": _BoardMetric(0.1, "at_most", "ratio"),
+    "test_code_ratio": _BoardMetric(0.6, "at_most", "ratio"),
+    "new_app_hours": _BoardMetric(4.0, "at_most", "hours"),
+    "production_queue_prs": _BoardMetric(None, "at_most", "count"),
 }
-
-
-def _window_runs(metric_id: str, default: int) -> int:
-    metric = BOARD_METRICS.get(metric_id)
-    if metric is not None and metric.window_runs is not None:
-        return metric.window_runs
-    return default
-
-
-def _window_days(metric_id: str, default: int) -> int:
-    metric = BOARD_METRICS.get(metric_id)
-    if metric is not None and metric.window_days is not None:
-        return metric.window_days
-    return default
-
-
-LAST_TRAINS = _window_runs("staging_pass_rate", _DEFAULT_LAST_TRAINS)
-WINDOW_DAYS = _window_days("merge_to_production_p90_hours", _DEFAULT_WINDOW_DAYS)
 #: A promotion can contain a PR that is older than the window. The longest measured wait
 #: is 5 days (2026-11); a PR that waits longer than the lookback is in no number.
 LOOKBACK_DAYS = 14
@@ -484,8 +461,8 @@ def collect_board(
 
 
 def _row(metric_id: str, value: float | None, text: str) -> str:
-    """``<mark> <text> · 目标 <goal>``: uses SDK board metric when present, else local defaults."""
-    metric = BOARD_METRICS.get(metric_id) or _DEFAULT_METRICS.get(metric_id)
+    """``<mark> <text> · 目标 <goal>`` using the board metric goals."""
+    metric = _METRICS.get(metric_id)
     if metric is None:
         return f"❔ {text} · 只看趋势"
     met = metric.meets(value)

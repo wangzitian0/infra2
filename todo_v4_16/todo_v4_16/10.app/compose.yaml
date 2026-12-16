@@ -47,6 +47,7 @@ services:
       OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
       AUTHENTIK_ENDPOINT: ${AUTHENTIK_ENDPOINT:-http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/}
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-zai}

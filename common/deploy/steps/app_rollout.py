@@ -11,15 +11,20 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from typing import Any
 from urllib.parse import urlparse
 
+import yaml
+
 from common.console import warning
 from common.core import registry as _registry
+from common.core.constants import REPO_ROOT
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
+from common.deploy.yaml_text import safe_load_text
 from common.deploy import schema_gate
 from common.deploy.app_contract import APP_SOURCES
 from common.deploy.compose_compile import (
@@ -44,7 +49,7 @@ from common.deploy.env_config import app_compose_env_config, otel_env
 from common.deploy.env_util import RUNTIME_ENV_KEYS_TO_PRESERVE, _parse_env_text
 from common.deploy.evidence import VERSION_KEYS, default_http_get, poll_until_healthy
 from common.deploy.failure_snapshot import emit_failure_snapshot
-from common.deploy.git_refs import resolve_to_sha
+from common.deploy.git_refs import resolve_image_digest, resolve_to_sha
 from common.deploy.preflight import check_approle_creds, parse_env_var as _env_value
 from common.deploy.queue import deployment_start_epoch
 from common.deploy.rollout import RolloutError, wait_for_deployment
@@ -84,6 +89,7 @@ class AppRolloutDeps:
     rollback_notifier: Callable[[dict[str, Any]], None] | None = None
     http_get: Any = None
     now: Callable[[], float] | None = None
+    resolve_digest: Callable[[str, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -231,23 +237,54 @@ def ensure_generated_secrets(service: str, env: str) -> None:
         )
 
 
-def _normalize_health_get(getter):
-    def _wrapped(url: str) -> tuple[int, str]:
-        status_code, body = getter(url)
-        if status_code == 200 and body:
-            try:
-                parsed = json.loads(body)
-                if (
-                    isinstance(parsed, dict)
-                    and str(parsed.get("status", "")).lower() == "healthy"
-                ):
-                    parsed = dict(parsed, status="ok")
-                    body = json.dumps(parsed)
-            except (ValueError, TypeError):
-                pass
-        return status_code, body
+_FULL_SHA40_RE = re.compile(r"\A[0-9a-fA-F]{40}\Z")
 
-    return _wrapped
+
+def _primary_health_image_repo(service: str) -> str | None:
+    """Return the ``registry/owner/repo`` of the service container that carries ``IMAGE_DIGEST``."""
+    meta = _registry.service_attrs().get(service)
+    if meta is None or not meta.compose_path:
+        return None
+    compose_file = REPO_ROOT / meta.compose_path
+    if not compose_file.is_file():
+        return None
+    data = safe_load_text(yaml, compose_file.read_text(encoding="utf-8")) or {}
+    for svc_cfg in (data.get("services") or {}).values():
+        if not isinstance(svc_cfg, dict):
+            continue
+        env = svc_cfg.get("environment") or {}
+        has_digest = (
+            "IMAGE_DIGEST" in env
+            if isinstance(env, dict)
+            else any(
+                isinstance(item, str)
+                and item.split("=", 1)[0].strip() == "IMAGE_DIGEST"
+                for item in env
+            )
+        )
+        if not has_digest:
+            continue
+        raw_image = str(svc_cfg.get("image") or "").strip()
+        if not raw_image:
+            return None
+        repo = raw_image.split("${", 1)[0].rstrip(":@")
+        if "/" in repo and ":" in repo.rsplit("/", 1)[-1]:
+            repo = repo.rsplit(":", 1)[0]
+        return repo or None
+    return None
+
+
+def resolve_service_image_digest(service: str, image_tag: str) -> str:
+    """Resolve the GHCR ``sha256:...`` digest of the service primary ``/api/health`` container."""
+    if not image_tag:
+        return ""
+    repo = _primary_health_image_repo(service)
+    if repo is None or "/" not in repo:
+        return ""
+    registry, _, repository = repo.partition("/")
+    return resolve_image_digest(
+        image=repository, reference=image_tag, registry=registry
+    )
 
 
 def _resolve_trace_seed_url(service: str, env_suffix: str) -> str | None:
@@ -287,7 +324,7 @@ def verify_public_health(
     _sleep=None,
 ) -> None:
     """Poll the public /api/health endpoint until HTTP 200, healthy status, and version match."""
-    getter = _normalize_health_get(http_get or default_http_get())
+    getter = http_get or default_http_get()
     sleep_fn = _sleep if _sleep is not None else time.sleep
     step = max(1.0, float(interval))
     max_attempts = max(1, int(max(0, timeout) // step) + 1)
@@ -296,7 +333,7 @@ def verify_public_health(
         http_get=getter,
         expected_version=expected_version,
         version_json_keys=VERSION_KEYS,
-        require_status="ok",
+        require_status="healthy",
         max_attempts=max_attempts,
         interval_seconds=step,
         sleep=sleep_fn,
@@ -563,6 +600,9 @@ def build_fixed_env_vars(
     image_tag: str,
     iac_ref: str,
     config_hash: str,
+    *,
+    source_sha: str = "",
+    image_digest: str = "",
 ) -> tuple[dict[str, str], ServiceIdentity]:
     """Assemble runtime environment variables and ServiceIdentity for a fixed app rollout."""
     from common.deploy.deployer import load_deployer_class
@@ -571,7 +611,8 @@ def build_fixed_env_vars(
         "ENV": deploy_environment,
         "VAULT_ADDR": "http://vault:8200",
         "IMAGE_TAG": image_tag,
-        "GIT_COMMIT_SHA": image_tag,
+        "GIT_COMMIT_SHA": source_sha or image_tag,
+        "IMAGE_DIGEST": image_digest,
         "NEXT_PUBLIC_APP_URL": cfg.app_url(domain=domain),
         "ENV_SUFFIX": cfg.env_suffix,
         "ENV_DOMAIN_SUFFIX": cfg.env_suffix,
@@ -705,6 +746,9 @@ def _handle_post_deploy_failure(
     deploy_environment: str,
     image_tag: str,
     previous_image_tag: str | None,
+    previous_source_sha: str | None = None,
+    previous_image_digest: str | None = None,
+    repo: str | None = None,
     previous_config_hash: str | None,
     previous_rollback_attempts: int,
     env_vars: dict[str, str],
@@ -785,10 +829,30 @@ def _handle_post_deploy_failure(
             f"manual intervention required (P0 alert emitted): {reason}"
         ) from exc
 
+    rollback_sha = previous_source_sha or ""
+    if not _FULL_SHA40_RE.fullmatch(rollback_sha):
+        resolved_rb_sha = ""
+        if previous_image_tag and (
+            effective_repo := repo
+            or (
+                f"https://github.com/{slug}.git"
+                if (slug := APP_SOURCES.get(service))
+                else None
+            )
+        ):
+            with suppress(Exception):
+                resolved_rb_sha = resolve_to_sha(
+                    previous_image_tag, repo=effective_repo
+                )
+        rollback_sha = resolved_rb_sha or previous_image_tag
     rollback_env = dict(env_vars)
     rollback_env["IMAGE_TAG"] = previous_image_tag
-    rollback_env["GIT_COMMIT_SHA"] = previous_image_tag
+    rollback_env["GIT_COMMIT_SHA"] = rollback_sha
     rollback_env["INFRA_SERVICE_VERSION"] = previous_image_tag
+    if previous_image_digest is None:
+        rollback_env.pop("IMAGE_DIGEST", None)
+    else:
+        rollback_env["IMAGE_DIGEST"] = previous_image_digest
     if identity is not None:
         rollback_identity = ServiceIdentity.build(
             identity.service_id,
@@ -869,6 +933,9 @@ def execute_fixed_rollout(
     ensure_generated_secrets(opt.service, deploy_environment)
 
     image_tag = opt.image_ref or sha[:7]
+    image_digest = (dep.resolve_digest or resolve_service_image_digest)(
+        opt.service, image_tag
+    )
     rollback_class = evaluate_schema_gate(
         opt.service,
         cfg,
@@ -891,6 +958,8 @@ def execute_fixed_rollout(
         image_tag=image_tag,
         iac_ref=opt.iac_ref,
         config_hash="",
+        source_sha=sha,
+        image_digest=image_digest,
     )
     config_hash = _compute_fixed_rollout_hash(image_tag, source_fields, env_vars)
     env_vars["CONFIGURATION_SHA256"] = config_hash
@@ -957,6 +1026,8 @@ def execute_fixed_rollout(
                     skipped=True,
                 )
         previous_image_tag = existing_env.get("IMAGE_TAG")
+        previous_source_sha = existing_env.get("GIT_COMMIT_SHA")
+        previous_image_digest = existing_env.get("IMAGE_DIGEST")
         previous_config_hash = existing_env.get("CONFIGURATION_SHA256")
         try:
             previous_rollback_attempts = int(
@@ -1034,6 +1105,9 @@ def execute_fixed_rollout(
                 deploy_environment=deploy_environment,
                 image_tag=image_tag,
                 previous_image_tag=previous_image_tag,
+                previous_source_sha=previous_source_sha,
+                previous_image_digest=previous_image_digest,
+                repo=dep.repo,
                 previous_config_hash=previous_config_hash,
                 previous_rollback_attempts=previous_rollback_attempts,
                 env_vars=env_vars,

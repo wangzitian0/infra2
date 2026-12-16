@@ -102,7 +102,12 @@ from common.deploy.canary_lines import (
     read_sdk_pin_prior_proofs,
     read_sdk_pin_verdicts,
 )
-from common.deploy.stage_record_reader import read_record
+from common.deploy.stage_record_reader import (
+    EXIT_REFUSED,
+    read_preview_ancestor_record,
+    read_record,
+)
+from common.deploy.preview_train import preview_apps
 from common.deploy.yaml_text import safe_load_text
 from common.deploy.release_markers import (
     PRODUCTION_MARKER_PREFIX,
@@ -121,6 +126,7 @@ from common.deploy.git_refs import (
     assert_after_on_main,
     classify_ref,
     resolve_image_ref,
+    resolve_to_sha,
 )
 
 MANIFEST_PATH = "docs/ssot/deploy-dependencies.yaml"
@@ -413,6 +419,10 @@ class ProductionMarkerRejected(Exception):
 
 class UnverifiedSdkError(ValueError):
     """App release pins an infra2-sdk version without Canary staging_gate pass (#1635)."""
+
+
+class UnverifiedPreviewError(ValueError):
+    """Non-canary App release has no passing preview.runtime StageRecord on main (#2464)."""
 
 
 def _resolve_github_repo(
@@ -843,6 +853,54 @@ def assert_app_sdk_versions_verified(
     }
 
 
+def assert_app_preview_verified(
+    pins: Sequence[tuple[str, str]] | Mapping[str, str],
+    *,
+    repo_root: Path = REPO_ROOT,
+    runner: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> None:
+    """Verify non-canary App pins against ``preview.runtime`` StageRecords on ``main`` (#2464)."""
+    items = list(dict.fromkeys(pins.items() if isinstance(pins, Mapping) else pins))
+    if not items:
+        return
+    apps_yaml = repo_root / "harness" / "apps.yaml"
+    preview_map = preview_apps(apps_yaml) if apps_yaml.is_file() else dict(APP_SOURCES)
+    preview_pins = [(svc, tag) for svc, tag in items if svc in preview_map]
+    if not preview_pins:
+        return
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError(
+            "GITHUB_TOKEN is not set; cannot read preview.runtime stage records"
+        )
+    infra_repo = default_github_repository()
+    artifacts_cache: list[dict[str, Any]] = []
+    cmd_runner = runner or subprocess.run
+    for svc, tag in preview_pins:
+        app_repo = preview_map[svc]
+        try:
+            sha = resolve_to_sha(tag, repo=git_url(app_repo), runner=cmd_runner)
+        except ValueError as exc:
+            if "not found in" in str(exc):
+                raise UnverifiedPreviewError(f"{svc}@{tag}: {exc}") from exc
+            raise RuntimeError(str(exc)) from exc
+        reading = read_preview_ancestor_record(
+            infra_repo,
+            app_repo,
+            sha,
+            token,
+            env="preview.runtime",
+            phase="post",
+            event="workflow_dispatch",
+            on_main=True,
+            artifacts_cache=artifacts_cache,
+        )
+        if reading.exit_code == EXIT_REFUSED:
+            raise UnverifiedPreviewError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
+        if not reading.ok:
+            raise RuntimeError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
+
+
 def _staging_defer_red_canary_reproof(
     pins: Sequence[tuple[str, str]],
     exc: UnverifiedSdkError,
@@ -1095,6 +1153,7 @@ def audit_app_hooks(
                     else "staging",
                     version_ref=pinned_tag or "main",
                     ambient_env=ambient_env,
+                    commit_sha=resolved.sha.lower(),
                 )
             except ValueError as exc:
                 slot_errors.append(f"{slot_name}: {exc}")
@@ -1468,6 +1527,7 @@ def _run_hook_slot_with_dedup(
         version_ref=version_ref,
         heartbeat_seconds=heartbeat_seconds,
         service_id=service,
+        commit_sha=source_sha,
         **kwargs,
     )
     _record_hook_verdict(cache_path, key, res)
@@ -1653,56 +1713,6 @@ def run_post_deploy_app_hooks(
         for svc in ordered_services:
             hook_results.extend(futures[svc].result())
     return hook_results
-
-
-# Statuses that do not prove the app answers, although they are below 500 (#1708).
-# 403: the Cloudflare edge refuses a client with 403 before the origin sees the request
-# (measured 2026-11-25: urllib gets ``403 error code: 1010``). No staging App answers
-# ``/health`` with 403. 429: the Cloudflare edge also sends its rate limit.
-_STAGING_HEALTH_EDGE_STATUSES = frozenset({403, 429})
-# Traefik sends the Go ``http.NotFound`` body when no router matches the host. This
-# occurs while the App container restarts, so this 404 is not the App.
-_STAGING_HEALTH_NO_ROUTE_BODY = "404 page not found"
-
-
-def _staging_health_answered(response: httpx.Response) -> bool:
-    """True when the App itself answered ``/health`` (#1708).
-
-    A 2xx, 3xx, 401 or 404 counts: the App or its auth layer answered. Measured
-    2026-11-25: finance_report and truealpha answer ``/health`` with a Next.js 404 page,
-    todo with a 302 to SSO. A 5xx, a 403 or 429 from the Cloudflare edge, and the
-    Traefik no-route 404 do not count; the wait continues until its timeout.
-    """
-    status = response.status_code
-    if status >= 500 or status in _STAGING_HEALTH_EDGE_STATUSES:
-        return False
-    if status == 404 and response.text.strip() == _STAGING_HEALTH_NO_ROUTE_BODY:
-        return False
-    return True
-
-
-def _wait_for_staging_app_ready(
-    app_url: str,
-    *,
-    timeout_seconds: float = 90.0,
-) -> None:
-    """Poll staging ``/health`` until the App answers or timeout elapses (#1708).
-
-    The wait keeps ``scheduled_audit`` off an App container that restarts. It reads with
-    httpx, not urllib: Cloudflare refuses the urllib User-Agent with 403, so urllib
-    never sees the App (#1988).
-    """
-    health_url = f"{app_url.rstrip('/')}/health"
-    deadline = time.monotonic() + max(0.0, timeout_seconds)
-    while True:
-        try:
-            if _staging_health_answered(httpx.get(health_url, timeout=5.0)):
-                return
-        except httpx.HTTPError:
-            pass
-        if time.monotonic() >= deadline:
-            return
-        time.sleep(2.0)
 
 
 def _copy_hook_artifacts(
@@ -1928,11 +1938,6 @@ def run_scheduled_app_audits(
                     repo_root=repo_root,
                     runner=runner,
                 )
-            if (
-                effective_ambient.get("WAIT_FOR_STAGING_READY") == "1"
-                and hook_env_name == "staging"
-            ):
-                _wait_for_staging_app_ready(app_url)
             _res, entry = _run_hook_slot_with_dedup(
                 manifest,
                 slot,
@@ -3229,6 +3234,13 @@ def _alert_payload(
     }
 
 
+def _assert_observability_dry_run(repo_root: Path) -> None:
+    """Validate checked-in SigNoz alerts/dashboards and OpenPanel analytics offline (#2189, #2464)."""
+    from common.observability.definitions import assert_observability_dry_run
+
+    assert_observability_dry_run(repo_root)
+
+
 def run_pre(
     args: argparse.Namespace,
     repo_root: Path,
@@ -3318,6 +3330,10 @@ def run_pre(
                             raise SystemExit(f"::error::{defer_exc}") from defer_exc
                     except (ValueError, RuntimeError) as exc:
                         raise SystemExit(f"::error::{exc}") from exc
+                    try:
+                        assert_app_preview_verified(pins, repo_root=repo_root)
+                    except (UnverifiedPreviewError, ValueError, RuntimeError) as exc:
+                        raise SystemExit(f"::error::{exc}") from exc
         if deferred_reproof_detail:
             checks.append(
                 CheckVerdict("canary_reproof", True, deferred_reproof_detail[:300])
@@ -3331,6 +3347,9 @@ def run_pre(
                     required=required_staging_gates(train.plan, repo_root),
                     releases=releases_between,
                 )
+        if not args.dry_run:
+            with timed_check(checks, "observability_dry_run"):
+                _assert_observability_dry_run(repo_root)
     except BaseException as exc:
         if all(check.ok for check in checks):
             checks.append(CheckVerdict("plan", False, str(exc)[:300]))
@@ -4513,6 +4532,8 @@ def _post_needs_app_caches(
         args, repo_root, before=before, promote_prod=promote_prod, target_env=target_env
     )
     _, post_slots = split_hook_slots(train.slots, target_env)
+    if promote_prod and args.phase == "post" and not post_slots:
+        post_slots = stage_hook_plan(target_env).post_slot or ""
     if not train.applied or not post_slots:
         return False
     stage = StageRun(
@@ -4551,6 +4572,8 @@ def run_post(
     """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
+    if promote_prod and args.phase == "post" and not post_slots:
+        post_slots = stage_hook_plan(target_env).post_slot or ""
     hook_results: list[dict[str, object]] = []
     all_applied = applied_services(train.applied)
     skipped_services = _skipped_services_for_post(
@@ -4560,7 +4583,7 @@ def run_post(
     op_record = _load_operation_stage_record(stage)
     del op_record
     canary_services = _canary_app_services(repo_root)
-    canary_post = not promote_prod
+    canary_post = (not promote_prod) or args.phase == "post"
     if (train.applied or canary_post) and not args.dry_run and post_slots:
         run_hooks = functools.partial(
             run_post_deploy_app_hooks,
@@ -4604,17 +4627,23 @@ def run_post(
                     provers - {str(item["service"]) for item in proofs}
                 )
             ]
-        # #2265: every Staging tag gates Canary lines even when Canary services stayed unchanged.
+        # #2265: every Staging tag (and Prod --phase post replay) gates live Canary lines.
         if canary_post:
             try:
                 post_canary_services = sorted(
                     {
                         line.service
                         for line in deployed_canary_lines(args.after, repo_root)
+                        if not promote_prod or _canary_line_in_production(line)
                     }
                 )
             except ValueError:
-                post_canary_services = sorted(canary_services)
+                post_canary_services = sorted(
+                    svc
+                    for svc in canary_services
+                    if not promote_prod
+                    or not getattr(service_spec(svc), "not_yet_in_production", False)
+                )
             missing_canary_post = {
                 svc for svc in post_canary_services if svc not in hooked
             }
@@ -4665,8 +4694,6 @@ def run_train(
     target_env: str,
 ) -> int:
     """Run the phases of ``--phase`` for ``args.after``; the exit code is 1 when one fails."""
-    if args.phase == "post" and promote_prod:
-        raise SystemExit("::error::production post runs inside operation")
     phases = PHASES if args.phase == "all" else (args.phase,)
     stage = StageRun(
         env=stage_hook_plan(target_env).stage_id,
@@ -4693,8 +4720,13 @@ def run_train(
     facts: dict[str, object] = {"plan": train.plan.to_dict(), "target_env": target_env}
     failed_job = ""
     for name, run in (("operation", run_operation), ("post", run_post)):
-        # a production run executes its gate in `operation`; it has no `post` phase
-        if name not in phases or failed_job or (name == "post" and promote_prod):
+        # a full production train executes its gate inside `operation`, while explicit
+        # `--phase post --promote-prod` runs read-only `prod_gate` replay cleanly.
+        if (
+            name not in phases
+            or failed_job
+            or (name == "post" and promote_prod and args.phase != "post")
+        ):
             continue
         outcome = run(args, repo_root, stage, train, **kwargs)
         results += outcome.results
@@ -5036,6 +5068,12 @@ def main(argv: list[str] | None = None) -> int:
                 else "staging"
             )
         )
+        manual_commit_sha = (
+            args.hook_source_sha
+            if args.hook_source_sha
+            and re.fullmatch(r"[0-9a-fA-F]{40}", args.hook_source_sha)
+            else ""
+        )
         try:
             hook_res = execute_app_hook_slot(
                 manifest_or_path,
@@ -5045,6 +5083,7 @@ def main(argv: list[str] | None = None) -> int:
                 version_ref=version_ref,
                 cwd=hook_cwd,
                 service_id=args.hook_service,
+                commit_sha=manual_commit_sha,
                 **({"ambient_env": {**os.environ, **line_env}} if line_env else {}),
             )
         finally:

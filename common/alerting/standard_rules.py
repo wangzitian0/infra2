@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -249,12 +250,21 @@ def build_app_standard_rules(
     return tuple(rules)
 
 
-STANDARD_RULES: tuple[dict[str, Any], ...] = (
-    *build_app_standard_rules(),
-    _error_logs(
-        "PlatformAlertingErrorLogs", "platform/alerting", "platform-alerting", 5
-    ),
-)
+@lru_cache(maxsize=1)
+def standard_rules() -> tuple[dict[str, Any], ...]:
+    """Lazily assemble the baseline SigNoz alert rules from disk manifests."""
+    return (
+        *build_app_standard_rules(),
+        _error_logs(
+            "PlatformAlertingErrorLogs", "platform/alerting", "platform-alerting", 5
+        ),
+    )
+
+
+def __getattr__(name: str) -> Any:
+    if name == "STANDARD_RULES":
+        return standard_rules()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def expand_rules(

@@ -116,7 +116,7 @@ The catalog has three upstreams. Read them. Do not copy their rows here.
 - Merge of both: `common.observability.ledger.apply_unavailability`. Positive and negative cases: `common/tests/test_availability_ledger.py`.
 - Daily report: `tools/stability_report.py --daily` (job `watchdog` of `.github/workflows/watchdog.yml`). Dry run: `tools/stability_report.py --help`.
 - Weekly and monthly digest: `tools/watchdog_weekly_digest.py` (job `digest`). Delivery section: `common/observability/delivery_section.py`.
-- Delivery board: `tools/delivery_board.py`. Its metrics: `infra2_sdk.delivery.BOARD_METRICS`.
+- Delivery board: `tools/delivery_board.py`. Its metrics and windows: `common.observability.delivery_board`.
 
 ## 7. 标准操作程序 (Playbooks)
 

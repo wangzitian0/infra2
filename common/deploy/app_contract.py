@@ -95,12 +95,14 @@ def _hook_context_env(
     environment: str,
     version_ref: str,
     service_id: str = "",
+    commit_sha: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """Return (env name, value) pairs that the runner fills from the deploy request."""
     return (
         ("APP_URL", app_url),
         ("ENVIRONMENT", environment),
         ("APP_VERSION_REF", version_ref),
+        ("APP_COMMIT_SHA", commit_sha or version_ref),
         ("INFRA_SERVICE_ID", service_id),
     )
 
@@ -816,6 +818,7 @@ def _schema3_env(
     version_ref: str,
     ambient_env: Mapping[str, str] | None,
     service_id: str = "",
+    commit_sha: str = "",
 ) -> tuple[RuntimeHooksManifest, dict[str, str]]:
     for name in (*manifest.required_env, *manifest.optional_env):
         if name in FORBIDDEN_HOOK_ENV_NAMES or name.startswith(
@@ -829,7 +832,7 @@ def _schema3_env(
     )
     effective_service_id = service_id or manifest.service
     for env_key, default_val in _hook_context_env(
-        app_url, environment, version_ref, effective_service_id
+        app_url, environment, version_ref, effective_service_id, commit_sha
     ):
         if not str(effective_ambient.get(env_key, "")).strip():
             effective_ambient[env_key] = default_val
@@ -862,6 +865,7 @@ def hook_env_for_slot(
     cwd: Path | None = None,
     ambient_env: Mapping[str, str] | None = None,
     service_id: str = "",
+    commit_sha: str = "",
 ) -> tuple[RuntimeHooksManifest, dict[str, str]]:
     """Return the manifest and ambient env of one hook slot, or raise ``ValueError`` on a missing name."""
     if slot not in HOOK_SLOTS:
@@ -884,6 +888,7 @@ def hook_env_for_slot(
         version_ref=version_ref,
         ambient_env=ambient_env,
         service_id=service_id,
+        commit_sha=commit_sha,
     )
 
 
@@ -900,6 +905,7 @@ def execute_app_hook_slot(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
     service_id: str = "",
+    commit_sha: str = "",
 ) -> HookRunResult:
     """Load (if needed) and execute one verification hook slot via ``infra2_sdk.delivery``.
 
@@ -916,6 +922,7 @@ def execute_app_hook_slot(
         cwd=cwd,
         ambient_env=ambient_env,
         service_id=service_id,
+        commit_sha=commit_sha,
     )
     # run_cell maps the slot to its cell (smoke follows the environment).
     return run_cell(
@@ -933,6 +940,7 @@ def execute_app_hook_slot(
         ),
         stall_timeout_seconds=stall_timeout_seconds,
         service_id=service_id,
+        commit_sha=commit_sha,
     )
 
 

@@ -87,10 +87,15 @@ def _needs_supply_by_env(manifest: Mapping[str, Any] | str | bytes) -> dict[str,
             continue
         env = str(entry.get("env") or "").strip()
         if env:
+            raw_req_in = entry.get("required_in")
+            deployed_req_in = isinstance(raw_req_in, list | tuple) and bool(
+                set(raw_req_in) & {"preview", "staging", "prod", "production"}
+            )
             out[env] = bool(
                 entry.get("required")
                 or not entry.get("has_default", True)
                 or entry.get("sensitive")
+                or deployed_req_in
             )
     return out
 
