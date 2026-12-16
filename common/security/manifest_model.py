@@ -14,7 +14,6 @@ and the supply facts of infra2 (``source``, ``provided_by``, ``composed_from``,
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -30,7 +29,7 @@ from pydantic import (
     model_validator,
 )
 
-from common.core._sdk_wire import canonical_sha256, require_contract_version
+from common.core._sdk_wire import require_contract_version
 
 MANIFEST_CONTRACT_VERSION: Final[int] = 2
 _RETIRED_ENV_NAMES: Final[frozenset[str]] = frozenset(
@@ -265,16 +264,6 @@ class EnvironmentManifest(_ContractModel):
                         f"{f.env}: composed_from env:{env_ref} must be uppercase POSIX"
                     )
         return errors
-
-    def fingerprint(self, environ: Mapping[str, str]) -> str:
-        """A SHA-256 over the values of the declared variables in ``environ``."""
-        lines: list[str] = []
-        for f in sorted(self.fields, key=lambda item: item.env):
-            raw = environ.get(f.env)
-            if isinstance(raw, str) and raw.strip():
-                val = raw if f.sensitive else raw.strip()
-                lines.append(f"{f.env}={hashlib.sha256(val.encode()).hexdigest()}")
-        return canonical_sha256(lines)
 
     @classmethod
     def from_file(cls, path: str | Path) -> EnvironmentManifest:

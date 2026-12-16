@@ -88,5 +88,4 @@ nav:
           - Service Lifecycle: ssot/ops.service-lifecycle.md
   - Runbooks:
       - Infra-022 P0: runbooks/infra022-p0.md
-  - Projects: project/README.md
   - Archived Projects: project/archive/README.md

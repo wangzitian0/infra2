@@ -223,25 +223,6 @@ def test_merge_keeps_the_first_entry_and_rejects_a_render_difference() -> None:
         EnvironmentManifest.merge([("one", first), ("two", other)], source="stack")
 
 
-def test_the_fingerprint_follows_the_declared_values_only() -> None:
-    manifest = EnvironmentManifest.from_dict(
-        _manifest(
-            {"field": "a", "env": "A"},
-            {
-                "field": "s",
-                "env": "S",
-                "sensitive": True,
-                "source": "human",
-                "required": True,
-            },
-        )
-    )
-    base = manifest.fingerprint({"A": "1", "S": "x"})
-    assert base == manifest.fingerprint({"A": " 1 ", "S": "x", "OTHER": "ignored"})
-    assert base != manifest.fingerprint({"A": "2", "S": "x"})
-    assert base != manifest.fingerprint({"A": "1", "S": " x"})
-
-
 def test_the_model_is_frozen() -> None:
     entry = EnvironmentField(field="a", env="A")
     with pytest.raises(ValidationError):

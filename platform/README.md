@@ -171,7 +171,6 @@ See [docs/ssot/platform.sso.md](../docs/ssot/platform.sso.md) for details.
 ## References
 
 - **文档索引**: [docs/README.md](../docs/README.md)
-- **Project Portfolio**: [docs/project/README.md](../docs/project/README.md)
 - **AI 行为准则**: [AGENTS.md](../AGENTS.md)
 - **SSOT**: [docs/ssot/platform.automation.md](../docs/ssot/platform.automation.md)
 - **Vault SSOT**: [docs/ssot/db.vault-integration.md](../docs/ssot/db.vault-integration.md)

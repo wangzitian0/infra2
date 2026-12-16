@@ -223,7 +223,7 @@ def test_a_path_that_shadows_or_configures_the_gate_is_self_governing() -> None:
 # Thirty tracked paths, chosen across docs, tools, common, platform and bootstrap.
 ORDINARY_PATHS = (
     "docs/onboarding/01.quick-start.md",
-    "docs/project/README.md",
+    "docs/README.md",
     "docs/project/archive/README.md",
     "docs/ssot/bootstrap.dns_and_cert.md",
     "docs/ssot/db.clickhouse.md",

@@ -1,7 +1,5 @@
 # infra2 workspace harness
 
-[![Coverage Status](https://coveralls.io/repos/github/wangzitian0/infra2/badge.svg?branch=main)](https://coveralls.io/github/wangzitian0/infra2?branch=main)
-
 `infra2` 基础设施实现与部署控制面，以及 `infra2-sdk`、workspace tooling 和自主
 App 的统一开发 workspace。Harness 只拥有 infra2、SDK 协作边界和 workspace 通用
 偏好；App 与 tooling sub-repo 保持独立仓库和发布节奏。

@@ -34,6 +34,7 @@
 | `facet_reconcile.py` | Daily compose_id, config-hash and DNS drift reconcile (entry: `tools.facet_reconcile`, scheduled automation) | `Section`, `run_all()`, `confirmed_finding_pairs()`, `main()` |
 | `app_contract.py` | App manifest preflight, Vault template rendering, and SDK hooks | `verify_app_manifests()`, `render_release_template()`, `execute_app_hook_slot()` |
 | `authentik_sso.py` | Idempotent Authentik forward-auth proxy app and embedded-outpost provisioning | `ensure_proxy_app()`, `ensure_canary_sso_app()` |
+| `app_retire.py` | Fail-closed App retirement (Dokploy, Vault, Postgres, S3, Authentik, DNS) | `retire_app()`, `offboard_task`, `main()` |
 | `release_markers.py` | Production release marker CRUD and lag guard CLI | `newest_release_tag()`, `production_marker()`, `marker_status()` |
 
 ## Usage Examples

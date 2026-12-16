@@ -87,7 +87,6 @@ tag 推送自动晋升 staging，prod 由 `promote_prod=true` 显式放行（合
 ## 🔗 相关文档
 
 - [文档索引](../docs/README.md)
-- [Project Portfolio](../docs/project/README.md)
 - [AI 行为准则](../AGENTS.md)
 - [SSOT: Bootstrap 组件](../docs/ssot/bootstrap.nodep.md)
 - [SSOT: IaC Runner](../docs/ssot/bootstrap.iac_runner.md)
