@@ -116,3 +116,104 @@ def test_truealpha_prod_surface_sends_explicit_user_agent_on_both_probes(
     )
     assert status == 200
     assert captured_ua == ["infra2-ops-audit/1.0"]
+
+
+def test_truealpha_prod_surface_ignores_fact_failures_and_uses_extended_weekend_window() -> (
+    None
+):
+    """#2485: fact verdicts do not fail on ok=False; trading-day verdicts allow 144h."""
+
+    def requester(_method, url, _headers, _body, _timeout):
+        if url.endswith("/api/health"):
+            return 200, _health_payload(
+                nightly_verdicts=[
+                    {
+                        "check": "market_data_freshness",
+                        "kind": "critical",
+                        "ok": True,
+                        "ran_at": (NOW - timedelta(hours=65)).isoformat(),
+                    },
+                    {
+                        "check": "nightly_backtest",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=70)).isoformat(),
+                    },
+                    {
+                        "check": "model_key_health",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=6)).isoformat(),
+                    },
+                    {
+                        "check": "research_cards",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=6)).isoformat(),
+                    },
+                    {
+                        "check": "llm_semantic_audit",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=6)).isoformat(),
+                    },
+                    {
+                        "check": "theme_purity@ai",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=6)).isoformat(),
+                    },
+                    {
+                        "check": "custom_fact_check",
+                        "kind": "fact",
+                        "ok": False,
+                        "ran_at": (NOW - timedelta(hours=6)).isoformat(),
+                    },
+                    {
+                        "check": "custom_long_window",
+                        "kind": "critical",
+                        "ok": True,
+                        "max_age_hours": 168,
+                        "ran_at": (NOW - timedelta(hours=150)).isoformat(),
+                    },
+                ]
+            )
+        return 401, '{"error":"invalid_token"}'
+
+    assert (
+        verify_truealpha_prod_surface(
+            "https://truealpha.club", requester=requester, now=NOW
+        )
+        == []
+    )
+
+
+def test_truealpha_prod_surface_enforces_144h_expiry_and_per_item_max_age() -> None:
+    def requester(_method, url, _headers, _body, _timeout):
+        if url.endswith("/api/health"):
+            return 200, _health_payload(
+                nightly_verdicts=[
+                    {
+                        "check": "market_data_freshness",
+                        "ok": True,
+                        "ran_at": (NOW - timedelta(hours=145)).isoformat(),
+                    },
+                    {
+                        "check": "nightly_backtest",
+                        "kind": "critical",
+                        "ok": False,
+                        "max_age_hours": 72,
+                        "ran_at": (NOW - timedelta(hours=73)).isoformat(),
+                    },
+                    {
+                        "check": "output_invariants",
+                        "ok": True,
+                        "max_age_hours": True,
+                        "ran_at": (NOW - timedelta(hours=40)).isoformat(),
+                    },
+                ]
+            )
+        return 401, '{"error":"invalid_token"}'
+
+    problems = verify_truealpha_prod_surface(
+        "https://truealpha.club", requester=requester, now=NOW
+    )
+    assert any("nightly_verdict 'market_data_freshness' expired" in p for p in problems)
+    assert any("nightly_verdict 'nightly_backtest' failed" in p for p in problems)
+    assert any("nightly_verdict 'nightly_backtest' expired" in p for p in problems)
+    assert any("nightly_verdict 'output_invariants' expired" in p for p in problems)

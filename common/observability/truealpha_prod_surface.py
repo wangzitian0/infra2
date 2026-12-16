@@ -2,22 +2,33 @@
 
 Checks two secret-free invariants on TrueAlpha Production without any login credentials:
 1. GET /api/health returns HTTP 200, healthy status, non-empty non-stale governed_pointers,
-   and no failed or expired nightly_verdicts.
+   and no failed critical nightly_verdicts or expired nightly_verdicts.
 2. Unauthenticated POST /api/mcp/ returns HTTP 401 (MCP surface never left open).
 """
 
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 DEFAULT_TRUEALPHA_PROD_URL = "https://truealpha.club"
 DEFAULT_VERDICT_MAX_AGE_HOURS = 36.0
+DEFAULT_TRADING_VERDICT_MAX_AGE_HOURS = 144.0
 DEFAULT_USER_AGENT = "infra2-ops-audit/1.0"
+_LEGACY_FACT_VERDICTS = frozenset(
+    {
+        "model_key_health",
+        "research_cards",
+        "nightly_backtest",
+        "llm_semantic_audit",
+    }
+)
+_LEGACY_EXTENDED_AGE_VERDICTS = frozenset({"market_data_freshness", "nightly_backtest"})
 _MCP_INIT_BODY = json.dumps(
     {
         "jsonrpc": "2.0",
@@ -70,6 +81,24 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
     )
 
 
+def _verdict_max_age_hours(item: Mapping[str, Any], name: str, default: float) -> float:
+    raw = item.get("max_age_hours")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = float(raw)
+        if math.isfinite(val) and val > 0:
+            return val
+    elif isinstance(raw, str):
+        try:
+            val = float(raw.strip())
+        except ValueError:
+            val = 0.0
+        if math.isfinite(val) and val > 0:
+            return val
+    if name in _LEGACY_EXTENDED_AGE_VERDICTS:
+        return DEFAULT_TRADING_VERDICT_MAX_AGE_HOURS
+    return default
+
+
 def verify_truealpha_prod_surface(
     base_url: str = DEFAULT_TRUEALPHA_PROD_URL,
     *,
@@ -85,7 +114,6 @@ def verify_truealpha_prod_surface(
 
     problems: list[str] = []
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    verdict_cutoff = current - timedelta(hours=verdict_max_age_hours)
 
     health_url = f"{base}/api/health"
     health_headers = {"User-Agent": DEFAULT_USER_AGENT}
@@ -136,12 +164,23 @@ def verify_truealpha_prod_surface(
                         if not isinstance(item, dict):
                             continue
                         name = str(item.get("check") or item.get("name") or "unknown")
-                        if item.get("ok") is False:
+                        kind = str(item.get("kind") or "").strip().lower() or (
+                            "fact"
+                            if name in _LEGACY_FACT_VERDICTS
+                            or name.startswith("theme_purity@")
+                            else "critical"
+                        )
+                        if item.get("ok") is False and kind != "fact":
                             problems.append(
                                 f"{health_url} nightly_verdict {name!r} failed"
                             )
+                        max_age_hours = _verdict_max_age_hours(
+                            item, name, verdict_max_age_hours
+                        )
                         ran_at = _parse_iso_utc(item.get("ran_at"))
-                        if ran_at is not None and ran_at < verdict_cutoff:
+                        if ran_at is not None and ran_at < current - timedelta(
+                            hours=max_age_hours
+                        ):
                             problems.append(
                                 f"{health_url} nightly_verdict {name!r} expired ({item.get('ran_at')})"
                             )

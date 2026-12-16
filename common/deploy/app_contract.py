@@ -768,7 +768,7 @@ ACCEPTED_HOOK_SCHEMA_VERSIONS: tuple[int, ...] = (3,)
 
 #: The cells that a schema 3 manifest must fill for each slot the train runs.
 _SLOT_CELLS: dict[str, tuple[str, ...]] = {
-    "smoke": ("preview.operation", "staging.operation", "prod.operation"),
+    "smoke": ("staging.operation", "prod.operation"),
     "preview_gate": ("preview.post",),
     "staging_gate": ("staging.post",),
     "prod_gate": ("prod.post",),

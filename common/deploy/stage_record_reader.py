@@ -525,7 +525,10 @@ def _has_line_checks(record: Mapping[str, Any], service: str) -> bool:
 
 
 def staging_gates_verdict(
-    records: Sequence[Mapping[str, Any]], required: Mapping[str, str]
+    records: Sequence[Mapping[str, Any]],
+    required: Mapping[str, str],
+    *,
+    changed_gates: Collection[str] | None = None,
 ) -> tuple[bool, str]:
     """Every required ``(gate, version_ref)`` has a green ``staging_gate`` or ``hash_skip`` check (#1563, #2193).
 
@@ -534,7 +537,10 @@ def staging_gates_verdict(
     green post records of the staging soaks since the last production marker. The post writer
     starts the ``detail`` of a hook check with ``[<version_ref>]`` or emits
     ``<service>:hash_skip`` when an unchanged unit skipped deploy and gate in Staging.
+    When ``gate`` is in ``changed_gates``, a ``hash_skip`` check does not satisfy it: at
+    least one passing ``staging_gate`` check with ``[<version_ref>]`` is required.
     """
+    changed = set(changed_gates or ())
     missing: list[str] = []
     failed: list[str] = []
     for gate, version in sorted(required.items()):
@@ -565,6 +571,9 @@ def staging_gates_verdict(
         if found:
             if not all(check.get("ok") is True for check in found):
                 failed.append(f"{label}@{ver}")
+            continue
+        if gate in changed or name in changed:
+            missing.append(f"{label}@{ver}")
             continue
         skip_found = [
             check

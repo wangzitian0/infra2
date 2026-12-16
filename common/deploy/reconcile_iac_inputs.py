@@ -3710,7 +3710,7 @@ def _service_hash_skip_allowed(
     if outcomes.get(service) != "skipped":
         return False
     if not train.before or is_zero_sha(train.before):
-        return True
+        return False
     if not _rev_exists(repo_root, train.before) or not _rev_exists(repo_root, after):
         return False
     if service in _canary_app_services(repo_root):

@@ -940,3 +940,124 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
         required={"finance_report/app": "v0.3.54"},
         sdk_resolver=lambda _svc, _tag: "4.16.2",
     )
+
+
+def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_allows_unchanged(
+    repo, monkeypatch
+) -> None:
+    """#2485: changed App versions require a real staging_gate; unchanged versions allow hash_skip."""
+    # Tag the initial release (v0.2.61) as v3.1.22, then bump finance_report to v0.2.62 on v3.1.24.
+    _git(repo, "tag", "v3.1.22", TAG)
+    repos_yaml = repo / "harness" / "repos.yaml"
+    repos_yaml.write_text(
+        repos_yaml.read_text(encoding="utf-8").replace("v0.2.61", "v0.2.62"),
+        encoding="utf-8",
+    )
+    _git(repo, "add", "harness/repos.yaml")
+    _git(repo, "commit", "-q", "-m", "bump finance_report to v0.2.62")
+    _git(repo, "tag", "v3.1.24")
+    commit_after = _git(repo, "rev-parse", "v3.1.24^{commit}")
+
+    gh = FakeGitHub()
+    ci = _record(env=writer.CI_ENV, subject=f"sha:{commit_after}", run=2)
+    gh.add(ci, run=2, path=CI, event="push")
+
+    def _staging_record(tag: str, checks: list[dict], run: int) -> dict:
+        rec = _record(subject=f"tag:{tag}", run=run)
+        rec["checks"] = checks
+        return rec
+
+    # Staging record for v3.1.24 has only hash_skip for changed finance_report@v0.2.62
+    # and hash_skip for unchanged todo_v4_15@v4.15.13 + real gate for todo_v4_16@v4.16.1.
+    gh.add(
+        _staging_record(
+            "v3.1.24",
+            [
+                {
+                    "name": "finance_report/app:hash_skip",
+                    "ok": True,
+                    "detail": "[v0.2.62] skipped",
+                    "seconds": 0.0,
+                },
+                {
+                    "name": "todo_v4_15/app:hash_skip",
+                    "ok": True,
+                    "detail": "[v4.15.13] skipped",
+                    "seconds": 0.0,
+                },
+                {
+                    "name": "todo_v4_16/app:staging_gate#4.16.1",
+                    "ok": True,
+                    "detail": "[v4.16.1] ok",
+                    "seconds": 1.0,
+                },
+            ],
+            run=1,
+        ),
+        run=1,
+    )
+    monkeypatch.setattr(
+        guard,
+        "read_record",
+        lambda *a, **k: stage_records.read_record(*a, opener=gh, **k),
+    )
+    monkeypatch.setattr(guard, "check_prod_canary_health", lambda **_k: None)
+    monkeypatch.setattr(guard, "check_staging_nightly_verdicts", lambda *_a, **_k: [])
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
+    required = {
+        "finance_report/app": "v0.2.62",
+        "todo_v4_15/app:staging_gate#4.15.13": "v4.15.13",
+        "todo_v4_16/app:staging_gate#4.16.1": "v4.16.1",
+    }
+
+    # Changed finance_report@v0.2.62 with hash_skip only -> refused!
+    with pytest.raises(
+        SystemExit, match=r"missing staging_gate for finance_report/app@v0.2\.62"
+    ):
+        guard.require_upstream_post(
+            "v3.1.24",
+            repo,
+            before="v3.1.22",
+            required=required,
+            releases=lambda *_a: ["v3.1.24"],
+            env=env,
+        )
+
+    # Zero-SHA before also fails closed on changed_gates (even for unchanged versions).
+    with pytest.raises(
+        SystemExit, match=r"missing staging_gate for finance_report/app@v0\.2\.62"
+    ):
+        guard.require_upstream_post(
+            "v3.1.24",
+            repo,
+            before="0" * 40,
+            required=required,
+            releases=lambda *_a: ["v3.1.24"],
+            env=env,
+        )
+
+    # Once a real staging_gate for changed finance_report@v0.2.62 exists in window,
+    # unchanged Canary line todo_v4_15/app:hash_skip is still accepted.
+    gh.add(
+        _staging_record(
+            "v3.1.23",
+            [
+                {
+                    "name": "finance_report/app:staging_gate",
+                    "ok": True,
+                    "detail": "[v0.2.62] real gate ok",
+                    "seconds": 2.0,
+                }
+            ],
+            run=3,
+        ),
+        run=3,
+    )
+    guard.require_upstream_post(
+        "v3.1.24",
+        repo,
+        before="v3.1.22",
+        required=required,
+        releases=lambda *_a: ["v3.1.23", "v3.1.24"],
+        env=env,
+    )
