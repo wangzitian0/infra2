@@ -16,7 +16,7 @@ Run this command in an infra2 checkout. It is read-only.
 uv run python -m tools.harness status --fetch --online
 ```
 
-- A release tag that the production marker has not reached waits for a production decision.
+- A Staging-verified release tag that the production marker has not reached waits for a production decision (`staging_verified_tags` of the `train_gate:` summary). A red release tag does not: it is one failed attempt.
 - A `hold` in the handover notes (`recall` skill) answers that decision.
 - The `train_gate:` summary names `total_unpromoted_prs`, `oldest_unpromoted_age`, `staging_verified_tags` and `prod_gatekeeper`.
 

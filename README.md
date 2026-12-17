@@ -43,8 +43,8 @@ Commands: `invoke --list`. Deploy: `python -m tools.deploy_v2 --help`. Secrets: 
 ## Repository boundary
 
 跨仓库稳定契约由固定版本
-[`infra2-sdk`](https://github.com/wangzitian0/infra2-sdk/releases) 提供。生产部署由
-infra tag、SDK SemVer 和 App image 版本独立确定。App 的本地规范、CI 与发布流程保持自治。
+[`infra2-sdk`](https://github.com/wangzitian0/infra2-sdk/releases) 提供。一次生产部署由一个已在 Staging 验证的 infra2 release tag 确定：它固定各 App 的发布版本
+（`harness/repos.yaml`）；SDK 版本由各仓库自己的锁文件固定。App 的本地规范、CI 与发布流程保持自治。
 详见 [Workspace Harness](harness/README.md) 和
 [Core repository boundary](docs/ssot/core.md#31-repository-dependency-boundary)。
 
