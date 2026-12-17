@@ -489,7 +489,9 @@ write alert state or post heartbeat.
 ### Public-route probes
 
 `PUBLIC_ROUTE_PROBE_SPECS` (rendered from each service's `PublicRouteFacet`) probes
-every public route in-band and pages `InfraPublicRouteProbeFailed`. The Cloudflare
+every public route in-band and pages `InfraPublicRouteProbeFailed`. The health route
+of an App is a `health` probe: HTTP 200 with a body `status` other than healthy fails
+it, and the card shows the observed status (for example `200:degraded`). The Cloudflare
 Worker also GETs one external entrypoint per product and pages it only when the VPS
 has not (see `cloudflare/infra-watchdog/README.md`). Read the card's 影响 line first:
 
