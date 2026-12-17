@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import zipfile
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
@@ -67,8 +68,12 @@ SKIPPED_EVENTS: Mapping[str, frozenset[str]] = {
 #: A harvest reads the runs of this many days. The attempt artifact of the train lives as
 #: long (``retention-days`` of its upload step); a stage artifact lives longer.
 WINDOW_DAYS = 14
-#: The most attempts of one harvest: about 5 API calls for each, on the token of the job.
-MAX_ATTEMPTS = 40
+#: The most attempts of one harvest, on the token of the job. Measured on 2026-12-17: 40
+#: attempts took 179 API calls and 62 s, so 100 stay under ``BUDGET_SECONDS`` and under half
+#: of the 1,000 calls that GitHub gives the token of a repository in one hour.
+MAX_ATTEMPTS = 100
+#: HTTP statuses of a rate limit. GitHub refuses each later call too.
+RATE_LIMITED = frozenset({403, 429})
 #: A harvest starts no attempt after this many seconds; it publishes what it has.
 BUDGET_SECONDS = 180.0
 MAX_PAGES = 20
@@ -313,6 +318,8 @@ def harvest(
             entries[path] = build(workflow, run, number)
         except Exception as exc:  # one unreadable attempt must not hold the others
             skipped[path] = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in RATE_LIMITED:
+                break
     return Harvest(entries, skipped, len(wanted) - len(entries) - len(skipped))
 
 
@@ -350,10 +357,35 @@ def ledger_paths(checkout: Path, tip: str | None) -> set[str]:
     return set(filter(None, listed.splitlines()))
 
 
-def read_entries(checkout: Path, tip: str | None) -> Iterator[dict[str, Any]]:
-    """Each entry of the commit ``tip``, in path order."""
-    for path in sorted(ledger_paths(checkout, tip)):
-        yield json.loads(_git(checkout, "show", f"{tip}:{path}"))
+def read_entries(
+    checkout: Path, tip: str | None, *, since: datetime | None = None
+) -> Iterator[dict[str, Any]]:
+    """Each entry of the commit ``tip``, in path order, read by one git process.
+
+    ``since`` leaves out the months before it; a path names the month that created its run.
+    """
+    paths = sorted(ledger_paths(checkout, tip))
+    if since is not None:
+        paths = [p for p in paths if "/".join(p.split("/")[2:4]) >= f"{since:%Y/%m}"]
+    if not paths:
+        return
+    done = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=checkout,
+        input="".join(f"{tip}:{path}\n" for path in paths).encode(),
+        check=True,
+        capture_output=True,
+        timeout=300,
+    )
+    data, at = done.stdout, 0
+    for path in paths:
+        end = data.index(b"\n", at)
+        header = data[at:end].split()
+        if len(header) != 3 or header[1] != b"blob":
+            raise ValueError(f"{path} of {tip}: not a file")
+        size = int(header[2])
+        yield json.loads(data[end + 1 : end + 1 + size])
+        at = end + size + 2
 
 
 def publish(

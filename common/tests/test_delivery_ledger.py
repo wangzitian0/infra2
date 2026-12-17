@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import urllib.error
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -304,6 +305,33 @@ def test_an_attempt_that_cannot_be_read_does_not_hold_the_others() -> None:
     assert found.left == 0
 
 
+def test_a_stage_artifact_that_expired_is_not_downloaded() -> None:
+    expired = _name(RECORD_POST)
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS, expired=(expired,))
+    second = _harvest(github, max_attempts=1).popitem()[1]
+    assert [item["record"]["phase"] for item in second["records"]] == [
+        "pre",
+        "operation",
+    ]
+    assert sum(call.endswith("/zip") for call in github.calls) == 2
+
+
+def test_a_rate_limit_ends_the_harvest() -> None:
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+
+    def limited(request, timeout: float = 0):
+        if request.full_url.split("?")[0].endswith("/jobs"):
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+        return github(request, timeout)
+
+    found = dl.harvest(REPO, "token", now=NOW, opener=limited)
+    second = f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json"
+    assert (found.entries, list(found.skipped), found.left) == ({}, [second], 1)
+    assert "403" in found.skipped[second]
+    # The first attempt was not started: no call names it.
+    assert not [call for call in github.calls if "/attempts/1" in call]
+
+
 def test_a_harvest_stops_at_its_time_budget_and_keeps_what_it_has() -> None:
     ticks = iter(range(0, 1000, 100))
     found = dl.harvest(
@@ -501,6 +529,8 @@ def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
     job = _train()["jobs"]["sync-inputs"]
     step = job["steps"][-1]
     assert "python -m tools.delivery_ledger" in step["run"]
+    # A dry run of the workflow pushes no ledger commit.
+    assert '[[ "$INPUT_DRY_RUN" == "true" ]] && ledger_args+=(--dry-run)' in step["run"]
     assert step["continue-on-error"] is True
     assert step["timeout-minutes"] * 60 > dl.BUDGET_SECONDS
     assert step["timeout-minutes"] < job["timeout-minutes"]
@@ -511,6 +541,10 @@ def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
 
 
 def test_a_change_of_the_ledger_redeploys_no_service() -> None:
-    paths = ["common/delivery/ledger.py", "tools/delivery_ledger.py"]
+    paths = [
+        "common/delivery/ledger.py",
+        "common/delivery/board.py",
+        "tools/delivery_ledger.py",
+    ]
     assert all((ROOT / path).is_file() for path in paths)
     assert match_changed_services(paths) == set()
