@@ -1173,6 +1173,59 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     )
     assert any("mismatch" in msg for msg in mismatch)
 
+    # Chronological op_window (oldest -> newest): newest Staging digest wins, not oldest.
+    chronological_records = [
+        {
+            "checks": [
+                {
+                    "name": f"digest:todo_v4_16/app:{repo_img}",
+                    "ok": True,
+                    "detail": digest_a,
+                }
+            ]
+        },
+        {
+            "checks": [
+                {
+                    "name": f"digest:todo_v4_16/app:{repo_img}",
+                    "ok": True,
+                    "detail": digest_b,
+                }
+            ]
+        },
+    ]
+    assert (
+        guard.check_staging_prod_digest_continuity(
+            {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+            chronological_records,
+            resolve_digest=lambda _r, _v: digest_b,
+        )
+        == []
+    )
+    stale_match = guard.check_staging_prod_digest_continuity(
+        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        chronological_records,
+        resolve_digest=lambda _r, _v: digest_a,
+    )
+    assert any("mismatch" in msg for msg in stale_match)
+    failed_latest = guard.check_staging_prod_digest_continuity(
+        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        [
+            chronological_records[0],
+            {
+                "checks": [
+                    {
+                        "name": f"digest:todo_v4_16/app:{repo_img}",
+                        "ok": False,
+                        "detail": "bad",
+                    }
+                ]
+            },
+        ],
+        resolve_digest=lambda _r, _v: digest_a,
+    )
+    assert any("staging digest check failed" in msg for msg in failed_latest)
+
     # Full require_upstream_post path fails closed when staging.operation digest mismatches candidate prod.
     _green(world)
     op = _record(subject=f"tag:{TAG}", phase="operation", run=1)

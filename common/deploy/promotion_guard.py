@@ -541,7 +541,9 @@ def check_staging_prod_digest_continuity(
             if len(parts) != 3:
                 continue
             _, svc, repo = parts
-            digest_checks.setdefault((svc, repo), check)
+            # op_window arrives oldest -> newest (releases_between); overwrite so the
+            # newest Staging operation digest for each (svc, repo) governs Production.
+            digest_checks[(svc, repo)] = check
 
     if not has_any_digest_check and resolve_digest is None:
         return []
