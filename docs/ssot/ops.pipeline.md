@@ -18,7 +18,7 @@
 
 ## 2. 部署目标与触发 (Deploy targets & triggers) — 单一真理
 
-- Stages, cells and phases: section 2.0. The three release steps of one change (merge, Staging tag, production promotion), their cadence and the production question: Workspace tier, section on the infra2 release train.
+- Stages, cells and phases: section 2.0. The three release steps of one change (merge, Staging tag, production promotion) that the rule tiers number "Stage 1" to "Stage 3": Vocabulary of section 2.0. Their cadence: Standing decisions D3 (Workspace tier). The production question: Workspace tier, section `Environment & Release train`.
 - Staging and production deploy only release tags on the `main` of their repository, never a branch or a SHA: `validate_iac_ref_form` (`common/deploy/contract.py`), `assert_after_on_main` (`common/deploy/git_refs.py`), `assert_iac_ref_on_main` and `assert_app_version_ref_on_main` (`common/deploy/preflight.py`).
 - A production promotion needs the green Staging post record of the same tag (`require_upstream_post` in `common/deploy/promotion_guard.py`). It promotes that tag and does not rebuild it.
 - The owner sets the `production` environment. `common/gate/production_lock.py` reads its required reviewer, admin bypass and deployment branches. `prevent_self_review` stays off, so the owner can dispatch and approve the same run. The lock does not read this setting.
