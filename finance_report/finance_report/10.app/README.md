@@ -109,7 +109,7 @@ CLI with `secret/platform/<env>/openpanel/api_key`.
 python -m tools.deploy_v2 --service finance_report/app --type staging --version-ref vX.Y.Z --iac-ref vX.Y.Z --domain zitian.party
 
 # Check status
-invoke fr-app.shared.status
+invoke fr-app.status
 
 # Access
 open https://report.${INTERNAL_DOMAIN}

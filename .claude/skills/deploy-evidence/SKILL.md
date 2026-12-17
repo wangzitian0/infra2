@@ -18,7 +18,8 @@ description: Infra2 deploy evidence. Verifies a claim that a release runs on Sta
 The proof that a release tag passed Staging is the green Staging `post` record of its tag-push run (`require_upstream_post` in `common/deploy/promotion_guard.py`). A line of the run list is not that proof: it can be the `pre` phase alone or a dispatch replay. Use the run list only to find the run:
 ```bash
 # Find the tag-push run of the tag, then read the conclusion of its post job.
-# `uv run python -m tools.harness status --fetch --online` prints the count of verified tags as staging_verified_tags.
+# `uv run python -m tools.harness status --fetch --online` prints staging_verified_tags: the count of tags whose
+# tag-push run concluded success. That count comes from the run list too: it finds a tag, it is not the proof.
 gh run list --workflow reconcile-iac-inputs.yml --branch vX.Y.Z --event push --limit 1
 ```
 
