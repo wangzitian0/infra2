@@ -37,9 +37,9 @@ navigation pointers to local authority, not a second copy of its policy.
 | Repository | Architecture and work entry | Local verification entry |
 |---|---|---|
 | infra2 | `init.md`, `AGENTS.md`, `docs/ssot/` | `uv run python -m tools.harness check`; `pytest -n0 --no-cov -o addopts= <file>::<test> -x`; relevant SSOT's The Proof |
-| infra2-sdk | `init.md`, `AGENTS.md`, `README.md`, `pyproject.toml`, module contracts | `uv run --extra dev pytest <file>::<test> -x`; `uv run ruff check .` |
-| Finance Report | `vision.md`, `common/<pkg>/contract.py`, `docs/agents/orchestration.md` | `tools/preflight.py --tier=static --pytest-changed` through its documented Python environment |
-| TrueAlpha | `vision.md`, `init.md`, issue-owned acceptance checks | `tools/prepush.sh` with Bash 4+; scoped runtime/module tests |
+| infra2-sdk | `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `pyproject.toml`, module contracts | The command line of its `CONTRIBUTING.md` (ruff check, ruff format check, one pytest file) |
+| Finance Report (`finance-report` in `repos.yaml`) | `vision.md`, `common/<pkg>/readme.md`, `docs/agents/orchestration.md` | `python -m common.testing.preflight --tier=static` through its documented Python environment |
+| TrueAlpha | `init.md`, `AGENTS.md`, issue-owned acceptance checks | `make check FILES=<test paths>`; `make test-python FILES=<test paths>` |
 
 Finance Report's `docs/ssot/` is retired. Its package roadmap owns new ACs; EPIC files
 contain shrink-only residue. TrueAlpha's issue and capability model remains independent.
@@ -72,5 +72,5 @@ Repo-owned operational skills live in `.agents/skills/<name>/SKILL.md` with byte
 
 The harness owns coordination metadata, not cross-repository source coupling. Production
 identities remain independent: infra2 release tag, infra2-sdk SemVer, and application
-image ref or digest. Workspace tooling uses its own release or pinned commit. See
+image ref or digest. See
 [Harness Control Plane SSOT](../docs/ssot/core.harness.md).

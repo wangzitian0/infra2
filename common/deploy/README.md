@@ -5,7 +5,7 @@
 ## Overview
 
 `common/deploy` contains the centralized deployment engines behind the `deploy_v2` interface (`tools.deploy_v2`):
-1. **`Deployer` Base Abstraction**: The core engine driving service deploy tasks (`pre_compose`, `compose`, `post_compose`, `restart_dependents`), wired to Dokploy REST endpoints.
+1. **`Deployer` Base Abstraction**: The core engine driving service deploy tasks (`pre_compose`, `composing`, `post_compose`, `restart_dependents`), wired to Dokploy REST endpoints.
 2. **Unified `SyncPipeline` v2 (`sync_pipeline.py` & `steps/`)**: Authoritative orchestrator for `iac_pinned`, fixed-environment (`steps/app_rollout.py`), and dynamic preview (`steps/preview_slot.py`) rollouts with provenance guards and RL-DATA-1 gates.
 3. **Pre-Deploy Schema Gate (`schema_gate.py`)**: Runs `python -m infra2_sdk.delivery check-schema` (`v4.15+`) or `infra2_sdk.storage check-schema` (`v4.10–v4.14`) in the app image against live DB before container replacement. Exit 1 and exit 3 stop the deploy.
 
@@ -41,18 +41,27 @@
 
 ### Implementing a Service Deployer
 ```python
+import sys
+
 from common.deploy.deployer import Deployer, make_tasks
+
+shared_tasks = sys.modules.get("platform.01.postgres.shared")
+
 
 class PostgresDeployer(Deployer):
     service = "postgres"
     compose_path = "platform/01.postgres/compose.yaml"
 
-    def pre_compose(self, c) -> None:
-        super().pre_compose(c)
+    @classmethod
+    def pre_compose(cls, c) -> dict | None:
+        env = super().pre_compose(c)
         # Custom pre-flight initialization
+        return env
 
-# Generate Invoke tasks for CLI integration
-tasks = make_tasks(PostgresDeployer)
+
+# Generate the Invoke tasks `status` and `sync` (as in platform/01.postgres/deploy.py)
+if shared_tasks:
+    tasks = make_tasks(PostgresDeployer, shared_tasks)
 ```
 
 ### Triggering a Fixed-Environment Rollout

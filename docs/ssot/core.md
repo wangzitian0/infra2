@@ -23,7 +23,7 @@
 |------|------|------|----------|
 | **L1 Bootstrap** | `bootstrap/` | 启动集群，建立 Trust Anchor | 1 (Global) |
 | **L2 Platform** | `platform/` | 提供公共服务 (SSO, DB) | 1 or N (Per-env) |
-| **L4 Apps** | `finance_report/`, `truealpha/` | App deployers; task prefixes `fr-` and `ta-` (`tools/loader.py`) | N (Per-env, preview) |
+| **L4 Apps** | The stack directory of each App row of `harness/apps.yaml` | App deployers; the invoke task prefix of an App is `task_prefix` of its row | N (Per-env, preview) |
 
 ## 3. 设计约束 (Dos & Don'ts)
 

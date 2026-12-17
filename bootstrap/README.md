@@ -15,6 +15,8 @@
 ├── 04.1password/          # 1Password Connect
 ├── 05.vault/              # HashiCorp Vault
 ├── 06.iac_runner/         # IaC Runner 部署控制面（/deploy）
+├── templates/             # 共享 compose 模板（vault-agent）
+├── .env.production.example
 └── README.md              # 本文件（组件索引）
 ```
 

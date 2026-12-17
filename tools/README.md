@@ -1,6 +1,6 @@
 # Infra2 CLI Tools (`tools/`)
 
-> **Scope**: Entry points only. Reusable domain logic belongs in [`common/`](../common/README.md) per [`docs/ssot/core.harness.md` §5.3](../docs/ssot/core.harness.md#53-code-layers) (example: `tools/deploy_guard_audit.py` -> `common/deploy/dependencies.py`). Pass `--help` to any CLI script or invoke task for flags and usage.
+> **Scope**: Entry points only. Reusable domain logic belongs in [`common/`](../common/README.md) per [`docs/ssot/core.harness.md` §5.3](../docs/ssot/core.harness.md#53-code-layers) (example: `tools/deploy_guard_audit.py` -> `common/deploy/deploy_guard_audit.py`). Pass `--help` to any CLI script or invoke task for flags and usage.
 
 Two entry-point classes exist:
 1. **Invoke namespaces** — interactive CLI tasks loaded by `tools/loader.py` (`uv run invoke <namespace>.<task>`).
@@ -40,6 +40,8 @@ Run `uv run invoke --list` to inspect tasks, or `uv run invoke <namespace>.<task
 | `dokploy` | `tools/dokploy_env.py` | Dokploy project/environment helpers |
 | `local` | `common/core/local_init.py` | Local CLI readiness checks and bootstrap detection |
 | `vault-audit` | `tools/vault_audit.py` | Read-only Vault app-token self-refresh audit (`SecretsFacet` inventory) |
+| `service` | `common/deploy/app_retire.py` | App retirement tasks (`service.offboard`) |
+| (root) `check-env` | `tools/loader.py` | Checks the required environment variables |
 
 ## References
 

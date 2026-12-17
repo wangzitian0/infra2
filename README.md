@@ -1,8 +1,8 @@
 # infra2 workspace harness
 
-`infra2` 基础设施实现与部署控制面，以及 `infra2-sdk`、workspace tooling 和自主
-App 的统一开发 workspace。Harness 只拥有 infra2、SDK 协作边界和 workspace 通用
-偏好；App 与 tooling sub-repo 保持独立仓库和发布节奏。
+`infra2` 基础设施实现与部署控制面，以及协同 `infra2-sdk` 和自主 App 的发布火车
+harness。Harness 只拥有 infra2 与 SDK 的协作边界；workspace 通用规则与偏好在
+`dev_env`（[AGENTS.md](AGENTS.md)）；App 保持独立仓库和发布节奏。
 
 ## Workspace Harness
 
