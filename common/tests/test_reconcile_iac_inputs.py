@@ -8329,6 +8329,11 @@ def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs
     verify_step = op_steps[verify_idx]
     assert "INFRA2_RELEASE_BOT_TOKEN" in verify_step["env"]
     assert "push --dry-run origin" in verify_step["run"]
+    reset_idx = verify_step["run"].index('-c "http.https://github.com/.extraheader="')
+    auth_idx = verify_step["run"].index(
+        '-c "http.https://github.com/.extraheader=AUTHORIZATION: basic'
+    )
+    assert reset_idx < auth_idx
     assert "INFRA2_RELEASE_BOT_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
     assert "|*/*/10.app/deploy.py|" in workflow_text
     assert "fr-observability.shared.apply-alerts --prune" in workflow_text
