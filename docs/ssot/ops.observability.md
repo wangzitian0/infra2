@@ -103,7 +103,7 @@ This domain is the one public surface of the collector. It has no bearer token. 
 
 The catalog has three upstreams. Read them. Do not copy their rows here.
 
-- In-band probes and their `severity`: the `ProbeFacet` and `PublicRouteFacet` of each `deploy.py`. `common.observability.probe_specs.render_probe_spec_text` and `common.observability.probe_specs.render_public_route_spec_text` render them.
+- In-band probes and their `severity`: the `ProbeFacet` and `PublicRouteFacet` of each `deploy.py`. `common.observability.probe_specs.render_probe_spec_text` and `common.observability.probe_specs.render_public_route_spec_text` render them. The public route of an App row at `APP_HEALTH_PATH` renders as a `health` probe: it passes on HTTP 200 with the body `status` equal to `APP_HEALTHY_STATUS`.
 - SigNoz rules: §1.
 - Out-of-band signals: [`watchdog-signals.yaml`](watchdog-signals.yaml).
 - Health route contract: `infra2_sdk.service`. A probe with `depends_on` stays quiet while its root fails (`common/observability/infra_probe_runner.py`).

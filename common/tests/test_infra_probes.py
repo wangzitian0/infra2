@@ -148,6 +148,84 @@ def test_http_probe_matches_expected_status() -> None:
     assert result.observed == "200:ok"
 
 
+@pytest.mark.parametrize(
+    ("status", "body", "expected", "ok", "observed"),
+    [
+        (200, '{"status": "healthy", "checks": {}}', "200", True, "200:healthy"),
+        # The case the HTTP probe cannot see: the process answers, a check failed.
+        (200, '{"status": "degraded", "ok": true}', "200", False, "200:degraded"),
+        (200, '{"ok": true}', "200", False, "200:body has no status"),
+        (200, '{"status": ["healthy"]}', "200", False, "200:body has no status"),
+        (200, '["healthy"]', "200", False, "200:body has no status"),
+        (200, "<html>ok</html>", "200", False, "200:body is not JSON"),
+        (503, '{"status": "healthy"}', "200", False, "503:healthy"),
+        # An empty `expected` passes every other kind. It does not pass a health probe.
+        (200, '{"status": "degraded"}', "", False, "200:degraded"),
+        (200, '{"status": "healthy"}', "", True, "200:healthy"),
+    ],
+)
+def test_health_probe_is_the_body_status_and_not_the_http_status(
+    status, body, expected, ok, observed
+) -> None:
+    """HTTP 200 says only that the process answers. An App health route is judged by
+    the `status` of its JSON body."""
+    spec = parse_probe_specs(f"app|health|https://app.example/api/health|{expected}")[0]
+
+    result = run_probe(spec, http_get=lambda _url, _timeout: (status, body))
+
+    assert result.ok is ok
+    assert result.observed == observed
+    if not ok:
+        assert "with body status 'healthy'" in result.summary
+
+
+def test_health_probe_reads_a_body_longer_than_the_http_probe_reads(
+    monkeypatch,
+) -> None:
+    """The HTTP probe keeps 128 bytes of the body. A health body is several kilobytes,
+    and a body that is cut is not JSON."""
+    body = json.dumps(
+        {
+            "checks": {f"check_{i}": {"ok": True} for i in range(200)},
+            "status": "healthy",
+        }
+    ).encode()
+    assert len(body) > 4096
+
+    class SizedResponse(FakeResponse):
+        def read(self, size=-1):
+            return self.body if size < 0 else self.body[:size]
+
+    monkeypatch.setattr(
+        probes, "urlopen", lambda _request, *, timeout: SizedResponse(body)
+    )
+    health = parse_probe_specs("app|health|https://app.example/api/health|200")[0]
+    http = parse_probe_specs("app|http|https://app.example/api/health|200")[0]
+
+    assert probes.run_probe(health).observed == "200:healthy"
+    assert len(probes.run_probe(http).observed) == len("200:") + 128
+
+
+def test_each_app_health_route_is_a_health_probe_and_no_other_route_is() -> None:
+    """Each App row gets the body verdict with no edit of its own row, and a platform
+    route keeps the HTTP status verdict: it does not follow the App health contract."""
+    from common.core.constants import APP_HEALTH_PATH
+    from common.deploy.instance_names import app_layers
+    from common.observability.probe_specs import render_public_route_spec_text
+
+    specs = [
+        spec
+        for env in ("production", "staging")
+        for spec in parse_probe_specs(
+            render_public_route_spec_text(env, "zitian.party")
+        )
+    ]
+    health = [spec for spec in specs if spec.kind == "health"]
+
+    assert {spec.service_id.split("/", 1)[0] for spec in health} == set(app_layers())
+    assert all(spec.target.endswith(APP_HEALTH_PATH) for spec in health)
+
+
 def test_tcp_and_command_probe_failures_are_classified() -> None:
     tcp = parse_probe_specs("redis|tcp|platform-redis:6379|connected")[0]
     tcp_result = run_probe(
@@ -1670,11 +1748,11 @@ def test_finance_report_health_route_is_probed_without_full_query() -> None:
     staging = render_public_route_spec_text("staging", "zitian.party").splitlines()
 
     assert (
-        "finance-report-api-public-route|http|"
+        "finance-report-api-public-route|health|"
         "https://report.zitian.party/api/health|200|critical|10||finance_report/app"
     ) in prod
     assert (
-        "finance-report-api-public-route|http|"
+        "finance-report-api-public-route|health|"
         "https://report-staging.zitian.party/api/health|200|warning|10||finance_report/app"
     ) in staging
     assert not any("?full=1" in line for line in [*prod, *staging])
@@ -1900,7 +1978,7 @@ def test_truealpha_app_is_probed_inside_and_on_its_product_domain() -> None:
         in prod
     )
     assert (
-        "truealpha-api-public-route|http|https://truealpha.club/api/health|200|critical"
+        "truealpha-api-public-route|health|https://truealpha.club/api/health|200|critical"
         in prod
     )
     assert (

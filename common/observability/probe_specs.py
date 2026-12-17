@@ -186,13 +186,21 @@ def render_public_route_spec_text(env: str, domain: str, attrs=None) -> str:
     ``{facet.name or service-part + '-public-route'}`` and MUST match a
     registered ``*-public-route`` signal in watchdog-signals.yaml — enforced by
     test, so an unregistered public probe cannot ship.
+
+    The route of an App row at ``APP_HEALTH_PATH`` renders as a ``health`` probe:
+    HTTP 200 says only that the process answers, and the verdict is the body
+    ``status``. Each other route renders as an ``http`` probe.
     """
     if attrs is None:
         from common.core.registry import service_attrs
 
         attrs = service_attrs()
+    from common.core.constants import APP_HEALTH_PATH
+    from common.deploy.instance_names import app_layers
+
     is_production = env == "production"
     domain_suffix = "" if is_production else f"-{env}"
+    app_layer_names = set(app_layers())
     lines: list[str] = []
     seen: dict[str, str] = {}
     for owner_id in sorted(attrs):
@@ -218,11 +226,16 @@ def render_public_route_spec_text(env: str, domain: str, attrs=None) -> str:
             # domain resolved at render time (the $-free transport rejects
             # placeholders — the Dokploy .env lesson, #541)
             target = f"https://{host}{facet.path}"
+            # The health route of an App is judged by its body, not by HTTP 200 alone.
+            # A platform service does not follow the App health contract.
+            is_app_health = (
+                meta.layer in app_layer_names and facet.path == APP_HEALTH_PATH
+            )
             lines.append(
                 "|".join(
                     [
                         name,
-                        "http",
+                        "health" if is_app_health else "http",
                         target,
                         facet.expected,
                         severity,

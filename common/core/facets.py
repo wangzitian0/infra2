@@ -78,7 +78,7 @@ class ProbeFacet:
     """
 
     name: str
-    kind: str  # http | tcp | command | resource | postgres | s3 | redis
+    kind: str  # http | health | tcp | command | resource | postgres | s3 | redis
     target: str
     expected: str = ""
     severity: str = "critical"
@@ -125,6 +125,8 @@ class PublicRouteFacet:
     """
 
     path: str = "/"
+    # The accepted HTTP statuses. The route of an App row at APP_HEALTH_PATH must also
+    # answer the healthy body status (render_public_route_spec_text).
     expected: str = "200"
     severity: str = "critical"
     timeout_seconds: int = 10

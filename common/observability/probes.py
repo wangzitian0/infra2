@@ -20,9 +20,15 @@ from urllib.request import Request, urlopen
 
 from infra2_sdk.storage import Postgres, Redis, S3
 
+from common.core.constants import APP_HEALTHY_STATUS
 from common.observability.probe_environment import resolve_probe_environment
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
+# The largest App health body measured on 2026-12-17 is 6367 bytes.
+HEALTH_BODY_LIMIT_BYTES = 65536
+# What a health probe reports as observed when the body gives no verdict.
+HEALTH_BODY_NOT_JSON = "body is not JSON"
+HEALTH_BODY_NO_STATUS = "body has no status"
 HTTP_PROBE_HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; infra2-probe/1.0; +https://zitian.party)",
     "Accept": "text/html,application/json,text/plain,*/*",
@@ -112,6 +118,8 @@ def run_probe(
     try:
         if spec.kind == "http":
             observed = _run_http(spec, http_get=http_get)
+        elif spec.kind == "health":
+            observed = _run_health(spec, http_get=http_get)
         elif spec.kind == "tcp":
             observed = _run_tcp(spec, tcp_connect=tcp_connect)
         elif spec.kind == "command":
@@ -130,7 +138,7 @@ def run_probe(
         summary = (
             "probe passed"
             if ok
-            else f"expected {spec.expected!r}, observed {observed!r}"
+            else f"expected {_expected_text(spec)}, observed {observed!r}"
         )
     except Exception as exc:  # noqa: BLE001 - probes must classify all failures.
         observed = exc.__class__.__name__
@@ -328,25 +336,57 @@ def post_env_alert(payload: dict, watcher_logger) -> None:
         watcher_logger.error("alert bridge delivery failed: %s", exc)
 
 
+def _fetch_http(
+    spec: ProbeSpec,
+    *,
+    http_get: Callable[[str, float], tuple[int, str]] | None,
+    body_limit: int,
+) -> tuple[int, str]:
+    """The HTTP status and at most `body_limit` bytes of the body."""
+    if http_get:
+        return http_get(spec.target, spec.timeout_seconds)
+    request = Request(spec.target, headers=HTTP_PROBE_HEADERS, method="GET")
+    try:
+        with urlopen(request, timeout=spec.timeout_seconds) as response:  # noqa: S310
+            return response.status, response.read(body_limit).decode(
+                "utf-8", errors="replace"
+            )
+    except HTTPError as exc:
+        return exc.code, exc.read(body_limit).decode("utf-8", errors="replace")
+    except URLError as exc:
+        raise RuntimeError(str(exc.reason)) from exc
+
+
 def _run_http(
     spec: ProbeSpec,
     *,
     http_get: Callable[[str, float], tuple[int, str]] | None,
 ) -> str:
-    if http_get:
-        status, body = http_get(spec.target, spec.timeout_seconds)
-    else:
-        request = Request(spec.target, headers=HTTP_PROBE_HEADERS, method="GET")
-        try:
-            with urlopen(request, timeout=spec.timeout_seconds) as response:  # noqa: S310
-                status = response.status
-                body = response.read(128).decode("utf-8", errors="replace")
-        except HTTPError as exc:
-            status = exc.code
-            body = exc.read(128).decode("utf-8", errors="replace")
-        except URLError as exc:
-            raise RuntimeError(str(exc.reason)) from exc
+    status, body = _fetch_http(spec, http_get=http_get, body_limit=128)
     return f"{status}:{body.strip()}"
+
+
+def _run_health(
+    spec: ProbeSpec,
+    *,
+    http_get: Callable[[str, float], tuple[int, str]] | None,
+) -> str:
+    """An App health answer as `<HTTP status>:<body status>`.
+
+    HTTP 200 says only that the process answers. The verdict is the `status` of the JSON
+    body. A body that is cut at the limit is not JSON, so the probe fails.
+    """
+    status, body = _fetch_http(
+        spec, http_get=http_get, body_limit=HEALTH_BODY_LIMIT_BYTES
+    )
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return f"{status}:{HEALTH_BODY_NOT_JSON}"
+    body_status = payload.get("status") if isinstance(payload, dict) else None
+    if not isinstance(body_status, str) or not body_status:
+        return f"{status}:{HEALTH_BODY_NO_STATUS}"
+    return f"{status}:{body_status}"
 
 
 def _run_tcp(
@@ -582,7 +622,27 @@ def collect_host_facts(proc_root: str | Path = "/proc") -> dict[str, float | int
     return facts
 
 
+def _health_statuses(spec: ProbeSpec) -> set[str]:
+    """The HTTP statuses a health probe accepts. An empty `expected` means 200."""
+    return {
+        item.strip() for item in (spec.expected or "200").split(",") if item.strip()
+    }
+
+
+def _expected_text(spec: ProbeSpec) -> str:
+    """What a failing probe was expected to answer, for its summary."""
+    if spec.kind == "health":
+        codes = ",".join(sorted(_health_statuses(spec)))
+        return f"{codes!r} with body status {APP_HEALTHY_STATUS!r}"
+    return repr(spec.expected)
+
+
 def _matches_expected(spec: ProbeSpec, observed: str) -> bool:
+    if spec.kind == "health":
+        # Checked before the empty-`expected` shortcut: a health probe never passes
+        # without a healthy body.
+        code, _, body_status = observed.partition(":")
+        return code in _health_statuses(spec) and body_status == APP_HEALTHY_STATUS
     if not spec.expected:
         return True
     if spec.kind == "http":
