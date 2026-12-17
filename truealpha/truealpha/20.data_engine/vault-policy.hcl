@@ -1,4 +1,4 @@
-# Generated from truealpha/data_engine by infra2_sdk.secrets. Do not edit.
+# Generated from truealpha/data_engine by common.security.backends. Do not edit.
 
 path "secret/data/truealpha/{{env}}/data_engine" {
   capabilities = ["read"]

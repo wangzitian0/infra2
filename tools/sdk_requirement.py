@@ -33,6 +33,17 @@ def _normalize_extras(extras: str) -> str:
     return ",".join(dict.fromkeys(items))
 
 
+def _wire_helpers():
+    try:
+        from common.core._sdk_wire import (
+            sdk_lock_info_from_text,
+            sdk_version_from_lock_text,
+        )
+    except ImportError:
+        return None
+    return sdk_lock_info_from_text, sdk_version_from_lock_text
+
+
 def _sdk_package(lock: Path) -> dict:
     """Return the single locked ``infra2-sdk`` package table from ``lock``."""
     packages = [
@@ -51,6 +62,9 @@ def _sdk_package(lock: Path) -> dict:
 
 def sdk_version(lock: Path) -> str:
     """Return the locked ``infra2-sdk`` version string (for example ``4.3.0``) from ``lock``."""
+    text = lock.read_text(encoding="utf-8")
+    if wire := _wire_helpers():
+        return wire[1](text, label=str(lock))
     version = str(_sdk_package(lock).get("version") or "").strip()
     if not version:
         raise ValueError(f"{lock}: {PACKAGE} has no version")
@@ -64,14 +78,18 @@ def sdk_requirement(lock: Path, *, extras: str = "") -> str:
     sha256 hash or when ``extras`` contains invalid identifiers.
     """
     normalized_extras = _normalize_extras(extras)
-    package = _sdk_package(lock)
-    url = package.get("source", {}).get("url")
-    wheels = package.get("wheels", [])
-    if not url or len(wheels) != 1 or wheels[0].get("url") != url:
-        raise ValueError(f"{lock}: {PACKAGE} is not locked to one direct wheel URL")
-    algorithm, _, digest = str(wheels[0].get("hash", "")).partition(":")
-    if algorithm != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise ValueError(f"{lock}: the {PACKAGE} wheel has no sha256 hash")
+    text = lock.read_text(encoding="utf-8")
+    if wire := _wire_helpers():
+        _, url, digest = wire[0](text, label=str(lock))
+    else:
+        package = _sdk_package(lock)
+        url = package.get("source", {}).get("url")
+        wheels = package.get("wheels", [])
+        if not url or len(wheels) != 1 or wheels[0].get("url") != url:
+            raise ValueError(f"{lock}: {PACKAGE} is not locked to one direct wheel URL")
+        algorithm, _, digest = str(wheels[0].get("hash", "")).partition(":")
+        if algorithm != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError(f"{lock}: the {PACKAGE} wheel has no sha256 hash")
     target = f"{PACKAGE}[{normalized_extras}]" if normalized_extras else PACKAGE
     return f"{target} @ {url}#sha256={digest}"
 

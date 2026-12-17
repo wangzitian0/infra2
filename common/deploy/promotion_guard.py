@@ -12,7 +12,7 @@ import math
 import os
 import subprocess
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,21 +36,33 @@ from common.deploy.stage_record_reader import (
 )
 from common.deploy.stage_hooks import stage_hook_plan
 
-STAGING_NIGHTLY_VERDICT_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
+STAGING_NIGHTLY_VERDICT_CHECKS: dict[str, tuple[str, ...]] = {
     "truealpha/app": (
-        "https://truealpha-staging.truealpha.club/api/health",
-        (
-            "output_invariants",
-            "report_surface_proof",
-            "macro_freshness",
-            "market_data_freshness",
-            "model_key_health",
-            "research_cards",
-            "nightly_backtest",
-            "topt_baseline",
-        ),
+        "output_invariants",
+        "report_surface_proof",
+        "macro_freshness",
+        "market_data_freshness",
+        "model_key_health",
+        "research_cards",
+        "nightly_backtest",
+        "topt_baseline",
     ),
 }
+
+
+def _staging_health_url(service: str, repo_root: Path | None = None) -> str:
+    """Derive the Staging health URL for ``service`` from ``harness/apps.yaml``."""
+    from common.deploy.instance_names import app_row, instance_names
+
+    apps_path = (
+        repo_root / "harness" / "apps.yaml"
+        if repo_root is not None
+        else Path(__file__).resolve().parents[2] / "harness" / "apps.yaml"
+    )
+    host = instance_names(app_row(service, apps_path), "staging").host
+    return f"https://{host}{APP_HEALTH_PATH}"
+
+
 _STAGING_CRITICAL_VERDICT_PREFIXES = (
     "question_coverage@",
     "datahub_confidence_report@",
@@ -287,11 +299,12 @@ def check_staging_nightly_verdicts(
     """Verify Staging governed_pointers and critical data-plane verdicts (#2251, #2500)."""
     refusals: list[str] = []
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    for svc, (url, critical_checks) in STAGING_NIGHTLY_VERDICT_TARGETS.items():
+    for svc, critical_checks in STAGING_NIGHTLY_VERDICT_CHECKS.items():
         if svc not in required_gates and not any(
             k.startswith(f"{svc}:") for k in required_gates
         ):
             continue
+        url = _staging_health_url(svc)
         try:
             status, raw = _fetch_health_json(url, http_get=http_get)
         except Exception as exc:  # noqa: BLE001 - fail closed on transport error
@@ -504,6 +517,79 @@ def assert_promoted_apps_canary_in_production(
             )
 
 
+def check_staging_prod_digest_continuity(
+    required: Mapping[str, str],
+    staging_op_records: Sequence[Mapping[str, Any]],
+    *,
+    resolve_digest: Callable[[str, str], str | None] | None = None,
+) -> list[str]:
+    """Fail closed when Production candidate digests differ from verified Staging operation digests."""
+    from common.deploy.contract import service_spec
+    from common.deploy.preflight import resolve_image_component_digest
+
+    digest_checks: dict[tuple[str, str], Mapping[str, Any]] = {}
+    has_any_digest_check = False
+    for record in staging_op_records:
+        for check in record.get("checks") or ():
+            if not isinstance(check, Mapping):
+                continue
+            name = str(check.get("name") or "")
+            if not name.startswith("digest:"):
+                continue
+            has_any_digest_check = True
+            parts = name.split(":", 2)
+            if len(parts) != 3:
+                continue
+            _, svc, repo = parts
+            digest_checks.setdefault((svc, repo), check)
+
+    if not has_any_digest_check and resolve_digest is None:
+        return []
+
+    refusals: list[str] = []
+    lookup = resolve_digest or resolve_image_component_digest
+    required_versions: dict[str, str] = {}
+    for gate, ver in required.items():
+        svc = str(gate).split(":", 1)[0].strip()
+        if svc and str(ver).strip():
+            required_versions[svc] = str(ver).strip()
+
+    for svc, ver in sorted(required_versions.items()):
+        try:
+            spec = service_spec(svc)
+        except KeyError:
+            continue
+        repos = tuple(getattr(spec, "image_repositories", ()) or ())
+        for repo in repos:
+            check = digest_checks.get((svc, repo))
+            if check is None:
+                if has_any_digest_check:
+                    refusals.append(
+                        f"staging operation missing digest check for {svc}@{ver} ({repo})"
+                    )
+                continue
+            if check.get("ok") is not True:
+                refusals.append(
+                    f"staging digest check failed for {svc}@{ver} ({repo}): "
+                    f"{check.get('detail') or 'red'}"
+                )
+                continue
+            staging_digest = str(check.get("detail") or "").strip()
+            try:
+                prod_digest = str(lookup(repo, ver) or "").strip()
+            except Exception as exc:  # noqa: BLE001 - fail closed on registry lookup error
+                refusals.append(
+                    f"production digest lookup failed for {svc}@{ver} ({repo}): {exc}"
+                )
+                continue
+            if not prod_digest or prod_digest != staging_digest:
+                refusals.append(
+                    f"production candidate digest mismatch for {svc}@{ver} ({repo}): "
+                    f"prod={prod_digest!r} != staging={staging_digest!r}"
+                )
+    return refusals
+
+
 def require_upstream_post(
     after: str,
     repo_root: Path,
@@ -561,6 +647,7 @@ def require_upstream_post(
     }
     required = dict(required)
     window: list[dict] = []
+    op_window: list[dict] = []
     if required:
         if not before:
             raise SystemExit(
@@ -579,6 +666,21 @@ def require_upstream_post(
                 readings[f"staging soak {tag}"] = reading
             elif reading.ok and reading.record:
                 window.append(reading.record)
+
+        def staging_operation(tag: str):
+            return read_record(
+                repo,
+                token,
+                env=staging_env,
+                subject=f"tag:{tag}",
+                phase="operation",
+                event="push",
+            )
+
+        with ThreadPoolExecutor(max_workers=min(4, len(window_tags))) as executor:
+            for op_reading in executor.map(staging_operation, window_tags):
+                if op_reading.ok and op_reading.record:
+                    op_window.append(op_reading.record)
     refusals = []
     for name, reading in readings.items():
         print(f"upstream_post: {name}: {reading.detail}")
@@ -611,5 +713,9 @@ def require_upstream_post(
         for detail in verdict_refusals:
             print(f"upstream_post: {detail}")
         refusals.extend(verdict_refusals)
+        digest_refusals = check_staging_prod_digest_continuity(required, op_window)
+        for detail in digest_refusals:
+            print(f"upstream_post: {detail}")
+        refusals.extend(digest_refusals)
     if refusals:
         raise SystemExit("::error::upstream_post refused: " + " | ".join(refusals))

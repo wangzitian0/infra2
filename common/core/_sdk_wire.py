@@ -364,15 +364,28 @@ def sdk_version_from_lock_text(text: str, *, label: str = "uv.lock") -> str:
     return ver
 
 
-def sdk_requirement_from_lock_text(text: str, *, label: str = "uv.lock") -> str:
-    """Extract ``infra2-sdk @ <url>#sha256=<digest>`` from ``uv.lock`` content."""
+def sdk_lock_info_from_text(
+    text: str, *, label: str = "uv.lock"
+) -> tuple[str, str, str]:
+    """Return ``(version, wheel_url, sha256)`` for ``infra2-sdk`` in ``uv.lock`` text."""
     pkg = _locked_sdk_package(text, label=label)
+    ver = str(pkg.get("version") or "").strip()
+    if not ver:
+        raise ValueError(f"{label}: infra2-sdk has no version")
     url = str((pkg.get("source") or {}).get("url") or "")
     wheels = pkg.get("wheels") or []
-    wheel_hash = str(wheels[0].get("hash") or "") if len(wheels) == 1 else ""
-    if not url or not wheel_hash.startswith("sha256:"):
-        raise ValueError(f"{label}: infra2-sdk wheel entry in uv.lock is malformed")
-    return f"infra2-sdk @ {url}#{wheel_hash.replace(':', '=', 1)}"
+    if not url or len(wheels) != 1 or wheels[0].get("url") != url:
+        raise ValueError(f"{label}: infra2-sdk is not locked to one direct wheel URL")
+    algorithm, _, digest = str(wheels[0].get("hash") or "").partition(":")
+    if algorithm != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError(f"{label}: the infra2-sdk wheel has no sha256 hash")
+    return ver, url, digest
+
+
+def sdk_requirement_from_lock_text(text: str, *, label: str = "uv.lock") -> str:
+    """Extract ``infra2-sdk @ <url>#sha256=<digest>`` from ``uv.lock`` content."""
+    _, url, digest = sdk_lock_info_from_text(text, label=label)
+    return f"infra2-sdk @ {url}#sha256={digest}"
 
 
 _WARNING_MARKERS = (

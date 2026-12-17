@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
@@ -77,6 +77,7 @@ class AppRolloutOptions:
     verify_config: bool = False
     verify_smoke: bool = True
     verify_ingestion: bool = False
+    component_digests: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,54 @@ def _primary_health_image_repo(service: str) -> str | None:
     return None
 
 
+_SHA256_DIGEST_VALUE_RE = re.compile(r"sha256:[0-9a-f]{64}")
+_TODO_CANARY_SVC_RE = re.compile(r"todo_v(\d+)_(\d+)/app")
+
+
+def service_exposes_health_digest(service: str) -> bool:
+    """Return True when ``service`` exposes ``image_digest`` on its public health payload."""
+    if service in ("truealpha/app", "finance_report/app"):
+        return True
+    match = _TODO_CANARY_SVC_RE.fullmatch(service.strip())
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (4, 16)
+
+
+def _image_repo_from_ref(raw_image: str) -> str:
+    repo = raw_image.strip().split("${", 1)[0].rstrip(":@")
+    if "/" in repo and ":" in repo.rsplit("/", 1)[-1]:
+        repo = repo.rsplit(":", 1)[0]
+    return repo
+
+
+def _compile_component_digests(
+    compiled_yaml: str, component_digests: Mapping[str, str] | None
+) -> str:
+    """Substitute immutable ``repo@sha256:...`` refs into compiled compose YAML."""
+    if not component_digests:
+        return compiled_yaml
+    valid = {
+        repo: digest.strip()
+        for repo, digest in component_digests.items()
+        if isinstance(digest, str) and _SHA256_DIGEST_VALUE_RE.fullmatch(digest.strip())
+    }
+    if not valid:
+        return compiled_yaml
+    data = safe_load_text(yaml, compiled_yaml)
+    if not isinstance(data, dict) or not isinstance(data.get("services"), dict):
+        return compiled_yaml
+    changed = False
+    for svc_cfg in data["services"].values():
+        if not isinstance(svc_cfg, dict) or not isinstance(svc_cfg.get("image"), str):
+            continue
+        repo = _image_repo_from_ref(svc_cfg["image"])
+        if repo in valid:
+            svc_cfg["image"] = f"{repo}@{valid[repo]}"
+            changed = True
+    return yaml.safe_dump(data, sort_keys=False) if changed else compiled_yaml
+
+
 def resolve_service_image_digest(service: str, image_tag: str) -> str:
     """Resolve the GHCR ``sha256:...`` digest of the service primary ``/api/health`` container."""
     if not image_tag:
@@ -318,6 +367,7 @@ def verify_public_health(
     url: str,
     *,
     expected_version: str,
+    expected_digest: str = "",
     timeout: int = IN_SERVICE_SETTLE_SECONDS,
     interval: float = SMOKE_POLL_INTERVAL_SECONDS,
     http_get=None,
@@ -332,6 +382,7 @@ def verify_public_health(
         url,
         http_get=getter,
         expected_version=expected_version,
+        expected_digest=expected_digest,
         version_json_keys=VERSION_KEYS,
         require_status="healthy",
         max_attempts=max_attempts,
@@ -441,7 +492,11 @@ def verify_effective_config_hash(
 
 
 def rollout_source_fields(
-    service: str, *, branch: str | None, iac_ref: str = ""
+    service: str,
+    *,
+    branch: str | None,
+    iac_ref: str = "",
+    component_digests: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return ``compose.update`` fields selecting compiled raw or GitHub source at ``iac_ref``."""
     from common.deploy import config_drift
@@ -495,7 +550,8 @@ def rollout_source_fields(
             raise ReleaseTemplateMismatch(
                 f"{service}: compiled Vault template {compiled_label[:12]} differs from release {_sha256(release)[:12]}"
             )
-    return raw_source_fields(stack.compiled)
+    compiled_raw = _compile_component_digests(stack.compiled, component_digests)
+    return raw_source_fields(compiled_raw)
 
 
 def validate_fixed_preconditions(
@@ -947,7 +1003,10 @@ def execute_fixed_rollout(
     )
 
     source_fields = rollout_source_fields(
-        opt.service, branch=opt.branch, iac_ref=opt.iac_ref
+        opt.service,
+        branch=opt.branch,
+        iac_ref=opt.iac_ref,
+        component_digests=opt.component_digests,
     )
     env_vars, identity = build_fixed_env_vars(
         service=opt.service,
@@ -997,6 +1056,11 @@ def execute_fixed_rollout(
                     verify_public_health(
                         f"{app_url.rstrip('/')}{health_path}",
                         expected_version=image_tag,
+                        expected_digest=(
+                            image_digest
+                            if service_exposes_health_digest(opt.service)
+                            else ""
+                        ),
                         timeout=0,
                         interval=1,
                         http_get=dep.http_get,
@@ -1073,6 +1137,11 @@ def execute_fixed_rollout(
                         verify_public_health(
                             f"{app_url.rstrip('/')}{health_path}",
                             expected_version=image_tag,
+                            expected_digest=(
+                                image_digest
+                                if service_exposes_health_digest(opt.service)
+                                else ""
+                            ),
                             timeout=opt.timeout,
                             http_get=dep.http_get,
                         )

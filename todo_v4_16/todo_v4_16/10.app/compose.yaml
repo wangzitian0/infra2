@@ -77,3 +77,47 @@ services:
           priority: 10
           sso: todo-v4-16-auth
           preview: false
+
+  worker:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.16.9@sha256:52caa7006d2f537a7e6ba3d1ead74dd4271a5b78469d587e1858b61e8a286971
+    pull_policy: always
+    container_name: todo_v4_16-worker${ENV_SUFFIX}
+    user: 65532:65532
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    cpu_shares: 256
+    depends_on:
+      app:
+        condition: service_healthy
+    command:
+      - python
+      - /app/worker.py
+      - --interval
+      - "30"
+      - --health-url
+      - http://app:8000/health
+    x-vault: {}
+    x-preview:
+      remove: true
+    x-capabilities:
+      otel:
+        service_name: todo-v4-16-worker
+        service_name_var: OTEL_WORKER_SERVICE_NAME
+        attributes_var: OTEL_WORKER_RESOURCE_ATTRIBUTES
+        export: when_issued
+    environment:
+      ENVIRONMENT: ${ENV}
+      S3_BUCKET: ${S3_BUCKET:-todo-v4-16}
+      S3_KEY_PREFIX: todo_v4_16/
+      REDIS_KEY_PREFIX: "todo_v4_16:"
+      INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
+      CANARY_SERVICE_NAME: todo-v4-16-worker
+      SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
+      GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
+      CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
+      SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}

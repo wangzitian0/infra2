@@ -1,4 +1,4 @@
-# Generated from platform/alerting by infra2_sdk.secrets. Do not edit.
+# Generated from platform/alerting by common.security.backends. Do not edit.
 
 path "secret/data/platform/{{env}}/alerting" {
   capabilities = ["read"]

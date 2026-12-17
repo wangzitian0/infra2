@@ -582,7 +582,7 @@ def render_agent_template(
     excluded = set(exclude_groups)
     env_expr = f'"{source_env}"' if source_env else "$env"
     lines = [
-        f"{{{{- /* Generated from {manifest.source} by infra2_sdk.secrets. Do not edit. */ -}}}}",
+        f"{{{{- /* Generated from {manifest.source} by common.security.backends. Do not edit. */ -}}}}",
         '{{- $env := env "ENVIRONMENT" -}}',
     ]
     own: list[EnvironmentField] = []
@@ -624,7 +624,9 @@ def render_agent_policy(
             pp, ps = f.provided_by.split(":", 1)[0].split("/", 1)
             if (cand := f"{pp}/{env}/{ps}") not in paths:
                 paths.append(cand)
-    blocks = [f"# Generated from {manifest.source} by infra2_sdk.secrets. Do not edit."]
+    blocks = [
+        f"# Generated from {manifest.source} by common.security.backends. Do not edit."
+    ]
     for p in paths:
         blocks.append(f'path "secret/data/{p}" {{\n  capabilities = ["read"]\n}}')
         blocks.append(
@@ -685,31 +687,14 @@ def normalize_selector(value: str | None, *, label: str) -> str | None:
     return norm
 
 
-def _normalize_policy_env(value: str | None) -> str:
-    if not value or not value.strip():
-        return "production"
-    val = value.strip().lower()
-    mapped = {
-        "prod": "production",
-        "production": "production",
-        "stg": "staging",
-        "staging": "staging",
-        "preview": "preview",
-        "preview_env": "preview",
-        "preview-env": "preview",
-        "canary": "canary_preview",
-        "canary-preview": "canary_preview",
-        "canary_preview": "canary_preview",
-    }
-    if val in mapped:
-        return mapped[val]
-    if any(ch in val for ch in ("/", "\\", " ", "\t", "\n")):
-        raise ValueError("environment name must not include '/' or whitespace")
-    return val.replace("-", "_")
-
-
 def policy_name(project: str, env: str, service: str) -> str:
-    return f"{project}-{_normalize_policy_env(env)}-{service}"
+    from common.core.environ import normalize_env_name
+
+    try:
+        normalized = normalize_env_name(env)
+    except ValueError as exc:
+        raise ValueError("environment name must not include '/' or whitespace") from exc
+    return f"{project}-{normalized}-{service}"
 
 
 __all__ = [

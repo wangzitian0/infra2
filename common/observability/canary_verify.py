@@ -1268,6 +1268,7 @@ def verify_canary(
     require_llm: bool = False,
     require_platform_deps: bool = False,
     expected_version: str | None = None,
+    expected_digest: str | None = None,
     slot: str | None = None,
     release_ref: str | None = None,
 ) -> CanaryRealityReport:
@@ -1343,6 +1344,16 @@ def verify_canary(
                 f"version {observed_version!r} and git_sha {observed_git_sha!r} "
                 f"are not {want!r}"
             )
+
+    observed_digest = health_data.get("image_digest")
+    if expected_digest and health_ok:
+        want_digest = expected_digest.strip()
+        observed_clean = (
+            observed_digest.strip() if isinstance(observed_digest, str) else ""
+        )
+        if observed_clean != want_digest:
+            health_ok = False
+            health_reason = f"image_digest {observed_digest!r} is not {want_digest!r}"
 
     # Without an observed version, the first safe fallback scopes the queries. The slot of
     # `expected_sdk` writes `v<version>`; the commit SHA that the train gives as
@@ -1677,6 +1688,11 @@ def main(argv: list[str] | None = None) -> int:
         help=f"The version or git_sha that {APP_HEALTH_PATH} must report",
     )
     parser.add_argument(
+        "--expected-digest",
+        default=None,
+        help=f"The image_digest that {APP_HEALTH_PATH} must report when exposed",
+    )
+    parser.add_argument(
         "--release-ref",
         default=None,
         help="Git ref whose harness/apps.yaml and harness/repos.yaml define expected Canary lines",
@@ -1735,6 +1751,7 @@ def main(argv: list[str] | None = None) -> int:
             require_llm=args.require_llm,
             require_platform_deps=args.require_platform_deps,
             expected_version=args.expected_version,
+            expected_digest=args.expected_digest,
             slot=args.slot,
             release_ref=effective_cli_ref,
         )
@@ -1772,6 +1789,7 @@ def main(argv: list[str] | None = None) -> int:
                     require_llm=False,
                     require_platform_deps=args.require_platform_deps,
                     expected_version=args.expected_version,
+                    expected_digest=args.expected_digest,
                     slot=item.instance,
                     release_ref=effective_cli_ref,
                 )

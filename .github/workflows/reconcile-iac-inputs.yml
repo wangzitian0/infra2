@@ -327,6 +327,7 @@ jobs:
           # One source of the base release: production starts from its own marker, staging
           # from the previous release tag (tools.reconcile_iac_inputs.plan_base).
           changed_files="$(python -m tools.reconcile_iac_inputs --print-changed-files "${base_args[@]}")"
+          printf '%s\n' "$changed_files" > "$RUNNER_TEMP/reconcile-changed-files.txt"
           echo "Promoting release tag '$after'"
 
           if [[ "$dry_run" != "true" && -z "${IAC_WEBHOOK_SECRET:-}" ]]; then
@@ -421,7 +422,7 @@ jobs:
           DEPLOY_ENV: production
         run: |
           set -euo pipefail
-          changed_files="$(python -m tools.reconcile_iac_inputs --print-changed-files --after "$RECONCILE_AFTER" --promote-prod)"
+          changed_files="$(cat "$RUNNER_TEMP/reconcile-changed-files.txt")"
 
           obs_changed="false"
           while IFS= read -r file; do
@@ -530,9 +531,34 @@ jobs:
             echo "needs_app_caches=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          args=(--check-post-caches --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN" --env staging)
-          [[ -n "$INPUT_BEFORE" ]] && args+=(--before "$INPUT_BEFORE")
-          needs="$(python -m tools.reconcile_iac_inputs "${args[@]}" 2>/dev/null || echo true)"
+          needs="$(python - <<'PY' || echo true
+          import glob
+          import json
+          from common.deploy.reconcile_iac_inputs import hook_prover
+
+          files = sorted(glob.glob("stage-records/*.json"))
+          if not files:
+              print("true")
+              raise SystemExit(0)
+
+          needs = False
+          for path in files:
+              with open(path, encoding="utf-8") as fh:
+                  record = json.load(fh)
+              for unit in record.get("units", []):
+                  if unit.get("outcome") == "skipped":
+                      continue
+                  svc = str(unit.get("name") or "")
+                  if svc.startswith(("finance_report/", "truealpha/")) or hook_prover(
+                      svc
+                  ).startswith(("finance_report/", "truealpha/")):
+                      needs = True
+                      break
+              if needs:
+                  break
+          print("true" if needs else "false")
+          PY
+          )"
           [[ "$needs" == "false" ]] || needs="true"
           echo "post needs_app_caches=$needs"
           echo "needs_app_caches=$needs" >> "$GITHUB_OUTPUT"

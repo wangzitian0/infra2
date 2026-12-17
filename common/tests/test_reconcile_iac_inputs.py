@@ -8391,3 +8391,66 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
         reconcile.assert_app_preview_verified(
             [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
         )
+
+
+def test_component_digest_checks_and_env_shared_parity() -> None:
+    """#2373: digest provenance stays inside StageRecord.checks and env_shared runs read-only Staging parity."""
+    from common.core._sdk_wire import StageRecord
+
+    digest = "sha256:" + "c" * 64
+    checks = reconcile.component_digest_checks(
+        [
+            {
+                "type": "app",
+                "service": "todo_v4_16/app",
+                "returncode": 0,
+                "deploy_v2": {
+                    "detail": {
+                        "component_digests": {
+                            "ghcr.io/wangzitian0/infra2-canary-todo": digest
+                        }
+                    }
+                },
+            }
+        ],
+        dry_run=False,
+    )
+    assert len(checks) == 1
+    assert (
+        checks[0].name == "digest:todo_v4_16/app:ghcr.io/wangzitian0/infra2-canary-todo"
+    )
+    assert checks[0].ok is True
+    assert checks[0].detail == digest
+    rec = StageRecord.from_dict(
+        {
+            "schema": 1,
+            "env": "staging.release_validation",
+            "phase": "operation",
+            "subject": "tag:v1.0.0",
+            "ref": "refs/tags/v1.0.0",
+            "event": "push",
+            "run_url": "https://github.com/o/r/actions/runs/1",
+            "verdict": "pass",
+            "started_at": "2026-12-16T00:00:00+00:00",
+            "finished_at": "2026-12-16T00:00:01+00:00",
+            "units": ["app:todo_v4_16/app"],
+            "checks": [
+                {
+                    "name": checks[0].name,
+                    "ok": checks[0].ok,
+                    "detail": checks[0].detail,
+                    "seconds": 0.0,
+                }
+            ],
+        }
+    )
+    assert rec.checks[0].name == checks[0].name
+
+    parity = reconcile.check_env_shared_staging_parity(
+        ["platform/signoz"],
+        Path(__file__).resolve().parents[2],
+        http_get=lambda _u: (200, '{"status":"ok"}'),
+    )
+    assert len(parity) == 1
+    assert parity[0]["service"] == "platform/signoz"
+    assert parity[0]["ok"] is True

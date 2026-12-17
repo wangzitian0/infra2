@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +46,7 @@ if str(ROOT) not in sys.path:
 
 from invoke import Context  # noqa: E402
 
+from common.core._sdk_wire import sdk_lock_info_from_text  # noqa: E402
 from common.core.ref_worktree import run_at_ref  # noqa: E402
 from common.deploy.config_hash import (  # noqa: E402
     _compose_artifact_files,
@@ -116,11 +118,6 @@ def contents_at_ref(
     return out
 
 
-_SDK_LOCK_RE = re.compile(
-    r'\[\[package\]\]\nname = "infra2-sdk"\nversion = "(?P<version>[^"]+)"\n'
-    r'source = \{ url = "(?P<url>[^"]+)" \}'
-    r'(?:\n(?!\[\[package\]\]).*)*?\n\s*\{ url = "(?P=url)", hash = "sha256:(?P<sha256>[0-9a-f]{64})"'
-)
 # How long the download of one release's SDK wheel may take.
 SDK_DOWNLOAD_TIMEOUT_S = 60
 
@@ -137,8 +134,10 @@ def sdk_at_ref(ref: str, *, root: Path | None = None) -> tuple[str, str, str] | 
     lock = found.get("uv.lock")
     if lock is None:
         return None
-    match = _SDK_LOCK_RE.search(lock.decode("utf-8", "replace"))
-    return (match["version"], match["url"], match["sha256"]) if match else None
+    try:
+        return sdk_lock_info_from_text(lock.decode("utf-8", "replace"))
+    except (ValueError, tomllib.TOMLDecodeError):
+        return None
 
 
 def installed_sdk_version() -> str:

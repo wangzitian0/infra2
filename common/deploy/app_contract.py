@@ -64,6 +64,7 @@ from common.core.constants import APP_SDK_LOCKS, APP_SOURCES, REPO_ROOT
 from common.core.http_transport import http_get
 from common.core.registry import ServiceMeta, service_attrs
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX
+from common.deploy.stage_hooks import ACCEPTED_HOOK_SCHEMA_VERSIONS
 from common.security.registry import Service
 
 ROOT = REPO_ROOT
@@ -120,7 +121,10 @@ def app_hooks_manifest_path(service: str, repo_root: Path = REPO_ROOT) -> str:
 
 #: Env names that the runner adds to ``optional_env`` of every slot. A manifest cannot list
 #: them in ``required_env``: the SDK rejects a name in both lists.
-_HOOK_OPTIONAL_CONTEXT_ENV: tuple[str, ...] = ("INFRA2_TOUCHED_FILES",)
+_HOOK_OPTIONAL_CONTEXT_ENV: tuple[str, ...] = (
+    "INFRA2_TOUCHED_FILES",
+    "APP_IMAGE_DIGEST",
+)
 #: Env names that the runner fills from the deploy request when the ambient env holds none.
 #: A manifest may list these in ``required_env`` without a secret.
 HOOK_RUNNER_CONTEXT_ENV: frozenset[str] = frozenset(
@@ -333,13 +337,17 @@ def unmet(release: Contract, provided: Sequence[Contract]) -> list[Gap]:
     return gaps
 
 
+def _normalize_app_project(project: str) -> str:
+    return project.strip().replace("-", "_")
+
+
 def service_for_id(service_id: str, *, preview: bool = False) -> Service:
     """Return the registered ``Service`` for ``service_id`` and ``preview`` mode."""
     from common.security.registry import lookup
 
     project, _, name = service_id.partition("/")
     if name:
-        found = lookup(project, name, preview=preview)
+        found = lookup(_normalize_app_project(project), name, preview=preview)
         if found is not None:
             return found
     raise ValueError(f"unknown service {service_id!r} (preview={preview})")
@@ -624,14 +632,13 @@ def verify_app_manifests(
         return {}
     if not sha:
         raise ValueError(f"source_sha is required to verify manifests for {service!r}")
+    app_name = _normalize_app_project(service.split("/", 1)[0])
     if not repo_slug:
-        app_prefix = service.split("/", 1)[0]
-        repo_slug = APP_SOURCES.get(f"{app_prefix}/app", "")
+        repo_slug = APP_SOURCES.get(f"{app_name}/app", "")
     if not repo_slug:
         raise ValueError(f"no source repository registered for {service!r}")
 
     read = contract_reader or _git_contract_reader(repo_root, runner)
-    app_name = service.split("/", 1)[0]
     upstreams = APP_UPSTREAM_MANIFESTS.get(app_name)
     if not upstreams:
         raise ValueError(f"no upstream manifests registered for {app_name!r}")
@@ -775,10 +782,6 @@ def fetch_hooks_manifest(
     return parse_hooks_manifest(raw)
 
 
-#: App hook manifest schemas this runner accepts (infra2#1823 "infra2 accepts ranges").
-#: Schema 3 runs through ``run_cell``. The pinned SDK refuses schema 2 (#1823 Step 3).
-ACCEPTED_HOOK_SCHEMA_VERSIONS: tuple[int, ...] = (3,)
-
 #: The cells that a schema 3 manifest must fill for each slot the train runs.
 _SLOT_CELLS: dict[str, tuple[str, ...]] = {
     "smoke": ("staging.operation", "prod.operation"),
@@ -859,9 +862,7 @@ def _schema3_env(
         dict.fromkeys([*manifest.optional_env, *_HOOK_OPTIONAL_CONTEXT_ENV])
     )
     return (
-        RuntimeHooksManifest.from_dict(
-            {**manifest.model_dump(), "optional_env": optional}
-        ),
+        parse_hooks_manifest({**manifest.model_dump(), "optional_env": optional}),
         effective_ambient,
     )
 

@@ -413,14 +413,18 @@ def _deploy_platform(
     validate_deploy_target(target, spec)  # enforces env_shared / env legality
     # A dynamic-tag platform image (common.deploy.platform_images) must exist at the
     # resolved tag (32-hex input hash for input_auto, full SHA for commit) before deploy.
+    component_digests: dict[str, str] = {}
     if spec.image_repositories:
         from common.deploy.platform_images import wait_tag_for_service
 
-        _wait_for_image_dependencies(
-            spec,
-            wait_tag_for_service(spec.key, iac_sha),
-            timeout=opt.image_wait_seconds,
-            poll_seconds=opt.image_poll_seconds,
+        component_digests = (
+            _wait_for_image_dependencies(
+                spec,
+                wait_tag_for_service(spec.key, iac_sha),
+                timeout=opt.image_wait_seconds,
+                poll_seconds=opt.image_poll_seconds,
+            )
+            or {}
         )
     # RL-DATA-1 applies to platform prod too: a prod deploy must carry an explicit
     # code_reviewed signal (deny-by-default), same as the app path — a prod platform service
@@ -456,7 +460,13 @@ def _deploy_platform(
         started=started,
         version_ref=pinned_ref,
     )
-    detail = {"env": env, "ref": iac_sha, "services": [service], "iac_runner": response}
+    detail = {
+        "env": env,
+        "ref": iac_sha,
+        "services": [service],
+        "iac_runner": response,
+        "component_digests": component_digests,
+    }
     if pinned_ref:
         detail["version_ref"] = pinned_ref
     if opt.wait:
@@ -670,15 +680,20 @@ def _deploy_platform_batch(
     # Wait for every dynamic-tag platform image before the runner deploys any service.
     from common.deploy.platform_images import wait_tag_for_service
 
+    batch_digests: dict[str, str] = {}
     for service in services:
         spec = service_spec(service)
         if spec.image_repositories:
-            _wait_for_image_dependencies(
-                spec,
-                wait_tag_for_service(spec.key, iac_sha),
-                timeout=opt.image_wait_seconds,
-                poll_seconds=opt.image_poll_seconds,
+            resolved_digests = (
+                _wait_for_image_dependencies(
+                    spec,
+                    wait_tag_for_service(spec.key, iac_sha),
+                    timeout=opt.image_wait_seconds,
+                    poll_seconds=opt.image_poll_seconds,
+                )
+                or {}
             )
+            batch_digests.update(resolved_digests)
 
     env = "production" if type_spec.env == "prod" else "staging"
     url = resolve_iac_runner_url(env, dep.iac_runner_url)
@@ -695,7 +710,13 @@ def _deploy_platform_batch(
         timeout=opt.timeout,
         started=started,
     )
-    detail = {"env": env, "ref": iac_sha, "services": services, "iac_runner": response}
+    detail = {
+        "env": env,
+        "ref": iac_sha,
+        "services": services,
+        "iac_runner": response,
+        "component_digests": batch_digests,
+    }
     if opt.wait:
         detail["iac_runner_final"] = final
         status = str(final.get("status", "")).lower()
@@ -755,6 +776,7 @@ def _deploy_preview_v2(
     iac_ref: str = "main",
     opt: DeployOptions,
     dep: DeployDeps | None = None,
+    component_digests: dict[str, str] | None = None,
 ) -> DeployV2Result:
     preview_service_config(service)
     _validate_domain(domain)
@@ -786,6 +808,7 @@ def _deploy_preview_v2(
             "vault_secrets_template": encoded
             or os.environ.get("VAULT_SECRETS_TEMPLATE", ""),
             "walk_env": preview_walk_env(opt),
+            "component_digests": dict(component_digests or {}),
         }
         url = resolve_iac_runner_url("preview", dep.iac_runner_url)
         sec = dep.iac_webhook_secret or os.getenv("IAC_WEBHOOK_SECRET", "")
@@ -817,6 +840,7 @@ def _deploy_preview_v2(
             "image_ref": resolved.image_ref,
             "url": parsed.get("url"),
             "healthy": parsed.get("healthy"),
+            "component_digests": dict(component_digests or {}),
             "iac_runner": response,
         }
         if opt.wait:
@@ -869,6 +893,7 @@ def _deploy_preview_v2(
         "image_ref": resolved.image_ref,
         "url": result.url,
         "healthy": result.healthy,
+        "component_digests": dict(component_digests or {}),
     }
     return DeployV2Result(target, data_lane, "sync-pipeline", detail)
 
@@ -900,6 +925,7 @@ def _deploy_fixed_v2(
     iac_ref: str = "main",
     opt: DeployOptions,
     dep: DeployDeps,
+    component_digests: dict[str, str] | None = None,
 ) -> DeployV2Result:
     _validate_domain(domain)
     encoded = ""
@@ -936,6 +962,7 @@ def _deploy_fixed_v2(
             "timeout": opt.timeout,
             "vault_secrets_template": encoded
             or os.environ.get("VAULT_SECRETS_TEMPLATE", ""),
+            "component_digests": dict(component_digests or {}),
         }
         url = resolve_iac_runner_url(runner_env, dep.iac_runner_url)
         sec = dep.iac_webhook_secret or os.getenv("IAC_WEBHOOK_SECRET", "")
@@ -968,6 +995,7 @@ def _deploy_fixed_v2(
             "pause_rollback": opt.pause_rollback,
             "max_rollback_attempts": opt.max_rollback_attempts,
             "skipped": skipped,
+            "component_digests": dict(component_digests or {}),
             "iac_runner": response,
         }
         if skipped:
@@ -1017,6 +1045,7 @@ def _deploy_fixed_v2(
                 verify_config=opt.verify_config,
                 verify_smoke=opt.verify_smoke,
                 verify_ingestion=opt.verify_ingestion,
+                component_digests=component_digests,
             ),
             deps=AppRolloutDeps(
                 client=effective_client,
@@ -1045,6 +1074,7 @@ def _deploy_fixed_v2(
         "pause_rollback": opt.pause_rollback,
         "max_rollback_attempts": opt.max_rollback_attempts,
         "skipped": skipped,
+        "component_digests": dict(component_digests or {}),
     }
     if skipped:
         detail["action"] = "skipped"
@@ -1203,11 +1233,14 @@ def deploy_v2(
 
     _require_staging_first(svc_spec, spec, opt)
 
-    _wait_for_image_dependencies(
-        svc_spec,
-        resolved.image_ref,
-        timeout=opt.image_wait_seconds,
-        poll_seconds=opt.image_poll_seconds,
+    component_digests = (
+        _wait_for_image_dependencies(
+            svc_spec,
+            resolved.image_ref,
+            timeout=opt.image_wait_seconds,
+            poll_seconds=opt.image_poll_seconds,
+        )
+        or {}
     )
 
     if env_config(target.env).dynamic:
@@ -1224,6 +1257,7 @@ def deploy_v2(
             iac_ref=effective_iac_ref,
             opt=opt,
             dep=dep,
+            component_digests=component_digests,
         )
 
     return _deploy_fixed_v2(
@@ -1237,6 +1271,7 @@ def deploy_v2(
         iac_ref=effective_iac_ref,
         opt=opt,
         dep=dep,
+        component_digests=component_digests,
     )
 
 

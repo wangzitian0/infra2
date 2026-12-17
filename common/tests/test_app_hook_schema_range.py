@@ -52,8 +52,8 @@ def _writing_only() -> RuntimeHooksManifest:
     return _v3(*(_row(name, writes=True) for name in ("preview_gate", "staging_gate")))
 
 
-def test_the_runner_accepts_schema_3_only() -> None:
-    assert ACCEPTED_HOOK_SCHEMA_VERSIONS == (3,)
+def test_the_runner_accepts_schemas_3_and_4_and_tolerates_roles() -> None:
+    assert ACCEPTED_HOOK_SCHEMA_VERSIONS == (3, 4)
     with pytest.raises(ValueError, match="schema_version"):
         app_contract.parse_hooks_manifest(
             {"service": "finance_report/app", "checks": [_row("smoke")]}
@@ -62,6 +62,27 @@ def test_the_runner_accepts_schema_3_only() -> None:
         RuntimeHooksManifest.from_dict(
             {"schema_version": 2, "service": "finance_report/app", "slots": {}}
         )
+    v4_manifest = app_contract.parse_hooks_manifest(
+        {
+            "schema_version": 4,
+            "service": "finance_report/app",
+            "required_env": ["APP_URL"],
+            "roles": {"runner": "default"},
+            "checks": [_row("smoke", roles=["gate"])],
+        }
+    )
+    assert v4_manifest.schema_version == 4
+    assert len(v4_manifest.checks) == 1
+    manifest_out, _env = hook_env_for_slot(
+        v4_manifest,
+        "smoke",
+        app_url="https://app.example",
+        environment="staging",
+        version_ref="v1.0.0",
+        ambient_env={},
+    )
+    assert manifest_out.schema_version == 4
+    assert "APP_IMAGE_DIGEST" in manifest_out.optional_env
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-# Generated from platform/postgres by infra2_sdk.secrets. Do not edit.
+# Generated from platform/postgres by common.security.backends. Do not edit.
 
 path "secret/data/platform/{{env}}/postgres" {
   capabilities = ["read"]
