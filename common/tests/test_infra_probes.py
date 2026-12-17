@@ -157,11 +157,18 @@ def test_http_probe_matches_expected_status() -> None:
         (200, '{"ok": true}', "200", False, "200:body has no status"),
         (200, '{"status": ["healthy"]}', "200", False, "200:body has no status"),
         (200, '["healthy"]', "200", False, "200:body has no status"),
-        (200, "<html>ok</html>", "200", False, "200:body is not JSON"),
+        (200, '{"status": ""}', "200", False, "200:body has no status"),
+        # The status is compared exactly.
+        (200, '{"status": "HEALTHY"}', "200", False, "200:HEALTHY"),
+        (200, "<html>ok</html>", "200", False, "200:body is not JSON: <html>ok</html>"),
+        # A body of plain text is not a verdict, whatever it says.
+        (200, "healthy", "200", False, "200:body is not JSON: healthy"),
+        (200, "", "200", False, "200:body is not JSON"),
         (503, '{"status": "healthy"}', "200", False, "503:healthy"),
         # An empty `expected` passes every other kind. It does not pass a health probe.
         (200, '{"status": "degraded"}', "", False, "200:degraded"),
         (200, '{"status": "healthy"}', "", True, "200:healthy"),
+        (503, '{"status": "healthy"}', "", False, "503:healthy"),
     ],
 )
 def test_health_probe_is_the_body_status_and_not_the_http_status(
@@ -176,7 +183,7 @@ def test_health_probe_is_the_body_status_and_not_the_http_status(
     assert result.ok is ok
     assert result.observed == observed
     if not ok:
-        assert "with body status 'healthy'" in result.summary
+        assert result.summary.startswith("expected '200:healthy', observed ")
 
 
 def test_health_probe_reads_a_body_longer_than_the_http_probe_reads(
@@ -206,9 +213,8 @@ def test_health_probe_reads_a_body_longer_than_the_http_probe_reads(
     assert len(probes.run_probe(http).observed) == len("200:") + 128
 
 
-def test_each_app_health_route_is_a_health_probe_and_no_other_route_is() -> None:
-    """Each App row gets the body verdict with no edit of its own row, and a platform
-    route keeps the HTTP status verdict: it does not follow the App health contract."""
+def test_each_app_row_gets_a_health_probe_for_its_health_route() -> None:
+    """Each App row gets the body verdict with no edit of its own row."""
     from common.core.constants import APP_HEALTH_PATH
     from common.deploy.instance_names import app_layers
     from common.observability.probe_specs import render_public_route_spec_text
@@ -224,6 +230,61 @@ def test_each_app_health_route_is_a_health_probe_and_no_other_route_is() -> None
 
     assert {spec.service_id.split("/", 1)[0] for spec in health} == set(app_layers())
     assert all(spec.target.endswith(APP_HEALTH_PATH) for spec in health)
+
+
+def test_a_platform_route_at_the_app_health_path_stays_an_http_probe() -> None:
+    """A platform service does not follow the App health contract, whatever its path."""
+    from common.core.constants import APP_HEALTH_PATH
+    from common.core.facets import PublicRouteFacet
+    from common.core.registry import ServiceMeta
+    from common.deploy.instance_names import app_layers
+    from common.observability.probe_specs import render_public_route_spec_text
+
+    def meta(service_id: str) -> ServiceMeta:
+        layer, service = service_id.split("/")
+        return ServiceMeta(
+            service_id=service_id,
+            layer=layer,
+            service=service,
+            env_shared=False,
+            subdomain=f"{layer}-{service}",
+            service_port=8000,
+            service_name=None,
+            telemetry_service_name=None,
+            telemetry_component=None,
+            project=layer,
+            public_routes=(
+                PublicRouteFacet(name=f"{layer}-public-route", path=APP_HEALTH_PATH),
+            ),
+        )
+
+    app = f"{next(iter(app_layers()))}/app"
+    text = render_public_route_spec_text(
+        "production",
+        "example.test",
+        attrs={"platform/example": meta("platform/example"), app: meta(app)},
+    )
+
+    assert {spec.service_id: spec.kind for spec in parse_probe_specs(text)} == {
+        "platform/example": "http",
+        app: "health",
+    }
+
+
+def test_a_blocked_probe_client_keeps_its_failure_domain_on_a_health_probe() -> None:
+    """Cloudflare answers a blocked client with text, not JSON. The card of a health probe
+    must still name the probe client, not the route, and print the expected body status."""
+    spec = parse_probe_specs("app|health|https://app.example/api/health|200")[0]
+
+    blocked = run_probe(spec, http_get=lambda *_: (403, "error code: 1010"))
+    degraded = run_probe(spec, http_get=lambda *_: (200, '{"status": "degraded"}'))
+    alerts = build_probe_alert_payload([blocked])["alerts"]
+
+    assert blocked.observed == "403:body is not JSON: error code: 1010"
+    assert probes.failure_domain(blocked) == "probe-client-blocked"
+    assert probes.failure_domain(degraded) == "service-or-route"
+    assert alerts[0]["labels"]["probe_kind"] == "health"
+    assert alerts[0]["annotations"]["expected"] == "200:healthy"
 
 
 def test_tcp_and_command_probe_failures_are_classified() -> None:

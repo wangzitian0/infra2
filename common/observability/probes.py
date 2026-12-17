@@ -24,6 +24,8 @@ from common.core.constants import APP_HEALTHY_STATUS
 from common.observability.probe_environment import resolve_probe_environment
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
+# How much of the body of an HTTP answer a probe reports as observed.
+HTTP_BODY_PREVIEW = 128
 # The largest App health body measured on 2026-12-17 is 6367 bytes.
 HEALTH_BODY_LIMIT_BYTES = 65536
 # What a health probe reports as observed when the body gives no verdict.
@@ -138,7 +140,7 @@ def run_probe(
         summary = (
             "probe passed"
             if ok
-            else f"expected {_expected_text(spec)}, observed {observed!r}"
+            else f"expected {expected_observation(spec)!r}, observed {observed!r}"
         )
     except Exception as exc:  # noqa: BLE001 - probes must classify all failures.
         observed = exc.__class__.__name__
@@ -221,7 +223,7 @@ def build_probe_alert_payload(
             "description": result.summary,
             "observed": result.observed,
             "target": result.spec.target,
-            "expected": result.spec.expected,
+            "expected": expected_observation(result.spec),
         }
 
     alerts = [
@@ -362,7 +364,7 @@ def _run_http(
     *,
     http_get: Callable[[str, float], tuple[int, str]] | None,
 ) -> str:
-    status, body = _fetch_http(spec, http_get=http_get, body_limit=128)
+    status, body = _fetch_http(spec, http_get=http_get, body_limit=HTTP_BODY_PREVIEW)
     return f"{status}:{body.strip()}"
 
 
@@ -374,7 +376,9 @@ def _run_health(
     """An App health answer as `<HTTP status>:<body status>`.
 
     HTTP 200 says only that the process answers. The verdict is the `status` of the JSON
-    body. A body that is cut at the limit is not JSON, so the probe fails.
+    body. A body that is cut at the limit is not JSON, so the probe fails. The start of a
+    body that is not JSON stays in the observed text, as the HTTP probe reports it:
+    `failure_domain` reads it to tell a blocked probe client from a failing route.
     """
     status, body = _fetch_http(
         spec, http_get=http_get, body_limit=HEALTH_BODY_LIMIT_BYTES
@@ -382,7 +386,8 @@ def _run_health(
     try:
         payload = json.loads(body)
     except ValueError:
-        return f"{status}:{HEALTH_BODY_NOT_JSON}"
+        preview = body.strip()[:HTTP_BODY_PREVIEW]
+        return f"{status}:{HEALTH_BODY_NOT_JSON}" + (f": {preview}" if preview else "")
     body_status = payload.get("status") if isinstance(payload, dict) else None
     if not isinstance(body_status, str) or not body_status:
         return f"{status}:{HEALTH_BODY_NO_STATUS}"
@@ -629,12 +634,12 @@ def _health_statuses(spec: ProbeSpec) -> set[str]:
     }
 
 
-def _expected_text(spec: ProbeSpec) -> str:
-    """What a failing probe was expected to answer, for its summary."""
+def expected_observation(spec: ProbeSpec) -> str:
+    """What a passing probe observes, in the shape of `observed`. The failure summary and
+    the alert card print it next to the observed text."""
     if spec.kind == "health":
-        codes = ",".join(sorted(_health_statuses(spec)))
-        return f"{codes!r} with body status {APP_HEALTHY_STATUS!r}"
-    return repr(spec.expected)
+        return f"{','.join(sorted(_health_statuses(spec)))}:{APP_HEALTHY_STATUS}"
+    return spec.expected
 
 
 def _matches_expected(spec: ProbeSpec, observed: str) -> bool:
