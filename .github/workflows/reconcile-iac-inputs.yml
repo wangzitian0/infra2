@@ -192,6 +192,22 @@ jobs:
           # 3 is wait or hold: no tag is due now.
           [[ "$rc" -eq 0 || "$rc" -eq 3 ]]
 
+      # The delivery ledger (#2518): one file for each finished run attempt, on the branch
+      # `delivery-ledger`. It reads with the job token and pushes with the credentials of the
+      # checkout. A failed harvest never fails the sync: the next run reads the same runs.
+      - name: Harvest the delivery ledger
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          ledger_args=()
+          [[ "$INPUT_DRY_RUN" == "true" ]] && ledger_args+=(--dry-run)
+          python -m tools.delivery_ledger "${ledger_args[@]}"
+
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
     name: operation (deploy, smoke, marker)
@@ -649,6 +665,18 @@ jobs:
           pattern: stage-*
           path: stage-records
           merge-multiple: true
+
+      # One artifact for each attempt (#2518). A rerun replaces the stage records of the run
+      # (`overwrite: true`); the delivery ledger reads the records of each attempt from here.
+      - name: Keep the stage records of this attempt
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: delivery-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          path: stage-records
+          if-no-files-found: ignore
+          retention-days: 14
 
       # v1.1.57's reconcile (2026-09-07 08:35Z) recorded onepassword_auth_failed for
       # platform/alerting and unknown_invoke_failure for truealpha/data_engine twenty minutes

@@ -16,6 +16,7 @@ Each domain package is self-contained with its own local `README.md` (locked by 
 | [`deploy/`](./deploy/README.md) | Deployment engine & promotion | [deploy/README.md](./deploy/README.md) | `Deployer`, fixed-env `deploy()`, preview `up()`/`down()`, pre-deploy `schema_gate` |
 | [`alerting/`](./alerting/README.md) | SigNoz alerting & Feishu delivery | [alerting/README.md](./alerting/README.md) | `PagerMessage`, `build_feishu_card_payload`, `build_signoz_log_alert_rule_payload`, webhook/app delivery |
 | [`gate/`](./gate/README.md) | PR merge gate & lock audit | [gate/README.md](./gate/README.md) | PR merge-gate evaluator (`tools.pr_merge_gate`), `production_contract.py`, review-set direction proofs |
+| [`delivery/`](./delivery/README.md) | Run data of each delivery stage | [delivery/README.md](./delivery/README.md) | `harvest()`, `publish()`, the ledger entry of each run attempt (branch `delivery-ledger`) |
 
 ## Standalone Modules
 
