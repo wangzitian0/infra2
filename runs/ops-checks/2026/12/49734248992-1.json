@@ -1,0 +1,224 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-16T07:50:28Z",
+ "head_branch": "main",
+ "head_sha": "7e41e52ab04d327768593151f1e68bd12cc664b3",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2857.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": 2.0,
+   "seconds": 43.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 2435.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 1.455184029999998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 7.8065478249999956,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 126.93043022,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": true,
+      "seconds": 607.7404828130001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54] run timed out after 240s (check timeout 240s)",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 240.01067457499994,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 6.877381864000199,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54] Error: TimeoutError: Timed out waiting for bsb_004_silk_road (9ea81561-95e9-4df6-a254-8ea6abc353e8, last_status=parsing); runs={'items': [{'id': 'd9e204af-4c24-4487-bec8-d11547a9d6d1', 'seq': 1, 'kind': 'extract', 'state': 'failed', 'actor_kind': 'user', 'trigger': 'upload', 'parent_run_id",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 1550.5724929939997,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54]",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": true,
+      "seconds": 248.40795421199982,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": true,
+      "seconds": 1.27039222600024,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 2.089889793999646,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.4]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.3705270390000805,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.4]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 2.008220018999964,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.62]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 2.37445482000021,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.62] nightly verdict check failed: staging job_run_health: red since 2026-12-15T06:20:00+00:00 (25.5 h ago) \u2014 failed: qqq_live_pipeline (4 of 7 runs failed, 25% to 84% against 12%); research_card_materialization_pipeline (4 of 13 runs failed, 13% to 58% against 11%); topt_live_pipeline (7 of 22",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.5338193890002003,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "dispatch",
+    "finished_at": "2026-12-16T07:50:04Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49734248992",
+    "schema": 1,
+    "started_at": "2026-12-16T07:03:10Z",
+    "subject": "sha:7e41e52ab04d327768593151f1e68bd12cc664b3",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.3"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-16T06:22:16Z",
+ "run_id": 49734248992,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49734248992/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-16T06:22:16Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

@@ -1,0 +1,84 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-16T06:50:51Z",
+ "head_branch": "main",
+ "head_sha": "d76d44bc11918406f7783ee1fe7ef29c6fbe4510",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 8.0,
+   "seconds": 58.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 9.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": false,
+      "seconds": 2.3,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "not run",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-16T06:50:46Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49738253389",
+    "schema": 1,
+    "started_at": "2026-12-16T06:50:24Z",
+    "subject": "sha:77c3ef12a392fd68d7e86e42800afd42ee2aaaa7",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@77c3ef12a392fd68d7e86e42800afd42ee2aaaa7",
+     "sdk:4.16.3"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-16T06:49:44Z",
+ "run_id": 49738253389,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49738253389/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-16T06:49:44Z",
+ "title": "Preview check truealpha/app 77c3ef12a392fd68d7e86e42800afd42ee2aaaa7",
+ "workflow": "deploy.yml"
+}

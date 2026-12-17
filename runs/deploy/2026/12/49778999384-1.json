@@ -1,0 +1,84 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-16T10:54:49Z",
+ "head_branch": "main",
+ "head_sha": "2e048093e748cd0bc80ee505e59cf3a872793549",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 324.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image e3ecd59",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 166.7,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://truealpha-branch-main.truealpha.club",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 64.7,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-16T10:54:45Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49778999384",
+    "schema": 1,
+    "started_at": "2026-12-16T10:49:45Z",
+    "subject": "sha:e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+     "sdk:4.16.3"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-16T10:49:21Z",
+ "run_id": 49778999384,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49778999384/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-16T10:49:21Z",
+ "title": "Preview check truealpha/app e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+ "workflow": "deploy.yml"
+}
