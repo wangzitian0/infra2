@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -3033,18 +3033,42 @@ class StageRun:
 _DIGEST_SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
+def _service_digests_from_checks(
+    checks: Iterable[object],
+) -> dict[str, str]:
+    """Select each service's primary health-container ``sha256:...`` digest."""
+    from common.deploy.steps.app_rollout import _primary_health_image_repo
+
+    by_svc_repo: dict[str, dict[str, str]] = {}
+    for check in checks:
+        ok = getattr(check, "ok", False)
+        name = str(getattr(check, "name", "") or "")
+        if not ok or not name.startswith("digest:"):
+            continue
+        parts = name.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, svc, repo = parts
+        digest_s = str(getattr(check, "detail", "") or "").strip()
+        if _DIGEST_SHA256_RE.fullmatch(digest_s):
+            by_svc_repo.setdefault(svc, {}).setdefault(repo, digest_s)
+
+    out: dict[str, str] = {}
+    for svc, repo_digests in by_svc_repo.items():
+        primary_repo = _primary_health_image_repo(svc.split("#", 1)[0])
+        if primary_repo is not None:
+            if primary_repo in repo_digests:
+                out[svc] = repo_digests[primary_repo]
+        else:
+            out[svc] = next(iter(repo_digests.values()))
+    return out
+
+
 def _service_digests_from_results(
     results: Sequence[Mapping[str, object]],
 ) -> dict[str, str]:
     """Extract passing ``{service: sha256:...}`` map from deploy_v2 results."""
-    out: dict[str, str] = {}
-    for chk in component_digest_checks(results, dry_run=False):
-        if not chk.ok or not chk.name.startswith("digest:"):
-            continue
-        parts = chk.name.split(":", 2)
-        if len(parts) == 3:
-            out.setdefault(parts[1], chk.detail)
-    return out
+    return _service_digests_from_checks(component_digest_checks(results, dry_run=False))
 
 
 def _service_digests_from_stage_record(
@@ -3053,18 +3077,7 @@ def _service_digests_from_stage_record(
     """Extract passing ``{service: sha256:...}`` map from an operation ``StageRecord``."""
     if record is None:
         return {}
-    out: dict[str, str] = {}
-    for check in record.checks:
-        if not check.ok or not check.name.startswith("digest:"):
-            continue
-        parts = check.name.split(":", 2)
-        if len(parts) != 3:
-            continue
-        _, svc, _repo = parts
-        digest_s = str(check.detail or "").strip()
-        if _DIGEST_SHA256_RE.fullmatch(digest_s):
-            out.setdefault(svc, digest_s)
-    return out
+    return _service_digests_from_checks(record.checks)
 
 
 def component_digest_checks(
