@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 import httpx
 
+from common.core.constants import APP_HEALTHY_STATUS
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
 from common.deploy import schema_gate
@@ -407,7 +408,7 @@ def _wait_for_readiness(
                     expected_version=expected_ver,
                     version_json_keys=probe.version_fields or ("git_sha", "version"),
                     require_status=(
-                        "healthy"
+                        APP_HEALTHY_STATUS
                         if probe.path.endswith(("/api/health", "/health"))
                         else None
                     ),

@@ -7952,7 +7952,8 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
     promotion_guard.check_prod_canary_health(
         served_ref="",
         http_get=lambda url, _timeout: (
-            health_urls.append(url) or (200, '{"ok": true, "canary": {"ok": true}}')
+            health_urls.append(url)
+            or (200, '{"status": "healthy", "ok": true, "canary": {"ok": true}}')
         ),
     )
     assert {
