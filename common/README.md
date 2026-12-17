@@ -26,6 +26,7 @@ Each domain package is self-contained with its own local `README.md` (locked by 
 | [`signoz_alert_rule_probe.py`](./signoz_alert_rule_probe.py) | Disabled SigNoz alert-rule canary (`tools/signoz_alert_rule_probe.py`; flat module because it imports `observability_dashboards.py`) | `main()` |
 | [`console.py`](./console.py) | Pure-leaf Rich CLI formatting (`common/tests/test_import_boundaries.py`) | `header()`, `success()`, `error()`, `prompt_action()` |
 | [`common.py`](./common.py) | Operator SSH health check helper | `check_service()` |
+| [`ci_plugins/pytest_shard.py`](./ci_plugins/pytest_shard.py) | Pytest plugin for the unit-test shards of `infra-ci.yml`; not a domain package, so it has no README | `parse_shard()`, `load_weights()`, `assign()` |
 
 ## Layer & Import Boundaries
 

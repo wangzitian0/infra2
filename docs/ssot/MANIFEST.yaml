@@ -276,7 +276,7 @@ entries:
     summary: infra CI gate 坐标清单（(stage,task_category)→workflow:job）
     description: >-
       Inventory of the infra CI gates: each gate is one coordinate (stage, task_category)
-      to one workflow:job. Audit: common/core/ci_gate_audit.py. Stage names come from
+      to one workflow:job. Audit: common/core/ci_gate_ruleset_audit.py. Stage names come from
       `infra2_sdk.delivery.CELL_POLICIES` through `common.core.ci_contract.load_delivery_stages`.
     proofs:
       - common/tests/test_ci_gate_meta.py

@@ -93,6 +93,8 @@ DEPLOY_ENV=staging invoke portal.status
 DEPLOY_ENV=production invoke prefect.status
 ```
 
+The commands above are an example and omit `s3`, `openpanel` and `free`. The full service list is the directory table above.
+
 ## Deployment Order
 
 Services must be deployed in order due to dependencies:
@@ -110,12 +112,15 @@ clickhouse ──► signoz ──► alerting
 | postgres | vault | Shared Postgres (consumers in service `compose.yaml` files) |
 | redis | vault | Shared Redis (consumers in service `compose.yaml` files) |
 | clickhouse | - | Storage for signoz |
+| s3 | vault | S3-compatible object storage |
 | authentik | postgres, redis | SSO provider |
 | signoz | clickhouse | Observability platform |
 | alerting | signoz, vault | Internal Feishu notification bridge |
 | portal | authentik | Protected by SSO |
 | prefect | postgres, authentik | Workflow orchestration, protected by SSO |
 | openpanel | postgres, redis | Product analytics; dedicated `op-ch` ClickHouse (SigNoz image pinned in `./03.clickhouse/compose.yaml`) |
+
+The diagram shows the ordering constraints only. `free` has none: see [its README](./25.free/README.md).
 
 ## Adding New Service
 
