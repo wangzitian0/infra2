@@ -10,6 +10,9 @@ host. For one environment this module derives, for every business application in
   ``observability/dashboard.json`` file. The SigNoz host comes from the same
   function, so a ``env_shared`` SigNoz has one host in every environment.
 
+It also derives one link for each Canary row of the App table (``harness/apps.yaml``,
+a row with ``release_line``), from the public route of its Deployer.
+
 A fact the registry lacks raises ``ValueError``. The portal then fails to render
 instead of showing a partial group.
 """
@@ -30,6 +33,7 @@ DASHBOARD_RELATIVE_PATH = Path("observability") / "dashboard.json"
 WEB_ROOT_PATH = "/"
 APP_ICON = "fas fa-briefcase"
 DASHBOARD_ICON = "fas fa-tachometer-alt"
+CANARY_ICON = "fas fa-check-double"
 
 
 def _dashboard_title(path: Path) -> str:
@@ -136,6 +140,62 @@ def application_items(
         )
     if not items:
         raise ValueError("no application is registered for this environment")
+    return items
+
+
+def canary_items(
+    *,
+    internal_domain: str,
+    domain_suffix: str,
+    attrs: Mapping | None = None,
+    rows: Iterable | None = None,
+) -> list[dict[str, str]]:
+    """One portal item for each Canary row of the App table, in table order.
+
+    The host is the one that the public-route probe of the row reads. The App table
+    with no Canary row gives no item. ``attrs`` and ``rows`` default to the registry
+    and to the App table; tests pass their own.
+    """
+    if rows is None:
+        from common.deploy.instance_names import load_app_rows
+
+        try:
+            rows = load_app_rows()
+        except FileNotFoundError as exc:
+            raise ValueError(f"cannot read the App table ({exc})") from exc
+    if attrs is None:
+        from common.core.registry import service_attrs
+
+        attrs = service_attrs()
+
+    items: list[dict[str, str]] = []
+    for row in rows:
+        if row.release_line is None:
+            continue
+        service_id = f"{row.id}/app"
+        meta = attrs.get(service_id)
+        if meta is None:
+            raise ValueError(f"Canary application {service_id} is not registered")
+        if meta.env_shared and domain_suffix:
+            continue  # the host of a env_shared service exists in production only
+        if not meta.public_routes:
+            raise ValueError(f"{service_id} declares no public route")
+        host = public_route_host(
+            meta,
+            meta.public_routes[0],
+            domain=internal_domain,
+            domain_suffix=domain_suffix,
+        )
+        items.append(
+            {
+                "name": f"Canary Todo {row.release_line}",
+                "icon": CANARY_ICON,
+                "subtitle": "Infra validation harness",
+                "tag": "canary",
+                "url": f"https://{host}",
+                "target": "_blank",
+            }
+        )
     return items
 
 

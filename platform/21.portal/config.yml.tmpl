@@ -59,12 +59,7 @@ services:
         tag: "secrets"
         url: "https://op.{{INTERNAL_DOMAIN}}/health"
         target: "_blank"
-      - name: "Canary Todo"
-        icon: "fas fa-check-double"
-        subtitle: "Infra validation harness"
-        tag: "canary"
-        url: "https://todo-v4-15{{ENV_DOMAIN_SUFFIX}}.{{INTERNAL_DOMAIN}}"
-        target: "_blank"
+      # {{CANARY_ITEMS}}
   - name: "Observability & Dashboards"
     icon: "fas fa-chart-line"
     items:
