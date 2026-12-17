@@ -1,4 +1,4 @@
-# Generated from truealpha/postgres by infra2_sdk.secrets. Do not edit.
+# Generated from truealpha/postgres by common.security.backends. Do not edit.
 
 path "secret/data/truealpha/{{env}}/postgres" {
   capabilities = ["read"]

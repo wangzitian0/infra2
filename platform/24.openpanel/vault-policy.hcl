@@ -1,4 +1,4 @@
-# Generated from platform/openpanel by infra2_sdk.secrets. Do not edit.
+# Generated from platform/openpanel by common.security.backends. Do not edit.
 
 path "secret/data/platform/{{env}}/openpanel" {
   capabilities = ["read"]

@@ -3252,3 +3252,41 @@ def test_deploy_yml_retires_prod_dispatch_and_verifies_bootstrap_main_ancestry()
         if "bootstrap" in name.lower() and i > ancestry_idx
     )
     assert ancestry_idx < ssh_idx
+
+
+def test_component_digest_resolution_and_compose_compilation(monkeypatch):
+    """#2373 Slice 1: _wait_for_image_dependencies collects digests and compose compilation pins @sha256 without hybrid tags."""
+    import common.deploy.preflight as preflight
+    from common.deploy.steps import app_rollout
+
+    digest = "sha256:" + "e" * 64
+    monkeypatch.setattr(
+        preflight,
+        "resolve_image_digest",
+        lambda *, image, reference, registry: digest,
+    )
+
+    class _Spec:
+        key = "todo_v4_16/app"
+        image_repositories = ("ghcr.io/wangzitian0/infra2-canary-todo",)
+
+    digests = preflight._wait_for_image_dependencies(
+        _Spec(), "v4.16.9", timeout=0, poll_seconds=0
+    )
+    assert digests == {"ghcr.io/wangzitian0/infra2-canary-todo": digest}
+
+    fields = app_rollout.rollout_source_fields(
+        "todo_v4_16/app",
+        branch="main",
+        iac_ref="HEAD",
+        component_digests=digests,
+    )
+    raw = fields["compose_file"]
+    assert f"ghcr.io/wangzitian0/infra2-canary-todo@{digest}" in raw
+    assert ":${IMAGE_TAG" not in raw
+    assert "@sha256:" in raw
+
+    assert app_rollout.service_exposes_health_digest("todo_v4_16/app") is True
+    assert app_rollout.service_exposes_health_digest("truealpha/app") is True
+    assert app_rollout.service_exposes_health_digest("finance_report/app") is True
+    assert app_rollout.service_exposes_health_digest("todo_v4_15/app") is False

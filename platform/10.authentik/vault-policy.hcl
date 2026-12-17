@@ -1,4 +1,4 @@
-# Generated from platform/authentik by infra2_sdk.secrets. Do not edit.
+# Generated from platform/authentik by common.security.backends. Do not edit.
 
 path "secret/data/platform/{{env}}/authentik" {
   capabilities = ["read"]

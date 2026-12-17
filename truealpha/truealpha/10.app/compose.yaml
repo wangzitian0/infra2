@@ -43,7 +43,6 @@ services:
     x-capabilities:
       s3: {}
       otel: {}
-      openpanel: {}
     command:
       - sh
       - -c

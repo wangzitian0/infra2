@@ -1700,6 +1700,7 @@ def run_post_deploy_app_hooks(
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
     canary_deployed: bool = True,
     max_workers: int | None = None,
+    service_digests: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Execute post-deploy verification hook slot(s) for each deployed App or local service (#1416, #1493, #1521).
 
@@ -1773,9 +1774,41 @@ def run_post_deploy_app_hooks(
             if canary_for_service
             else [(app_url, "")]
         )
+        extra_hook_ambient: dict[str, str] | None = None
+        if service_digests:
+            from common.deploy.steps.app_rollout import service_exposes_health_digest
+
+            resolved_digest = str(service_digests.get(service) or "").strip()
+            if resolved_digest and service_exposes_health_digest(service):
+                extra_hook_ambient = {
+                    **os.environ,
+                    "APP_IMAGE_DIGEST": resolved_digest,
+                }
         try:
             for target_url, line_version in targets:
+                target_ambient = extra_hook_ambient
+                if line_version and service_digests:
+                    from common.deploy.steps.app_rollout import (
+                        service_exposes_health_digest,
+                    )
+
+                    line_digest = str(
+                        service_digests.get(f"{service}#{line_version}")
+                        or service_digests.get(service)
+                        or ""
+                    ).strip()
+                    if line_digest and service_exposes_health_digest(service):
+                        target_ambient = {
+                            **os.environ,
+                            "APP_IMAGE_DIGEST": line_digest,
+                        }
                 for single_slot in slots:
+                    hook_kwargs: dict[str, object] = {
+                        "cwd": hook_cwd,
+                        "runner": runner,
+                    }
+                    if target_ambient is not None:
+                        hook_kwargs["ambient_env"] = target_ambient
                     res, entry = _run_hook_slot_with_dedup(
                         manifest,
                         single_slot,
@@ -1789,8 +1822,7 @@ def run_post_deploy_app_hooks(
                         force_replay=force_replay,
                         heartbeat_seconds=heartbeat_seconds,
                         line=line_version,
-                        cwd=hook_cwd,
-                        runner=runner,
+                        **hook_kwargs,
                     )
                     svc_results.append(entry)
                     if res.status != "pass":
@@ -2832,6 +2864,26 @@ def failure_alert_text(
 HASH_SKIP_DETAIL = "unchanged config/image hash; deploy and gate skipped"
 
 
+def _extract_deploy_v2_payload(
+    item: Mapping[str, object],
+) -> Mapping[str, object] | None:
+    dv2 = item.get("deploy_v2")
+    if isinstance(dv2, Mapping):
+        return dv2
+    raw_stdout = item.get("stdout")
+    if isinstance(raw_stdout, str) and raw_stdout.strip():
+        for line in reversed(raw_stdout.strip().splitlines()):
+            line_s = line.strip()
+            if line_s.startswith("{") and line_s.endswith("}"):
+                try:
+                    parsed_out = json.loads(line_s)
+                except ValueError:
+                    parsed_out = None
+                if isinstance(parsed_out, Mapping):
+                    return parsed_out
+    return None
+
+
 def deploy_outcomes_from_results(
     results: Sequence[Mapping[str, object]],
 ) -> dict[str, str]:
@@ -2849,20 +2901,7 @@ def deploy_outcomes_from_results(
             continue
         for svc in services:
             outcomes.setdefault(svc, "deployed")
-        dv2 = item.get("deploy_v2")
-        if not isinstance(dv2, Mapping):
-            raw_stdout = item.get("stdout")
-            if isinstance(raw_stdout, str) and raw_stdout.strip():
-                for line in reversed(raw_stdout.strip().splitlines()):
-                    line_s = line.strip()
-                    if line_s.startswith("{") and line_s.endswith("}"):
-                        try:
-                            parsed_out = json.loads(line_s)
-                        except ValueError:
-                            parsed_out = None
-                        if isinstance(parsed_out, Mapping):
-                            dv2 = parsed_out
-                            break
+        dv2 = _extract_deploy_v2_payload(item)
         if not isinstance(dv2, Mapping):
             continue
         detail = dv2.get("detail") if isinstance(dv2.get("detail"), Mapping) else dv2
@@ -2989,6 +3028,94 @@ class StageRun:
             )
             return
         self.records.append(record)
+
+
+_DIGEST_SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _service_digests_from_results(
+    results: Sequence[Mapping[str, object]],
+) -> dict[str, str]:
+    """Extract passing ``{service: sha256:...}`` map from deploy_v2 results."""
+    out: dict[str, str] = {}
+    for chk in component_digest_checks(results, dry_run=False):
+        if not chk.ok or not chk.name.startswith("digest:"):
+            continue
+        parts = chk.name.split(":", 2)
+        if len(parts) == 3:
+            out.setdefault(parts[1], chk.detail)
+    return out
+
+
+def _service_digests_from_stage_record(
+    record: StageRecord | None,
+) -> dict[str, str]:
+    """Extract passing ``{service: sha256:...}`` map from an operation ``StageRecord``."""
+    if record is None:
+        return {}
+    out: dict[str, str] = {}
+    for check in record.checks:
+        if not check.ok or not check.name.startswith("digest:"):
+            continue
+        parts = check.name.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, svc, _repo = parts
+        digest_s = str(check.detail or "").strip()
+        if _DIGEST_SHA256_RE.fullmatch(digest_s):
+            out.setdefault(svc, digest_s)
+    return out
+
+
+def component_digest_checks(
+    results: Sequence[Mapping[str, object]], *, dry_run: bool
+) -> list[CheckVerdict]:
+    """Emit schema-safe ``digest:<service>:<repo>`` verdicts inside ``StageRecord.checks``."""
+    if dry_run:
+        return []
+    checks: list[CheckVerdict] = []
+    seen: set[str] = set()
+    for item in results:
+        if item.get("returncode") != 0:
+            continue
+        services = [
+            s.strip() for s in str(item.get("service") or "").split(",") if s.strip()
+        ]
+        if not services:
+            continue
+        dv2 = _extract_deploy_v2_payload(item)
+        if not isinstance(dv2, Mapping):
+            continue
+        detail = dv2.get("detail") if isinstance(dv2.get("detail"), Mapping) else dv2
+        digests = detail.get("component_digests")
+        if not isinstance(digests, Mapping):
+            continue
+        repo_to_service: dict[str, str] = {}
+        if len(services) > 1:
+            from common.deploy.contract import service_spec
+
+            for svc in services:
+                try:
+                    spec = service_spec(svc)
+                except KeyError:
+                    continue
+                for repo in getattr(spec, "image_repositories", ()) or ():
+                    repo_to_service[str(repo)] = svc
+        for repo, raw_digest in sorted(digests.items()):
+            svc = repo_to_service.get(str(repo), services[0])
+            check_name = f"digest:{svc}:{repo}"
+            if check_name in seen:
+                continue
+            seen.add(check_name)
+            digest_s = str(raw_digest or "").strip()
+            checks.append(
+                CheckVerdict(
+                    check_name,
+                    bool(_DIGEST_SHA256_RE.fullmatch(digest_s)),
+                    digest_s,
+                )
+            )
+    return checks
 
 
 def operation_checks(results: Sequence[dict], *, dry_run: bool) -> list[CheckVerdict]:
@@ -3724,6 +3851,22 @@ def run_canary_reality_gate(
 
     env_name = _env_name(target_env)
 
+    expected_digest: str | None = None
+    from common.deploy.steps.app_rollout import (
+        resolve_service_image_digest,
+        service_exposes_health_digest,
+    )
+
+    if service_exposes_health_digest(line.service):
+        try:
+            resolved_digest = resolve_service_image_digest(
+                line.service, f"v{line.version}"
+            )
+            if resolved_digest:
+                expected_digest = resolved_digest
+        except Exception:  # noqa: BLE001
+            expected_digest = None
+
     max_attempts = 4
     report = None
     red_llm_attempts = 0
@@ -3731,18 +3874,21 @@ def run_canary_reality_gate(
     llm_summary = ""
     for attempt in range(1, max_attempts + 1):
         try:
-            report = verify_canary(
-                environment=env_name,
-                expected_sdk=line.version,
-                repo_root=repo_root,
+            verify_kwargs: dict[str, object] = {
+                "environment": env_name,
+                "expected_sdk": line.version,
+                "repo_root": repo_root,
                 # Staging proves the line with a real LLM call once; once it passes,
                 # retries wait for the remaining red pillars without re-spending LLM (#2181, #2239).
-                require_llm=not llm_passed,
-                require_platform_deps=True,
-                expected_version=f"v{line.version}",
-                slot=line.instance,
-                release_ref=after,
-            )
+                "require_llm": not llm_passed,
+                "require_platform_deps": True,
+                "expected_version": f"v{line.version}",
+                "slot": line.instance,
+                "release_ref": after,
+            }
+            if expected_digest is not None:
+                verify_kwargs["expected_digest"] = expected_digest
+            report = verify_canary(**verify_kwargs)
         except Exception as exc:  # noqa: BLE001
             return (
                 False,
@@ -3938,6 +4084,7 @@ def _finalize_production_operation(
     all_checks = [
         *checks,
         *operation_checks(results, dry_run=args.dry_run),
+        *component_digest_checks(results, dry_run=args.dry_run),
         *(
             check
             for check in (post_checks(hook_results) if hook_results else [])
@@ -4145,10 +4292,13 @@ def _run_operation_slots(
     domain: str,
     operation_slots: str,
     canary_deployed: bool,
+    results: Sequence[Mapping[str, object]] = (),
 ) -> list[dict[str, object]]:
     if not (commands and operation_slots):
         return []
     canary_kw = {"canary_deployed": False} if not canary_deployed else {}
+    service_digests = _service_digests_from_results(results)
+    digest_kw = {"service_digests": service_digests} if service_digests else {}
     if not skipped_services and not force_explicit_services:
         return run_post_deploy_app_hooks(
             train.plan,
@@ -4158,6 +4308,7 @@ def _run_operation_slots(
             target_env=target_env,
             domain=domain,
             slot=operation_slots,
+            **digest_kw,
             **canary_kw,
         )
     if not active_services:
@@ -4171,6 +4322,7 @@ def _run_operation_slots(
         target_env=target_env,
         domain=domain,
         slot=operation_slots,
+        **digest_kw,
         **canary_kw,
     )
 
@@ -4351,6 +4503,7 @@ def run_operation(
                     domain=args.domain,
                     operation_slots=operation_slots,
                     canary_deployed=True,
+                    results=results,
                 )
             )
         hooks_failed = any(item.get("status") != "pass" for item in hook_results)
@@ -4402,6 +4555,7 @@ def run_operation(
                             domain=args.domain,
                             operation_slots=operation_slots,
                             canary_deployed=True,
+                            results=results,
                         )
                     )
                 else:
@@ -4418,6 +4572,7 @@ def run_operation(
                             domain=args.domain,
                             operation_slots=operation_slots,
                             canary_deployed=True,
+                            results=results,
                         )
                     )
                 hooks_failed = any(
@@ -4448,6 +4603,7 @@ def run_operation(
                 domain=args.domain,
                 operation_slots=operation_slots,
                 canary_deployed=True,
+                results=results,
             )
         hooks_failed = any(item.get("status") != "pass" for item in hook_results)
         run_staging_canary = not promote_prod
@@ -4660,6 +4816,95 @@ def _post_needs_app_caches(
     )
 
 
+def check_env_shared_staging_parity(
+    services: Sequence[str],
+    repo_root: Path,
+    *,
+    domain: str = "zitian.party",
+    http_get: Callable[[str], tuple[int, str]] | None = None,
+) -> list[dict[str, object]]:
+    """Exercise ``env_shared=True`` Prod-exclusive runtime surfaces read-only in Staging (#2373 Slice 2).
+
+    Validates compose compile/resource-limit/isolation parity locally and probes shared
+    public ``/api/health`` endpoints read-only without deploying Prod-only stacks to Staging.
+    """
+    from common.deploy.compose_compile import load_stack
+    from common.deploy.compose_rules import (
+        find_bare_latest_violations,
+        inspect_compose,
+    )
+    from common.deploy.contract import (
+        make_deploy_target,
+        service_spec,
+        validate_deploy_target,
+    )
+    from common.deploy.evidence import default_http_get
+
+    attrs = service_attrs()
+    getter = http_get or default_http_get(timeout=10.0)
+    results: list[dict[str, object]] = []
+    for svc in sorted(set(services)):
+        meta = attrs.get(svc)
+        if meta is None or not meta.env_shared:
+            continue
+        problems: list[str] = []
+        compose_file = repo_root / meta.compose_path if meta.compose_path else None
+        if compose_file is not None and compose_file.is_file():
+            compiled = load_stack(compose_file).compiled
+            inspected = inspect_compose(compose_file)
+            if inspected.unlimited_services:
+                problems.append(
+                    f"unlimited services {list(inspected.unlimited_services)}"
+                )
+            bare_latest = find_bare_latest_violations(compiled)
+            if bare_latest:
+                problems.append(f"bare latest images {bare_latest}")
+        try:
+            spec = service_spec(svc)
+            try:
+                validate_deploy_target(
+                    make_deploy_target(
+                        service=svc,
+                        env="staging",
+                        code_version="0" * 40,
+                        iac_ref="0" * 40,
+                    ),
+                    spec,
+                )
+                problems.append(
+                    "validate_deploy_target accepted staging for env_shared"
+                )
+            except ValueError:
+                pass
+        except KeyError:
+            pass
+        if meta.subdomain:
+            health_path = (
+                "/api/v1/health" if svc == "platform/signoz" else "/api/health"
+            )
+            url = f"https://{meta.subdomain}.{domain}{health_path}"
+            try:
+                status, _ = getter(url)
+                if status != 200:
+                    problems.append(f"{url} returned HTTP {status}")
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"{url} failed ({exc})")
+        ok = not problems
+        results.append(
+            {
+                "service": svc,
+                "slot": "env_shared_parity",
+                "environment": "staging",
+                "version_ref": "",
+                "status": "pass" if ok else "fail",
+                "ok": ok,
+                "duration_seconds": 0.0,
+                "summary": "env_shared parity ok" if ok else "; ".join(problems),
+            }
+        )
+    return results
+
+
 def run_post(
     args: argparse.Namespace,
     repo_root: Path,
@@ -4687,7 +4932,7 @@ def run_post(
     )
     active_services = all_applied - set(skipped_services)
     op_record = _load_operation_stage_record(stage)
-    del op_record
+    service_digests = _service_digests_from_stage_record(op_record)
     canary_services = _canary_app_services(repo_root)
     canary_post = (not promote_prod) or args.phase == "post"
     if (train.applied or canary_post) and not args.dry_run and post_slots:
@@ -4699,6 +4944,7 @@ def run_post(
             after=args.after,
             target_env=target_env,
             domain=args.domain,
+            **({"service_digests": service_digests} if service_digests else {}),
             **({"max_workers": 1} if not promote_prod else {}),
         )
         if not skipped_services:
@@ -4757,6 +5003,19 @@ def run_post(
                 hook_results += run_hooks(
                     slot=post_slots,
                     services=missing_canary_post,
+                )
+        if not promote_prod:
+            attrs = service_attrs()
+            selected_shared = [
+                svc
+                for svc in train.plan.selected
+                if attrs.get(svc) and attrs[svc].env_shared
+            ]
+            if selected_shared:
+                hook_results += check_env_shared_staging_parity(
+                    selected_shared,
+                    repo_root,
+                    domain=args.domain,
                 )
     post_ok = not any(item.get("status") != "pass" for item in hook_results)
     if not args.dry_run:

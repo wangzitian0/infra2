@@ -1,4 +1,4 @@
-# Generated from platform/redis by infra2_sdk.secrets. Do not edit.
+# Generated from platform/redis by common.security.backends. Do not edit.
 
 path "secret/data/platform/{{env}}/redis" {
   capabilities = ["read"]

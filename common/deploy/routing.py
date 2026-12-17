@@ -40,8 +40,26 @@ def is_preview_alias(value: str) -> bool:
 
 
 def to_environment_tier(value: str | EnvironmentTier) -> EnvironmentTier:
-    if isinstance(value, str) and value.strip().lower().startswith("preview/"):
-        return EnvironmentTier.PREVIEW
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned.startswith("preview/"):
+            return EnvironmentTier.PREVIEW
+        if cleaned in (
+            "stg",
+            "canary",
+            "canary-preview",
+            "canary_preview",
+            "preview-env",
+            "preview_env",
+        ):
+            from common.core.environ import normalize_env_name
+
+            norm = normalize_env_name(cleaned)
+            return (
+                EnvironmentTier.PREVIEW
+                if norm == "canary_preview"
+                else resolve_tier(norm, github_actions=False)
+            )
     return resolve_tier(value, github_actions=False)
 
 

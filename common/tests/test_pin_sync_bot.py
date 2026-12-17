@@ -611,7 +611,9 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
         ),
     )
     result = pin_sync_bot.sync_app_releases(
-        repo_root=tmp_path, services=("todo_v4_15/app",)
+        repo_root=tmp_path,
+        services=("todo_v4_15/app",),
+        canary_ci_verdicts_override={"todo_v4_15/app": (True, "ci+ghcr ok")},
     )
     assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
 
@@ -708,6 +710,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         repo_root=tmp_path,
         services=("todo_v4_99/app",),
         apply_repos_yaml=True,
+        canary_ci_verdicts_override={"todo_v4_99/app": (True, "ci+ghcr ok")},
         runner=_failing_runner,
     )
     assert held["updates"] == {}
@@ -743,6 +746,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         services=("todo_v4_99/app",),
         apply_repos_yaml=True,
         create_pr=True,
+        canary_ci_verdicts_override={"todo_v4_99/app": (True, "ci+ghcr ok")},
         runner=_ok_runner,
     )
     assert bumped["updates"] == {"todo_v4_99/app": "v4.100.0"}
@@ -769,12 +773,18 @@ def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Invariant 4: Canary patch bumps leave infra2 uv.lock/pyproject.toml untouched; minor bumps trigger needs_sdk_lock_bump."""
+    """#2488: SDK patch updates advance pyproject.toml/uv.lock alongside matching Canary line; older lines stay decoupled."""
     locked_ver = "4.99.0"
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
+        "  - id: todo_v4_98\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n"
+        "    release_line: v4.98\n"
         "  - id: todo_v4_99\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
@@ -794,6 +804,8 @@ def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
         "    source: https://github.com/wangzitian0/infra2-sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
+        "      todo_v4_98/app:\n"
+        "        release_tag: v4.98.0\n"
         "      todo_v4_99/app:\n"
         "        release_tag: v4.99.0\n",
         encoding="utf-8",
@@ -814,14 +826,27 @@ def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
     lock_file.write_text(lock_text, encoding="utf-8")
 
     monkeypatch.setattr(
-        pin_sync_bot, "APP_SOURCES", {"todo_v4_99/app": "wangzitian0/infra2-sdk"}
+        pin_sync_bot,
+        "APP_SOURCES",
+        {
+            "todo_v4_98/app": "wangzitian0/infra2-sdk",
+            "todo_v4_99/app": "wangzitian0/infra2-sdk",
+        },
     )
     monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v4.10.9")
-    remote_tags = {"v4.99.0": "sha-4990", "v4.99.2": "sha-4992"}
+    remote_tags = {
+        "v4.98.0": "sha-4980",
+        "v4.98.5": "sha-4985",
+        "v4.99.0": "sha-4990",
+        "v4.99.2": "sha-4992",
+    }
     monkeypatch.setattr(
         pin_sync_bot,
         "_query_remote_app_refs",
         lambda *_a, **_k: ("sha-main", remote_tags),
+    )
+    monkeypatch.setattr(
+        pin_sync_bot, "assert_app_version_ref_on_main", lambda *_a, **_kw: None
     )
     monkeypatch.setattr(
         pin_sync_bot,
@@ -836,20 +861,35 @@ def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
             uv_calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
-    res = pin_sync_bot.sync_app_releases(
+    older_res = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path,
+        services=("todo_v4_98/app",),
+        apply_repos_yaml=True,
+        canary_ci_verdicts_override={"todo_v4_98/app": (True, "ci+ghcr ok")},
+        runner=_runner,
+    )
+    assert older_res["updates"] == {"todo_v4_98/app": "v4.98.5"}
+    assert older_res["apps"]["todo_v4_98/app"]["needs_sdk_lock_bump"] is False
+    assert uv_calls == []
+    assert pyproject.read_text(encoding="utf-8") == pyproject_text
+
+    patch_res = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path,
         services=("todo_v4_99/app",),
         apply_repos_yaml=True,
+        canary_ci_verdicts_override={"todo_v4_99/app": (True, "ci+ghcr ok")},
         runner=_runner,
     )
-    assert res["updates"] == {"todo_v4_99/app": "v4.99.2"}
-    assert res["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is False
-    assert uv_calls == []
-    assert pyproject.read_text(encoding="utf-8") == pyproject_text
-    assert lock_file.read_text(encoding="utf-8") == lock_text
+    assert patch_res["updates"] == {"todo_v4_99/app": "v4.99.2"}
+    assert patch_res["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
+    expected_patch_pkg = "infra2-sdk" + "==4.99.2"
+    assert uv_calls == [["uv", "lock", "--upgrade-package", expected_patch_pkg]]
+    assert f"v4.99.2/{wheel_name_prefix}4.99.2-py3-none-any.whl" in pyproject.read_text(
+        encoding="utf-8"
+    )
     assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
 
-    # A minor jump (4.100.0 vs uv.lock 4.99.0) triggers needs_sdk_lock_bump.
+    # A minor jump (4.100.0 vs uv.lock 4.99.2) also triggers needs_sdk_lock_bump.
     remote_tags["v4.100.0"] = "sha-41000"
     res_minor = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path,
@@ -930,7 +970,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.99\n",
+        "    release_line: v4\n",
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
@@ -970,14 +1010,17 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         ),
     )
 
-    # 1. Missing token -> unreadable -> non-canary held, canary still advances.
+    # 1. Missing token -> unreadable -> both non-canary and canary held (#2373 Slice 2).
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     unreadable_tok = pin_sync_bot.sync_app_releases(tmp_path)
-    assert unreadable_tok["updates"] == {"todo_v4_99/app": "v4.99.2"}
-    assert unreadable_tok["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is False
+    assert unreadable_tok["updates"] == {}
+    assert unreadable_tok["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
     assert "GITHUB_TOKEN" in str(
         unreadable_tok["apps"]["finance_report/app"]["preview_held_reason"]
+    )
+    assert "GITHUB_TOKEN" in str(
+        unreadable_tok["apps"]["todo_v4_99/app"]["preview_held_reason"]
     )
     assert "::warning::" in capsys.readouterr().err
 
@@ -1103,3 +1146,69 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     )
     assert override_ok["updates"] == {"finance_report/app": "v0.2.47"}
     assert override_ok["apps"]["finance_report/app"]["preview_held_reason"] == ""
+
+
+def test_check_canary_sdk_ci_verified_checks_runs_and_ghcr_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2373 Slice 2: Canary release_line upgrades verify GitHub CI check-runs + GHCR digest."""
+    from common.tests.test_stage_records import _Raw
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    good_digest = "sha256:" + "d" * 64
+
+    def _ok_open(_req, timeout=0):
+        return _Raw(
+            json.dumps(
+                {
+                    "check_runs": [
+                        {"name": "ci", "status": "completed", "conclusion": "success"}
+                    ]
+                }
+            ).encode()
+        )
+
+    ok, detail = pin_sync_bot.check_canary_sdk_ci_verified(
+        "todo_v4_16/app",
+        "v4.16.9",
+        "a" * 40,
+        opener=_ok_open,
+        resolve_digest=lambda *_a: good_digest,
+    )
+    assert ok is True
+    assert "GHCR digest verified" in detail
+
+    def _red_open(_req, timeout=0):
+        return _Raw(
+            json.dumps(
+                {
+                    "check_runs": [
+                        {
+                            "name": "canary-build",
+                            "status": "completed",
+                            "conclusion": "failure",
+                        }
+                    ]
+                }
+            ).encode()
+        )
+
+    ok_red, detail_red = pin_sync_bot.check_canary_sdk_ci_verified(
+        "todo_v4_16/app",
+        "v4.16.9",
+        "a" * 40,
+        opener=_red_open,
+        resolve_digest=lambda *_a: good_digest,
+    )
+    assert ok_red is False
+    assert "canary-build" in detail_red
+
+    ok_missing, detail_missing = pin_sync_bot.check_canary_sdk_ci_verified(
+        "todo_v4_16/app",
+        "v4.16.9",
+        "a" * 40,
+        opener=_ok_open,
+        resolve_digest=lambda *_a: None,
+    )
+    assert ok_missing is False
+    assert "no digest" in detail_missing

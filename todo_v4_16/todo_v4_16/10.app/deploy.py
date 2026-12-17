@@ -75,7 +75,10 @@ class AppDeployer(Deployer):
             service_id="todo_v4_16/app",
             compose_path="todo_v4_16/todo_v4_16/10.app/compose.yaml",
             vault_agent_container="todo_v4_16-app-vault-agent${ENV_SUFFIX}",
-            app_containers=("todo_v4_16-app${ENV_SUFFIX}",),
+            app_containers=(
+                "todo_v4_16-app${ENV_SUFFIX}",
+                "todo_v4_16-worker${ENV_SUFFIX}",
+            ),
             auth_method="approle",
         ),
         SecretsFacet(

@@ -34,6 +34,8 @@ from common.core._sdk_wire import (
 )
 from common.security.manifest_model import EnvironmentManifest
 
+#: App hook manifest schemas this runner accepts (infra2#1823 / #2488).
+ACCEPTED_HOOK_SCHEMA_VERSIONS: tuple[int, ...] = (3, 4)
 POLICY_VERSION = int(STAGE_METADATA["policy_version"])
 BOOTSTRAP_CAP_SECONDS = int(STAGE_METADATA["bootstrap_cap_seconds"])
 DEFAULT_STALL_TIMEOUT_SECONDS: float = 90.0
@@ -89,13 +91,37 @@ def load(path: str | Path, *, root: Path | None = None) -> EnvironmentManifest:
     return parse_env_manifest_dict(json.loads(p.read_text(encoding="utf-8")))
 
 
+def _strip_optional_roles(raw: Mapping[str, Any]) -> dict[str, Any]:
+    cleaned = {k: v for k, v in raw.items() if k != "roles"}
+    if isinstance(cleaned.get("checks"), list):
+        cleaned["checks"] = [
+            {k: v for k, v in item.items() if k != "roles"}
+            if isinstance(item, Mapping)
+            else item
+            for item in cleaned["checks"]
+        ]
+    return cleaned
+
+
 def parse_hooks_manifest(raw: Any) -> RuntimeHooksManifest:
-    """Parse ``raw`` JSON dict into a Schema v3 ``RuntimeHooksManifest``."""
+    """Parse ``raw`` JSON dict into a Schema v3/v4 ``RuntimeHooksManifest``."""
     if not isinstance(raw, Mapping):
         raise ValueError("runtime-hooks manifest must be a JSON object")
     if "schema_version" not in raw:
         raise ValueError("runtime hooks manifest requires 'schema_version'")
-    return RuntimeHooksManifest.from_dict(raw)
+    schema_version = raw["schema_version"]
+    if schema_version not in ACCEPTED_HOOK_SCHEMA_VERSIONS or isinstance(
+        schema_version, bool
+    ):
+        raise ValueError(
+            f"unsupported runtime hooks schema_version {schema_version!r}; "
+            f"expected one of {ACCEPTED_HOOK_SCHEMA_VERSIONS}"
+        )
+    cleaned = _strip_optional_roles(raw)
+    if schema_version == 4:
+        parsed = RuntimeHooksManifest.from_dict({**cleaned, "schema_version": 3})
+        return parsed.model_copy(update={"schema_version": 4})
+    return RuntimeHooksManifest.from_dict(cleaned)
 
 
 def load_hooks_manifest(

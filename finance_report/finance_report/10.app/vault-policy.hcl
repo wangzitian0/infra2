@@ -1,4 +1,4 @@
-# Generated from finance_report/app by infra2_sdk.secrets. Do not edit.
+# Generated from finance_report/app by common.security.backends. Do not edit.
 
 path "secret/data/finance_report/{{env}}/app" {
   capabilities = ["read"]

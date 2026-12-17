@@ -40,7 +40,7 @@ from common.deploy.release_markers import (
     newest_release_tag,
     version_key,
 )
-from common.deploy.stage_record_reader import read_preview_ancestor_record
+from common.deploy.stage_record_reader import open_url, read_preview_ancestor_record
 
 PREVIEW_STAGE_ENV = "preview.runtime"
 
@@ -418,6 +418,125 @@ def _open_or_update_pr(
     }
 
 
+def check_canary_sdk_ci_verified(
+    service: str,
+    target_tag: str,
+    target_sha: str,
+    *,
+    repo_slug: str = "wangzitian0/infra2-sdk",
+    repo_root: Path = REPO_ROOT,
+    verdicts: Mapping[str, tuple[bool, str]] | None = None,
+    opener: Any = open_url,
+    resolve_digest: Callable[[str, str], str | None] | None = None,
+) -> tuple[bool, str]:
+    """Verify passing CI check-runs and GHCR image digest for a Canary ``infra2-sdk`` release."""
+    sha_label = target_sha[:12] if target_sha else "<unknown>"
+    if verdicts is not None:
+        entry = verdicts.get(target_sha) or verdicts.get(service)
+        if entry is None:
+            return (
+                False,
+                f"{service}={target_tag} ({sha_label}) has no Canary CI verdict; holding",
+            )
+        ok, reason = entry
+        if not ok:
+            return (
+                False,
+                f"{service}={target_tag} ({sha_label}) failed Canary CI check: {reason}",
+            )
+        return True, reason
+
+    if not target_sha:
+        return (
+            False,
+            f"{service}={target_tag} has no commit SHA for Canary CI verification; holding",
+        )
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if not token:
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) Canary CI is unreadable: "
+            "GITHUB_TOKEN is not set; holding",
+        )
+    url = f"https://api.github.com/repos/{repo_slug}/commits/{target_sha}/check-runs"
+    import urllib.request
+
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with opener(req, timeout=20) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - fail closed by holding on API error
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) Canary CI check-runs unreadable "
+            f"({type(exc).__name__}: {exc}); holding",
+        )
+    runs = payload.get("check_runs") if isinstance(payload, Mapping) else None
+    if not isinstance(runs, list) or not runs:
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) has 0 CI check-runs on {repo_slug}; holding",
+        )
+    bad = [
+        f"{r.get('name') or 'check'}:{r.get('status')}/{r.get('conclusion')}"
+        for r in runs
+        if isinstance(r, Mapping)
+        and (
+            r.get("status") != "completed"
+            or r.get("conclusion") not in ("success", "neutral", "skipped")
+        )
+    ]
+    if bad:
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) has incomplete/failing CI check-runs: "
+            + ", ".join(bad[:5]),
+        )
+    if not any(
+        isinstance(r, Mapping) and r.get("conclusion") == "success" for r in runs
+    ):
+        return (
+            False,
+            f"{service}={target_tag} ({sha_label}) has no successful CI check-run; holding",
+        )
+
+    from common.deploy.preflight import resolve_image_component_digest
+
+    image_repos: tuple[str, ...] = ("ghcr.io/wangzitian0/infra2-canary-todo",)
+    try:
+        from common.deploy.contract import service_spec
+
+        spec_repos = tuple(
+            getattr(service_spec(service), "image_repositories", ()) or ()
+        )
+        if spec_repos:
+            image_repos = spec_repos
+    except KeyError:
+        pass
+    digest_fn = resolve_digest or resolve_image_component_digest
+    for image in image_repos:
+        try:
+            digest = digest_fn(image, target_tag)
+        except Exception as exc:  # noqa: BLE001 - fail closed on registry check failure
+            return (
+                False,
+                f"{service}={target_tag} GHCR digest check failed for {image}: {exc}; holding",
+            )
+        if not digest:
+            return (
+                False,
+                f"{service}={target_tag} GHCR image {image}:{target_tag} has no digest; holding",
+            )
+    return True, f"Canary CI ({len(runs)} runs) + GHCR digest verified"
+
+
 def check_app_preview_verified(
     service: str,
     target_tag: str,
@@ -509,6 +628,7 @@ def sync_app_releases(
     manifest_fetcher: Callable[[str], bytes] | None = None,
     sdk_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     preview_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
+    canary_ci_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict[str, object]:
     """Pull-based App version sync against remote App repositories (#1416, #1554)."""
@@ -584,7 +704,7 @@ def sync_app_releases(
                 )
                 needs_sdk_lock_bump = bool(
                     locked_sdk
-                    and version_key(target_tag)[:2] > version_key(f"v{locked_sdk}")[:2]
+                    and version_key(target_tag) > version_key(f"v{locked_sdk}")
                 )
             if (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(
@@ -593,6 +713,19 @@ def sync_app_releases(
                     service=service,
                     repo=repo_url,
                 )
+            if drifted and not dry_run and release_line:
+                canary_ok, canary_reason = check_canary_sdk_ci_verified(
+                    service,
+                    target_tag,
+                    target_sha,
+                    repo_slug=repo_slug,
+                    repo_root=repo_root,
+                    verdicts=canary_ci_verdicts_override,
+                )
+                if not canary_ok:
+                    preview_held_reason = canary_reason
+                    sys.stderr.write(f"::warning::{preview_held_reason}\n")
+                    drifted = False
             if (
                 drifted
                 and release_line

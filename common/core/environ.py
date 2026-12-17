@@ -367,6 +367,20 @@ def otel_ingest_endpoint(env: dict | None = None) -> str:
     return f"https://{OTEL_INGEST_SUBDOMAIN}.{domain}{OTLP_TRACES_PATH}"
 
 
+_CANONICAL_ENV_ALIASES: dict[str, str] = {
+    "prod": "production",
+    "production": "production",
+    "stg": "staging",
+    "staging": "staging",
+    "preview": "preview",
+    "preview_env": "preview",
+    "preview-env": "preview",
+    "canary": "canary_preview",
+    "canary-preview": "canary_preview",
+    "canary_preview": "canary_preview",
+}
+
+
 def normalize_env_name(value: str | None) -> str:
     """Normalize environment name for consistent behavior.
 
@@ -379,21 +393,20 @@ def normalize_env_name(value: str | None) -> str:
     if not value or not value.strip():
         return "production"
     val = value.strip().lower()
-    if val in ("prod", "production"):
-        return "production"
-    if val in ("stg", "staging"):
-        return "staging"
-    if val in ("preview", "preview_env", "preview-env"):
-        return "preview"
-    if val in ("canary", "canary-preview", "canary_preview"):
-        return "canary_preview"
-    if val.startswith("preview-") or val.startswith("preview_"):
-        return val.replace("-", "_")
-    if val.startswith("branch-") or val.startswith("branch_"):
-        return val.replace("-", "_")
-    if val.startswith("commit-") or val.startswith("commit_"):
-        return val.replace("-", "_")
-    if val.startswith("tag-") or val.startswith("tag_"):
+    if val in _CANONICAL_ENV_ALIASES:
+        return _CANONICAL_ENV_ALIASES[val]
+    if val.startswith(
+        (
+            "preview-",
+            "preview_",
+            "branch-",
+            "branch_",
+            "commit-",
+            "commit_",
+            "tag-",
+            "tag_",
+        )
+    ):
         return val.replace("-", "_")
     if "/" in val or "\\" in val or " " in val or "\t" in val or "\n" in val:
         raise ValueError("ENV name must not include '/' or whitespace")

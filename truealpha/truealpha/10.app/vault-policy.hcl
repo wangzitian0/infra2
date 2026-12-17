@@ -1,4 +1,4 @@
-# Generated from truealpha/app by infra2_sdk.secrets. Do not edit.
+# Generated from truealpha/app by common.security.backends. Do not edit.
 
 path "secret/data/truealpha/{{env}}/app" {
   capabilities = ["read"]

@@ -1127,3 +1127,77 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         releases=lambda *_a: ["v3.1.23", "v3.1.24"],
         env=env,
     )
+
+
+def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
+    world, monkeypatch
+) -> None:
+    """#2373 Slice 1: candidate Production digests must match verified staging.operation digests."""
+    digest_a = "sha256:" + "a" * 64
+    digest_b = "sha256:" + "b" * 64
+    repo_img = "ghcr.io/wangzitian0/infra2-canary-todo"
+
+    assert (
+        guard.check_staging_prod_digest_continuity(
+            {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+            [
+                {
+                    "checks": [
+                        {
+                            "name": f"digest:todo_v4_16/app:{repo_img}",
+                            "ok": True,
+                            "detail": digest_a,
+                        }
+                    ]
+                }
+            ],
+            resolve_digest=lambda _r, _v: digest_a,
+        )
+        == []
+    )
+
+    mismatch = guard.check_staging_prod_digest_continuity(
+        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        [
+            {
+                "checks": [
+                    {
+                        "name": f"digest:todo_v4_16/app:{repo_img}",
+                        "ok": True,
+                        "detail": digest_a,
+                    }
+                ]
+            }
+        ],
+        resolve_digest=lambda _r, _v: digest_b,
+    )
+    assert any("mismatch" in msg for msg in mismatch)
+
+    # Full require_upstream_post path fails closed when staging.operation digest mismatches candidate prod.
+    _green(world)
+    op = _record(subject=f"tag:{TAG}", phase="operation", run=1)
+    op["checks"] = [
+        {"name": f"digest:todo_v4_15/app:{repo_img}", "ok": True, "detail": digest_a},
+        {"name": f"digest:todo_v4_16/app:{repo_img}", "ok": True, "detail": digest_a},
+    ]
+    world.add(op, run=1)
+    monkeypatch.setattr(
+        "common.deploy.preflight.resolve_image_component_digest",
+        lambda *_a, **_k: digest_b,
+    )
+    with pytest.raises(SystemExit, match="candidate digest mismatch"):
+        _pre(world)
+
+    monkeypatch.setattr(
+        "common.deploy.preflight.resolve_image_component_digest",
+        lambda *_a, **_k: digest_a,
+    )
+    assert _pre(world) == 0
+
+
+def test_staging_nightly_url_derived_from_apps_yaml() -> None:
+    """#2488: STAGING_NIGHTLY_VERDICT URL is derived from harness/apps.yaml, not hardcoded."""
+    assert (
+        guard._staging_health_url("truealpha/app", ROOT)
+        == "https://truealpha-staging.truealpha.club/api/health"
+    )

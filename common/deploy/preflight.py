@@ -344,20 +344,25 @@ def _registry_image_parts(image: str) -> tuple[str, str]:
     return registry, repository
 
 
-def _image_manifest_exists(image: str, image_ref: str) -> bool:
-    """Return whether image:image_ref exists in the registry using the SDK release resolver."""
+def resolve_image_component_digest(image: str, image_ref: str) -> str | None:
+    """Resolve the ``sha256:...`` digest of ``image:image_ref``, or ``None`` if absent."""
     registry, repository = _registry_image_parts(image)
     try:
-        resolve_image_digest(
+        digest = resolve_image_digest(
             image=repository,
             reference=image_ref,
             registry=registry,
         )
-        return True
+        cleaned = str(digest or "").strip()
+        if not cleaned.startswith("sha256:"):
+            raise RuntimeError(
+                f"registry returned malformed digest for {image}:{image_ref}: {cleaned!r}"
+            )
+        return cleaned
     except ReleaseError as exc:
         message = str(exc)
         if "does not exist in the registry" in message or "404" in message:
-            return False
+            return None
         raise RuntimeError(
             f"registry refused manifest check for {image}:{image_ref} ({exc})"
         ) from exc
@@ -367,17 +372,25 @@ def _image_manifest_exists(image: str, image_ref: str) -> bool:
         ) from exc
 
 
+def _image_manifest_exists(image: str, image_ref: str) -> bool:
+    """Return whether image:image_ref exists in the registry using the SDK release resolver."""
+    return resolve_image_component_digest(image, image_ref) is not None
+
+
+_ORIGINAL_IMAGE_MANIFEST_EXISTS = _image_manifest_exists
+
+
 def _wait_for_image_dependencies(
     spec,
     image_ref: str,
     *,
     timeout: float | None = None,
     poll_seconds: float | None = None,
-) -> None:
-    """Wait until the service's declared image artifacts expose image_ref."""
+) -> dict[str, str]:
+    """Wait until the service's declared image artifacts expose image_ref and return digests."""
     repositories = tuple(getattr(spec, "image_repositories", ()) or ())
     if not repositories:
-        return
+        return {}
     max_wait = _env_number("DEPLOY_V2_IMAGE_WAIT_SECONDS", _DEFAULT_IMAGE_WAIT_SECONDS)
     interval = _DEFAULT_IMAGE_POLL_SECONDS
     if timeout is not None:
@@ -396,17 +409,25 @@ def _wait_for_image_dependencies(
     deadline = time.monotonic() + max_wait
     last_missing: list[str] = []
     last_errors: list[str] = []
+    use_digest_lookup = _image_manifest_exists is _ORIGINAL_IMAGE_MANIFEST_EXISTS
     while True:
         missing: list[str] = []
         errors: list[str] = []
+        digests: dict[str, str] = {}
         for image in repositories:
             try:
-                if not _image_manifest_exists(image, image_ref):
+                if use_digest_lookup:
+                    digest = resolve_image_component_digest(image, image_ref)
+                    if not digest:
+                        missing.append(image)
+                    else:
+                        digests[image] = digest
+                elif not _image_manifest_exists(image, image_ref):
                     missing.append(image)
             except (RuntimeError, httpx.HTTPError, OSError) as exc:
                 errors.append(f"{image}: {exc}")
         if not missing and not errors:
-            return
+            return digests
         last_missing = missing
         last_errors = errors
         if time.monotonic() >= deadline:

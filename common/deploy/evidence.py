@@ -244,6 +244,7 @@ def poll_until_healthy(
     *,
     http_get: HttpGet,
     expected_version: str = "",
+    expected_digest: str = "",
     version_json_keys: tuple[str, ...] = ("git_sha", "version"),
     require_status: str | None = None,
     max_attempts: int = 24,
@@ -253,6 +254,7 @@ def poll_until_healthy(
 ) -> HealthCheckResult:
     budget = max_version_mismatch_attempts or max_attempts
     streak, last_mismatch, last_status = 0, "", 0
+    digest_streak, last_digest_mismatch = 0, ""
     for attempt in range(1, max_attempts + 1):
         status_code, body = http_get(url)
         last_status = status_code
@@ -277,6 +279,20 @@ def poll_until_healthy(
                     raise RuntimeError(
                         f"{url}: still reporting version {actual!r} (expected "
                         f"{expected_version!r}) after {streak} stable mismatches"
+                    )
+                _maybe_sleep(sleep, interval_seconds, attempt, max_attempts)
+                continue
+        if expected_digest and isinstance(parsed, dict) and "image_digest" in parsed:
+            actual_digest = str(parsed.get("image_digest") or "").strip()
+            if actual_digest != expected_digest.strip():
+                digest_streak = (
+                    digest_streak + 1 if actual_digest == last_digest_mismatch else 1
+                )
+                last_digest_mismatch = actual_digest
+                if digest_streak >= budget:
+                    raise RuntimeError(
+                        f"{url}: still reporting image_digest {actual_digest!r} "
+                        f"(expected {expected_digest!r}) after {digest_streak} stable mismatches"
                     )
                 _maybe_sleep(sleep, interval_seconds, attempt, max_attempts)
                 continue

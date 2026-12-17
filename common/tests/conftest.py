@@ -169,3 +169,9 @@ def _no_live_public_path_checks(request, monkeypatch):
             "check_public_ingress",
             lambda *_a, **_k: "public ingress check stubbed in unit tests",
         )
+    if "env_shared_parity" not in names:
+        monkeypatch.setattr(
+            reconcile,
+            "check_env_shared_staging_parity",
+            lambda *_a, **_k: [],
+        )

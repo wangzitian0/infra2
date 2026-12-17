@@ -1,4 +1,4 @@
-# Generated from finance_report/redis by infra2_sdk.secrets. Do not edit.
+# Generated from finance_report/redis by common.security.backends. Do not edit.
 
 path "secret/data/finance_report/{{env}}/redis" {
   capabilities = ["read"]
