@@ -1,0 +1,144 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-17T07:31:53Z",
+ "head_branch": "main",
+ "head_sha": "a73288c716f5d60b512b633f3147ae92e256a1b9",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 27.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 6.0,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\uded1 IaC reconcile REFUSED for v4.10.39 (PRODUCTION promotion): refused; nothing was deployed.\n- upstream_post: ::error::upstream_post refused: production candidate digest mismatch for finance_report/app@v0.3.61 (ghcr.io/wangzitian0/finance_report-backend): prod='sha256:67eac34b6db1c52c08ef9e78f8cc09a44e2d7ae9d\nRun: https://github.com/wangzitian0/infra2/actions/runs/50001380734",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.005,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.692,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 1.723,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::upstream_post refused: production candidate digest mismatch for finance_report/app@v0.3.61 (ghcr.io/wangzitian0/finance_report-backend): prod='sha256:67eac34b6db1c52c08ef9e78f8cc09a44e2d7ae9dc295061171d1458b1902a23' != staging='sha256:3054fe1fbba390a9d699de46d71cc48d26e13db9129c27391ad0c897",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": false,
+      "seconds": 11.362,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-17T07:31:23Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50001380734",
+    "schema": 1,
+    "started_at": "2026-12-17T07:31:05Z",
+    "subject": "tag:v4.10.39",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "app:todo_v4_15/app",
+     "app:todo_v4_16/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-17T07:30:54Z",
+ "run_id": 50001380734,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50001380734/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-17T07:30:54Z",
+ "title": "Reconcile IaC Inputs (PROD v4.10.39)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

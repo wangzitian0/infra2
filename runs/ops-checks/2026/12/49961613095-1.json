@@ -1,0 +1,215 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-17T03:17:15Z",
+ "head_branch": "main",
+ "head_sha": "97521098c116af1f738e75fc1c163deaf42cbe58",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2045.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 4.2643532520000065,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 10.087763104000004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 54.66680923199996,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": true,
+      "seconds": 518.3284098639999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 4.777992225000048,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57] Error: RuntimeError: Envelope confirmation failed for bsb_004_silk_road: 422 {\"error_id\":\"unprocessable_entity\",\"detail\":[{\"loc\":[\"body\",\"opening_balance\"],\"msg\":\"Decimal input should be an integer, float, string or Decimal object\",\"type\":\"decimal_type\"}],\"request_id\":\"6aef2c49-152d-4aa6-9",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 1085.504507503,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.57]",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": true,
+      "seconds": 240.00438645299982,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": true,
+      "seconds": 1.3534052139998494,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 2.1056953520001116,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.8]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.6541435499998443,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.8]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.9866737930001364,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.64] surface: attempt 1 waiting (base: sha mismatch: expected 'e3ecd59166f2c761ab68cbd683fff5759b8ec9e2', got ['v0.3.64'])",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": false,
+      "seconds": 60.80342699100038,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.64] nightly verdict check failed: staging job_run_health: red since 2026-12-16T06:20:00+00:00 (20.9 h ago) \u2014 failed: qqq_live_pipeline (last 2 scheduled runs failed, 5 of 7 runs failed, 36% to 92% against 12%); research_card_materialization_pipeline (4 of 13 runs failed, 13% to 58% against 12%",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.5832688309997138,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-17T03:16:46Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49961613095",
+    "schema": 1,
+    "started_at": "2026-12-17T02:43:31Z",
+    "subject": "sha:97521098c116af1f738e75fc1c163deaf42cbe58",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.8"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-17T02:43:08Z",
+ "run_id": 49961613095,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49961613095/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-17T02:43:08Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

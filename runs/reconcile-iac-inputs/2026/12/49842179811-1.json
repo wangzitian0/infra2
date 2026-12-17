@@ -1,0 +1,134 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-16T16:10:45Z",
+ "head_branch": "v4.10.33",
+ "head_sha": "e1787166436f2eee233fc4b478f4fee21311e031",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 44.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 3.0,
+   "seconds": 29.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\uded1 IaC reconcile REFUSED for v4.10.33 (staging soak): refused; nothing was deployed.\n- app_pins: ::error::finance_report/app@v0.3.57 (983b4c456471): preview.runtime sha:983b4c456471100c16191395508a06efb2b42aa1 post: failed check preview_gate via descendant 52edb4f81771 (https://github.com/wangzit\nRun: https://github.com/wangzitian0/infra2/actions/runs/49842179811",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 6.541,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.567,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::finance_report/app@v0.3.57 (983b4c456471): preview.runtime sha:983b4c456471100c16191395508a06efb2b42aa1 post: failed check preview_gate via descendant 52edb4f81771 (https://github.com/wangzitian0/infra2/actions/runs/49786842997)",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": false,
+      "seconds": 16.997,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-16T16:10:09Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.33",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49842179811",
+    "schema": 1,
+    "started_at": "2026-12-16T16:09:37Z",
+    "subject": "tag:v4.10.33",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "app:todo_v4_15/app",
+     "app:todo_v4_16/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-16T16:09:25Z",
+ "run_id": 49842179811,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49842179811/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-16T16:09:25Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.33)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

@@ -1,0 +1,84 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-17T05:00:18Z",
+ "head_branch": "main",
+ "head_sha": "da321a0feef1505a219b7c5f51913f503e20c847",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 86.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image e3ecd59",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 27.8,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://truealpha-branch-main.truealpha.club",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 27.3,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-17T05:00:15Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49979898108",
+    "schema": 1,
+    "started_at": "2026-12-17T04:59:10Z",
+    "subject": "sha:e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+     "sdk:4.16.9"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-17T04:58:49Z",
+ "run_id": 49979898108,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49979898108/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-17T04:58:49Z",
+ "title": "Preview check truealpha/app e3ecd59166f2c761ab68cbd683fff5759b8ec9e2",
+ "workflow": "deploy.yml"
+}
