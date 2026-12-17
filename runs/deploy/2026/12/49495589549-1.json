@@ -1,0 +1,84 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T08:19:26Z",
+ "head_branch": "main",
+ "head_sha": "accf249582ca1042164ddd3c14d8815f707eb71f",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 228.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image fa8666a",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 87.3,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://report-branch-main.zitian.party",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 93.2,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-15T08:19:21Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49495589549",
+    "schema": 1,
+    "started_at": "2026-12-15T08:16:01Z",
+    "subject": "sha:fa8666a668c1c7a5bfafa3aa0d5555dbd0c8b779",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@fa8666a668c1c7a5bfafa3aa0d5555dbd0c8b779",
+     "sdk:4.16.2"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T08:15:34Z",
+ "run_id": 49495589549,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49495589549/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T08:15:34Z",
+ "title": "Preview check finance_report/app fa8666a668c1c7a5bfafa3aa0d5555dbd0c8b779",
+ "workflow": "deploy.yml"
+}

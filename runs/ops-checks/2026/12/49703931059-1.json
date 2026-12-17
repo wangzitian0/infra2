@@ -1,0 +1,224 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-16T02:53:50Z",
+ "head_branch": "main",
+ "head_sha": "a9717678b8486b93d42c30c18d9045f3c01e7bbe",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 638.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.53] surface: attempt 1 waiting (base: HTTP 521)",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": false,
+      "seconds": 20.59256656299999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Exit: Fatal: Target health check failed at https://report-staging.zitian.party/api/health: HTTP Error 521: <none>",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": false,
+      "seconds": 6.022565650999979,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Exit: Fatal: Target health check failed at https://report-staging.zitian.party/api/health: HTTP Error 521: <none>",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": false,
+      "seconds": 4.620852810999992,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Exit: Fatal: Target health check failed at https://report-staging.zitian.party/api/health: HTTP Error 521: <none>",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 4.674668761999982,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Exit: Fatal: Target health check failed at https://report-staging.zitian.party/api/health: HTTP Error 521: <none>",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 4.683820510000004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Exit: Fatal: Target health check failed at https://report-staging.zitian.party/api/health: HTTP Error 521: <none>",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": false,
+      "seconds": 4.568709619999993,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Error: RuntimeError: Registration failed for bsb_001_straits_capital: 521 <!DOCTYPE html>",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 3.933941261000001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Error: User registration failed: 521 <!DOCTYPE html>",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 2.4609487520000073,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16] {\"attempts\": 10, \"detail\": \"TimeoutError: The read operation timed out\", \"observed_version\": \"\", \"ok\": false, \"status_code\": null}",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": false,
+      "seconds": 20.62390719000001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16] gate: GET /api/health: HTTP 521",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": false,
+      "seconds": 0.3835723239999993,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.3] {\"attempts\": 10, \"detail\": \"TimeoutError: The read operation timed out\", \"observed_version\": \"\", \"ok\": false, \"status_code\": null}",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": false,
+      "seconds": 20.634796027999982,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.3] gate: GET /api/health: HTTP 521",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": false,
+      "seconds": 0.3517371539999772,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.62] surface: attempt 1 waiting (base: HTTP 521; mcp_unauth: POST /api/mcp/ returned HTTP 521, expected 401)",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": false,
+      "seconds": 135.68172087599999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.62] nightly verdict check failed: https://truealpha-staging.truealpha.club/api/health answered HTTP 521",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.6024539840000216,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-16T02:53:34Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49703931059",
+    "schema": 1,
+    "started_at": "2026-12-16T02:43:28Z",
+    "subject": "sha:a9717678b8486b93d42c30c18d9045f3c01e7bbe",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.3"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-16T02:43:09Z",
+ "run_id": 49703931059,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49703931059/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-16T02:43:09Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

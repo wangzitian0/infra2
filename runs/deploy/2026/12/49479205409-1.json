@@ -1,0 +1,84 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T06:26:52Z",
+ "head_branch": "main",
+ "head_sha": "dab02d57d9e18e2cdc59628c5586192df8dbc945",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 3.0,
+   "seconds": 43.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": false,
+      "seconds": 1.4,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "not run",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-15T06:26:49Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49479205409",
+    "schema": 1,
+    "started_at": "2026-12-15T06:26:29Z",
+    "subject": "sha:e6b6f6d3c84699175c7cce822c8aaf0af7bc9386",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@e6b6f6d3c84699175c7cce822c8aaf0af7bc9386",
+     "sdk:4.16.2"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T06:26:05Z",
+ "run_id": 49479205409,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49479205409/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T06:26:05Z",
+ "title": "Preview check truealpha/app e6b6f6d3c84699175c7cce822c8aaf0af7bc9386",
+ "workflow": "deploy.yml"
+}

@@ -1,0 +1,224 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T12:41:55Z",
+ "head_branch": "main",
+ "head_sha": "ae3d46ae57d8806b5de58e39ab16df9179de7577",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2557.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 1.2681892800000014,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 8.697279976999994,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 78.18072039699999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] E   Failed: the statement did not post by itself: status=parsed confidence_score=99 balance_validated=True validation_error='Economic review required: low_confidence_requires_stage2_review' classify_run={'id': 'b245eb51-2972-4be5-89ce-fd4a1e2bb57b', 'seq': 2, 'kind': 'classify', 'state': '",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 462.72572030199996,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": true,
+      "seconds": 169.20122733100004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 4.739409190999936,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53] Error: TimeoutError: Timed out waiting for bsb_004_silk_road (b9039ea3-00a1-4110-bd67-7a82c6c39298, last_status=parsing); runs={'items': [{'id': '965b6efd-67ed-49bb-b436-d67a5b8bfd97', 'seq': 1, 'kind': 'extract', 'state': 'failed', 'actor_kind': 'user', 'trigger': 'upload', 'parent_run_id",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 1528.3204209009998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.53]",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": true,
+      "seconds": 224.9338696369996,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": true,
+      "seconds": 1.217843935000019,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.2098045729999285,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.2]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.1596944679999979,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.2]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 0.5588736849999805,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.61]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 1.2025973170002544,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.61] nightly verdict check failed: staging job_run_health: red since 2026-12-15T06:20:00+00:00 (6.4 h ago) \u2014 failed: qqq_live_pipeline (4 of 7 runs failed, 25% to 84% against 12%); research_card_materialization_pipeline (4 of 13 runs failed, 13% to 58% against 11%); topt_live_pipeline (7 of 22 ",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.5015622149999217,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "dispatch",
+    "finished_at": "2026-12-15T12:41:21Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49534827816",
+    "schema": 1,
+    "started_at": "2026-12-15T11:59:38Z",
+    "subject": "sha:ae3d46ae57d8806b5de58e39ab16df9179de7577",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.2"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T11:59:15Z",
+ "run_id": 49534827816,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49534827816/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T11:59:15Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

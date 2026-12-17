@@ -1,0 +1,84 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T10:44:05Z",
+ "head_branch": "main",
+ "head_sha": "64b0451d78c7bdbc9573744f6cb5cfc039afee61",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 3.0,
+   "seconds": 233.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image d8988d5",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 107.7,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://report-branch-main.zitian.party",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 65.1,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-15T10:44:00Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49520975923",
+    "schema": 1,
+    "started_at": "2026-12-15T10:40:48Z",
+    "subject": "sha:d8988d5a7c3dc17b5720b7975400d92c1f109f52",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@d8988d5a7c3dc17b5720b7975400d92c1f109f52",
+     "sdk:4.16.2"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T10:40:08Z",
+ "run_id": 49520975923,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49520975923/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T10:40:08Z",
+ "title": "Preview check finance_report/app d8988d5a7c3dc17b5720b7975400d92c1f109f52",
+ "workflow": "deploy.yml"
+}
