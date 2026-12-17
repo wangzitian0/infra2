@@ -12,6 +12,7 @@
 | Live train, slot and version state | `python -m tools.harness status --fetch --online` |
 | App contract, hook env, hook schema and SDK range | `common/deploy/app_contract.py` (`HOOK_RUNNER_SECRET_NAMES`, `ACCEPTED_HOOK_SCHEMA_VERSIONS`), `APP_SDK_RANGE` in `common/deploy/canary_lines.py`, `tools/app_pin_check.py` |
 | Stage records and card | `common/deploy/stage_record.py`, `python -m common.deploy.stage_record_reader --help`, `common/alerting/stage_card.py` |
+| Run data of each stage: attempts, jobs, queue seconds and the stage records of each attempt | Branch `delivery-ledger`; `common/observability/delivery_ledger.py` defines the entry and `python -m tools.delivery_ledger --help` writes it. It reports; no gate reads it |
 | Config identity (`CONFIGURATION_SHA256`, `IAC_SOURCE_CONFIG_HASH`, `IAC_DEPLOY_REF`) | `common/deploy/sync_pipeline.py` writes the keys; `compute_local_config_hash` in `common/deploy/deployer.py` and `common/deploy/config_hash.py` compute the hashes |
 | Alert and dashboard apply | [ops.observability.md](./ops.observability.md), `.github/workflows/apply-observability.yml` |
 | Jobs that wait for the owner, and the `production` environment lock | `GATED_JOBS` in `common/gate/production_contract.py` (contract test `common/tests/test_production_environment_gate.py`), `common/gate/production_lock.py` |
