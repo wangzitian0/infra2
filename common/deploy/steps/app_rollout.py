@@ -21,7 +21,7 @@ import yaml
 
 from common.console import warning
 from common.core import registry as _registry
-from common.core.constants import REPO_ROOT
+from common.core.constants import APP_HEALTHY_STATUS, REPO_ROOT
 from common.core.environ import infra_domain
 from common.core.service_identity import ServiceIdentity
 from common.deploy.yaml_text import safe_load_text
@@ -384,7 +384,7 @@ def verify_public_health(
         expected_version=expected_version,
         expected_digest=expected_digest,
         version_json_keys=VERSION_KEYS,
-        require_status="healthy",
+        require_status=APP_HEALTHY_STATUS,
         max_attempts=max_attempts,
         interval_seconds=step,
         sleep=sleep_fn,

@@ -29,6 +29,9 @@ PREVIEW_KINDS = ("branch", "pr")
 # The health route of an App and of the Canary Todo. It answers GET with no login.
 # It is in `infra2_sdk._core.PROBE_PATHS`. That SDK name is private, so this copy stays.
 APP_HEALTH_PATH = "/api/health"
+# The `status` in the JSON body of a health answer when each check passes. HTTP 200
+# says only that the process answers; the body is the verdict.
+APP_HEALTHY_STATUS = "healthy"
 
 # The tries, and the pause between tries, of the public edge and ingress checks.
 PUBLIC_PROBE_ATTEMPTS = 4

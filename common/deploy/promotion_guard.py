@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from common.core._sdk_wire import sdk_version_from_lock_text
-from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
+from common.core.constants import APP_HEALTH_PATH, APP_HEALTHY_STATUS, APP_SOURCES
 from common.deploy.canary_lines import (
     APP_SDK_RANGE,
     canary_lines,
@@ -236,6 +236,7 @@ def _check_prod_canary_url(
     canary = body.get("canary") if isinstance(body, dict) else None
     if (
         not isinstance(body, dict)
+        or body.get("status") != APP_HEALTHY_STATUS
         or body.get("ok") is not True
         or not isinstance(canary, dict)
         or canary.get("ok") is not True

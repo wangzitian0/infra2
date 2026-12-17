@@ -43,6 +43,7 @@ import yaml
 
 from common.core.constants import (
     APP_HEALTH_PATH,
+    APP_HEALTHY_STATUS,
     PUBLIC_PROBE_ATTEMPTS,
     PUBLIC_PROBE_PAUSE_SECONDS,
 )
@@ -155,7 +156,11 @@ def _probe_public_summary_sso(
 
 
 def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
-    """The status of the public `GET /api/health` (the route that needs no login)."""
+    """The verdict of the public `GET /api/health` (the route that needs no login).
+
+    200 means HTTP 200 and a JSON body whose `status` is `APP_HEALTHY_STATUS`. Any other
+    answer comes back as its reason.
+    """
     opener = urllib.request.build_opener(_NoRedirectHandler())
     req = urllib.request.Request(
         f"https://{domain}{APP_HEALTH_PATH}",
@@ -163,7 +168,17 @@ def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
     )
     try:
         with opener.open(req, timeout=timeout) as resp:
-            return int(resp.status)
+            code = int(resp.status)
+            if code != 200:
+                return code
+            try:
+                body = json.loads(resp.read().decode())
+            except ValueError:
+                return "200 with a body that is not JSON"
+            status = body.get("status") if isinstance(body, dict) else None
+            if status != APP_HEALTHY_STATUS:
+                return f"200 with status {status!r}"
+            return 200
     except urllib.error.HTTPError as err:
         return int(err.code)
     except Exception as err:
@@ -226,9 +241,10 @@ def probe_public_ingress(
 ) -> tuple[bool, str]:
     """Prove the result of a deploy on the public SSO host `domain` (#2194).
 
-    Through Cloudflare, `GET /api/health` must answer 200, and a `POST /api/todos/summary`
-    with no login must get an SSO answer. A try that fails is made again after `pause_seconds`: on
-    2026-12-02 a hosted runner got no answer for a few minutes, then 302 again.
+    Through Cloudflare, `GET /api/health` must answer 200 with a healthy body, and a
+    `POST /api/todos/summary` with no login must get an SSO answer. A try that fails is made
+    again after `pause_seconds`: on 2026-12-02 a hosted runner got no answer for a few
+    minutes, then 302 again.
     """
     detail = ""
     for attempt in range(1, attempts + 1):
@@ -1316,9 +1332,12 @@ def verify_canary(
         with urllib.request.urlopen(req, timeout=5) as resp:
             if resp.status == 200:
                 health_data = json.loads(resp.read().decode())
-                health_ok = health_data.get("ok") is True
-                if not health_ok:
+                body_status = health_data.get("status")
+                if health_data.get("ok") is not True:
                     health_reason = f"ok={health_data.get('ok')!r}"
+                elif body_status != APP_HEALTHY_STATUS:
+                    health_reason = f"status={body_status!r}"
+                health_ok = not health_reason
             else:
                 health_reason = f"HTTP {resp.status}"
     except urllib.error.HTTPError as err:

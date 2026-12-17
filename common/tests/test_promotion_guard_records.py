@@ -528,7 +528,8 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     """Phase 3: live Prod /api/health failure and unverified/revoked uv.lock SDK refuse."""
     served = two_line_repo(tmp_path)
     probed: list[str] = []
-    ok_reply = (200, json.dumps({"ok": True, "canary": {"ok": True}}))
+    healthy = {"status": "healthy", "ok": True, "canary": {"ok": True}}
+    ok_reply = (200, json.dumps(healthy))
     for ref, hosts in (
         ("v1.0.0", ["todo-v4-14.zitian.party"]),
         ("HEAD", ["todo-v4-15.zitian.party", "todo-v4-14.zitian.party"]),
@@ -543,7 +544,10 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
         assert probed == [f"https://{host}/api/health" for host in hosts], ref
     for bad in (
         (503, json.dumps({"ok": False, "canary": {"ok": False}})),
-        (200, json.dumps({"ok": True, "canary": {"ok": False}})),
+        (200, json.dumps({**healthy, "canary": {"ok": False}})),
+        # HTTP 200 says only that the process answers: the body status is the verdict.
+        (200, json.dumps({**healthy, "status": "degraded"})),
+        (200, json.dumps({"ok": True, "canary": {"ok": True}})),
         (200, "not-json"),
     ):
         with pytest.raises(SystemExit, match="live prod canary"):

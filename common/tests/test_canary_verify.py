@@ -194,11 +194,14 @@ def _verify_with_canned_ssh(
             )
         mock_resp = MagicMock()
         mock_resp.status = 200
-        mock_resp.read.return_value = json.dumps(
+        body = dict(
             {"ok": True, "sdk_version": default_sdk}
             if health_body is None
             else health_body
-        ).encode()
+        )
+        # As the Canary route answers: `status` follows the verdict that `ok` gives.
+        body.setdefault("status", "healthy" if body.get("ok") is True else "unhealthy")
+        mock_resp.read.return_value = json.dumps(body).encode()
         mock_resp.__enter__.return_value = mock_resp
         mock_url.return_value = mock_resp
         if health_error is not None:
@@ -1957,6 +1960,7 @@ def test_fallback_order_when_no_version_is_observed(
             "URLError: <urlopen error timed out>",
         ),
         ({"ok": "yes"}, None, "ok='yes'"),
+        ({"ok": True, "status": "degraded"}, None, "status='degraded'"),
         (
             {"ok": True, "version": "v1.2.3", "git_sha": "oldsha99"},
             None,
@@ -2149,7 +2153,7 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         resp = MagicMock()
         resp.status = 200
         resp.read.return_value = json.dumps(
-            {"ok": True, "sdk_version": "4.14.4"}
+            {"status": "healthy", "ok": True, "sdk_version": "4.14.4"}
         ).encode()
         resp.__enter__.return_value = resp
         resp.__exit__.return_value = False
@@ -2333,6 +2337,7 @@ def test_the_guard_refuses_a_socket_and_the_remote_marker_read() -> None:
         ([("timed out", (False, "timed out")), (200, (True, 302))], True, 2),
         ([(200, (False, 200))] * 4, False, 4),
         ([(502, (True, 302))] * 4, False, 4),
+        ([("200 with status 'degraded'", (True, 302))] * 4, False, 4),
     ],
 )
 def test_public_ingress_needs_health_200_and_a_protected_summary(
@@ -2358,6 +2363,31 @@ def test_public_ingress_needs_health_200_and_a_protected_summary(
     assert len(answers) - len(queue) == tries
     assert pauses == [cv.PUBLIC_PROBE_PAUSE_SECONDS] * (tries - 1)
     assert detail.startswith("todo.zitian.party: GET /api/health ")
+
+
+@pytest.mark.parametrize(
+    ("http_status", "raw", "verdict"),
+    [
+        (200, b'{"status": "healthy"}', 200),
+        (200, b'{"status": "degraded", "ok": true}', "200 with status 'degraded'"),
+        (200, b'{"ok": true}', "200 with status None"),
+        (200, b"<html>", "200 with a body that is not JSON"),
+        (204, b"", 204),
+    ],
+)
+def test_public_health_is_the_body_status_and_not_the_http_status(
+    monkeypatch, http_status, raw, verdict
+) -> None:
+    """HTTP 200 says that the process answers; the body `status` says that it is healthy."""
+    import common.observability.canary_verify as cv
+
+    resp = MagicMock(status=http_status)
+    resp.read.return_value = raw
+    resp.__enter__.return_value = resp
+    opener = MagicMock()
+    opener.open.return_value = resp
+    monkeypatch.setattr(cv.urllib.request, "build_opener", lambda *_h: opener)
+    assert cv._public_health_status("todo.zitian.party") == verdict
 
 
 @pytest.mark.parametrize(
