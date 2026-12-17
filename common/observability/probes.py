@@ -377,21 +377,23 @@ def _run_health(
 
     HTTP 200 says only that the process answers. The verdict is the `status` of the JSON
     body. A body that is cut at the limit is not JSON, so the probe fails. The start of a
-    body that is not JSON stays in the observed text, as the HTTP probe reports it:
+    body that gives no verdict stays in the observed text, as the HTTP probe reports it:
     `failure_domain` reads it to tell a blocked probe client from a failing route.
     """
     status, body = _fetch_http(
         spec, http_get=http_get, body_limit=HEALTH_BODY_LIMIT_BYTES
     )
+    preview = body.strip()[:HTTP_BODY_PREVIEW]
     try:
         payload = json.loads(body)
     except ValueError:
-        preview = body.strip()[:HTTP_BODY_PREVIEW]
         return f"{status}:{HEALTH_BODY_NOT_JSON}" + (f": {preview}" if preview else "")
     body_status = payload.get("status") if isinstance(payload, dict) else None
     if not isinstance(body_status, str) or not body_status:
-        return f"{status}:{HEALTH_BODY_NO_STATUS}"
-    return f"{status}:{body_status}"
+        return f"{status}:{HEALTH_BODY_NO_STATUS}" + (f": {preview}" if preview else "")
+    # The observed text goes into the alert: it stays as short as that of an HTTP probe.
+    # A status that is cut is longer than the healthy status, so it cannot pass.
+    return f"{status}:{body_status[:HTTP_BODY_PREVIEW]}"
 
 
 def _run_tcp(

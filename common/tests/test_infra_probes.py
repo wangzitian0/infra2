@@ -154,10 +154,18 @@ def test_http_probe_matches_expected_status() -> None:
         (200, '{"status": "healthy", "checks": {}}', "200", True, "200:healthy"),
         # The case the HTTP probe cannot see: the process answers, a check failed.
         (200, '{"status": "degraded", "ok": true}', "200", False, "200:degraded"),
-        (200, '{"ok": true}', "200", False, "200:body has no status"),
-        (200, '{"status": ["healthy"]}', "200", False, "200:body has no status"),
-        (200, '["healthy"]', "200", False, "200:body has no status"),
-        (200, '{"status": ""}', "200", False, "200:body has no status"),
+        (200, '{"ok": true}', "200", False, '200:body has no status: {"ok": true}'),
+        (
+            200,
+            '{"status": ["healthy"]}',
+            "200",
+            False,
+            '200:body has no status: {"status": ["healthy"]}',
+        ),
+        (200, '["healthy"]', "200", False, '200:body has no status: ["healthy"]'),
+        (200, '{"status": ""}', "200", False, '200:body has no status: {"status": ""}'),
+        # The status is the whole word, not its start.
+        (200, '{"status": "healthy-ish"}', "200", False, "200:healthy-ish"),
         # The status is compared exactly.
         (200, '{"status": "HEALTHY"}', "200", False, "200:HEALTHY"),
         (200, "<html>ok</html>", "200", False, "200:body is not JSON: <html>ok</html>"),
@@ -184,6 +192,26 @@ def test_health_probe_is_the_body_status_and_not_the_http_status(
     assert result.observed == observed
     if not ok:
         assert result.summary.startswith("expected '200:healthy', observed ")
+
+
+def test_health_probe_observed_text_stays_short_and_names_each_accepted_status() -> (
+    None
+):
+    """The observed text goes into the alert card. A long status or a long body must not
+    make it longer than that of an HTTP probe, and a status that is cut must not pass."""
+    spec = parse_probe_specs("app|health|https://app.example/api/health|204, 200")[0]
+    long_status = json.dumps({"status": "healthy" + "x" * 60000})
+    long_text = " " * 300 + "y" * 60000 + " "
+
+    cut = run_probe(spec, http_get=lambda *_: (200, long_status))
+    text = run_probe(spec, http_get=lambda *_: (200, long_text))
+    no_status = run_probe(spec, http_get=lambda *_: (200, json.dumps(["z" * 60000])))
+
+    assert cut.ok is False
+    assert cut.observed == "200:healthy" + "x" * 121
+    assert text.observed == "200:body is not JSON: " + "y" * 128
+    assert no_status.observed == '200:body has no status: ["' + "z" * 126
+    assert probes.expected_observation(spec) == "200,204:healthy"
 
 
 def test_health_probe_reads_a_body_longer_than_the_http_probe_reads(
