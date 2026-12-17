@@ -1,0 +1,55 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T06:19:09Z",
+ "head_branch": "main",
+ "head_sha": "42f0870e52f9ea61781e4bb00dcc1bdebb8d2b9c",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": 2.0,
+   "seconds": 14.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T06:18:52Z",
+ "run_id": 49478181143,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49478181143/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T06:18:52Z",
+ "title": "Reconcile IaC Inputs (staging main)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

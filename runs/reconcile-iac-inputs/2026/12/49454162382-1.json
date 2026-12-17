@@ -1,0 +1,258 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-15T03:27:21Z",
+ "head_branch": "v4.10.19",
+ "head_sha": "76d7ff3d77bbf6683321f2a94a793ee6ec35ed4f",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 192.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 177.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 24.0
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.184,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.583,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 2.224,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-15T03:20:38Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.19",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49454162382",
+    "schema": 1,
+    "started_at": "2026-12-15T03:20:33Z",
+    "subject": "tag:v4.10.19",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 1.15,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v4.10.19 uv.lock (infra2-sdk 4.16.1)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.028,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.005,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/app",
+      "ok": true,
+      "seconds": 89.642,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.45] smoke passed",
+      "failure_domain": "",
+      "name": "finance_report/app:smoke",
+      "ok": true,
+      "seconds": 10.242,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.16, sdk=4.16.1, attempt 1 of 4); LLM summary passed (stream ok, spans=2, cost_spans=2, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:canary_verify#4.16.1",
+      "ok": true,
+      "seconds": 30.093,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.15, sdk=4.15.16, attempt 1 of 4); LLM summary passed (stream ok, spans=1, cost_spans=1, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:canary_verify#4.15.16",
+      "ok": true,
+      "seconds": 31.236,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-16-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4); todo-v4-15-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:public_ingress",
+      "ok": true,
+      "seconds": 2.97,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "finance_report/app": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-15T03:23:50Z",
+    "phase": "operation",
+    "ref": "refs/tags/v4.10.19",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49454162382",
+    "schema": 1,
+    "started_at": "2026-12-15T03:21:02Z",
+    "subject": "tag:v4.10.19",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\u26a0\ufe0f Post-deploy hook FAILED for v4.10.19 (staging soak; container deploys succeeded): hook failed.\n- finance_report/app [staging_gate @ v0.3.45]: failed=[ai_provider_connectivity, pdf_worker_parse_smoke]; E   AssertionError: AI provider chat connectivity failed: 429 {\"error_id\":\"too_many_requests\",\nRun: https://github.com/wangzitian0/infra2/actions/runs/49454162382",
+    "checks": [
+     {
+      "detail": "[v0.3.45] failed=[ai_provider_connectivity, pdf_worker_parse_smoke]; E   AssertionError: AI provider chat connectivity failed: 429 {\"error_id\":\"too_many_requests\",\"detail\":\"AI service temporarily unavailable.\",\"request_id\":\"139bad92-1b08-402b-890b-8f5518af7945\"}",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_gate",
+      "ok": false,
+      "seconds": 143.298,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:staging_gate#4.15.16",
+      "ok": true,
+      "seconds": 5.531,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.1] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:staging_gate#4.16.1",
+      "ok": true,
+      "seconds": 3.941,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-15T03:26:52Z",
+    "phase": "post",
+    "ref": "refs/tags/v4.10.19",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49454162382",
+    "schema": 1,
+    "started_at": "2026-12-15T03:24:20Z",
+    "subject": "tag:v4.10.19",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T03:20:21Z",
+ "run_id": 49454162382,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49454162382/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T03:20:21Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.19)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

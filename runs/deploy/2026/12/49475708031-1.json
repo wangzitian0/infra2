@@ -1,0 +1,84 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-15T06:06:05Z",
+ "head_branch": "main",
+ "head_sha": "00406ea376ee685b848d162d886c234d555fa48a",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 3.0,
+   "seconds": 288.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image 29af516",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 71.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "fail at https://truealpha-branch-main.truealpha.club",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": false,
+      "seconds": 166.3,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-15T06:06:02Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49475708031",
+    "schema": 1,
+    "started_at": "2026-12-15T06:01:40Z",
+    "subject": "sha:29af516be5233d0e0fdf12219eefc7b0da4ee86d",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@29af516be5233d0e0fdf12219eefc7b0da4ee86d",
+     "sdk:4.16.1"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-15T06:01:13Z",
+ "run_id": 49475708031,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/49475708031/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-15T06:01:13Z",
+ "title": "Preview check truealpha/app 29af516be5233d0e0fdf12219eefc7b0da4ee86d",
+ "workflow": "deploy.yml"
+}
