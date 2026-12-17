@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from common.observability import delivery_ledger as dl
+from common.delivery import ledger as dl
+from common.deploy.dependencies import match_changed_services
 
 REPO = "wangzitian0/infra2"
 NOW = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
@@ -137,13 +138,19 @@ def _zip(*records: dict) -> bytes:
 class Github:
     """The answers of the API by path. A run list answers its first page only."""
 
-    def __init__(self, runs: dict[str, list[dict]], artifacts: dict[str, bytes]):
+    def __init__(
+        self,
+        runs: dict[str, list[dict]],
+        artifacts: dict[str, bytes],
+        expired: tuple[str, ...] = (),
+    ):
         self.calls: list[str] = []
+        self.queries: list[str] = []
         self.zips: dict[str, bytes] = {}
         listed = []
         for number, (name, body) in enumerate(artifacts.items(), start=1):
             self.zips[f"/repos/{REPO}/actions/artifacts/{number}/zip"] = body
-            listed.append({"id": number, "name": name, "expired": False})
+            listed.append({"id": number, "name": name, "expired": name in expired})
         base = f"/repos/{REPO}/actions"
         self.json: dict[str, object] = {
             f"{base}/runs/{RUN_ID}/attempts/1": ATTEMPT_1,
@@ -157,8 +164,11 @@ class Github:
             }
 
     def __call__(self, request, timeout: float = 0):
-        path = request.full_url.removeprefix("https://api.github.com").split("?")[0]
+        path, _, query = request.full_url.removeprefix(
+            "https://api.github.com"
+        ).partition("?")
         self.calls.append(path)
+        self.queries.append(query)
         if path in self.zips:
             return io.BytesIO(self.zips[path])
         return io.BytesIO(json.dumps(self.json[path]).encode())
@@ -172,7 +182,7 @@ STAGE_ARTIFACTS = {
 
 
 def _harvest(github: Github, **options) -> dict[str, dict]:
-    return dl.harvest(REPO, "token", now=NOW, opener=github, **options)
+    return dl.harvest(REPO, "token", now=NOW, opener=github, **options).entries
 
 
 def test_a_rerun_train_gives_one_file_for_each_attempt() -> None:
@@ -224,6 +234,9 @@ def test_queue_seconds_are_the_wait_before_the_first_job_of_the_attempt() -> Non
         "seconds": 936.0,
     }
     assert jobs[SYNC]["conclusion"] == "skipped" and jobs[SYNC]["queue_seconds"] is None
+    # The carried skipped job has a new start and its first end: it has no duration.
+    assert jobs[SYNC]["seconds"] is None
+    assert all(job["seconds"] is None or job["seconds"] >= 0 for job in two["jobs"])
 
 
 def test_without_an_attempt_artifact_the_first_attempt_keeps_what_was_not_replaced() -> (
@@ -263,6 +276,48 @@ def test_an_attempt_artifact_keeps_the_records_that_a_rerun_replaces() -> None:
     assert sum(call.endswith("/zip") for call in github.calls) == 2
 
 
+def test_a_marker_artifact_that_expired_leaves_the_records_complete() -> None:
+    """A Preview check uploads a marker that lives 1 day; it holds no stage record."""
+    artifacts = {**STAGE_ARTIFACTS, "preview-start-1cd5a13a": b"not a zip"}
+    github = Github({TRAIN: [_run()]}, artifacts, expired=("preview-start-1cd5a13a",))
+    one, two = (entry for _, entry in sorted(_harvest(github).items()))
+    assert (one["records_complete"], two["records_complete"]) == (False, True)
+    assert len(two["records"]) == 3
+    assert sum(call.endswith("/zip") for call in github.calls) == 3
+
+
+def test_an_attempt_that_cannot_be_read_does_not_hold_the_others() -> None:
+    artifacts = {
+        **STAGE_ARTIFACTS,
+        dl.attempt_artifact(RUN_ID, 1): _zip(RECORD_PRE, RECORD_OPERATION_RED),
+        dl.attempt_artifact(RUN_ID, 2): b"not a zip",
+    }
+    found = dl.harvest(
+        REPO, "token", now=NOW, opener=Github({TRAIN: [_run()]}, artifacts)
+    )
+    first, second = (
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-1.json",
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json",
+    )
+    assert list(found.entries) == [first]
+    assert list(found.skipped) == [second] and "BadZipFile" in found.skipped[second]
+    assert found.left == 0
+
+
+def test_a_harvest_stops_at_its_time_budget_and_keeps_what_it_has() -> None:
+    ticks = iter(range(0, 1000, 100))
+    found = dl.harvest(
+        REPO,
+        "token",
+        now=NOW,
+        opener=Github({TRAIN: [_run()]}, STAGE_ARTIFACTS),
+        budget_seconds=150,
+        clock=lambda: float(next(ticks)),
+    )
+    assert [entry["run_attempt"] for entry in found.entries.values()] == [2]
+    assert (found.skipped, found.left) == ({}, 1)
+
+
 def test_an_entry_that_the_ledger_holds_is_not_read_again() -> None:
     github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
     held = set(_harvest(github))
@@ -293,6 +348,8 @@ def test_a_scheduled_sync_run_and_an_old_run_are_not_stage_runs() -> None:
     github = Github({TRAIN: runs}, {})
     assert _harvest(github) == {}
     assert not [call for call in github.calls if "/attempts/" in call]
+    # The run list is asked for the window only: 14 days before 2026-12-17.
+    assert set(github.queries) == {"per_page=100&created=%3E%3D2026-12-03&page=1"}
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -329,6 +386,42 @@ def test_publish_creates_the_branch_and_then_adds_to_it(checkout: Path) -> None:
     # The branch holds the ledger only, and the checkout keeps its own index and branch.
     assert _git(checkout, "ls-tree", "--name-only", two) == "README.md\nruns"
     assert _git(checkout, "status", "--porcelain") == ""
+    # The push writes one ref and no other.
+    origin = checkout.parent / "origin.git"
+    assert _git(origin, "for-each-ref", "--format=%(refname)") == (
+        "refs/heads/delivery-ledger"
+    )
+
+
+def test_publish_adds_to_a_branch_whose_earlier_blobs_the_checkout_lacks(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job clones with ``filter: blob:none``: it holds the trees and no earlier entry."""
+    entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
+    first, second = sorted(entries)
+    one = dl.publish(checkout, {first: entries[first]}, tip=None)
+    origin, partial = checkout.parent / "origin.git", checkout.parent / "partial"
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(
+        checkout.parent,
+        "clone",
+        "--quiet",
+        "--no-checkout",
+        "--filter=blob:none",
+        origin.as_uri(),
+        str(partial),
+    )
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
+
+    def missing() -> int:
+        listed = _git(partial, "rev-list", "--objects", "--missing=print", "--all")
+        return sum(line.startswith("?") for line in listed.splitlines())
+
+    assert dl.ledger_tip(partial) == one and missing() == 2
+    two = dl.publish(partial, {second: entries[second]}, tip=one)
+    assert dl.ledger_paths(partial, two) == {first, second}
+    assert _git(origin, "rev-parse", "refs/heads/delivery-ledger") == two
+    assert missing() == 2
 
 
 def test_publish_refuses_a_tip_that_moved(checkout: Path) -> None:
@@ -342,17 +435,82 @@ def test_publish_refuses_a_tip_that_moved(checkout: Path) -> None:
     assert dl.ledger_paths(checkout, dl.ledger_tip(checkout)) == {first, second}
 
 
-def test_the_alert_job_keeps_one_artifact_for_each_attempt() -> None:
-    """A rerun replaces a stage record (`overwrite: true`); this artifact has no such key."""
-    workflow = yaml.safe_load(
+@pytest.fixture
+def api(monkeypatch: pytest.MonkeyPatch) -> Github:
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setattr(dl, "open_url", github)
+    return github
+
+
+def test_the_command_publishes_and_a_dry_run_pushes_nothing(
+    checkout: Path, api: Github, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["--checkout", str(checkout), "--window-days", "36500"]
+    assert dl.main([*command, "--dry-run"]) == 0
+    assert dl.ledger_tip(checkout) is None
+    assert "2 new run attempts, 0 skipped, 0 left" in capsys.readouterr().out
+
+    assert dl.main(command) == 0
+    assert len(dl.ledger_paths(checkout, dl.ledger_tip(checkout))) == 2
+    assert dl.main(command) == 0
+    assert "0 new run attempts, 0 skipped, 0 left, 3 API calls" in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_command_fails_when_it_skipped_an_attempt_or_has_no_token(
+    checkout: Path, api: Github, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    api.zips = {path: b"not a zip" for path in api.zips}
+    assert dl.main(["--checkout", str(checkout), "--window-days", "36500"]) == 1
+    assert f"skipped runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json: BadZipFile" in (
+        capsys.readouterr().err
+    )
+    assert dl.ledger_tip(checkout) is None
+    monkeypatch.delenv("GITHUB_TOKEN")
+    assert dl.main(["--checkout", str(checkout)]) == 2
+
+
+def _train() -> dict:
+    return yaml.safe_load(
         (ROOT / ".github/workflows" / TRAIN).read_text(encoding="utf-8")
     )
+
+
+def test_the_alert_job_keeps_one_artifact_for_each_attempt() -> None:
+    """A rerun replaces a stage record (`overwrite: true`); this artifact has no such key."""
     uploads = [
-        step["with"]
-        for step in workflow["jobs"]["alert"]["steps"]
+        step
+        for step in _train()["jobs"]["alert"]["steps"]
         if str(step.get("uses", "")).startswith("actions/upload-artifact@")
     ]
-    assert [upload["name"] for upload in uploads] == [
+    assert [upload["with"]["name"] for upload in uploads] == [
         dl.attempt_artifact("${{ github.run_id }}", "${{ github.run_attempt }}")
     ]
-    assert "overwrite" not in uploads[0]
+    assert "overwrite" not in uploads[0]["with"]
+    # The artifact lives as long as the window of a harvest.
+    assert uploads[0]["with"]["retention-days"] == dl.WINDOW_DAYS
+    assert (
+        uploads[0]["continue-on-error"] is True and uploads[0]["timeout-minutes"] == 2
+    )
+
+
+def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
+    job = _train()["jobs"]["sync-inputs"]
+    step = job["steps"][-1]
+    assert "python -m tools.delivery_ledger" in step["run"]
+    assert step["continue-on-error"] is True
+    assert step["timeout-minutes"] * 60 > dl.BUDGET_SECONDS
+    assert step["timeout-minutes"] < job["timeout-minutes"]
+    assert step["if"] == "${{ !cancelled() }}"
+    # It reads with the token of the job; the token of the checkout is not in its env.
+    assert step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert not [value for value in step["env"].values() if "secrets." in str(value)]
+
+
+def test_a_change_of_the_ledger_redeploys_no_service() -> None:
+    paths = ["common/delivery/ledger.py", "tools/delivery_ledger.py"]
+    assert all((ROOT / path).is_file() for path in paths)
+    assert match_changed_services(paths) == set()

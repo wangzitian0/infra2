@@ -198,6 +198,7 @@ jobs:
       - name: Harvest the delivery ledger
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 5
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
@@ -669,6 +670,7 @@ jobs:
       - name: Keep the stage records of this attempt
         uses: actions/upload-artifact@v7
         continue-on-error: true
+        timeout-minutes: 2
         with:
           name: delivery-ledger-${{ github.run_id }}-${{ github.run_attempt }}
           path: stage-records

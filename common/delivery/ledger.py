@@ -10,6 +10,7 @@ keeps each attempt: a reader fetches one branch and makes no API call.
 - The records of an attempt come from the artifact ``attempt_artifact(run, attempt)``, which
   the job ``alert`` of the train uploads. A run without it gives the stage artifacts that
   still exist: an earlier attempt keeps the records that no later attempt replaced.
+- One attempt that cannot be read is skipped and named; the other attempts are published.
 - ``publish`` adds the entries to the branch as one commit. It writes git objects through
   a temporary index, so the checkout keeps its branch, index and files. The job
   ``sync-inputs`` of ``reconcile-iac-inputs.yml`` runs it; ``tools/delivery_ledger.py`` is the entry
@@ -27,8 +28,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Collection, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -61,16 +64,19 @@ WORKFLOWS: tuple[str, ...] = tuple(
 SKIPPED_EVENTS: Mapping[str, frozenset[str]] = {
     "reconcile-iac-inputs.yml": frozenset({"schedule"})
 }
-#: A harvest reads the runs of this many days. Artifacts live longer (90 days).
+#: A harvest reads the runs of this many days. The attempt artifact of the train lives as
+#: long (``retention-days`` of its upload step); a stage artifact lives longer.
 WINDOW_DAYS = 14
 #: The most attempts of one harvest: about 5 API calls for each, on the token of the job.
 MAX_ATTEMPTS = 40
+#: A harvest starts no attempt after this many seconds; it publishes what it has.
+BUDGET_SECONDS = 180.0
 MAX_PAGES = 20
 _README = f"""# Delivery ledger
 
 One JSON file for each run attempt of the workflows that write stage records
 (`runs/<workflow>/<year>/<month>/<run id>-<attempt>.json`, schema {SCHEMA}).
-`common/observability/delivery_ledger.py` on `main` writes this branch and defines the
+`common/delivery/ledger.py` on `main` writes this branch and defines the
 fields. Do not edit it by hand.
 """
 _IDENTITY = {
@@ -107,6 +113,8 @@ def job_rows(jobs: list[Mapping[str, Any]], started_at: str) -> list[dict[str, A
         done = str(job.get("completed_at") or "")
         fresh = bool(done) and _seconds(started_at, done) >= 0
         ran = fresh and job.get("conclusion") != "skipped"
+        # A skipped job that a rerun carries has a new start and its first end: no duration.
+        took = _seconds(job["started_at"], done) if done else -1.0
         rows.append(
             {
                 "name": str(job.get("name") or ""),
@@ -115,7 +123,7 @@ def job_rows(jobs: list[Mapping[str, Any]], started_at: str) -> list[dict[str, A
                 "queue_seconds": _seconds(job["created_at"], job["started_at"])
                 if ran
                 else None,
-                "seconds": _seconds(job["started_at"], done) if done else None,
+                "seconds": took if took >= 0 else None,
                 "_started": job["started_at"] if ran else "",
                 "_done": done if fresh else "",
             }
@@ -208,6 +216,16 @@ def _runs(
             return
 
 
+@dataclass(frozen=True)
+class Harvest:
+    """``entries`` by ledger path; ``skipped`` is the error of each attempt that could not be
+    read; ``left`` counts the attempts that wait for the next harvest."""
+
+    entries: dict[str, dict[str, Any]]
+    skipped: dict[str, str]
+    left: int
+
+
 def harvest(
     repo: str,
     token: str,
@@ -217,8 +235,14 @@ def harvest(
     opener: Callable = open_url,
     window_days: int = WINDOW_DAYS,
     max_attempts: int = MAX_ATTEMPTS,
-) -> dict[str, dict[str, Any]]:
-    """Ledger path to entry, for the newest finished attempts that ``present`` lacks."""
+    budget_seconds: float = BUDGET_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+) -> Harvest:
+    """The entries of the newest finished attempts that ``present`` lacks.
+
+    ``window_days`` must stay under the retention of a stage artifact: inside the window the
+    newest attempt of a finished run holds each stage record that the run wrote.
+    """
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=window_days)
     wanted: list[tuple[str, int, str, dict, str]] = []
@@ -246,8 +270,7 @@ def harvest(
             zips[artifact["id"]] = _records_of(_download(url, token, opener))
         return zips[artifact["id"]]
 
-    entries: dict[str, dict[str, Any]] = {}
-    for _, number, workflow, run, path in wanted[:max_attempts]:
+    def build(workflow: str, run: Mapping[str, Any], number: int) -> dict[str, Any]:
         run_id, newest = int(run["id"]), int(run["run_attempt"])
         attempt = (
             run
@@ -270,15 +293,27 @@ def harvest(
         own = [a for a in live if a["name"] == attempt_artifact(run_id, number)]
         stage = [a for a in live if str(a["name"]).startswith(PREFIX)]
         records = [record for a in (own or stage) for record in records_of(a)]
-        complete = bool(own) or (
-            number == newest
-            and run.get("status") == "completed"
-            and len(live) == len(artifacts[run_id])
+        return compose(
+            workflow,
+            repo,
+            run,
+            attempt,
+            jobs,
+            records,
+            complete=bool(own) or number == newest,
         )
-        entries[path] = compose(
-            workflow, repo, run, attempt, jobs, records, complete=complete
-        )
-    return entries
+
+    entries: dict[str, dict[str, Any]] = {}
+    skipped: dict[str, str] = {}
+    started = clock()
+    for _, number, workflow, run, path in wanted[:max_attempts]:
+        if clock() - started > budget_seconds:
+            break
+        try:
+            entries[path] = build(workflow, run, number)
+        except Exception as exc:  # one unreadable attempt must not hold the others
+            skipped[path] = f"{type(exc).__name__}: {exc}"
+    return Harvest(entries, skipped, len(wanted) - len(entries) - len(skipped))
 
 
 def _git(
@@ -372,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checkout", type=Path, default=Path.cwd())
     parser.add_argument("--window-days", type=int, default=WINDOW_DAYS)
     parser.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS)
+    parser.add_argument("--budget-seconds", type=float, default=BUDGET_SECONDS)
     parser.add_argument(
         "--dry-run", action="store_true", help="print the entries; push nothing"
     )
@@ -392,23 +428,28 @@ def main(argv: list[str] | None = None) -> int:
         return open_url(request, timeout=timeout)
 
     tip = ledger_tip(args.checkout)
-    entries = harvest(
+    found = harvest(
         repo,
         token,
         present=ledger_paths(args.checkout, tip),
         opener=counted,
         window_days=args.window_days,
         max_attempts=args.max_attempts,
+        budget_seconds=args.budget_seconds,
     )
-    for path in sorted(entries):
+    for path in sorted(found.entries):
         print(path)
-    if entries and not args.dry_run:
-        tip = publish(args.checkout, entries, tip=tip)
+    for path, error in sorted(found.skipped.items()):
+        print(f"delivery ledger: skipped {path}: {error}", file=sys.stderr)
+    if found.entries and not args.dry_run:
+        tip = publish(args.checkout, found.entries, tip=tip)
     print(
-        f"delivery ledger: {len(entries)} new run attempts, {calls} API calls, "
+        f"delivery ledger: {len(found.entries)} new run attempts, "
+        f"{len(found.skipped)} skipped, {found.left} left, {calls} API calls, "
         f"tip {tip or 'none'}{' (dry run)' if args.dry_run else ''}"
     )
-    return 0
+    # A skipped attempt leaves the ledger behind the runs: the step must show it.
+    return 1 if found.skipped else 0
 
 
 if __name__ == "__main__":
