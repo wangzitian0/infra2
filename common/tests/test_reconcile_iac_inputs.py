@@ -8454,3 +8454,64 @@ def test_component_digest_checks_and_env_shared_parity() -> None:
     assert len(parity) == 1
     assert parity[0]["service"] == "platform/signoz"
     assert parity[0]["ok"] is True
+
+
+def test_service_digests_selects_primary_health_image_repo_for_multi_image_service() -> (
+    None
+):
+    """Multi-image apps expose one primary health repo; do not pick alphabetically-first repo."""
+    from common.core._sdk_wire import StageRecord
+
+    web_digest = "sha256:" + "a" * 64
+    llm_digest = "sha256:" + "9" * 64
+    results = [
+        {
+            "type": "app",
+            "service": "truealpha/app",
+            "returncode": 0,
+            "deploy_v2": {
+                "detail": {
+                    "component_digests": {
+                        "ghcr.io/wangzitian0/truealpha-app-web": web_digest,
+                        "ghcr.io/wangzitian0/truealpha-llm-service": llm_digest,
+                    }
+                }
+            },
+        }
+    ]
+    assert reconcile._service_digests_from_results(results) == {
+        "truealpha/app": llm_digest
+    }
+
+    rec = StageRecord.from_dict(
+        {
+            "schema": 1,
+            "env": "staging.release_validation",
+            "phase": "operation",
+            "subject": "tag:v4.10.37",
+            "ref": "refs/tags/v4.10.37",
+            "event": "push",
+            "run_url": "https://github.com/o/r/actions/runs/1",
+            "verdict": "pass",
+            "started_at": "2026-12-17T05:00:00+00:00",
+            "finished_at": "2026-12-17T05:01:00+00:00",
+            "units": ["app:truealpha/app"],
+            "checks": [
+                {
+                    "name": "digest:truealpha/app:ghcr.io/wangzitian0/truealpha-app-web",
+                    "ok": True,
+                    "detail": web_digest,
+                    "seconds": 0.0,
+                },
+                {
+                    "name": "digest:truealpha/app:ghcr.io/wangzitian0/truealpha-llm-service",
+                    "ok": True,
+                    "detail": llm_digest,
+                    "seconds": 0.0,
+                },
+            ],
+        }
+    )
+    assert reconcile._service_digests_from_stage_record(rec) == {
+        "truealpha/app": llm_digest
+    }
