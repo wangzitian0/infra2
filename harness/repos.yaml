@@ -41,7 +41,7 @@ repositories:
           staging: https://todo-v4-15-staging.zitian.party/api/health
           production: https://todo-v4-15.zitian.party/api/health
       todo_v4_16/app:
-        release_tag: v4.16.8
+        release_tag: v4.16.9
         health:
           staging: https://todo-v4-16-staging.zitian.party/api/health
           production: https://todo-v4-16.zitian.party/api/health
@@ -73,7 +73,7 @@ repositories:
     contract: snapshot
     source: https://github.com/wangzitian0/truealpha
     release_identity: app-image-ref-or-digest
-    release_tag: v0.3.64
+    release_tag: v0.3.65
     sdk_lock: uv.lock
     # The production host is the bare product domain (Deployer.domain of truealpha/app).
     health:
