@@ -37,7 +37,7 @@ from common.deploy.config_hash import (  # noqa: E402
     parse_compose_services,
 )
 from common.deploy.dependencies import (  # noqa: E402
-    CANONICAL_SERVICE_ROOTS,
+    canonical_service_roots,
     config_hash_input_count,
     fanout_coverage_violations,
     service_key_from_path,
@@ -74,8 +74,9 @@ from common.observability.ops_report_readers import (  # noqa: E402, F401
     load_deploy_guard_report as load_report,
 )
 
-# Canonical service roots whose layout service_key_from_path understands.
-_CANONICAL_SERVICE_ROOTS = CANONICAL_SERVICE_ROOTS
+# Canonical service roots whose layout service_key_from_path understands: `platform`,
+# each App of the App table (`harness/apps.yaml`), then `bootstrap`.
+_CANONICAL_SERVICE_ROOTS = canonical_service_roots()
 _SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _REQUIRED_SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _COMPOSE_GLOB = "*compose*.y*ml"
@@ -90,10 +91,21 @@ _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
     # files per root and 0 local Dockerfile/template bind-mount inputs.
     "finance_report": (3, 0),
     "truealpha": (3, 0),
-    "todo_v4_15": (1, 0),
-    "todo_v4_16": (1, 0),
     "bootstrap": (4, 12),
 }
+# The floor of an App root with no entry above: one compose file, zero local inputs.
+_DEFAULT_APP_ROOT_FLOOR: tuple[int, int] = (1, 0)
+# These roots are not Apps. Each needs its own entry in `_SERVICE_ROOT_FLOORS`.
+_ROOTS_WITHOUT_DEFAULT_FLOOR: tuple[str, ...] = ("platform", "bootstrap")
+
+
+def service_root_floors() -> dict[str, tuple[int, int]]:
+    """The floor of each root: its entry, or the default floor of an App root."""
+    floors = dict(_SERVICE_ROOT_FLOORS)
+    for service_root in _CANONICAL_SERVICE_ROOTS:
+        if service_root not in _ROOTS_WITHOUT_DEFAULT_FLOOR:
+            floors.setdefault(service_root, _DEFAULT_APP_ROOT_FLOOR)
+    return floors
 
 
 def _iter_compose_files(root: Path, service_roots: tuple[str, ...]) -> list[Path]:
@@ -233,17 +245,14 @@ def floor_violations(
         violations.append(
             f"_SERVICE_ROOTS is missing required service roots: {', '.join(missing_roots)}"
         )
-    missing_floors = [
-        sr for sr in _CANONICAL_SERVICE_ROOTS if sr not in _SERVICE_ROOT_FLOORS
-    ]
+    floors = service_root_floors()
+    missing_floors = [sr for sr in _CANONICAL_SERVICE_ROOTS if sr not in floors]
     if missing_floors:
         violations.append(
             f"_SERVICE_ROOT_FLOORS is missing required service roots: {', '.join(missing_floors)}"
         )
     non_positive_floors = [
-        sr
-        for sr, (min_c, min_i) in _SERVICE_ROOT_FLOORS.items()
-        if min_c < 1 or min_i < 0
+        sr for sr, (min_c, min_i) in floors.items() if min_c < 1 or min_i < 0
     ]
     if non_positive_floors:
         violations.append(
@@ -256,7 +265,7 @@ def floor_violations(
     resolved_counts = (
         service_root_counts(composes, root=root) if counts is None else counts
     )
-    for sr, (min_composes, min_inputs) in _SERVICE_ROOT_FLOORS.items():
+    for sr, (min_composes, min_inputs) in floors.items():
         actual_composes, actual_inputs = resolved_counts.get(sr, (0, 0))
         if actual_composes < min_composes:
             violations.append(

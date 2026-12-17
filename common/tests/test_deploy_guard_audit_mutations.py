@@ -240,6 +240,68 @@ def test_truncating_service_roots_fails_audit(
     )
 
 
+def test_a_new_app_row_gets_the_default_floor_with_no_other_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An App root with no floor entry has the floor of one compose file and zero inputs."""
+    from common.deploy import dependencies
+
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        "  - id: todo_v9_99\n"
+        "    repository: infra2-sdk\n"
+        "    path: canary/todo\n"
+        "    stores: {postgres: shared, redis: shared}\n"
+        "    images: [infra2-canary-todo]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dependencies, "_ROOT", tmp_path)
+    roots = dependencies.canonical_service_roots()
+    assert roots == ("platform", "todo_v9_99", "bootstrap")
+    # The audit reads the roots when it is imported: read them again from this table.
+    for name in (
+        "_CANONICAL_SERVICE_ROOTS",
+        "_SERVICE_ROOTS",
+        "_REQUIRED_SERVICE_ROOTS",
+    ):
+        monkeypatch.setattr(deploy_guard_audit, name, roots)
+
+    assert "todo_v9_99" not in deploy_guard_audit._SERVICE_ROOT_FLOORS
+    assert deploy_guard_audit.service_root_floors()["todo_v9_99"] == (1, 0)
+    empty = deploy_guard_audit.floor_violations([], root=tmp_path)
+    assert "todo_v9_99: found 0 compose files, below floor 1" in empty
+    assert not any("_SERVICE_ROOT_FLOORS is missing" in v for v in empty)
+
+    compose = tmp_path / "todo_v9_99" / "todo_v9_99" / "10.app" / "compose.yaml"
+    compose.parent.mkdir(parents=True)
+    compose.write_text("services:\n  app:\n    image: alpine:3.20\n", encoding="utf-8")
+    composes = deploy_guard_audit.find_service_composes(root=tmp_path)
+    assert composes == [compose]
+    present = deploy_guard_audit.floor_violations(composes, root=tmp_path)
+    assert not any(v.startswith("todo_v9_99") for v in present)
+
+
+def test_an_entry_wins_over_the_default_floor_and_infra_roots_have_no_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    floors = deploy_guard_audit.service_root_floors()
+    assert set(floors) == set(deploy_guard_audit._CANONICAL_SERVICE_ROOTS)
+    for service_root in ("platform", "finance_report", "truealpha", "bootstrap"):
+        entry = deploy_guard_audit._SERVICE_ROOT_FLOORS[service_root]
+        assert floors[service_root] == entry != (1, 0)
+
+    # `platform` and `bootstrap` are not Apps: without an entry they are missing.
+    monkeypatch.setattr(deploy_guard_audit, "_SERVICE_ROOT_FLOORS", {})
+    violations = deploy_guard_audit.floor_violations([], root=tmp_path)
+    assert (
+        "_SERVICE_ROOT_FLOORS is missing required service roots: platform, bootstrap"
+        in violations
+    )
+    assert not any(v.startswith(("platform:", "bootstrap:")) for v in violations)
+    assert "finance_report: found 0 compose files, below floor 1" in violations
+
+
 def test_rewriting_mounts_and_contexts_to_bare_var_fails_dockerfile_canary_and_floors(
     tmp_path: Path,
 ) -> None:

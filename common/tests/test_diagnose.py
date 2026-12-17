@@ -107,10 +107,12 @@ def test_error_log_levels_have_one_definition() -> None:
 
 
 def test_resolve_services_expands_app_aliases_and_lists() -> None:
-    from common.core.registry import service_attrs
-
-    attrs = service_attrs()
+    # The two Apps with telemetry exceptions (instance_names.EXCEPTIONS).
     assert diagnose.resolve_services("finance_report") == (
+        "finance-report-backend",
+        "finance-report-worker",
+    )
+    assert diagnose.resolve_services("finance-report") == (
         "finance-report-backend",
         "finance-report-worker",
     )
@@ -118,20 +120,55 @@ def test_resolve_services_expands_app_aliases_and_lists() -> None:
         "truealpha-app",
         "truealpha-data-engine",
     )
-    assert diagnose.resolve_services("todo_v4_15") == ("todo-v4-15-app",)
-    assert diagnose.resolve_services("todo_v4_16") == ("todo-v4-16-app",)
     assert diagnose.resolve_services("svc-a, svc-b+svc-a") == ("svc-a", "svc-b")
-    for app_key, service_key in (
-        ("finance_report", "finance_report/app"),
-        ("truealpha", "truealpha/app"),
-        ("truealpha", "truealpha/data_engine"),
-        ("todo_v4_15", "todo_v4_15/app"),
-        ("todo_v4_16", "todo_v4_16/app"),
-    ):
-        expected_otel = attrs[service_key].telemetry_service_name
-        assert expected_otel in diagnose.resolve_services(app_key)
+    assert diagnose.resolve_services("truealpha+svc-a") == (
+        "truealpha-app",
+        "truealpha-data-engine",
+        "svc-a",
+    )
     with pytest.raises(ValueError):
         diagnose.resolve_services("  ")
+
+
+def test_each_app_alias_names_the_telemetry_name_of_each_deployer() -> None:
+    """The alias comes from the App table; each Deployer sets its own telemetry name."""
+    from common.core.registry import service_attrs
+    from common.deploy.instance_names import load_app_rows
+
+    attrs = service_attrs()
+    rows = load_app_rows()
+    assert rows
+    for row in rows:
+        assert diagnose.resolve_services(row.dash) == diagnose.resolve_services(row.id)
+        for service in row.services:
+            deployer_name = attrs[f"{row.id}/{service}"].telemetry_service_name
+            assert deployer_name, (row.id, service)
+            assert deployer_name in diagnose.resolve_services(row.id)
+
+
+def test_a_new_app_row_gets_its_alias_with_no_other_edit(tmp_path) -> None:
+    from common.deploy.instance_names import APPS_YAML
+
+    apps_yaml = tmp_path / "apps.yaml"
+    apps_yaml.write_text(
+        APPS_YAML.read_text(encoding="utf-8")
+        + "\n  - id: todo_v9_99\n"
+        + "    repository: infra2-sdk\n"
+        + "    path: canary/todo\n"
+        + "    stores: {postgres: shared, redis: shared}\n"
+        + "    images: [infra2-canary-todo]\n"
+        + "    release_line: v9.99\n",
+        encoding="utf-8",
+    )
+    components = diagnose.app_service_components(apps_yaml)
+    assert components["todo_v9_99"] == ("todo-v9-99-app",)
+    assert components["todo-v9-99"] == ("todo-v9-99-app",)
+    new_aliases = {"todo_v9_99", "todo-v9-99"}
+    assert set(components) - new_aliases == set(diagnose.APP_SERVICE_COMPONENTS)
+    assert all(
+        components[alias] == names
+        for alias, names in diagnose.APP_SERVICE_COMPONENTS.items()
+    )
 
 
 def test_diagnose_multi_component_app_queries_each_service_and_shared_deploys(

@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from common.deploy.instance_names import APPS_YAML, load_app_rows, telemetry_names
 from common.deploy.vps_ssh import resolve_ssh_credentials, ssh_cmd
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX, RELEASE_TAG_RE
 from common.observability.signoz_queries import (
@@ -30,13 +31,21 @@ _SINCE_RE = re.compile(r"\A([0-9]+)([smhd])\Z")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _CLICKHOUSE = "platform-clickhouse"
 
-APP_SERVICE_COMPONENTS: dict[str, tuple[str, ...]] = {
-    "finance_report": ("finance-report-backend", "finance-report-worker"),
-    "finance-report": ("finance-report-backend", "finance-report-worker"),
-    "truealpha": ("truealpha-app", "truealpha-data-engine"),
-    "todo_v4_15": ("todo-v4-15-app",),
-    "todo_v4_16": ("todo-v4-16-app",),
-}
+
+def app_service_components(apps_yaml: Path = APPS_YAML) -> dict[str, tuple[str, ...]]:
+    """App alias -> OTEL service names, for each row of the App table.
+
+    The aliases of a row are its id and the dash form of its id.
+    """
+    components: dict[str, tuple[str, ...]] = {}
+    for row in load_app_rows(apps_yaml):
+        names = telemetry_names(row)
+        components[row.id] = names
+        components[row.dash] = names
+    return components
+
+
+APP_SERVICE_COMPONENTS: dict[str, tuple[str, ...]] = app_service_components()
 
 Runner = Callable[[str], str]
 

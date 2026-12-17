@@ -423,14 +423,93 @@ def test_fanout_coverage_refuses_a_compose_outside_a_service_directory(tmp_path)
 
 def test_the_audit_scans_every_service_root():
     """Each service root holds deployed composes (platform, the runner under
-    bootstrap, and the two apps). A scan that drops one leaves its inputs unguarded."""
+    bootstrap, and each App). A scan that drops one leaves its inputs unguarded."""
     from common.deploy import deploy_guard_audit
+    from common.deploy.dependencies import canonical_service_roots
 
     roots = {
         compose.relative_to(deploy_guard_audit.ROOT).parts[0]
         for compose in deploy_guard_audit.find_service_composes()
     }
     assert {"platform", "bootstrap", "finance_report", "truealpha"} <= roots
+    assert set(canonical_service_roots()) == roots
+    assert deploy_guard_audit._SERVICE_ROOTS == canonical_service_roots()
+    assert deploy_guard_audit._REQUIRED_SERVICE_ROOTS == canonical_service_roots()
+
+
+def _root_with_app_table(root, *app_ids):
+    """Write ``harness/apps.yaml`` under ``root`` with one row for each id."""
+    (root / "harness").mkdir()
+    (root / "harness" / "apps.yaml").write_text(
+        "schema_version: 1\napps:\n"
+        + "".join(
+            f"  - id: {app_id}\n"
+            "    repository: infra2-sdk\n"
+            "    path: canary/todo\n"
+            "    stores: {postgres: shared, redis: shared}\n"
+            "    images: [infra2-canary-todo]\n"
+            for app_id in app_ids
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_canonical_service_roots_follow_the_app_table(tmp_path, monkeypatch):
+    """A new App row is a service root with no other edit, in the order of the table."""
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(tmp_path, "zeta_app", "todo_v9_99")
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    assert deps_mod.canonical_service_roots() == (
+        "platform",
+        "zeta_app",
+        "todo_v9_99",
+        "bootstrap",
+    )
+    rel = "todo_v9_99/todo_v9_99/10.app/compose.yaml"
+    assert service_key_from_path(rel) == "todo_v9_99/app"
+    assert (
+        service_key_from_path("todo_v9_99/todo_v9_99/preview/compose.yaml")
+        == "todo_v9_99/preview"
+    )
+    # An id that is not a row of this table owns no service.
+    assert (
+        service_key_from_path("finance_report/finance_report/10.app/compose.yaml")
+        is None
+    )
+    compose = root / rel
+    compose.parent.mkdir(parents=True)
+    compose.write_text(
+        "x-infra2: {}\nservices:\n  app:\n    image: alpine:3.20\n", encoding="utf-8"
+    )
+    assert deps_mod.x_infra2_stacks(root) == {"todo_v9_99/app": rel}
+
+
+def test_the_module_imports_without_pyyaml_and_reads_the_app_table_late():
+    """`instance_names` needs PyYAML. This module must import without both."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    code = (
+        "import sys\n"
+        "sys.modules['yaml'] = None\n"
+        "import common.deploy.dependencies as d\n"
+        "assert 'common.deploy.instance_names' not in sys.modules\n"
+        "key = d.service_key_from_path('platform/01.postgres/compose.yaml')\n"
+        "assert key == 'platform/postgres', key\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={"PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_config_hash_input_count_counts_every_file_the_hash_reads(tmp_path):

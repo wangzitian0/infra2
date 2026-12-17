@@ -664,7 +664,6 @@ def test_repo_dual_canary_lines_4_15_and_4_16_resolve_independently() -> None:
 
     lines = canary_lines()
     by_line = {line.line: line for line in lines}
-    assert set(by_line) == {"4.15", "4.16"}
     assert by_line["4.15"].service == "todo_v4_15/app"
     v15 = by_line["4.15"].version
     assert v15.startswith("4.15.")

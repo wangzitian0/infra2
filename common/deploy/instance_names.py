@@ -472,6 +472,23 @@ def instance_names(
     return InstanceNames(row=row, env=env, alias=alias, platform_domain=platform_domain)
 
 
+def telemetry_names(row: AppRow) -> tuple[str, ...]:
+    """Each telemetry name of an App: component ``app``, then each telemetry exception.
+
+    A name is the same in each environment. A component that follows the formula and is
+    not ``app`` is not in the result.
+    """
+    names = [
+        instance_names(row, "production", platform_domain="").telemetry_name("app")
+    ]
+    names += [
+        live
+        for (app, name, _qualifier), live in EXCEPTIONS.items()
+        if app == row.id and name == "telemetry"
+    ]
+    return tuple(dict.fromkeys(names))
+
+
 def app_layers(root: Path = REPO_ROOT, path: Path | None = None) -> dict[str, Path]:
     """The stack directory of each App: ``<root>/<id>/<id>``, in the order of the table."""
     rows = load_app_rows(path or root / "harness" / "apps.yaml")

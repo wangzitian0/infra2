@@ -17,13 +17,20 @@ import yaml
 
 from common.deploy import app_manifest_verify as verify
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, service_stack_manifest
+from common.deploy.instance_names import load_app_rows
 
 ROOT = Path(__file__).resolve().parents[2]
+# A release tag for each App row: the verifier refuses an App with no tag. A Canary row
+# gets the first release of its line; a test that asserts a tag names it here.
 TAGS = {
     "finance_report/app": "v0.2.95",
     "truealpha/app": "v0.2.139",
+    **{
+        f"{row.id}/app": f"{row.release_line}.0"
+        for row in load_app_rows()
+        if row.release_line
+    },
     "todo_v4_15/app": "v4.15.9",
-    "todo_v4_16/app": "v4.16.0",
 }
 SETS = {"pinned": TAGS, "production": TAGS}
 
@@ -100,10 +107,10 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
     sets = {
         "pinned": TAGS,
         "production": {
+            **TAGS,
             "finance_report/app": "v0.2.80",
             "truealpha/app": "v0.2.120",
             "todo_v4_15/app": "v4.15.8",
-            "todo_v4_16/app": "v4.16.0",
         },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []
