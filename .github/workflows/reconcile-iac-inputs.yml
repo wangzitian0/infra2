@@ -283,7 +283,8 @@ jobs:
           fi
           deploy_sha="$(git rev-parse "${after}^{commit}")"
           auth_b64="$(printf 'x-access-token:%s' "$INFRA2_RELEASE_BOT_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+          git -c "http.https://github.com/.extraheader=" \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
             push --dry-run origin "${deploy_sha}:refs/tags/production/${after}"
 
       - name: Operation phase
