@@ -14,7 +14,7 @@ keeps each attempt: a reader fetches one branch and makes no API call.
 - ``publish`` adds the entries to the branch as one commit. It writes git objects through
   a temporary index, so the checkout keeps its branch, index and files. The workflow
   ``delivery-ledger.yml`` runs it, and no other workflow does: when a run of one of
-  ``WORKFLOWS`` ends on ``main``, and by a manual dispatch. It has no schedule, because a harvest
+  ``WORKFLOWS`` ends, and by a manual dispatch. It has no schedule, because a harvest
   takes every finished attempt of the last ``WINDOW_DAYS`` days that the branch lacks, so an
   event that GitHub drops loses nothing that the next harvest does not take;
   ``tools/delivery_ledger.py`` is the entry point.

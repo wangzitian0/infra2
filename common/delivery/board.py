@@ -73,7 +73,7 @@ from common.observability.delivery_section import percentile, run_passes
 ROOT = Path(__file__).resolve().parents[2]
 #: A stage with fewer runs in the window prints its count and no rate.
 MIN_RUNS = 20
-#: The ledger is stale when its newest entry is older. A harvest adds entries several times a day.
+#: The ledger is stale when its newest entry is older. A run of a stage ends, and a harvest adds its entry, several times a day.
 STALE_HOURS = 8.0
 #: Conclusions of an attempt that ran to its end.
 FINISHED = frozenset({"success", "failure", "timed_out"})

@@ -426,7 +426,7 @@ def test_the_ledger_harvest_imports_the_standard_library_only() -> None:
 
     No job in that file has a `pip install` line, so `test_a_job_can_import_what_it_runs`
     has no case for it. A third-party or `infra2_sdk` import in the closure of the harvest
-    would fail each hourly run at import (the #2165 failure) with no test red.
+    would fail each harvest at import (the #2165 failure) with no test red.
     """
     assert _missing_import(set(), "tools.delivery_ledger") is None
 
