@@ -101,6 +101,8 @@ def application_items(
             raise ValueError(f"application {service_id} is not registered")
         if meta.env_shared and domain_suffix:
             continue  # the host of a env_shared service exists in production only
+        if meta.not_yet_in_production and not domain_suffix:
+            continue  # no production deployment yet, so no production host
         facet = next((f for f in meta.public_routes if f.path == WEB_ROOT_PATH), None)
         if facet is None:
             raise ValueError(f"{service_id} declares no public route at /")
@@ -153,8 +155,10 @@ def canary_items(
     """One portal item for each Canary row of the App table, in table order.
 
     The host is the one that the public-route probe of the row reads. The App table
-    with no Canary row gives no item. ``attrs`` and ``rows`` default to the registry
-    and to the App table; tests pass their own.
+    with no Canary row gives no item. A row that its Deployer keeps out of production
+    (``not_yet_in_production``) gets no item in the production portal, as it gets no
+    production probe. ``attrs`` and ``rows`` default to the registry and to the App
+    table; tests pass their own.
     """
     if rows is None:
         from common.deploy.instance_names import load_app_rows
@@ -178,6 +182,8 @@ def canary_items(
             raise ValueError(f"Canary application {service_id} is not registered")
         if meta.env_shared and domain_suffix:
             continue  # the host of a env_shared service exists in production only
+        if meta.not_yet_in_production and not domain_suffix:
+            continue  # no production deployment yet, so no production host
         if not meta.public_routes:
             raise ValueError(f"{service_id} declares no public route")
         host = public_route_host(
