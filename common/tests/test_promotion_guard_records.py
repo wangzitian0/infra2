@@ -20,6 +20,7 @@ import pytest
 
 from common.deploy import promotion_guard as guard
 from common.deploy.canary_lines import canary_lines
+from common.deploy.contract import service_spec
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
@@ -32,6 +33,8 @@ TAG = "v3.1.23"
 #: The Canary tags that the tests below name. The `repo` fixture copies the App table,
 #: so each other Canary row gets a tag from `canary_release_tags`.
 CANARY_PINS = {"todo_v4_15/app": "v4.15.13", "todo_v4_16/app": "v4.16.1"}
+#: The image digest that a Staging operation recorded and production resolves (#2519).
+DIGEST = "sha256:" + "d" * 64
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -137,6 +140,27 @@ def _green(
     world.add(ci_record, run=2, path=CI, event="push", **(ci or {}))
 
 
+def _staging_digests(
+    gh: FakeGitHub, repo: Path, monkeypatch, tag: str = TAG, *, run: int = 1
+) -> None:
+    """A green Staging operation record of ``tag`` with the image digest of each App of the
+    `repo` fixture; the production candidate of each resolves to the same digest (#2519)."""
+    op = _record(subject=f"tag:{tag}", phase="operation", run=run)
+    op["checks"] = [
+        {"name": f"digest:{svc}:{image}", "ok": True, "detail": DIGEST, "seconds": 0.0}
+        for svc in (
+            "finance_report/app",
+            *(line.service for line in canary_lines(repo)),
+        )
+        for image in service_spec(svc).image_repositories
+    ]
+    gh.add(op, run=run)
+    monkeypatch.setattr(
+        "common.deploy.preflight.resolve_image_component_digest",
+        lambda *_a, **_k: DIGEST,
+    )
+
+
 def _pre(world: FakeGitHub, *extra: str) -> int:
     return reconcile.main(
         [
@@ -151,8 +175,9 @@ def _pre_record(world: FakeGitHub) -> dict:
     return json.loads(next(world.records.glob("*-pre-*")).read_text())
 
 
-def test_a_green_staging_post_and_a_green_main_ci_pass_pre(world) -> None:
+def test_a_green_staging_post_and_a_green_main_ci_pass_pre(world, monkeypatch) -> None:
     _green(world)
+    _staging_digests(world, world.repo, monkeypatch)
     assert _pre(world) == 0
     checks = {c["name"]: c["ok"] for c in _pre_record(world)["checks"]}
     assert checks["upstream_post"] is True
@@ -241,8 +266,11 @@ def test_pre_refuses_a_tag_outside_main(world, capsys) -> None:
 
 
 @pytest.mark.parametrize("status", ["behind", "identical"])
-def test_pre_accepts_a_tag_that_is_behind_or_identical_to_main(world, status) -> None:
+def test_pre_accepts_a_tag_that_is_behind_or_identical_to_main(
+    world, monkeypatch, status
+) -> None:
     _green(world)
+    _staging_digests(world, world.repo, monkeypatch)
     world.compare_status = status
     assert _pre(world) == 0
     assert world.compare_urls and all(
@@ -368,8 +396,11 @@ def test_pre_requires_a_green_staging_gate_of_each_app_release_since_the_marker(
     assert "missing staging_gate for finance_report/app@v0.2.61" in str(missing.value)
 
 
-def test_pre_passes_when_the_app_release_has_a_green_staging_gate(world) -> None:
+def test_pre_passes_when_the_app_release_has_a_green_staging_gate(
+    world, monkeypatch
+) -> None:
     world.add(_app_post(TAG, "v0.2.61"), run=1)
+    _staging_digests(world, world.repo, monkeypatch)
     world.add(
         _record(env=writer.CI_ENV, subject=f"sha:{world.commit}", run=2),
         run=2,
@@ -447,10 +478,12 @@ def _window_run(world: FakeGitHub, *, red: bool) -> list[str]:
 
 
 def test_the_window_since_the_marker_supplies_the_staging_gate_of_an_earlier_tag(
-    world,
+    world, monkeypatch
 ) -> None:
     """The App release of v3.1.23 was gated by the soak of v3.1.23; v3.1.24 is promoted."""
-    assert reconcile.main(_window_run(world, red=False)) == 0
+    argv = _window_run(world, red=False)
+    _staging_digests(world, world.repo, monkeypatch, "v3.1.23", run=3)
+    assert reconcile.main(argv) == 0
 
 
 def test_a_red_staging_gate_of_an_earlier_tag_leaves_the_release_without_evidence(
@@ -694,6 +727,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
         )
 
     # Canary recovery promotion (canary gate in required) bypasses live prod check in `pre`.
+    _staging_digests(gh, repo, monkeypatch)
     guard.require_upstream_post(
         TAG,
         repo,
@@ -1151,6 +1185,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         ),
         run=3,
     )
+    _staging_digests(gh, repo, monkeypatch, "v3.1.24")
     guard.require_upstream_post(
         "v3.1.24",
         repo,
@@ -1280,6 +1315,57 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
         lambda *_a, **_k: digest_a,
     )
     assert _pre(world) == 0
+
+
+def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> None:
+    """#2519 (R2): no Staging operation digest to compare is not evaluated, never a pass.
+
+    The guard refused a missing digest only when some other digest was in the window; a
+    window with no digest check at all (unread or red operation records, or records from
+    before 2026-12-17) passed in silence.
+    """
+    repo_img = "ghcr.io/wangzitian0/infra2-canary-todo"
+    required = {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"}
+    lookups: list[tuple[str, str]] = []
+
+    def resolve(repo: str, ver: str) -> str:
+        lookups.append((repo, ver))
+        return "sha256:" + "a" * 64
+
+    none_recorded = [
+        f"no Staging operation digest was recorded for todo_v4_16/app@v4.16.9 ({repo_img})"
+    ]
+    for window in ([], [{"checks": [{"name": "deploy", "ok": True, "detail": ""}]}]):
+        assert guard.check_staging_prod_digest_continuity(required, window) == (
+            none_recorded
+        )
+        assert (
+            guard.check_staging_prod_digest_continuity(
+                required, window, resolve_digest=resolve
+            )
+            == none_recorded
+        )
+    assert lookups == []
+
+    def unknown(svc: str):
+        raise KeyError(svc)
+
+    monkeypatch.setattr("common.deploy.contract.service_spec", unknown)
+    assert guard.check_staging_prod_digest_continuity(required, []) == [
+        "no Staging operation digest was recorded for todo_v4_16/app@v4.16.9: "
+        "the service is unknown"
+    ]
+
+    monkeypatch.setattr(
+        "common.deploy.contract.service_spec",
+        lambda _svc: dataclasses.make_dataclass("S", [("image_repositories", tuple)])(
+            ()
+        ),
+    )
+    assert guard.check_staging_prod_digest_continuity(required, []) == [
+        "no Staging operation digest was recorded for todo_v4_16/app@v4.16.9: "
+        "the service names no image repository"
+    ]
 
 
 def test_staging_nightly_url_derived_from_apps_yaml() -> None:
