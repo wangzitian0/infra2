@@ -613,6 +613,12 @@ def evaluate_schema_gate(
     spec = schema_gate.resolve_schema_check_spec(service, source_sha=source_sha)
     if spec is None:
         return None
+    if not spec.compares_live_schema:
+        print(
+            f"[schema gate] {service}: schema_check names no metadata or Alembic config "
+            "(raw SQL migrations); the catalog comparison runs in the App's CI"
+        )
+        return None
     meta = _registry.service_attrs().get(service)
     if meta is None or not meta.compose_path:
         raise ValueError(
