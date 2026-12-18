@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import zipfile
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
@@ -67,8 +68,10 @@ SKIPPED_EVENTS: Mapping[str, frozenset[str]] = {
 #: A harvest reads the runs of this many days. The attempt artifact of the train lives as
 #: long (``retention-days`` of its upload step); a stage artifact lives longer.
 WINDOW_DAYS = 14
-#: The most attempts of one harvest: about 5 API calls for each, on the token of the job.
-MAX_ATTEMPTS = 40
+#: The most attempts of one harvest, on the token of the job. Measured on 2026-12-17: 40
+#: attempts took 179 API calls and 62 s, so 100 stay under ``BUDGET_SECONDS`` and under half
+#: of the 1,000 calls that GitHub gives the token of a repository in one hour.
+MAX_ATTEMPTS = 100
 #: A harvest starts no attempt after this many seconds; it publishes what it has.
 BUDGET_SECONDS = 180.0
 MAX_PAGES = 20
@@ -313,7 +316,25 @@ def harvest(
             entries[path] = build(workflow, run, number)
         except Exception as exc:  # one unreadable attempt must not hold the others
             skipped[path] = f"{type(exc).__name__}: {exc}"
+            if _rate_limited(exc):
+                break
     return Harvest(entries, skipped, len(wanted) - len(entries) - len(skipped))
+
+
+def _rate_limited(error: BaseException) -> bool:
+    """True for a rate limit of GitHub, which refuses each later call too.
+
+    GitHub answers 429, or 403 with ``x-ratelimit-remaining: 0`` or with ``retry-after``.
+    Another 403 is one file that the token may not read: the other attempts go on.
+    """
+    if not isinstance(error, urllib.error.HTTPError):
+        return False
+    headers = error.headers
+    marked = headers is not None and (
+        headers.get("x-ratelimit-remaining") == "0"
+        or headers.get("retry-after") is not None
+    )
+    return error.code == 429 or (error.code == 403 and marked)
 
 
 def _git(
@@ -350,10 +371,47 @@ def ledger_paths(checkout: Path, tip: str | None) -> set[str]:
     return set(filter(None, listed.splitlines()))
 
 
-def read_entries(checkout: Path, tip: str | None) -> Iterator[dict[str, Any]]:
-    """Each entry of the commit ``tip``, in path order."""
-    for path in sorted(ledger_paths(checkout, tip)):
-        yield json.loads(_git(checkout, "show", f"{tip}:{path}"))
+def read_entries(
+    checkout: Path,
+    tip: str | None,
+    *,
+    since: datetime | None = None,
+    lazy: bool = True,
+) -> Iterator[dict[str, Any]]:
+    """Each entry of the commit ``tip``, in path order, read by one git process.
+
+    ``since`` leaves out the months before it; a path names the month that created its run.
+    In a clone made with a blob filter, git fetches each entry that the clone lacks; with
+    ``lazy`` false it fetches nothing, and an entry that the clone lacks raises ``ValueError``.
+    """
+    paths = sorted(ledger_paths(checkout, tip))
+    if since is not None:
+        paths = [p for p in paths if "/".join(p.split("/")[2:4]) >= f"{since:%Y/%m}"]
+    if not paths:
+        return
+    done = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=checkout,
+        input="".join(f"{tip}:{path}\n" for path in paths).encode(),
+        env={
+            **os.environ,
+            "GIT_TERMINAL_PROMPT": "0",
+            **({} if lazy else {"GIT_NO_LAZY_FETCH": "1"}),
+        },
+        check=True,
+        capture_output=True,
+        timeout=300,
+    )
+    data, at = done.stdout, 0
+    for path in paths:
+        end = data.index(b"\n", at)
+        header = data[at:end].split()
+        # ``<name> missing`` is an entry that the clone lacks and may not fetch.
+        if len(header) != 3 or header[1] != b"blob":
+            raise ValueError(f"{path} of {tip}: not a file of this clone")
+        size = int(header[2])
+        yield json.loads(data[end + 1 : end + 1 + size])
+        at = end + size + 2
 
 
 def publish(

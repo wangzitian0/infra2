@@ -68,7 +68,14 @@ def train(monkeypatch):
         if "preview" in answers:
             raise answers["preview"]
 
+    def schema_problem(service, tag):
+        calls.append(("schema", service, tag))
+        if "schema_unread" in answers:
+            raise answers["schema_unread"]
+        return str(answers.get("schema", ""))
+
     # autospec: a call that the real signature refuses raises TypeError here too.
+    monkeypatch.setattr(app_pin_check, "schema_check_problem", schema_problem)
     for module, name, fake in (
         (preflight, "assert_app_version_ref_on_main", on_main),
         (reconcile_iac_inputs, "assert_app_sdk_versions_verified", sdk_verified),
@@ -80,11 +87,12 @@ def train(monkeypatch):
     return calls, answers
 
 
-def test_each_moved_pin_goes_to_the_two_train_checks(checkout, train, capsys) -> None:
+def test_each_moved_pin_goes_to_the_train_checks(checkout, train, capsys) -> None:
     calls, _ = train
     assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 0
     assert calls == [
         ("truealpha/app", "ta-2", "staging"),
+        ("schema", "truealpha/app", "ta-2"),
         [("truealpha/app", "ta-2")],
         ("preview", [("truealpha/app", "ta-2")]),
     ]
@@ -113,6 +121,63 @@ def test_an_sdk_with_no_canary_pass_fails_before_the_merge(
     out = capsys.readouterr().out
     assert "the Staging train refuses this pin: truealpha/app@ta-2 has no" in out
     assert app_pin_check.CANARY_FIRST in out
+
+
+def test_a_schema_check_the_staging_gate_refuses_fails_before_the_merge(
+    checkout, train, capsys
+) -> None:
+    """Release v0.3.65 of truealpha: ``image_repository`` was empty, and the train found it in
+    ``staging.operation`` (v4.10.36). The pull request that moves the pin finds it first."""
+    train[1]["schema"] = (
+        "truealpha/app: runtime-hooks.manifest.json schema_check.image_repository "
+        "must be a non-empty string"
+    )
+    assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 1
+    out = capsys.readouterr().out
+    assert (
+        "the Staging train refuses this pin: truealpha/app@ta-2: truealpha/app: "
+        "runtime-hooks.manifest.json schema_check.image_repository" in out
+    )
+
+
+def test_an_unreadable_manifest_is_unread_and_not_a_refusal(
+    checkout, train, capsys
+) -> None:
+    train[1]["schema_unread"] = OSError("raw.githubusercontent.com is not reachable")
+    assert (
+        app_pin_check.main(
+            ["--base", "HEAD"], root=checkout, max_attempts=1, sleep=lambda _s: None
+        )
+        == 1
+    )
+    out = capsys.readouterr().out
+    assert "a source is not readable: truealpha/app@ta-2 manifest: OSError" in out
+    assert "refuses this pin" not in out
+
+
+def test_the_default_schema_check_reads_the_file_at_the_commit_of_the_tag(
+    monkeypatch,
+) -> None:
+    """The default resolves the tag to its commit, then reads the manifest of that commit."""
+    from common.deploy import git_refs, schema_gate
+
+    monkeypatch.setattr(
+        git_refs, "resolve_to_sha", lambda tag, *, repo, **_kw: f"{tag}|{repo}"
+    )
+    seen: list[tuple[str, str]] = []
+
+    def problem(service, sha, **_kw):
+        seen.append((service, sha))
+        return "empty"
+
+    monkeypatch.setattr(schema_gate, "declared_schema_check_problem", problem)
+    assert app_pin_check.schema_check_problem("truealpha/app", "ta-2") == "empty"
+    assert seen == [
+        ("truealpha/app", "ta-2|https://github.com/wangzitian0/truealpha.git")
+    ]
+    # No registered repository: the gate raises for it too, so the door does not pass it.
+    with pytest.raises(ValueError, match="no source repository is registered"):
+        app_pin_check.schema_check_problem("no-such/app", "ta-2")
 
 
 def test_a_tag_that_is_off_the_app_main_fails(checkout, train, capsys) -> None:
@@ -177,6 +242,7 @@ def test_transient_unreadable_source_recovers_on_retry(
             raise RuntimeError("transient 502")
 
     monkeypatch.setattr(preflight, "assert_app_version_ref_on_main", flaky_on_main)
+    monkeypatch.setattr(app_pin_check, "schema_check_problem", lambda *_a: "")
     monkeypatch.setattr(
         reconcile_iac_inputs,
         "assert_app_sdk_versions_verified",

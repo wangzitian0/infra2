@@ -3,7 +3,10 @@
 The ``pre`` phase of a Staging train refuses a release tag in two cases: an App release tag is
 not on the ``main`` of its App, or it locks an infra2-sdk version that the Canary did not pass
 in Staging. Both facts exist when a pull request moves the pin in ``harness/repos.yaml``. This
-check calls the same two functions at that time, so the refusal comes before the merge.
+check calls the same two functions at that time, so the refusal comes before the merge. It also
+calls the Preview record check of the train, and it reads the ``schema_check`` block of the
+``runtime-hooks.manifest.json`` of the release commit, which ``staging.operation`` reads first:
+a file fact, found here by file alone and not on the first deploy of the release.
 
 Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, a moved pin
 needs the proof scan and the checkout holds no release tag (#2276), or a remote source
@@ -49,6 +52,23 @@ def moved_pins(root: Path, base: str) -> dict[str, str]:
     return {svc: tag for svc, tag in sorted(head.items()) if old.get(svc) != tag}
 
 
+def schema_check_problem(service: str, tag: str) -> str:
+    """Why the schema gate cannot run for ``service`` at the commit of ``tag``, or ``""``.
+
+    Raises ``SchemaManifestUnreadable`` (or the error of the tag lookup) when the file is not
+    readable: that is no verdict on the release."""
+    from common.core.constants import APP_SOURCES
+    from common.deploy.app_contract import git_url
+    from common.deploy.git_refs import resolve_to_sha
+    from common.deploy.schema_gate import declared_schema_check_problem
+
+    repository = APP_SOURCES.get(service)
+    if not repository:
+        raise ValueError(f"no source repository is registered for {service!r}")
+    sha = resolve_to_sha(tag, repo=git_url(repository))
+    return declared_schema_check_problem(service, sha)
+
+
 def check_pins(
     pins: Mapping[str, str],
     *,
@@ -57,6 +77,7 @@ def check_pins(
     on_main: Callable[..., None] | None = None,
     sdk_verified: Callable[..., object] | None = None,
     preview_verified: Callable[..., object] | None = None,
+    schema_problem: Callable[[str, str], str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``(refusals, unread)``: one line for each cause of exit code 1 and for each unreadable source."""
     from common.deploy.canary_lines import NoReleaseTagError
@@ -71,6 +92,7 @@ def check_pins(
     on_main = on_main or assert_app_version_ref_on_main
     sdk_verified = sdk_verified or assert_app_sdk_versions_verified
     preview_verified = preview_verified or assert_app_preview_verified
+    schema_problem = schema_problem or schema_check_problem
     refusals: list[str] = []
     unread: list[str] = []
     for svc, tag in pins.items():
@@ -78,8 +100,17 @@ def check_pins(
             on_main(tag, "staging", service=svc)
         except ValueError as exc:
             refusals.append(f"{TRAIN_REFUSES}: {svc}@{tag}: {exc}")
+            continue
         except Exception as exc:  # noqa: BLE001 - the compare API did not answer
             unread.append(f"{svc}@{tag}: {type(exc).__name__}: {exc}")
+            continue
+        try:
+            problem = schema_problem(svc, tag)
+        except Exception as exc:  # noqa: BLE001 - the manifest or the tag is unread
+            unread.append(f"{svc}@{tag} manifest: {type(exc).__name__}: {exc}")
+        else:
+            if problem:
+                refusals.append(f"{TRAIN_REFUSES}: {svc}@{tag}: {problem}")
     try:
         sdk_verified(list(pins.items()), repo_root=root)
     except UnverifiedSdkError as exc:
