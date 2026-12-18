@@ -688,3 +688,55 @@ def test_a_change_of_the_ledger_redeploys_no_service() -> None:
     ]
     assert all((ROOT / path).is_file() for path in paths)
     assert match_changed_services(paths) == set()
+
+
+def test_the_ledger_workflow_follows_the_preview_check_and_runs_main_only() -> None:
+    """A Preview check ends: the ledger holds its record within minutes, not at the next
+    harvest of ``sync-inputs`` (#2517). The trigger names the workflow of the check, so a
+    rename of it must fail here and not turn the trigger off. The job holds a bot token, runs
+    on ``main`` only and never runs the code of the run that ended."""
+    workflows = ROOT / ".github" / "workflows"
+    ledger = yaml.safe_load((workflows / "delivery-ledger.yml").read_text())
+    deploy = yaml.safe_load((workflows / "deploy.yml").read_text())
+
+    triggers = ledger["on"]
+    assert set(triggers) == {"workflow_run", "schedule", "workflow_dispatch"}
+    assert triggers["workflow_run"] == {
+        "workflows": [deploy["name"]],
+        "types": ["completed"],
+        "branches": ["main"],
+    }
+    # The backstop for an event that GitHub drops, and a manual replay.
+    assert triggers["schedule"] and "workflow_dispatch" in triggers
+
+    assert ledger["permissions"] == {"contents": "read", "actions": "read"}
+    # One harvest at a time; the next one reads what the one before it left.
+    assert ledger["concurrency"] == {
+        "group": "delivery-ledger",
+        "cancel-in-progress": False,
+    }
+    assert set(ledger["jobs"]) == {"harvest"}
+    job = ledger["jobs"]["harvest"]
+    # A dispatch from another ref would run that ref's code with the bot token.
+    assert job["if"] == "${{ github.ref == 'refs/heads/main' }}"
+    assert "permissions" not in job and "environment" not in job
+
+    checkout, *steps = job["steps"]
+    # The default branch, the bot token and nothing taken from the run that ended.
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {
+        "filter": "blob:none",
+        "token": "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}",
+    }
+    for step in job["steps"]:
+        assert "workflow_run" not in json.dumps(step), step
+        assert "head_ref" not in json.dumps(step), step
+    # The harvest imports the standard library only: no action that installs dependencies.
+    assert all(
+        step.get("uses", "").split("@")[0] in {"actions/setup-python"}
+        for step in steps
+        if "uses" in step
+    )
+    runs = [step["run"] for step in steps if "run" in step]
+    assert len(runs) == 1 and "python -m tools.delivery_ledger" in runs[0]
+    assert job["steps"][-1]["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}

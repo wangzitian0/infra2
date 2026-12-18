@@ -71,6 +71,10 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
         "ghcr-retention.yml",
         "retention",
     ): "scheduled deletion of old App image versions; it keeps every release tag and every image of the last 30 days (#2000)",
+    (
+        "delivery-ledger.yml",
+        "harvest",
+    ): "adds finished run attempts to the branch delivery-ledger; it runs on main only, checks out the default branch and reads the run that ended through the API only. The contract limits the secret name, not what the code pushes, as for sync-inputs (#2518)",
 }
 
 # An ungated job that appears here may read only the secrets named for it. Every job in
@@ -112,6 +116,7 @@ UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
     ("reconcile-iac-inputs.yml", "post"): _TA_HOOK_SECRETS,
     ("reconcile-iac-inputs.yml", "alert"): _ALERT_SECRETS,
     ("ghcr-retention.yml", "retention"): frozenset({"GHCR_RETENTION_TOKEN"}),
+    ("delivery-ledger.yml", "harvest"): frozenset({"INFRA2_RELEASE_BOT_TOKEN"}),
     ("ops-checks.yml", "audit"): (
         frozenset({"DOKPLOY_API_KEY", "INFRA2_HOOKS_READ_TOKEN"}) | _ALERT_SECRETS
     ),

@@ -12,9 +12,10 @@ keeps each attempt: a reader fetches one branch and makes no API call.
   still exist: an earlier attempt keeps the records that no later attempt replaced.
 - One attempt that cannot be read is skipped and named; the other attempts are published.
 - ``publish`` adds the entries to the branch as one commit. It writes git objects through
-  a temporary index, so the checkout keeps its branch, index and files. The job
-  ``sync-inputs`` of ``reconcile-iac-inputs.yml`` runs it; ``tools/delivery_ledger.py`` is the entry
-  point.
+  a temporary index, so the checkout keeps its branch, index and files. The workflow
+  ``delivery-ledger.yml`` runs it when a Preview check ends, and every hour; the job
+  ``sync-inputs`` of ``reconcile-iac-inputs.yml`` runs it every 4 hours; ``tools/delivery_ledger.py``
+  is the entry point.
 - ``read_window`` is the one way in for a reader: one git fetch of the branch, then the
   entries of the runs created since a time, on ``main`` or on a release tag
   (``on_delivery_ref``). ``run_records`` gives the stage records as they stand after the
