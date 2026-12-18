@@ -105,6 +105,7 @@ from common.deploy.canary_lines import (
 )
 from common.deploy.stage_record_reader import (
     EXIT_REFUSED,
+    EXIT_UNREADABLE,
     read_preview_ancestor_record,
     read_record,
 )
@@ -314,6 +315,31 @@ def production_before(
     return max(older, key=version_key, default=None)
 
 
+#: The Staging scans read the post records of at most this many prior release tags.
+STAGING_SCAN_TAGS = 10
+
+
+def prior_release_tags(after: str, repo_root: Path) -> list[str]:
+    """The release tags merged into ``<after>^``, newest first; [] when git cannot list them."""
+    listed = subprocess.run(
+        [
+            "git",
+            "tag",
+            "--list",
+            "v*.*.*",
+            "--sort=-v:refname",
+            "--merged",
+            f"{after}^",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode != 0:
+        return []
+    return [t for t in listed.stdout.split() if RELEASE_TAG_RE.fullmatch(t)]
+
+
 def _staging_before_tag(tags: Sequence[str]) -> str:
     """Return the newest prior tag with a passing staging post record when GitHub credentials exist."""
     if not tags:
@@ -323,7 +349,7 @@ def _staging_before_tag(tags: Sequence[str]) -> str:
     if not (repo and token):
         return tags[0]
     staging_env = stage_hook_plan("staging").stage_id
-    for tag in tags[:10]:
+    for tag in tags[:STAGING_SCAN_TAGS]:
         try:
             reading = read_record(
                 repo,
@@ -376,22 +402,7 @@ def plan_base(
         return before
     if before or not previous_tag:
         return before
-    listed = subprocess.run(
-        [
-            "git",
-            "tag",
-            "--list",
-            "v*.*.*",
-            "--sort=-v:refname",
-            "--merged",
-            f"{after}^",
-        ],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-    )
-    tags = [t for t in listed.stdout.split() if RELEASE_TAG_RE.fullmatch(t)]
-    return _staging_before_tag(tags) if listed.returncode == 0 and tags else ""
+    return _staging_before_tag(prior_release_tags(after, repo_root))
 
 
 def releases_between(marker: str, after: str, repo_root: Path) -> list[str]:
@@ -3666,87 +3677,107 @@ def _service_post_version_ref(
     return after.strip()
 
 
-#: A ``hash_skip`` that carries a gate names its record: ``carried from tag:<before> <run_url>``.
+#: A ``hash_skip`` that carries a gate names its record: ``carried from tag:<tag> <run_url>``.
 _CARRIED_FROM = re.compile(r"; carried from tag:\S+ \S+/actions/runs/\d+")
 
 
 def hash_skip_checks(
     skipped_versions: Mapping[str, str],
     *,
-    before: str,
+    tags: Sequence[str],
     env: str,
     gate_slot: str,
 ) -> list[CheckVerdict]:
-    """One ``<service>:hash_skip`` check for each unit that ``post`` did not gate again (#2519).
+    """One ``<service>:hash_skip`` check for each App that ``post`` did not gate again (#2519).
 
-    The check carries the ``post`` record of ``tag:<before>``, read with ``read_record``: it
-    passes only when that record holds a green ``<service>:<gate_slot>`` of the same release,
-    or a green ``hash_skip`` that itself names a record. Otherwise it is not evaluated
-    (``skipped``), never a pass. The detail starts with ``[<version>]`` for
-    ``staging_gates_verdict``.
+    ``tags`` are the release tags before this one, newest first (``prior_release_tags``).
+    The ``post`` records of the first ``STAGING_SCAN_TAGS`` of them, the scan of
+    ``_staging_before_tag``, are read with ``read_record`` until one holds a gate of the same
+    release: ``<service>:<gate_slot>`` with the ``[<version>]`` detail, or a ``hash_skip`` of
+    that version that names a record. A green gate passes, carried from that record (its
+    subject and ``run_url`` in the detail). A red gate, an unread record before it, or no
+    gate within the scan is not evaluated (``skipped``), never a pass. The detail starts
+    with ``[<version>]`` for ``staging_gates_verdict``.
     """
     if not skipped_versions:
         return []
-    subject = f"tag:{before}"
+    scan = list(tags)[:STAGING_SCAN_TAGS]
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
-    earlier: Mapping[str, Any] | None = None
-    why = f"no GitHub token to read the post record of {subject}"
-    if repo and token:
-        try:
-            reading = read_record(
-                repo, token, env=env, subject=subject, phase="post", event="push"
+    #: tag -> (record or None, why it is unread or "")
+    read: dict[str, tuple[Mapping[str, Any] | None, str]] = {}
+
+    def post_record(tag: str) -> tuple[Mapping[str, Any] | None, str]:
+        if tag not in read:
+            try:
+                reading = read_record(
+                    repo,
+                    token,
+                    env=env,
+                    subject=f"tag:{tag}",
+                    phase="post",
+                    event="push",
+                )
+                unread = reading.detail if reading.exit_code == EXIT_UNREADABLE else ""
+                read[tag] = (reading.record, unread)
+            except Exception as exc:  # noqa: BLE001 - an unread record is not evaluated
+                read[tag] = (
+                    None,
+                    f"tag:{tag} post is unread ({type(exc).__name__}: {exc})",
+                )
+        return read[tag]
+
+    def carried_from(svc: str, ver: str) -> tuple[bool, str]:
+        """(True, "<subject> <run_url>") of a green gate, else (False, why not)."""
+        if not (repo and token):
+            return False, "no GitHub token to read the Staging post records"
+        if not ver:
+            return False, f"{svc} has no release version to match"
+        for tag in scan:
+            record, unread = post_record(tag)
+            if unread:
+                return False, unread
+            gates = [
+                check
+                for check in (record or {}).get("checks") or ()
+                if isinstance(check, Mapping)
+                and str(check.get("detail") or "").startswith(f"[{ver}]")
+                and (
+                    check.get("name") == f"{svc}:{gate_slot}"
+                    or (
+                        check.get("name") == f"{svc}:hash_skip"
+                        and _CARRIED_FROM.search(str(check.get("detail") or ""))
+                    )
+                )
+            ]
+            if not gates:
+                continue
+            run_url = (record or {}).get("run_url")
+            if all(check.get("ok") is True for check in gates):
+                return True, f"tag:{tag} {run_url}"
+            return False, (
+                f"tag:{tag} post ({run_url}) has a red {gate_slot} of {svc}@{ver}"
             )
-            earlier, why = reading.record, reading.detail
-        except Exception as exc:  # noqa: BLE001 - an unread record is not evaluated
-            why = (
-                f"the post record of {subject} is unread ({type(exc).__name__}: {exc})"
-            )
+        span = f"{scan[0]}..{scan[-1]}" if scan else "(no release tag before this one)"
+        return False, f"no post record of {span} holds a {gate_slot} of {svc}@{ver}"
+
     checks: list[CheckVerdict] = []
     for svc, ver in sorted(skipped_versions.items()):
         ver = str(ver or "").strip()
         prefix = f"[{ver}] " if ver else ""
-        gate = None
-        if earlier is not None and ver:
-            gate = next(
-                (
-                    check
-                    for check in earlier.get("checks") or ()
-                    if isinstance(check, Mapping)
-                    and check.get("ok") is True
-                    and str(check.get("detail") or "").startswith(f"[{ver}]")
-                    and (
-                        check.get("name") == f"{svc}:{gate_slot}"
-                        or (
-                            check.get("name") == f"{svc}:hash_skip"
-                            and _CARRIED_FROM.search(str(check.get("detail") or ""))
-                        )
-                    )
-                ),
-                None,
-            )
-        if gate is not None:
-            checks.append(
-                CheckVerdict(
-                    f"{svc}:hash_skip",
-                    True,
-                    f"{prefix}{HASH_SKIP_DETAIL}; carried from {subject} "
-                    f"{earlier.get('run_url')}",
-                    seconds=0.0,
-                )
-            )
-            continue
-        reason = (
-            f"{subject} post ({earlier.get('run_url')}) has no green {gate_slot} "
-            f"of {svc}@{ver or '?'}"
-            if earlier is not None
-            else why
-        )
+        ok, why = carried_from(svc, ver)
         checks.append(
             CheckVerdict(
                 f"{svc}:hash_skip",
+                True,
+                f"{prefix}{HASH_SKIP_DETAIL}; carried from {why}",
+                seconds=0.0,
+            )
+            if ok
+            else CheckVerdict(
+                f"{svc}:hash_skip",
                 False,
-                f"{prefix}not evaluated: {reason}"[:300],
+                f"{prefix}not evaluated: {why}"[:300],
                 seconds=0.0,
                 skipped=True,
             )
@@ -5204,21 +5235,20 @@ def run_post(
             if not post_ok
             else ""
         )
+        # Only an App has a gate in post (hooks run for APP_SOURCES only). A skipped
+        # unit with no gate gets no check and stays in `uncovered`, as when deployed.
+        skipped_apps = {
+            svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
+            for svc in skipped_services
+            if svc in APP_SOURCES
+        }
         emit_post_record(
             stage,
             started,
             hook_results,
-            # Only an App has a gate in post (hooks run for APP_SOURCES only). A skipped
-            # unit with no gate gets no check and stays in `uncovered`, as when deployed.
             skip_checks=hash_skip_checks(
-                {
-                    svc: _service_post_version_ref(
-                        svc, plan=train.plan, after=args.after
-                    )
-                    for svc in skipped_services
-                    if svc in APP_SOURCES
-                },
-                before=train.before,
+                skipped_apps,
+                tags=prior_release_tags(args.after, repo_root) if skipped_apps else (),
                 env=stage.env,
                 gate_slot=stage_hook_plan(target_env).post_slot or "",
             ),

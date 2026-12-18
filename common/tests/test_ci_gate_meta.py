@@ -965,3 +965,61 @@ def test_production_lock_holding_workflows_declare_bounded_timeouts() -> None:
             assert isinstance(timeout, int) and 1 <= timeout <= 60, (
                 f"{rel}:{job_id} timeout-minutes={timeout!r} must be in [1, 60]"
             )
+
+
+@pytest.mark.parametrize(
+    ("event", "has_non_doc"), [("push", "true"), ("pull_request", "false")]
+)
+def test_a_main_push_evaluates_every_commit_and_a_pull_request_skips_docs_only(
+    tmp_path: Path, event: str, has_non_doc: str
+) -> None:
+    """#2519 (R2): a push to main writes the CI stage record of its commit, and any main
+    commit can become a release tag. A docs-only skip there leaves a record in which no job
+    ran, which the production guard refuses. Pull requests keep the docs-only skip."""
+    workflow = yaml.safe_load(INFRA_CI_PATH.read_text(encoding="utf-8"))
+    step = next(
+        s for s in workflow["jobs"]["detect-changes"]["steps"] if s.get("id") == "check"
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "a.md").write_text("a\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (repo / "docs" / "a.md").write_text("b\n", encoding="utf-8")
+    git("commit", "-qam", "docs only")
+    head = git("rev-parse", "HEAD")
+    rendered = (
+        step["run"]
+        .replace("${{ github.event_name }}", event)
+        .replace("${{ github.event.pull_request.base.sha }}", base)
+        .replace("${{ github.event.pull_request.head.sha }}", head)
+        .replace("${{ github.event.before }}", base)
+        .replace("${{ github.sha }}", head)
+    )
+    assert "${{" not in rendered
+    output = tmp_path / "github_output"
+    subprocess.run(
+        ["bash", "-c", rendered],
+        cwd=repo,
+        env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    outputs = dict(
+        line.split("=", 1) for line in output.read_text().splitlines() if "=" in line
+    )
+    assert outputs["has_non_doc"] == has_non_doc
