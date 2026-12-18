@@ -1142,7 +1142,10 @@ def test_reconcile_job_runs_on_ubuntu_24_04_for_playwright() -> None:
     """#1543: ubuntu-latest is 26.04, where Playwright 1.57.0 has no chromium build."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert {job: spec["runs-on"] for job, spec in workflow["jobs"].items()} == {
-        **{job: "ubuntu-24.04" for job in ("pre", "operation", "post", "alert")},
+        **{
+            job: "ubuntu-24.04"
+            for job in ("pre", "operation", "post", "alert", "ledger")
+        },
         "sync-inputs": "ubuntu-latest",
     }
 
