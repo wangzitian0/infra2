@@ -99,6 +99,22 @@ def test_the_third_transient_failure_fails_the_unit():
 
     results = _run([_platform("staging"), _platform("staging")], script, sleeps)
 
+    # Two retries and no third for the red unit. A Staging command that does not wait for
+    # it still runs: a red unit blocks only its dependants (#2520).
+    assert len(script.argvs) == 4
+    assert [r["returncode"] for r in results] == [1, 0]
+    assert [a["n"] for a in results[0]["attempts"]] == [1, 2, 3] and sleeps == [
+        30.0,
+        90.0,
+    ]
+
+
+def test_a_production_run_stops_at_the_third_transient_failure():
+    """Production keeps its fail-fast: the next unit does not start (#2520 changes Staging only)."""
+    script, sleeps = _Script((1, DNS), (1, DNS), (1, DNS), (0, "")), []
+
+    results = _run([_platform("prod"), _platform("prod")], script, sleeps)
+
     assert len(script.argvs) == 3, (
         "two retries and no third; the next unit does not start"
     )

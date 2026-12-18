@@ -1261,7 +1261,15 @@ def resolve_stage_failure_alert(
         )
     for rec in records:
         if failed_job and rec.phase == failed_job and rec.alert_text.strip():
-            return (rec.alert_text, None)
+            # A red Staging operation still runs post (#2520): its red units join the text.
+            later = [
+                other.alert_text.strip()
+                for other in records
+                if other.phase == "post"
+                and other.phase != failed_job
+                and other.alert_text.strip()
+            ]
+            return ("\n".join([rec.alert_text, *later]), None)
     for rec in records:
         if rec.verdict == "fail" and rec.alert_text.strip():
             return (rec.alert_text, None)

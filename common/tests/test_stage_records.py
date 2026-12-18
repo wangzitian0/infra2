@@ -192,18 +192,31 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert {r.verdict for r in loaded.values()} == {"pass"}
 
 
-def test_failed_operation_writes_no_post_record_and_a_red_operation_record(
+def test_failed_operation_writes_a_red_operation_record_and_a_post_record_by_unit(
     monkeypatch, tmp_path
 ) -> None:
+    """A red Staging operation still writes its post record (#2520): the unit whose deploy
+    failed is not evaluated there, and the live Canary lines keep their own gate."""
     records = _drive_staging_reconcile(monkeypatch, tmp_path, returncode=1)
     names = sorted(p.name.split("-")[2] for p in records.iterdir())
-    assert names == ["operation", "pre"]
+    assert names == ["operation", "post", "pre"]
     operation = StageRecord.from_dict(
         json.loads(next(p for p in records.glob("*-operation-*")).read_text())
     )
     assert operation.verdict == "fail"
     deploy = next(c for c in operation.checks if c.name.startswith("staging:"))
     assert deploy.detail == "boom"
+    post = StageRecord.from_dict(
+        json.loads(next(p for p in records.glob("*-post-*")).read_text())
+    )
+    red = next(c for c in post.checks if c.name == "platform/alerting:post")
+    assert red.skipped and not red.ok and "its deploy failed" in red.detail
+    assert "infra:platform/alerting" in post.uncovered
+    # The reader of a post record (``read_record``) passes it only when every check is ok.
+    assert not all(c.ok for c in post.checks)
+    assert {c.name for c in post.checks if c.ok} == {
+        f"{line.service}:staging_gate" for line in canary_lines()
+    }
 
 
 def test_a_failed_guard_writes_a_red_pre_record_and_reraises(
@@ -1278,6 +1291,29 @@ def test_a_red_check_of_one_line_does_not_touch_the_proof_of_another_line() -> N
     assert "staging_gate#4.17.5" in found["4.17.5"][1]
     assert found["4.16.4"][0] is True, found
     assert gh.run_reads == 1  # the red check decides: no older pass counts
+
+
+def test_a_post_record_that_follows_a_red_operation_does_not_hide_its_red_checks() -> (
+    None
+):
+    """#2520 slice 3.1: since a Staging `post` also follows a red `operation`, a `post` with a
+    not-evaluated check does not stop the scan from reading the `operation` record; the red
+    `canary_verify` check there revokes the older proof of the line."""
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {"platform/todo:post": False}, run=104), run=104)
+    gh.add(
+        _line_record("v1.0.4", {_V17: False, _V16: True}, phase="operation", run=104),
+        run=104,
+    )
+    gh.add(_line_record("v1.0.3", {_G17: True, _G16: True}, run=103), run=103)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is False and "canary_verify#4.17.5" in found["4.17.5"][1]
+    assert found["4.16.4"][0] is True and "v1.0.3" in found["4.16.4"][1], found
+    # A fully green `post` still decides alone: the operation record is not read.
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
+    assert _proof(gh, ["4.17.5", "4.16.4"])["4.17.5"][0] is True
+    assert gh.run_reads == 1
 
 
 def test_an_operation_record_decides_only_when_it_is_red() -> None:

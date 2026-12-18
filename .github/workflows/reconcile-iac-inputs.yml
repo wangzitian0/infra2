@@ -492,11 +492,13 @@ jobs:
   post:
     name: post (gate hooks and record)
     needs: operation
-    # The operation passed, or `phase=post` runs this job alone (the operation is skipped by
-    # design). It makes no deploy call and holds no `contents: write`. A production run
+    # The operation passed; or a Staging operation failed, and this job gates only the units
+    # whose operation passed (#2520); or `phase=post` runs this job alone (the operation is
+    # skipped by design). A cancelled operation, or one that `pre` skipped, gets no post.
+    # It makes no deploy call and holds no `contents: write`. A production run
     # executes `smoke` and `prod_gate` in `operation` and writes the marker after both, so
     # this job is for staging only (`phase=post` for production runs it so the tool refuses) and a production run needs one owner approval, not two.
-    if: ${{ !cancelled() && (!inputs.promote_prod || inputs.phase == 'post') && github.event_name != 'schedule' && !inputs.sync_app_releases && !inputs.run_hook_slot && inputs.phase != 'pre' && (needs.operation.result == 'success' || (inputs.phase == 'post' && needs.operation.result == 'skipped')) }}
+    if: ${{ !cancelled() && (!inputs.promote_prod || inputs.phase == 'post') && github.event_name != 'schedule' && !inputs.sync_app_releases && !inputs.run_hook_slot && inputs.phase != 'pre' && (needs.operation.result == 'success' || (!inputs.promote_prod && needs.operation.result == 'failure') || (inputs.phase == 'post' && needs.operation.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -594,11 +596,13 @@ jobs:
           INPUT_BEFORE: ${{ inputs.before || '' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
           INPUT_PROMOTE_PROD: ${{ inputs.promote_prod || false }}
+          OPERATION_RESULT: ${{ needs.operation.result }}
         run: |
           set -euo pipefail
           args=(--phase post --after "$INPUT_AFTER" --domain "$INTERNAL_DOMAIN")
           [[ -n "$INPUT_BEFORE" ]] && args+=(--before "$INPUT_BEFORE")
           [[ "$INPUT_DRY_RUN" == "true" ]] && args+=(--dry-run)
+          [[ "$OPERATION_RESULT" == "failure" ]] && args+=(--operation-failed)
           if [[ "$INPUT_PROMOTE_PROD" == "true" ]]; then
             args+=(--promote-prod --env prod)
           else
