@@ -575,6 +575,27 @@ def test_first_diagnostic_line_skips_python_warning_noise() -> None:
     )
 
 
+def test_first_diagnostic_line_names_the_failed_route_of_a_smoke_walk() -> None:
+    """#2518: the record of a red `walk_tree` said `3 route(s) failed live smoke checks` and
+    named no route (single-gate runs 50214890374, 50217391105, 50228440282). The walk prints
+    a `FAIL <what>` line on stdout for each failed route, as jest and go test do."""
+    from common.deploy.stage_hooks import _first_diagnostic_line
+
+    stdout = (
+        "ok   [member] /panel/coverage\n"
+        "FAIL [member] /library/reports — status 504; console.error: fetch failed\n"
+        "FAIL [admin] /admin/datahub — no heading within 15 s\n"
+    )
+    stderr = "3 route(s) failed live smoke checks\n"
+    assert (
+        _first_diagnostic_line(stderr, stdout, "fallback")
+        == "FAIL [member] /library/reports — status 504; console.error: fetch failed"
+    )
+    # An error line still comes first, and a word that only starts with FAIL is not one.
+    assert _first_diagnostic_line("Error: boom\n", stdout, "fallback") == "Error: boom"
+    assert _first_diagnostic_line("FAILURES: 0 of 3\n", "", "x") == "FAILURES: 0 of 3"
+
+
 def test_fetch_and_execute_app_hook_slot(tmp_path: Path) -> None:
     raw_hooks = {
         "schema_version": 3,
