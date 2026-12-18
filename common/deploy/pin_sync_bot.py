@@ -24,11 +24,13 @@ from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
 from common.deploy.canary_lines import _line_matches
+from common.deploy.dependencies import explain_fanout, load_dependency_manifest
 from common.deploy.git_refs import next_patch_tag
 from common.deploy.preflight import assert_app_version_ref_on_main
 from common.deploy.preview_train import preview_apps
 from common.deploy.reconcile_iac_inputs import (
     HARNESS_REPOS_PATH,
+    MANIFEST_PATH,
     SERVICE_TO_APP_REPO_ID,
     UnverifiedSdkError,
     assert_app_sdk_version_verified,
@@ -223,6 +225,56 @@ def _update_pyproject_sdk_pin(repo_root: Path, target_sdk: str) -> bool:
         return False
     pyproject_path.write_text(updated, encoding="utf-8")
     return True
+
+
+def _sdk_lock_section(
+    repo_root: Path, old_sdk: str, new_sdk: str, changed_files: Sequence[str]
+) -> list[str]:
+    """Body lines for a train PR that also moves the SDK lock of this repository.
+
+    A reviewer reads the title and this section, not the diff: the SDK move can make
+    the merge gate ask for a review and selects services the App pins do not name.
+    ``build_plan`` skips every ``bootstrap/*`` service, so the service list leaves them
+    out. The runner is rebuilt by Wave 0 of ``reconcile-iac-inputs.yml`` instead: its
+    input hash reads the SDK requirement of ``uv.lock``, so that line has its own bullet.
+    """
+    selected = {
+        svc: why
+        for svc, why in explain_fanout(
+            changed_files,
+            manifest=load_dependency_manifest(Path(repo_root) / MANIFEST_PATH),
+            repo_root=Path(repo_root),
+        ).selected.items()
+        if not svc.startswith("bootstrap/")
+    }
+    lock_files = ", ".join(
+        f"`{name}`" for name in ("pyproject.toml", "uv.lock") if name in changed_files
+    )
+    lines = [
+        f"### Also moves this repository's own SDK lock ({lock_files})",
+        f"- `infra2-sdk`: `{old_sdk}` -> `{new_sdk}`",
+    ]
+    if "pyproject.toml" in changed_files:
+        lines.append(
+            "- Review: `pyproject.toml` is part of what decides merges. "
+            "`tools.pr_merge_gate` answers `review_required` (exit 3) until an "
+            "independent review of the head SHA is recorded on this pull request."
+        )
+    lines.append(
+        "- Next train redeploys these services (`explain_fanout` of the files of this "
+        "pull request, `bootstrap/*` left out):"
+    )
+    lines.extend(f"  - `{svc}`: {why}" for svc, why in sorted(selected.items()))
+    if not selected:
+        lines.append("  - none")
+    if "uv.lock" in changed_files:
+        lines.append(
+            "- Wave 0 of the train also rebuilds `bootstrap/iac-runner` when its input "
+            "hash differs from the live runner's. The `infra2-sdk` requirement of "
+            "`uv.lock` is part of that hash. The Staging runner is rebuilt in the next "
+            "Staging train, the production runner when the train runs with `promote_prod`."
+        )
+    return lines
 
 
 def _open_or_update_pr(
@@ -674,6 +726,7 @@ def sync_app_releases(
     updates: dict[str, str] = {}
     target_shas: dict[str, str] = {}
     sdk_lock_paths: list[str] = []
+    sdk_lock_move: dict[str, str] = {}
     preview_artifacts_cache: list[dict[str, Any]] = []
 
     for service in target_services:
@@ -718,6 +771,7 @@ def sync_app_releases(
         preview_held_reason = ""
         schema_held_reason = ""
         needs_sdk_lock_bump = False
+        locked_sdk = ""
         if drifted and target_tag in reverted_tags.get(service, set()):
             reverted_held_reason = (
                 f"{service}={target_tag} was previously pinned and reverted to "
@@ -817,6 +871,10 @@ def sync_app_releases(
                         Path(repo_root) / "uv.lock"
                     ).is_file() and "uv.lock" not in sdk_lock_paths:
                         sdk_lock_paths.append("uv.lock")
+                    # The first move starts at the lock of this run's base; a later
+                    # Canary row only raises the end (it needs a newer tag to bump).
+                    sdk_lock_move.setdefault("from", locked_sdk)
+                    sdk_lock_move["to"] = target_sdk
             if drifted and not dry_run and not release_line:
                 try:
                     assert_app_sdk_version_verified(
@@ -892,10 +950,11 @@ def sync_app_releases(
             next_infra_tag = next_patch_tag([current_infra])
         except ValueError:
             next_infra_tag = "v0.1.0"
+        title_parts = [f"{svc}={tag}" for svc, tag in sorted(updates.items())]
+        if sdk_lock_paths:
+            title_parts.append(f"infra2-sdk lock=v{sdk_lock_move['to']}")
         commit_msg = (
-            "chore(train): advance app release tags ("
-            + ", ".join(f"{svc}={tag}" for svc, tag in sorted(updates.items()))
-            + ")"
+            "chore(train): advance app release tags (" + ", ".join(title_parts) + ")"
         )
         paths_to_add = list(
             dict.fromkeys([*sdk_lock_paths, HARNESS_REPOS_PATH, *manifests_updated])
@@ -911,6 +970,16 @@ def sync_app_releases(
                 sha = target_shas.get(svc, "")
                 body_lines.append(
                     f"- `{svc}`: `{old_tag}` -> `{new_tag}` (`{sha[:12]}`)"
+                )
+            if sdk_lock_paths:
+                body_lines.append("")
+                body_lines.extend(
+                    _sdk_lock_section(
+                        repo_root,
+                        sdk_lock_move["from"],
+                        sdk_lock_move["to"],
+                        paths_to_add,
+                    )
                 )
             body_lines.append("")
             body_lines.append(
