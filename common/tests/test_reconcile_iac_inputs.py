@@ -8620,6 +8620,83 @@ def test_component_digest_checks_and_env_shared_parity() -> None:
     assert parity[0]["ok"] is True
 
 
+def test_a_deployed_image_with_no_digest_in_the_result_is_not_evaluated() -> None:
+    """R2: a deploy result with no digest for an image of the unit writes a skipped check."""
+    from common.core._sdk_wire import StageRecord
+
+    web = "ghcr.io/wangzitian0/truealpha-app-web"
+    llm = "ghcr.io/wangzitian0/truealpha-llm-service"
+    backend = "ghcr.io/wangzitian0/finance_report-backend"
+    frontend = "ghcr.io/wangzitian0/finance_report-frontend"
+    digest = "sha256:" + "d" * 64
+    checks = reconcile.component_digest_checks(
+        [
+            # The payload names one of the two images; one more is not a digest.
+            {
+                "service": "finance_report/app",
+                "returncode": 0,
+                "deploy_v2": {"detail": {"component_digests": {backend: digest}}},
+            },
+            # No JSON payload at all.
+            {"service": "truealpha/app", "returncode": 0, "stdout": "deployed\n"},
+            # A payload with no component_digests mapping.
+            {
+                "service": "todo_v4_16/app",
+                "returncode": 0,
+                "deploy_v2": {"detail": {"component_digests": None}},
+            },
+            # A unit with no image repository gets no check.
+            {"service": "platform/redis", "returncode": 0, "stdout": ""},
+            # A failed command gets its red deploy check, and no digest check.
+            {"service": "todo_v4_17/app", "returncode": 1, "stdout": ""},
+        ],
+        dry_run=False,
+    )
+    by_name = {check.name: check for check in checks}
+    not_evaluated = (False, True, "not evaluated: no digest in the deploy result")
+    assert {
+        name: (check.ok, check.skipped, check.detail) for name, check in by_name.items()
+    } == {
+        f"digest:finance_report/app:{backend}": (True, False, digest),
+        f"digest:finance_report/app:{frontend}": not_evaluated,
+        f"digest:truealpha/app:{web}": not_evaluated,
+        f"digest:truealpha/app:{llm}": not_evaluated,
+        "digest:todo_v4_16/app:ghcr.io/wangzitian0/infra2-canary-todo": not_evaluated,
+    }
+    # A value that is not a sha256 digest stays a red check, not a skipped one.
+    red = reconcile.component_digest_checks(
+        [
+            {
+                "service": "truealpha/app",
+                "returncode": 0,
+                "deploy_v2": {"component_digests": {web: "latest", llm: digest}},
+            }
+        ],
+        dry_run=False,
+    )
+    assert [(c.name, c.ok, c.skipped, c.detail) for c in red] == [
+        (f"digest:truealpha/app:{web}", False, False, "latest"),
+        (f"digest:truealpha/app:{llm}", True, False, digest),
+    ]
+    # No reader takes a not evaluated digest for a digest, and it does not make the record red.
+    assert reconcile._service_digests_from_checks(checks) == {
+        "finance_report/app": digest
+    }
+    rec = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject="tag:v1.0.0",
+        ref="refs/tags/v1.0.0",
+        event="push",
+        run_url="https://github.com/o/r/actions/runs/1",
+        started_at="2026-12-18T00:00:00+00:00",
+        finished_at="2026-12-18T00:00:01+00:00",
+        checks=tuple(checks),
+    )
+    assert StageRecord.from_dict(rec.to_dict()).checks == rec.checks
+    assert rec.verdict == "pass"
+
+
 def test_service_digests_selects_primary_health_image_repo_for_multi_image_service() -> (
     None
 ):

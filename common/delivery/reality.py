@@ -13,16 +13,20 @@ environment and each App of ``harness/apps.yaml`` it reads the health route that
   that marks itself ``"kind": "critical"``.
 
 Below the rows it lists each deploy record of the window whose image digest is empty: a
-unit that a record names as deployed with no digest check, or a digest check with no value.
+unit that a record names as deployed with no digest check, or a digest check that is not
+green (no value, red, or not evaluated). A record of a run whose commit does not contain
+``DIGEST_RECORDS_COMMIT`` is counted apart: that code wrote no digest check.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
+import subprocess
 import sys
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -38,7 +42,13 @@ from common.core.harness.health_route import (
 )
 from common.core.harness.manifest import load_manifest
 from common.delivery.board import STALE_HOURS
-from common.delivery.ledger import WINDOW_DAYS, newest_attempts, read_window
+from common.delivery.ledger import (
+    _QUIET,
+    WINDOW_DAYS,
+    _git,
+    newest_attempts,
+    read_window,
+)
 from common.deploy.instance_names import load_app_rows
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +58,13 @@ ENVIRONMENTS = {
     "production": "prod.release_integrity",
 }
 _DIGEST = re.compile(r"^digest:(?P<unit>[a-z0-9_]+/[a-z0-9_]+):(?P<image>.+)$")
+#: The merge of #2508, the first commit whose train writes a ``digest:`` check for each
+#: deployed image. A run of a commit without it wrote none: its empty digest is history.
+DIGEST_RECORDS_COMMIT = "da321a0feef1505a219b7c5f51913f503e20c847"
+#: When ``DIGEST_RECORDS_COMMIT`` reached ``main`` (its commit time).
+DIGEST_RECORDS_MERGED_AT = "2026-12-17T03:46:52Z"
+BEFORE_DIGEST_RECORDS = "before digest records (#2508)"
+_SHA = re.compile(r"^[0-9a-f]{40}$")
 #: ``reconcile_iac_inputs`` starts the detail of an App check with the release of the App.
 _RELEASE = re.compile(r"^\[(?P<release>[^\]\s]+)\]")
 
@@ -86,6 +103,10 @@ class EmptyDigest:
     attempt: int
     at: str
     image: str
+    #: Why there is no digest: no check, an empty value, a red check, or not evaluated.
+    detail: str
+    #: True for a record of a run whose commit wrote no digest check (not a defect).
+    before_digest_records: bool
 
 
 def _records(entry: Mapping[str, Any], env: str) -> list[Mapping[str, Any]]:
@@ -104,14 +125,74 @@ def _deployed_units(record: Mapping[str, Any]) -> set[str]:
     }
 
 
-def _digest_checks(record: Mapping[str, Any]) -> dict[str, dict[str, str]]:
-    found: dict[str, dict[str, str]] = {}
+def _digest_checks(record: Mapping[str, Any]) -> dict[str, dict[str, tuple[str, str]]]:
+    """Unit to image to (digest, why there is none). Only a green check gives a digest."""
+    found: dict[str, dict[str, tuple[str, str]]] = {}
     for check in record.get("checks") or ():
         if match := _DIGEST.match(str(check.get("name") or "")):
-            found.setdefault(match["unit"], {})[match["image"]] = str(
-                check.get("detail") or ""
-            ).strip()
+            detail = str(check.get("detail") or "").strip()
+            if check.get("skipped"):
+                value = ("", detail or "not evaluated")
+            elif check.get("ok") is not True:
+                value = ("", f"red: {detail or 'no value'}")
+            else:
+                value = (detail, "" if detail else "empty digest")
+            found.setdefault(match["unit"], {})[match["image"]] = value
     return found
+
+
+def created_after_digest_records(entry: Mapping[str, Any]) -> bool:
+    """Whether the run of ``entry`` was created after ``DIGEST_RECORDS_COMMIT`` merged.
+
+    A run created before cannot contain it. A run created after can still run an older
+    commit (a release tag cut before the merge); its empty digest then shows as a defect.
+    """
+    created = str(entry.get("run_created_at") or entry["finished_at"])
+    return _when(created) >= _when(DIGEST_RECORDS_MERGED_AT)
+
+
+def digest_code_test(
+    root: Path,
+) -> tuple[Callable[[Mapping[str, Any]], bool], set[int]]:
+    """Whether the run of a ledger entry ran a commit that contains ``DIGEST_RECORDS_COMMIT``.
+
+    It asks git about the ``head_sha`` of the entry. When this checkout lacks that commit
+    or the merge commit, it falls back to ``created_after_digest_records``; the second
+    value collects the runs that it judged that way.
+    """
+    by_time: set[int] = set()
+    # In a shallow clone `--is-ancestor` answers 1 ("not an ancestor") past the graft, which
+    # would list a defect as history: there every run is judged by its creation time.
+    try:
+        shallow = _git(root, "rev-parse", "--is-shallow-repository").strip() != "false"
+    except (OSError, subprocess.SubprocessError):
+        shallow = True
+
+    @functools.cache
+    def contains(sha: str) -> bool | None:
+        if shallow:
+            return None
+        try:
+            _git(
+                root, "merge-base", "--is-ancestor", DIGEST_RECORDS_COMMIT, sha,
+                env={**_QUIET, "GIT_NO_LAZY_FETCH": "1"},
+            )  # fmt: skip
+        except subprocess.CalledProcessError as exc:
+            # 1 is "not an ancestor"; anything else is a commit that this clone lacks.
+            return False if exc.returncode == 1 else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return True
+
+    def test(entry: Mapping[str, Any]) -> bool:
+        sha = str(entry.get("head_sha") or "")
+        known = contains(sha) if _SHA.match(sha) else None
+        if known is None:
+            by_time.add(int(entry["run_id"]))
+            return created_after_digest_records(entry)
+        return known
+
+    return test, by_time
 
 
 def _release(records: Sequence[Mapping[str, Any]], unit: str) -> str:
@@ -125,10 +206,18 @@ def _release(records: Sequence[Mapping[str, Any]], unit: str) -> str:
 
 
 def newest_deploys(
-    entries: Iterable[Mapping[str, Any]], units: Collection[str]
+    entries: Iterable[Mapping[str, Any]],
+    units: Collection[str],
+    *,
+    has_digest_code: Callable[[Mapping[str, Any]], bool] = created_after_digest_records,
 ) -> tuple[dict[tuple[str, str], Deploy], list[EmptyDigest]]:
     """(environment, unit) to the newest deploy of each of ``units``, and each deploy of
-    them with an empty digest."""
+    them with an empty digest.
+
+    A record with no digest check at all is ``before_digest_records`` when
+    ``has_digest_code`` says that its run lacks ``DIGEST_RECORDS_COMMIT``. A record with a
+    digest check was written by that code, so each empty digest in it is a defect.
+    """
     newest: dict[tuple[str, str], Deploy] = {}
     empty: list[EmptyDigest] = []
     ordered = sorted(
@@ -142,6 +231,7 @@ def newest_deploys(
                     continue
                 digests = _digest_checks(record)
                 deployed = (_deployed_units(record) | set(digests)) & set(units)
+                before = bool(deployed) and not digests and not has_digest_code(entry)
                 for unit in sorted(deployed):
                     images = digests.get(unit, {})
                     at = str(record.get("finished_at") or entry["finished_at"])
@@ -153,10 +243,19 @@ def newest_deploys(
                         at,
                     )
                     if not images:
-                        empty.append(EmptyDigest(*base, image="-"))
+                        empty.append(
+                            EmptyDigest(
+                                *base,
+                                image="-",
+                                detail="no digest check",
+                                before_digest_records=before,
+                            )
+                        )
                     empty += [
-                        EmptyDigest(*base, image=image)
-                        for image, digest in images.items()
+                        EmptyDigest(
+                            *base, image=image, detail=why, before_digest_records=False
+                        )
+                        for image, (digest, why) in images.items()
                         if not digest
                     ]
                     newest[environment, unit] = Deploy(
@@ -164,7 +263,7 @@ def newest_deploys(
                         attempt=int(entry["run_attempt"]),
                         at=at,
                         release=_release(records, unit),
-                        digests=dict(images),
+                        digests={image: d for image, (d, _) in images.items()},
                     )
     return newest, empty
 
@@ -284,19 +383,26 @@ def render(
             "the newest ledger entry (see the header) also shows as DIFF"
         )
     lines.append("")
+    defects = [e for e in empty if not e.before_digest_records]
     runs: dict[tuple[str, int, int, str], list[str]] = {}
-    for e in empty:
+    for e in defects:
         image = "" if e.image == "-" else f" ({e.image})"
         runs.setdefault((e.environment, e.run_id, e.attempt, e.at), []).append(
-            f"{e.unit}{image}"
+            f"{e.unit}{image}: {e.detail}"
         )
     lines.append(
-        f"deploy records with an empty digest: {len(empty)} units in {len(runs)} runs"
+        f"deploy records with an empty digest: {len(defects)} units in {len(runs)} runs"
     )
     lines += [
         f"  {environment} run {run_id}/{attempt} {at}: {', '.join(units)}"
         for (environment, run_id, attempt, at), units in runs.items()
     ]
+    if history := [e for e in empty if e.before_digest_records]:
+        lines.append(
+            f"{BEFORE_DIGEST_RECORDS}: {len(history)} units in "
+            f"{len({(e.environment, e.run_id, e.attempt) for e in history})} runs "
+            f"whose commit lacks {DIGEST_RECORDS_COMMIT[:8]}, not defects (--json lists them)"
+        )
     return lines
 
 
@@ -327,7 +433,12 @@ def main(argv: list[str] | None = None, *, fetcher: Fetcher = fetch_json) -> int
         fetch=not args.offline,
         lazy=not args.offline,
     )
-    deploys, empty = newest_deploys(window.entries, [f"{app}/app" for app, _ in apps])
+    has_digest_code, by_time = digest_code_test(root)
+    deploys, empty = newest_deploys(
+        window.entries,
+        [f"{app}/app" for app, _ in apps],
+        has_digest_code=has_digest_code,
+    )
     rows = probe(apps, urls, deploys, fetcher)
     notes = [
         *window.notes,
@@ -335,6 +446,14 @@ def main(argv: list[str] | None = None, *, fetcher: Fetcher = fetch_json) -> int
             f"{app}: no health route in harness/repos.yaml"
             for app, _ in apps
             if not urls.get(app)
+        ),
+        *(
+            [
+                f"{len(by_time)} runs with no digest check were judged by run_created_at "
+                f"against {DIGEST_RECORDS_MERGED_AT}: this checkout lacks their commit"
+            ]
+            if by_time
+            else []
         ),
     ]
     if args.json_output:
@@ -344,7 +463,12 @@ def main(argv: list[str] | None = None, *, fetcher: Fetcher = fetch_json) -> int
                     "at": now.isoformat(),
                     "ledger": window.tip,
                     "rows": [asdict(row) for row in rows],
-                    "empty_digests": [asdict(e) for e in empty],
+                    "empty_digests": [
+                        asdict(e) for e in empty if not e.before_digest_records
+                    ],
+                    "empty_digests_before_digest_records": [
+                        asdict(e) for e in empty if e.before_digest_records
+                    ],
                     "notes": notes,
                 },
                 indent=2,

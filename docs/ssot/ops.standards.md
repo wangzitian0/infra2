@@ -40,6 +40,7 @@ The mechanical guard covers a bare `:latest` only: `common/deploy/compose_rules.
 ### Rule 7: Pre-deploy schema gate
 - current: infra2 runs the schema gate before it replaces a container (`common.deploy.schema_gate`). It runs the SDK command `check-schema` in the image to deploy; its docstring names the module of each SDK line. Its exit codes and blocking cases are in that module. The rollback classes `A` and `C` are in infra2-sdk `src/infra2_sdk/_schema_gate.py`.
 - schema declaration: an App declares `"schema_check"` in its own `runtime-hooks.manifest.json` (`resolve_schema_check_spec`). A release without that declaration is not gated; no table in `common/deploy/schema_gate.py` names a service.
+- raw SQL Apps: a `schema_check` with no `metadata` and no `alembic_config` names nothing to compare with the live database, so the deploy gate does not run for it (`SchemaCheckSpec.compares_live_schema`). From SDK 4.18.0 such an App judges its migrations by the catalog before and after them in its own CI (`check-schema --write-snapshot` and `--against`; infra2-sdk#428). Until it adopts 4.18 it has no catalog check: the SQL text scan that it ran judged 25 of 25 commits class A.
 - first deploy: with no sidecar, `schema_gate.database_url_from_store` composes the URL from the service's own secret store, and the same check runs. A URL from another service's store stops the deploy.
 - target: the App runs its own schema check as an App task (Standing decisions D1, Workspace tier).
 
