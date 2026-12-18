@@ -94,8 +94,12 @@ _DIGEST = "digest:"
 #: Checks whose red says that the environment was not ready, not that the release is wrong:
 #: the host stayed busy past the wait (``host_admission``, written by the operation phase
 #: from ``prod_queue``), or the edge could not reach the host (``origin_reachable``, of
-#: ``run_pre``). A rerun of the same run is their remedy, not a new release.
-ENVIRONMENT_CHECKS = frozenset({HOST_ADMISSION_CHECK, "origin_reachable"})
+#: ``run_pre``), or an App of the deploy had no compose or AppRole credentials yet
+#: (``app_provisioned``, of the operation phase before its first unit). A rerun of the same
+#: run is their remedy, not a new release.
+ENVIRONMENT_CHECKS = frozenset(
+    {HOST_ADMISSION_CHECK, "origin_reachable", "app_provisioned"}
+)
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0"}
 
 
