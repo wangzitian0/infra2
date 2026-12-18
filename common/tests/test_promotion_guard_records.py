@@ -1327,6 +1327,34 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     assert _pre(world) == 0
 
 
+def test_a_not_evaluated_staging_digest_never_matches_a_production_digest() -> None:
+    """R2: a skipped digest check of the writer refuses, even when its text would match."""
+    # The newest Staging operation deployed the unit with no digest in its result.
+    checks = reconcile.component_digest_checks(
+        [{"service": "todo_v4_16/app", "returncode": 0, "stdout": ""}], dry_run=False
+    )
+    assert [c.status for c in checks] == ["skipped"]
+    older = {
+        "checks": [
+            {
+                "name": checks[0].name,
+                "ok": True,
+                "detail": "sha256:" + "a" * 64,
+            }
+        ]
+    }
+    newest = {"checks": [dataclasses.asdict(checks[0])]}
+    refusals = guard.check_staging_prod_digest_continuity(
+        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        [older, newest],
+        resolve_digest=lambda _r, _v: checks[0].detail,
+    )
+    assert refusals == [
+        "staging digest check failed for todo_v4_16/app@v4.16.9 "
+        f"(ghcr.io/wangzitian0/infra2-canary-todo): {reconcile.DIGEST_NOT_EVALUATED}"
+    ]
+
+
 def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> None:
     """#2519 (R2): no Staging operation digest to compare is not evaluated, never a pass.
 

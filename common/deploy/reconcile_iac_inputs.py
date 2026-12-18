@@ -3349,14 +3349,25 @@ def _service_digests_from_stage_record(
     return _service_digests_from_checks(record.checks)
 
 
+#: Detail of a ``digest:`` check whose digest the deploy result does not carry (R2 of
+#: ``docs/ssot/ops.pipeline.md`` section 2.0: not evaluated, never a pass).
+DIGEST_NOT_EVALUATED = "not evaluated: no digest in the deploy result"
+
+
 def component_digest_checks(
     results: Sequence[Mapping[str, object]], *, dry_run: bool
 ) -> list[CheckVerdict]:
-    """Emit schema-safe ``digest:<service>:<repo>`` verdicts inside ``StageRecord.checks``."""
+    """Emit schema-safe ``digest:<service>:<repo>`` verdicts inside ``StageRecord.checks``.
+
+    Each image repository of a unit that a successful deploy command names gets one check:
+    green with a ``sha256:`` digest, red with another value, and skipped (not evaluated)
+    when the deploy result carries no digest for it.
+    """
     if dry_run:
         return []
     checks: list[CheckVerdict] = []
     seen: set[str] = set()
+    unread: list[str] = []
     for item in results:
         if item.get("returncode") != 0:
             continue
@@ -3365,24 +3376,24 @@ def component_digest_checks(
         ]
         if not services:
             continue
+        repo_to_service: dict[str, str] = {}
+        for svc in services:
+            try:
+                spec = service_spec(svc)
+            except KeyError:
+                continue
+            for repo in getattr(spec, "image_repositories", ()) or ():
+                repo_to_service[str(repo)] = svc
+                unread.append(f"digest:{svc}:{repo}")
         dv2 = _extract_deploy_v2_payload(item)
-        if not isinstance(dv2, Mapping):
-            continue
-        detail = dv2.get("detail") if isinstance(dv2.get("detail"), Mapping) else dv2
+        detail = (
+            (dv2.get("detail") if isinstance(dv2.get("detail"), Mapping) else dv2)
+            if isinstance(dv2, Mapping)
+            else {}
+        )
         digests = detail.get("component_digests")
         if not isinstance(digests, Mapping):
             continue
-        repo_to_service: dict[str, str] = {}
-        if len(services) > 1:
-            from common.deploy.contract import service_spec
-
-            for svc in services:
-                try:
-                    spec = service_spec(svc)
-                except KeyError:
-                    continue
-                for repo in getattr(spec, "image_repositories", ()) or ():
-                    repo_to_service[str(repo)] = svc
         for repo, raw_digest in sorted(digests.items()):
             svc = repo_to_service.get(str(repo), services[0])
             check_name = f"digest:{svc}:{repo}"
@@ -3396,6 +3407,14 @@ def component_digest_checks(
                     bool(_DIGEST_SHA256_RE.fullmatch(digest_s)),
                     digest_s,
                 )
+            )
+    # An image of a deployed unit with no digest in the result is not evaluated, not left
+    # out, so a reader tells an unread digest from a unit that has no image.
+    for check_name in dict.fromkeys(unread):
+        if check_name not in seen:
+            seen.add(check_name)
+            checks.append(
+                CheckVerdict(check_name, False, DIGEST_NOT_EVALUATED, skipped=True)
             )
     return checks
 
