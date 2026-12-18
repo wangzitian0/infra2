@@ -155,7 +155,7 @@ def _canned_stdout(
 def _verify_with_canned_ssh(
     environment: str,
     stdout: str,
-    health_body: dict[str, object] | None = None,
+    health_body: object = None,
     health_error: BaseException | None = None,
     **kwargs: object,
 ) -> tuple[CanaryRealityReport, list[str]]:
@@ -196,13 +196,19 @@ def _verify_with_canned_ssh(
             )
         mock_resp = MagicMock()
         mock_resp.status = 200
-        body = dict(
-            {"ok": True, "sdk_version": default_sdk}
-            if health_body is None
-            else health_body
-        )
-        # As the Canary route answers: `status` follows the verdict that `ok` gives.
-        body.setdefault("status", "healthy" if body.get("ok") is True else "unhealthy")
+        body: object = health_body
+        if not isinstance(health_body, (dict, type(None))):
+            pass  # served as given: JSON that is not an object
+        else:
+            body = dict(
+                {"ok": True, "sdk_version": default_sdk}
+                if health_body is None
+                else health_body
+            )
+            # As the Canary route answers: `status` follows the verdict that `ok` gives.
+            body.setdefault(
+                "status", "healthy" if body.get("ok") is True else "unhealthy"
+            )
         mock_resp.read.return_value = json.dumps(body).encode()
         mock_resp.__enter__.return_value = mock_resp
         mock_url.return_value = mock_resp
@@ -1984,6 +1990,9 @@ def test_fallback_order_when_no_version_is_observed(
             None,
             "checks not ok: redis",
         ),
+        # JSON that is not an object stays a red reason, not a crash.
+        ([{"status": "healthy"}], None, "body is not a JSON object"),
+        ("healthy", None, "body is not a JSON object"),
         (
             {"ok": True, "version": "v1.2.3", "git_sha": "oldsha99"},
             None,

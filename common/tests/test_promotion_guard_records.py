@@ -567,6 +567,10 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
         (200, json.dumps({"status": "healthy"})),
         (200, json.dumps({"status": "healthy", "checks": {}})),
         (200, json.dumps({**sdk_healthy, "checks": {"redis": {"ok": False}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": {"detail": ""}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": {"ok": None}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": "ok"}})),
+        (200, json.dumps([sdk_healthy])),
         # HTTP 200 says only that the process answers: the body status is the verdict.
         (200, json.dumps({**healthy, "status": "degraded"})),
         (200, json.dumps({**sdk_healthy, "status": "degraded"})),
