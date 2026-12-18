@@ -17,7 +17,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -918,11 +918,12 @@ def execute_app_hook_slot(
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
     service_id: str = "",
     commit_sha: str = "",
+    only: Collection[str] = (),
 ) -> HookRunResult:
     """Load (if needed) and execute one verification hook slot via ``infra2_sdk.delivery``.
 
     ``service_id`` is the service key of the deploy; each hook row gets it as
-    ``INFRA_SERVICE_ID``.
+    ``INFRA_SERVICE_ID``. ``only`` runs those checks of the cell (``run_cell``).
     """
     cleaned_url = app_url.strip()
     augmented_manifest, effective_ambient = hook_env_for_slot(
@@ -953,6 +954,7 @@ def execute_app_hook_slot(
         stall_timeout_seconds=stall_timeout_seconds,
         service_id=service_id,
         commit_sha=commit_sha,
+        only=only,
     )
 
 

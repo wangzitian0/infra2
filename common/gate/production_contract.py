@@ -54,7 +54,11 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
     (
         "ops-checks.yml",
         "scheduled-app-audit",
-    ): "scheduled App runtime audits and Canary staging reality checks (#1493, #1877)",
+    ): "one segment of the scheduled App runtime audits: read-only health checks against staging (#1493, #2545)",
+    (
+        "ops-checks.yml",
+        "scheduled-app-audit-report",
+    ): "merges the scheduled App audit segments, runs the Canary staging reality check and pages (#1877, #2545)",
     (
         "reconcile-iac-inputs.yml",
         "sync-inputs",
@@ -120,8 +124,9 @@ UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
     ("ops-checks.yml", "audit"): (
         frozenset({"DOKPLOY_API_KEY", "INFRA2_HOOKS_READ_TOKEN"}) | _ALERT_SECRETS
     ),
-    ("ops-checks.yml", "scheduled-app-audit"): (
-        _ALERT_SECRETS | _WATCHDOG_SSH_SECRETS | _TA_HOOK_SECRETS
+    ("ops-checks.yml", "scheduled-app-audit"): _TA_HOOK_SECRETS,
+    ("ops-checks.yml", "scheduled-app-audit-report"): (
+        _ALERT_SECRETS | _WATCHDOG_SSH_SECRETS
     ),
     ("ops-checks.yml", "preview-leak-check"): (
         frozenset({"DOKPLOY_API_KEY", "PREVIEW_LEAK_GH_TOKEN"}) | _OOB_ALERT_SECRETS
