@@ -895,3 +895,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m common.observability.page_dedup resolve --no-feishu --job e2e-regressions-smoke --label "生产 e2e 冒烟"
+
+  # The last job of the run: it asks the delivery ledger to harvest this run (#2517). The run
+  # that is still open is read by the harvest after it has ended (input `run_id`). The step
+  # never changes the verdict of the run: the ledger reports and no gate reads it. A dispatch
+  # that the run makes with its own token starts a run (GitHub: `workflow_dispatch` is the one
+  # event of GITHUB_TOKEN that does), where a `workflow_run` trigger did not (Preview checks
+  # 50247424404 and 50249642843). The token of this job can only dispatch and read workflows.
+  ledger:
+    name: ledger (ask for a harvest of this run)
+    needs: [audit, scheduled-app-audit, preview-leak-check, host-hygiene-schedule, facet-reconcile, vault-self-refresh-audit, secrets-reconcile, e2e-regressions-smoke]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the delivery ledger
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"

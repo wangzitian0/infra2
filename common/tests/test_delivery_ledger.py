@@ -7,8 +7,6 @@ answers of the GitHub API on 2026-12-17, cut to the fields that the ledger reads
 
 from __future__ import annotations
 
-import fnmatch
-import inspect
 import io
 import json
 import subprocess
@@ -721,22 +719,6 @@ def test_the_ledger_has_one_writer() -> None:
     assert "delivery-ledger-${{ github.run_id }}" in train
 
 
-def test_the_workflows_of_the_ledger_start_by_events_that_the_harvest_job_accepts() -> (
-    None
-):
-    """The job ``if`` of ``delivery-ledger.yml`` accepts the runs that a push, the clock or a
-    dispatch started. A workflow of ``WORKFLOWS`` with another trigger (a pull request, a
-    comment) would end with a run that the job skips, and a skipped run still takes the
-    concurrency slot of a pending harvest. This fails first, so the filter is judged then."""
-    workflows = ROOT / ".github" / "workflows"
-    accepted = {"push", "schedule", "workflow_dispatch"}
-    for name in dl.WORKFLOWS:
-        document = yaml.safe_load((workflows / name).read_text())
-        # An unquoted ``on:`` is the boolean key ``True`` for YAML 1.1.
-        triggers = document["on"] if "on" in document else document[True]
-        assert triggers and set(triggers) <= accepted, (name, sorted(triggers))
-
-
 def _run_harvest_step(
     tmp_path: Path, outputs: list[tuple[int, str]]
 ) -> tuple[int, list[str]]:
@@ -785,11 +767,23 @@ def _run_harvest_step(
 SUMMARY = "delivery ledger: {new} new run attempts, 0 skipped, {left} left, 353 API calls, tip abc"
 
 
-def test_the_summary_line_that_the_harvest_step_reads_is_the_one_the_command_prints() -> (
-    None
-):
-    """The step finds ``N left,`` in the last line of ``python -m tools.delivery_ledger``."""
-    assert ", {found.left} left," in inspect.getsource(dl.main)
+def test_the_step_reads_the_attempts_left_from_the_real_summary_line(
+    tmp_path: Path,
+    checkout: Path,
+    api: Github,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The line is printed by ``dl.main``, one attempt of two at a time: the step finds
+    ``1 left`` in it and runs a second round, and finds ``0 left`` in the second and stops."""
+    command = ["--checkout", str(checkout), "--window-days", "36500", "--dry-run"]
+    assert dl.main([*command, "--max-attempts", "1"]) == 0
+    first = capsys.readouterr().out.strip().splitlines()[-1]
+    assert ", 1 left," in first
+    assert dl.main(command) == 0
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert ", 0 left," in last
+    code, calls = _run_harvest_step(tmp_path, [(0, first), (0, last)])
+    assert code == 0 and len(calls) == 2
 
 
 def test_the_harvest_step_runs_again_while_attempts_are_left(tmp_path: Path) -> None:
@@ -805,13 +799,15 @@ def test_the_harvest_step_runs_again_while_attempts_are_left(tmp_path: Path) -> 
     assert code == 0 and len(calls) == 2
 
 
-def test_the_harvest_step_stops_at_four_rounds_and_succeeds_with_attempts_left(
+def test_the_harvest_step_stops_at_two_rounds_and_succeeds_with_attempts_left(
     tmp_path: Path,
 ) -> None:
+    """Two rounds are about 700 of the 1,000 requests an hour of the token (353 calls for 100
+    attempts, run 50247792450); a larger backlog waits for the next dispatch, with a warning."""
     code, calls = _run_harvest_step(
         tmp_path, [(0, SUMMARY.format(new=100, left=900))] * 5
     )
-    assert code == 0 and len(calls) == 4
+    assert code == 0 and len(calls) == 2
 
 
 def test_the_harvest_step_retries_a_failed_round_three_times_and_then_fails(
@@ -838,60 +834,20 @@ def test_a_change_of_the_ledger_redeploys_no_service() -> None:
     assert match_changed_services(paths) == set()
 
 
-def test_the_ledger_workflow_follows_the_runs_that_write_stage_records_on_main_only() -> (
-    None
-):
-    """A run that writes stage records ends on ``main``: the ledger holds its attempts within
-    minutes (#2517). The trigger names the workflows by the ``name`` of their files, so a rename
-    of one must fail here and not turn the trigger off. There is no schedule. The job holds a
-    bot token, runs on ``main`` only and never runs the code of the run that ended."""
+def test_the_ledger_workflow_is_dispatched_and_runs_on_main_only() -> None:
+    """The last job of each run that writes stage records dispatches the ledger with its run
+    id (#2517). The trigger is ``workflow_dispatch`` only: ``workflow_run`` started no run for
+    the Preview checks 50247424404 and 50249642843, and there is no schedule. The job holds a
+    bot token, runs on ``main`` only, and puts nothing of its input into a script."""
     workflows = ROOT / ".github" / "workflows"
-    ledger = yaml.safe_load((workflows / "delivery-ledger.yml").read_text())
-    files = {f: yaml.safe_load((workflows / f).read_text()) for f in dl.WORKFLOWS}
-    names = [files[f]["name"] for f in dl.WORKFLOWS]
-
-    triggers = ledger["on"]
-    assert set(triggers) == {"workflow_run", "workflow_dispatch"}
-    # No `branches` filter: it matches the head branch of the run that ended, and a Staging train
-    # started by a tag push has the tag there (run 50229589949: head_branch v4.10.44).
-    assert set(triggers["workflow_run"]) == {"workflows", "types"}
-    assert triggers["workflow_run"]["types"] == ["completed"]
-    assert len(set(names)) == len(dl.WORKFLOWS) == 3
-
-    # The API names a run by the `run-name` of its file when it has one, else by its `name`
-    # (runs 50249642843 and 50238858968). Each name that a run can have, rendered here by hand,
-    # must be matched by a pattern, and no pattern may be left without a run that it matches.
-    patterns = triggers["workflow_run"]["workflows"]
-    rendered = {
-        "deploy.yml": [
-            "Deploy (deploy_v2)",
-            "Preview check truealpha/app 8bca648bd4464c70bd2c10dda1f77c84ed76dad7",
-        ],
-        "reconcile-iac-inputs.yml": [
-            "Reconcile IaC Inputs (staging main)",
-            "Reconcile IaC Inputs (PROD v4.10.44)",
-            "Reconcile IaC Inputs (staging v4.10.44)",
-        ],
-        "ops-checks.yml": ["Ops Checks"],
-    }
-    assert set(rendered) == set(dl.WORKFLOWS)
-    for file, run_names in rendered.items():
-        for run_name in run_names:
-            assert any(fnmatch.fnmatchcase(run_name, p) for p in patterns), run_name
-        # Each file still builds the names above: a new `run-name` form fails here.
-        run_name_text = files[file].get("run-name", "")
-        assert ("Preview check " in run_name_text) == (file == "deploy.yml"), file
-        assert ("Reconcile IaC Inputs (" in run_name_text) == (
-            file == "reconcile-iac-inputs.yml"
-        ), file
-        assert (file == "ops-checks.yml") == ("run-name" not in files[file]), file
-    all_names = [name for run_names in rendered.values() for name in run_names]
-    for pattern in patterns:
-        assert any(fnmatch.fnmatchcase(name, pattern) for name in all_names), pattern
-    # A pattern that is not these (the delivery ledger itself, a CI run) matches no workflow
-    # of the repository that writes no stage record.
-    assert not any(
-        fnmatch.fnmatchcase("Delivery ledger (workflow_run)", p) for p in patterns
+    text = (workflows / "delivery-ledger.yml").read_text()
+    ledger = yaml.safe_load(text)
+    assert "workflow_run" not in text.replace("`workflow_run`", "")
+    assert set(ledger["on"]) == {"workflow_dispatch"}
+    inputs = ledger["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"run_id"}
+    assert (
+        inputs["run_id"]["type"] == "string" and inputs["run_id"]["required"] is False
     )
 
     assert ledger["permissions"] == {"contents": "read", "actions": "read"}
@@ -902,32 +858,129 @@ def test_the_ledger_workflow_follows_the_runs_that_write_stage_records_on_main_o
     }
     assert set(ledger["jobs"]) == {"harvest"}
     job = ledger["jobs"]["harvest"]
-    # A dispatch from another ref would run that ref's code with the bot token; a run that
-    # ended must belong to this repository and come from a push, the clock or a dispatch.
-    assert job["if"] == (
-        "${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || "
-        "(github.event.workflow_run.head_repository.full_name == github.repository && "
-        'contains(fromJSON(\'["push","schedule","workflow_dispatch"]\'), '
-        "github.event.workflow_run.event))) }}"
-    )
-    assert "permissions" not in job and "environment" not in job
+    # A dispatch from another ref would run that ref's code with the bot token.
+    assert job["if"] == "${{ github.ref == 'refs/heads/main' }}"
+    assert "permissions" not in job and "environment" not in job and "needs" not in job
 
-    checkout, *steps = job["steps"]
-    # The default branch, the bot token and nothing taken from the run that ended.
+    checkout, setup, wait, harvest = job["steps"]
+    # The default branch and the bot token.
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {
         "filter": "blob:none",
         "token": "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}",
     }
-    for step in job["steps"]:
-        assert "workflow_run" not in json.dumps(step), step
-        assert "head_ref" not in json.dumps(step), step
     # The harvest imports the standard library only: no action that installs dependencies.
-    assert all(
-        step.get("uses", "").split("@")[0] in {"actions/setup-python"}
-        for step in steps
-        if "uses" in step
+    assert setup["uses"].startswith("actions/setup-python@")
+    # The input reaches the shell through the environment and is checked there; no step puts
+    # an expression into its script.
+    assert wait["if"] == "${{ inputs.run_id != '' }}"
+    assert wait["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "RUN_ID": "${{ inputs.run_id }}",
+    }
+    assert harvest["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+    for step in (wait, harvest):
+        assert "${{" not in step["run"], step["name"]
+    assert "python -m tools.delivery_ledger" in harvest["run"]
+
+
+def _run_wait_step(
+    tmp_path: Path, run_id: str, statuses: list[str]
+) -> tuple[int, list[str]]:
+    """Run the ``run`` text of the wait step with a stub ``gh`` that answers from ``statuses``
+    ("fail" is a failed call) in turn and a stub ``sleep``; return the exit code and the calls."""
+    ledger = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "delivery-ledger.yml").read_text()
     )
-    runs = [step["run"] for step in steps if "run" in step]
-    assert len(runs) == 1 and "python -m tools.delivery_ledger" in runs[0]
-    assert job["steps"][-1]["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+    wait = next(
+        step
+        for step in ledger["jobs"]["harvest"]["steps"]
+        if step.get("name") == "Wait for the run that asked"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    (tmp_path / "answers").write_text("\n".join(statuses) + "\n")
+    (bin_dir / "gh").write_text(
+        "#!/bin/bash\n"
+        f'echo "$@" >> "{tmp_path}/calls"\n'
+        f'n=$(cat "{tmp_path}/n" 2>/dev/null || echo 0); echo $((n + 1)) > "{tmp_path}/n"\n'
+        f'answer=$(sed -n "$((n + 1))p" "{tmp_path}/answers")\n'
+        '[[ "$answer" == fail ]] && exit 1\n'
+        'echo "${answer:-in_progress}"\n'
+    )
+    (bin_dir / "sleep").write_text("#!/bin/bash\nexit 0\n")
+    for path in bin_dir.iterdir():
+        path.chmod(0o755)
+    done = subprocess.run(
+        ["/bin/bash", "-e", "-c", wait["run"]],
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "GITHUB_REPOSITORY": "wangzitian0/infra2",
+            "GH_TOKEN": "x",
+            "RUN_ID": run_id,
+        },
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    calls = (
+        (tmp_path / "calls").read_text().splitlines()
+        if (tmp_path / "calls").exists()
+        else []
+    )
+    return done.returncode, calls
+
+
+def test_the_wait_step_waits_for_the_run_that_asked_and_takes_only_a_run_id(
+    tmp_path: Path,
+) -> None:
+    code, calls = _run_wait_step(
+        tmp_path / "ends", "50249642843", ["in_progress", "fail", "completed"]
+    )
+    assert code == 0 and len(calls) == 3
+    assert all("actions/runs/50249642843" in call for call in calls)
+    # A run that does not end in 30 tries lets the harvest go on with what has ended.
+    code, calls = _run_wait_step(tmp_path / "never", "1", ["in_progress"] * 40)
+    assert code == 0 and len(calls) == 30
+    # Anything that is not a run id stops the job before `gh` is called.
+    for number, bad in enumerate(("1; echo x", "$(id)", "abc", "1 2", "-1", "")):
+        code, calls = _run_wait_step(tmp_path / f"bad{number}", bad, [])
+        assert code == 1 and calls == [], bad
+
+
+def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches_the_ledger() -> (
+    None
+):
+    """``ledger`` is the last job of the three files of ``WORKFLOWS``: it needs every other
+    job, runs whatever they ended with, and its step never changes the verdict of the run. It is
+    the one job whose token can dispatch (``actions: write``): a job that deploys or holds a
+    secret never gets it. The step is the same text in the three files."""
+    workflows = ROOT / ".github" / "workflows"
+    step = {
+        "name": "Dispatch the delivery ledger",
+        "continue-on-error": True,
+        "env": {"GH_TOKEN": "${{ github.token }}"},
+        "run": (
+            'gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" '
+            '--ref main -f run_id="$GITHUB_RUN_ID"'
+        ),
+    }
+    for file in dl.WORKFLOWS:
+        text = (workflows / file).read_text()
+        document = yaml.safe_load(text)
+        jobs = document["jobs"]
+        job = jobs["ledger"]
+        others = [name for name in jobs if name != "ledger"]
+        assert len(job["needs"]) == len(set(job["needs"]))
+        assert set(job["needs"]) == set(others), file
+        assert job["if"] == "${{ always() }}", file
+        assert job["permissions"] == {"actions": "write"}, file
+        assert "environment" not in job and "secrets." not in json.dumps(job), file
+        assert job["steps"] == [step], file
+        # Nothing else of the file can dispatch or names the ledger.
+        assert text.count("delivery-ledger.yml") == 1, file
+        assert (document.get("permissions") or {}).get("actions") != "write", file
+        for name in others:
+            granted = jobs[name].get("permissions") or {}
+            assert granted.get("actions") != "write", (file, name)

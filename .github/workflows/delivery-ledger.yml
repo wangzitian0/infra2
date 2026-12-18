@@ -1,40 +1,35 @@
 name: Delivery ledger
-run-name: Delivery ledger (${{ github.event_name }})
+run-name: Delivery ledger (${{ inputs.run_id || 'manual' }})
 
 # Adds the finished run attempts to the branch `delivery-ledger` (common/delivery/ledger.py,
-# #2518), and is the only writer of that branch (#2517). It runs when a run of a workflow that
-# writes stage records ends (`common.delivery.ledger.WORKFLOWS`: Preview, the train for Staging
-# and Production, the daily ops checks), so that the verdict of a commit is on the branch within
-# minutes; a manual run replays it. There is no schedule: one harvest reads every
-# finished attempt of the last `WINDOW_DAYS` days that the branch lacks (`harvest()` lists the
-# runs of the three workflows and skips the entries that `present` holds), so an event that
-# GitHub drops loses nothing that the next harvest does not take. The ledger reports and no
-# gate reads it, so a red run leaves the ledger behind and changes nothing else.
+# #2518), and is the only writer of that branch (#2517). The last job of each workflow that
+# writes stage records (`common.delivery.ledger.WORKFLOWS`: Preview, the train for Staging and
+# Production, the daily ops checks) dispatches this workflow with its own run id; the
+# harvest waits for that run to end and then reads it. A manual run without a number replays
+# the harvest. There is no schedule: one harvest reads every finished attempt of the last
+# `WINDOW_DAYS` days that the branch lacks (`harvest()` lists the runs of the three workflows and
+# skips the entries that `present` holds), so a dispatch that is lost or replaced by a newer one
+# loses nothing that the next harvest does not take. The ledger reports and no gate reads it, so a
+# red run leaves the ledger behind and changes nothing else.
 #
-# A workflow_run job runs the code of `main`, never the code of the run that ended: it checks
-# out the default branch and reads that run only through the API. The job runs on `main`
-# only, so a manual dispatch from another ref never pushes with the bot token. The job has no
-# `needs`, no environment and no deploy step; its one push, with the release bot token of the
-# checkout, is to the branch `delivery-ledger`, also when the run that ended was a production run.
+# Why a dispatch and no `workflow_run`: the Preview checks 50247424404 and 50249642843 ended on
+# `main` and started no run through `workflow_run` (2026-12-18). Preview checks are dispatched
+# with the token of a workflow, and GitHub starts no run from an event of that token, except
+# `workflow_dispatch` and `repository_dispatch`.
+#
+# The job runs the code of `main` only, so a dispatch from another ref never pushes with the bot
+# token. It has no `needs`, no environment and no deploy step; its one push, with the release bot
+# token of the checkout, is to the branch `delivery-ledger`. The run id is read from the
+# environment only, never put into a script.
 
 "on":
-  workflow_run:
-    # The three files of `common.delivery.ledger.WORKFLOWS`, by the name of the run as the API
-    # reports it: the `run-name` of a file when it has one (a Preview check is "Preview check
-    # <service> <ref>", a train run is "Reconcile IaC Inputs (<stage> <ref>)"), else its `name`.
-    # Measured on 2026-12-18: the Preview checks 50247424404 and 50249642843 ended on `main`,
-    # and the trigger `workflows: ["Deploy (deploy_v2)"]` of #2550 started no run, while the
-    # run `name` field of both held the `run-name`. The patterns hold both forms until a
-    # run of each file shows which one GitHub matches; a test renders each form.
-    workflows:
-      - "Deploy (deploy_v2)"
-      - "Preview check *"
-      - "Reconcile IaC Inputs*"
-      - "Ops Checks"
-    types: [completed]
-    # No `branches` filter: it matches the head branch of the run that ended, and a Staging train
-    # that a tag push starts has the tag there. The job `if` limits the runs that count.
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id to wait for before the harvest (empty: harvest at once)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -49,14 +44,8 @@ concurrency:
 jobs:
   harvest:
     name: harvest (finished run attempts)
-    # A workflow_run starts on the default branch whatever the branch of the run that ended; a
-    # dispatch from another ref would run that ref's code with the bot token. The run that ended
-    # belongs to this repository (not a fork) and came from a push, the clock or a dispatch:
-    # the events of the three workflows today (a test pins that none has another).
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.head_repository.full_name == github.repository &&
-      contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event))) }}
+    # A dispatch from another ref would run that ref's code with the bot token.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -75,11 +64,28 @@ jobs:
         with:
           python-version-file: .python-version
 
+      # The run that dispatches this one is still open: it ends seconds later, after its last job.
+      # Its id goes through the environment, and is checked, before it is used.
+      - name: Wait for the run that asked
+        if: ${{ inputs.run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::run_id is not a run id"; exit 1; }
+          for _ in $(seq 1 30); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status) || status=unknown
+            [[ "$status" == completed ]] && exit 0
+            sleep 10
+          done
+          echo "::warning::run $RUN_ID has not ended after 5 minutes; the harvest takes what has ended"
+
       # A push that another harvest won is refused (the push is never forced): read the
       # branch again and build the same entries. Exit 1 is an attempt that could not be read.
-      # One harvest builds at most 100 attempts (`MAX_ATTEMPTS`); with no schedule, the rest
-      # must not wait for the next event, so a harvest that reports attempts left runs again
-      # (a backlog of 170 attempts, measured on 2026-12-18, needs two rounds).
+      # One harvest builds at most 100 attempts (`MAX_ATTEMPTS`, about 353 API calls measured in
+      # run 50247792450). With no schedule, a harvest that reports attempts left runs once more,
+      # and no further: two rounds are about 700 of the 1,000 requests an hour of the token, and a
+      # larger backlog waits for the next dispatch. Three failed rounds fail the step.
       - name: Harvest the delivery ledger
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -87,7 +93,8 @@ jobs:
           set -uo pipefail
           out="$RUNNER_TEMP/ledger.out"
           failed=0
-          for round in 1 2 3 4; do
+          drained=0
+          for round in 1 2 3; do
             git fetch --no-tags --quiet origin +refs/heads/delivery-ledger:refs/remotes/origin/delivery-ledger || true
             rc=0
             python -m tools.delivery_ledger > "$out" 2>&1 || rc=$?
@@ -95,11 +102,15 @@ jobs:
             if [[ "$rc" -eq 0 ]]; then
               left=$(sed -n 's/.*, \([0-9][0-9]*\) left,.*/\1/p' "$out" | tail -1)
               [[ "${left:-0}" -eq 0 ]] && exit 0
-              echo "delivery ledger: $left attempts left after round $round of 4"
+              drained=$((drained + 1))
+              if [[ "$drained" -ge 2 ]]; then
+                echo "::warning::delivery ledger: $left attempts left; the next dispatch takes them"
+                exit 0
+              fi
               continue
             fi
             failed=$((failed + 1))
-            echo "::warning::delivery ledger: round $round of 4 ended with exit $rc"
+            echo "::warning::delivery ledger: round $round of 3 ended with exit $rc"
             [[ "$failed" -ge 3 ]] && exit "$rc"
             sleep 10
           done

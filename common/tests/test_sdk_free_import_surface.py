@@ -81,6 +81,11 @@ _IMPORTS_MODULE = re.compile(
 )
 
 
+_ONLY_DISPATCHES_A_WORKFLOW = re.compile(
+    r"\s*gh workflow run (?:(?!\$\()[^\n;&|`])*\n?"
+)
+
+
 def _sdk_free_job_modules(workflow: dict) -> dict[str, set[str]]:
     jobs: dict[str, set[str]] = {}
     for name, job in (workflow.get("jobs") or {}).items():
@@ -104,6 +109,10 @@ def _sdk_free_job_modules(workflow: dict) -> dict[str, set[str]]:
             for snippet in _embedded_python(run):
                 modules.update(m["module"] for m in _IMPORTS_MODULE.finditer(snippet))
         if job.get("if") is False and not modules:
+            continue
+        # The `ledger` job of a workflow only dispatches another workflow with `gh`: it runs
+        # no Python and has no import to cover. Any other job without an SDK install is kept.
+        if runs and all(_ONLY_DISPATCHES_A_WORKFLOW.fullmatch(run) for run in runs):
             continue
         jobs[name] = modules
     return jobs
@@ -135,6 +144,12 @@ jobs:
     if: false
     steps:
       - run: python -m tools.theta
+  no_python:
+    steps:
+      - run: gh workflow run delivery-ledger.yml --ref main
+  script_without_python_text:
+    steps:
+      - run: bash scripts/ci/something.sh
   with_the_sdk:
     steps:
       - run: |
@@ -156,6 +171,8 @@ jobs:
             "tools.epsilon",
         },
         "disabled_with_python": {"tools.theta"},
+        # A job without an SDK install stays in the list when it is not a dispatch only.
+        "script_without_python_text": set(),
     }
 
 
