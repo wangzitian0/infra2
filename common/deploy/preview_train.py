@@ -14,7 +14,9 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 
 The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
 tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
-commit and the tip ride the check of the tip. Of the Apps, it takes the App that waits
+commit and the tip ride the check of the tip. A release commit rides no other check: ``plan``
+takes the newest ``vX.Y.Z`` commit with no record first, also when a newer commit has one,
+because a release pin is judged by the record of its own commit. Of the Apps, it takes the App that waits
 longest: since its oldest commit after its newest checked commit. It skips a commit while its
 App CI runs, because its image can be missing. Each check uploads a start marker before its
 checkout. A
@@ -187,20 +189,31 @@ def candidates(
     """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
     ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
-    asked from the newest commit down and stops at the first ``True``."""
+    asked from the newest commit down and stops at the first ``True``. The newest release
+    commit is asked too when it is older than that commit: a release is judged by its own
+    record (``stage_record_reader.read_preview_ancestor_record``), so it rides no other check."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
             (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
         )
         pending = rows[:last] if last is not None else rows
-        if pending:
-            tagged = release_shas.get(service) if release_shas else None
-            picked_row = next(
-                (row for row in pending if tagged and str(row["sha"]) in tagged),
-                pending[0],
+        tagged = (release_shas.get(service) if release_shas else None) or ()
+        picked_row = next((row for row in pending if str(row["sha"]) in tagged), None)
+        oldest = pending[-1] if pending else None
+        if picked_row is None and last is not None:
+            release = next(
+                (row for row in rows[last:] if str(row["sha"]) in tagged), None
             )
-            oldest = pending[-1]
+            if (
+                release is not None
+                and release is not rows[last]
+                and not recorded(str(release["sha"]))
+            ):
+                picked_row = oldest = release
+        if picked_row is None and pending:
+            picked_row = pending[0]
+        if picked_row is not None and oldest is not None:
             found.append(
                 Candidate(
                     service,

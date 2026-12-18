@@ -527,7 +527,11 @@ def read_preview_ancestor_record(
     artifacts_cache: list[dict[str, Any]] | None = None,
     opener: Opener = open_url,
 ) -> Reading:
-    """Verify ``preview.runtime`` on ``target_sha`` or its earliest tested descendant on ``app_repo`` main."""
+    """Verify ``preview.runtime`` by the record of ``target_sha`` itself, an ancestor of ``app_repo`` main.
+
+    The record of another commit says nothing about ``target_sha``: a release ships the image of
+    its own commit, and a later commit can break or repair what that image does. With no record of
+    its own the commit has no verdict yet, and ``preview_train.candidates`` takes it next."""
     label = f"{env} sha:{target_sha} {phase}"
     skipped: list[str] = []
     try:
@@ -536,30 +540,20 @@ def read_preview_ancestor_record(
         )
         status = str(compare.get("status") or "")
         merge_base = str((compare.get("merge_base_commit") or {}).get("sha") or "")
-        if status == "identical":
-            chain = [target_sha]
-        elif status == "ahead" and merge_base == target_sha:
-            commits = [
-                str(c.get("sha") or "")
-                for c in (compare.get("commits") or ())
-                if isinstance(c, Mapping) and c.get("sha")
-            ]
-            chain = list(dict.fromkeys([target_sha, *commits]))
-        else:
+        if not (
+            status == "identical" or (status == "ahead" and merge_base == target_sha)
+        ):
             return Reading(
                 EXIT_REFUSED,
                 f"{label}: commit {target_sha[:12]} is not an ancestor of {app_repo} "
                 f"main (compare status {status!r})",
             )
 
-        wanted_names = {f"{PREFIX}{env}-{phase}-sha-{s}" for s in chain}
+        name = f"{PREFIX}{env}-{phase}-sha-{target_sha}"
         pool: list[dict[str, Any]]
         if artifacts_cache:
             pool = artifacts_cache
-            if (
-                not any(a.get("name") in wanted_names for a in pool)
-                and len(pool) == 100
-            ):
+            if not any(a.get("name") == name for a in pool) and len(pool) == 100:
                 page2 = get_json(
                     f"/repos/{infra_repo}/actions/artifacts?per_page=100&page=2",
                     token,
@@ -579,7 +573,7 @@ def read_preview_ancestor_record(
                 AGENT,
             )
             pool = [a for a in page1.get("artifacts", ()) if isinstance(a, dict)]
-            if not any(a.get("name") in wanted_names for a in pool) and int(
+            if not any(a.get("name") == name for a in pool) and int(
                 page1.get("total_count") or 0
             ) > len(pool):
                 page2 = get_json(
@@ -594,82 +588,59 @@ def read_preview_ancestor_record(
             if artifacts_cache is not None:
                 artifacts_cache.extend(pool)
 
-        extras: list[dict[str, Any]] = []
-        if not any(a.get("name") in wanted_names for a in pool):
-            extras = list(
-                _artifacts(
-                    infra_repo,
+        matching = [a for a in pool if a.get("name") == name]
+        if not matching:
+            matching = [
+                a
+                for a in _artifacts(infra_repo, token, opener, name, max_pages=1)
+                if a.get("name") == name
+            ]
+        matching.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
+
+        valid: list[dict[str, Any]] = []
+        for artifact in matching:
+            checked = _check_artifact(artifact, infra_repo, token, opener)
+            if isinstance(checked, str):
+                skipped.append(checked)
+                continue
+            record, run = checked
+            if event and run.get("event") != event:
+                skipped.append(f"the run event is {run.get('event')!r}, not {event!r}")
+                continue
+            if on_main:
+                sha = str(run.get("head_sha"))
+                comp_status = get_json(
+                    f"/repos/{infra_repo}/compare/main...{sha}",
                     token,
                     opener,
-                    f"{PREFIX}{env}-{phase}-sha-{target_sha}",
-                    max_pages=1,
-                )
-            )
-
-        by_name: dict[str, list[dict[str, Any]]] = {}
-        for art in [*pool, *extras]:
-            art_name = str(art.get("name") or "")
-            if art_name in wanted_names:
-                by_name.setdefault(art_name, []).append(art)
-
-        for cand_sha in chain:
-            art_name = f"{PREFIX}{env}-{phase}-sha-{cand_sha}"
-            matching = sorted(
-                by_name.get(art_name, ()),
-                key=lambda a: str(a.get("created_at") or ""),
-                reverse=True,
-            )
-            valid: list[dict[str, Any]] = []
-            for artifact in matching:
-                checked = _check_artifact(artifact, infra_repo, token, opener)
-                if isinstance(checked, str):
-                    skipped.append(checked)
-                    continue
-                record, run = checked
-                if event and run.get("event") != event:
-                    skipped.append(
-                        f"the run event is {run.get('event')!r}, not {event!r}"
-                    )
-                    continue
-                if on_main:
-                    sha = str(run.get("head_sha"))
-                    comp_status = get_json(
-                        f"/repos/{infra_repo}/compare/main...{sha}",
-                        token,
-                        opener,
-                        AGENT,
-                    ).get("status")
-                    if comp_status not in ON_MAIN:
-                        return Reading(
-                            EXIT_REFUSED,
-                            f"{label}: commit {sha[:12]} is not on main (compare status {comp_status!r})",
-                        )
-                valid.append(record)
-            if valid:
-                via = (
-                    f" via descendant {cand_sha[:12]}" if cand_sha != target_sha else ""
-                )
-                first = valid[0]
-                checks = first.get("checks") or ()
-                if checks and all(
-                    isinstance(c, dict) and c.get("ok") is True for c in checks
-                ):
+                    AGENT,
+                ).get("status")
+                if comp_status not in ON_MAIN:
                     return Reading(
-                        EXIT_PASS,
-                        f"{label}: pass{via} ({first.get('run_url')})",
-                        first,
+                        EXIT_REFUSED,
+                        f"{label}: commit {sha[:12]} is not on main (compare status {comp_status!r})",
                     )
-                failed = [
-                    str(c.get("name"))
-                    for c in (first.get("checks") or ())
-                    if not isinstance(c, dict) or c.get("ok") is not True
-                ]
+            valid.append(record)
+        if valid:
+            first = valid[0]
+            checks = first.get("checks") or ()
+            if checks and all(
+                isinstance(c, dict) and c.get("ok") is True for c in checks
+            ):
                 return Reading(
-                    EXIT_REFUSED,
-                    f"{label}: failed check {', '.join(failed) or '(no check in the record)'}"
-                    f"{via} ({first.get('run_url')})",
-                    first,
+                    EXIT_PASS, f"{label}: pass ({first.get('run_url')})", first
                 )
+            failed = [
+                str(c.get("name"))
+                for c in checks
+                if not isinstance(c, dict) or c.get("ok") is not True
+            ]
+            return Reading(
+                EXIT_REFUSED,
+                f"{label}: failed check {', '.join(failed) or '(no check in the record)'}"
+                f" ({first.get('run_url')})",
+                first,
+            )
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         return Reading(
             EXIT_UNREADABLE, f"{label}: cannot read ({type(exc).__name__}: {exc})"

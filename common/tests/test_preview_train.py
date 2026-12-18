@@ -497,6 +497,55 @@ def test_candidates_prioritize_unrecorded_release_tag_over_tip() -> None:
     assert picked[0].waiting_since.hour == 10
 
 
+def test_candidates_take_the_newest_release_commit_behind_a_checked_commit() -> None:
+    """A release commit with no record of its own is checked even when a newer commit has one.
+
+    Before, the release b rode the check of c and never got a record: its pin was then
+    judged by the record of c."""
+    commits = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    releases = {"finance_report/app": {"b" * 40, "a" * 40}}
+
+    picked = train.candidates(commits, {"c" * 40}.__contains__, release_shas=releases)
+
+    # b is the newest release; the older release a is superseded and stays unchecked.
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("b", 10)]
+    # With its own record (pass or fail) the release is not taken again.
+    assert (
+        train.candidates(
+            commits, {"c" * 40, "b" * 40}.__contains__, release_shas=releases
+        )
+        == []
+    )
+    # The newest release is the checked commit itself: nothing older is taken.
+    assert (
+        train.candidates(
+            commits,
+            {"c" * 40}.__contains__,
+            release_shas={"finance_report/app": {"c" * 40, "a" * 40}},
+        )
+        == []
+    )
+    # The release goes before a newer unchecked tip d, as a release among the unchecked
+    # commits does; it waits since its own commit. The tip is taken once b has a record.
+    newer = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    picked = train.candidates(newer, {"c" * 40}.__contains__, release_shas=releases)
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("b", 10)]
+    picked = train.candidates(
+        newer, {"c" * 40, "b" * 40}.__contains__, release_shas=releases
+    )
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("d", 12)]
+
+
 def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
     monkeypatch, tmp_path
 ) -> None:

@@ -2431,10 +2431,11 @@ def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwis
     assert capsys.readouterr().out.strip() == "true"
 
 
-def test_read_preview_ancestor_record_walks_earliest_tested_main_descendant() -> None:
-    """#2464: Preview ancestor gate walks [S, *descendants], reuses artifacts cache,
-    accepts an untested S with a passing earliest descendant T1, and refuses S when S failed
-    even if T1 passed."""
+def test_read_preview_ancestor_record_reads_only_the_record_of_the_commit() -> None:
+    """The verdict of a commit comes from its own record, never from a later commit.
+
+    Replay of 2026-12-16: a release commit S had no record, its descendant T1 had a failed
+    one, and two Staging trains refused S "via descendant". S has no verdict in that state."""
     from common.tests.test_stage_records import FakeGitHub, _record
 
     s_sha = "1" * 40
@@ -2490,62 +2491,64 @@ def test_read_preview_ancestor_record_walks_earliest_tested_main_descendant() ->
         ]
         return rec
 
-    # 1. S untested, T1 passing -> EXIT_PASS via descendant T1, 1 artifact call cached
-    gh.add(
-        _preview_rec(t1_sha, run=101, ok=True),
-        run=101,
-        path=".github/workflows/deploy.yml",
-        event="workflow_dispatch",
-        head_branch="main",
-        head_sha="a" * 40,
-    )
+    def read(sha: str, cache: list[dict] | None = None):
+        return stage_records.read_preview_ancestor_record(
+            "o/r",
+            "wangzitian0/finance_report",
+            sha,
+            "tok",
+            artifacts_cache=cache,
+            opener=opener,
+        )
+
+    def add(sha: str, *, run: int, ok: bool, created: str) -> None:
+        gh.add(
+            _preview_rec(sha, run=run, ok=ok),
+            run=run,
+            path=".github/workflows/deploy.yml",
+            event="workflow_dispatch",
+            head_branch="main",
+            head_sha="a" * 40,
+            created=created,
+        )
+
+    # 1. S has no record and T1 failed: S has no verdict. The failure of T1 is not named.
+    add(t1_sha, run=101, ok=False, created="2026-12-16T11:41:49Z")
     cache: list[dict] = []
-    passed = stage_records.read_preview_ancestor_record(
-        "o/r",
-        "wangzitian0/finance_report",
-        s_sha,
-        "tok",
-        artifacts_cache=cache,
-        opener=opener,
-    )
-    assert passed.exit_code == stage_records.EXIT_PASS
-    assert f"via descendant {t1_sha[:12]}" in passed.detail
-    assert len(artifact_calls) == 1
+    unjudged = read(s_sha, cache)
+    assert unjudged.exit_code == stage_records.EXIT_REFUSED
+    assert "no record that counts" in unjudged.detail
+    assert "failed check" not in unjudged.detail and t1_sha[:12] not in unjudged.detail
+    # One listing, then one read by the name of S.
+    assert len(artifact_calls) == 2
 
-    # Reusing cache for T1 itself does not issue another artifact listing request
-    direct = stage_records.read_preview_ancestor_record(
-        "o/r",
-        "wangzitian0/finance_report",
-        t1_sha,
-        "tok",
-        artifacts_cache=cache,
-        opener=opener,
-    )
-    assert direct.ok and "via descendant" not in direct.detail
-    assert len(artifact_calls) == 1
+    # T1 is still judged by its own record, from the cached listing.
+    direct = read(t1_sha, cache)
+    assert direct.exit_code == stage_records.EXIT_REFUSED
+    assert "failed check preview_gate" in direct.detail
+    assert len(artifact_calls) == 2
 
-    # 2. If S itself has a FAILING record, descendant T1 passing does NOT mask S!
-    gh.add(
-        _preview_rec(s_sha, run=100, ok=False),
-        run=100,
-        path=".github/workflows/deploy.yml",
-        event="workflow_dispatch",
-        head_branch="main",
-        head_sha="b" * 40,
-    )
-    cache.clear()
-    refused = stage_records.read_preview_ancestor_record(
-        "o/r",
-        "wangzitian0/finance_report",
-        s_sha,
-        "tok",
-        artifacts_cache=cache,
-        opener=opener,
-    )
+    # 2. S has no record and T1 passed (a newer record): a passing descendant does not pass S.
+    add(t1_sha, run=102, ok=True, created="2026-12-16T12:41:49Z")
+    assert read(t1_sha).ok
+    still_unjudged = read(s_sha)
+    assert still_unjudged.exit_code == stage_records.EXIT_REFUSED
+    assert "no record that counts" in still_unjudged.detail
+
+    # 3. S failed: refused by its own record, whatever T1 says.
+    add(s_sha, run=100, ok=False, created="2026-12-16T12:50:00Z")
+    refused = read(s_sha)
     assert refused.exit_code == stage_records.EXIT_REFUSED
     assert "failed check preview_gate" in refused.detail
 
-    # 3. Off-main commit (diverged) is refused without touching artifacts
+    # 4. S passed (a newer record) and T2 failed: S passes by its own record.
+    add(s_sha, run=103, ok=True, created="2026-12-16T13:00:00Z")
+    add(t2_sha, run=104, ok=False, created="2026-12-16T13:10:00Z")
+    passed = read(s_sha)
+    assert passed.exit_code == stage_records.EXIT_PASS
+    assert passed.record is not None and passed.record["subject"] == f"sha:{s_sha}"
+
+    # 5. Off-main commit (diverged) is refused without touching artifacts
     app_compare_status = "diverged"
     off_main = stage_records.read_preview_ancestor_record(
         "o/r",

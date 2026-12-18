@@ -546,7 +546,7 @@ def check_app_preview_verified(
     artifacts_cache: list[dict[str, Any]] | None = None,
     verdicts: Mapping[str, tuple[bool, str]] | None = None,
 ) -> tuple[bool, str]:
-    """Check that ``target_sha`` or its earliest tested main descendant passed ``preview.runtime`` (#2321, #2464)."""
+    """Check that ``target_sha`` passed ``preview.runtime`` by its own record (#2321, #2464)."""
     sha_label = target_sha[:12] if target_sha else "<unknown>"
     if verdicts is not None:
         entry = verdicts.get(target_sha) or verdicts.get(service)
