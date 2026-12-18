@@ -497,12 +497,19 @@ def _run_teed(argv: Sequence[str], seconds: int) -> tuple[int, str, str]:
     out: list[str] = []
     err: list[str] = []
 
+    returned = threading.Event()
+
     def drain(stream: Any, sink: list[str], echo: bool) -> None:
+        # Keep reading whatever the log does: a reader that stops lets the step fill the
+        # pipe and be killed. After the step returned, nothing is written to the log.
         for line in stream:
             sink.append(line)
-            if echo:
-                sys.stderr.write(line)
-                sys.stderr.flush()
+            if echo and not returned.is_set():
+                try:
+                    sys.stderr.write(line)
+                    sys.stderr.flush()
+                except (OSError, ValueError):
+                    pass
 
     readers = [
         threading.Thread(target=drain, args=(proc.stdout, out, False), daemon=True),
@@ -518,6 +525,7 @@ def _run_teed(argv: Sequence[str], seconds: int) -> tuple[int, str, str]:
         code = 124
     for reader in readers:
         reader.join(timeout=5)
+    returned.set()
     text = "".join(out)
     if code == 124:
         text += f"{chr(10) if text else ''}timed out after {seconds} s"
@@ -547,6 +555,8 @@ def _run(
         except subprocess.TimeoutExpired:
             code, out = 124, f"timed out after {seconds} s"
     print(out, flush=True)
+    if err and not err.endswith("\n"):
+        err += "\n"  # the last line of standard error does not run into the marker line
     return code, err + out, round(time.monotonic() - start, 1)
 
 

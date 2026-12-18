@@ -926,6 +926,65 @@ def test_run_with_stderr_keeps_what_a_step_wrote_when_it_runs_out_of_time(capsys
     assert "deploy_v2 failed: slow" in capsys.readouterr().err
 
 
+def test_run_with_stderr_keeps_a_last_line_without_a_newline_apart_from_the_marker():
+    script = (
+        "import sys, json\n"
+        "sys.stderr.write('deploy_v2 failed: no newline')\n"
+        "print(json.dumps({'detail': {'image_ref': 'abc'}}))\n"
+    )
+    _, out, _ = train._run([sys.executable, "-c", script], 30, with_stderr=True)
+    assert train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    assert train.failure_cause(out) == "no newline"
+
+
+def test_a_broken_log_does_not_stop_the_step_from_being_read(monkeypatch):
+    class Broken:
+        def write(self, _):
+            raise OSError("closed")
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(train.sys, "stderr", Broken())
+    # Many lines: a reader that stopped at the first failed write leaves the pipe (64 KB) full.
+    script = "import sys\nsys.stderr.write(('e' * 99 + '\\n') * 6000)\nprint('done')\n"
+    code, out, _ = train._run([sys.executable, "-c", script], 30, with_stderr=True)
+    assert code == 0 and out.endswith("done\n") and len(out) > 600_000
+
+
+def test_run_with_stderr_kills_a_step_that_runs_out_of_time(tmp_path):
+    pidfile = tmp_path / "step.pid"
+    script = (
+        f"import os, time\nopen({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    code, _, _ = train._run([sys.executable, "-c", script], 2, with_stderr=True)
+    assert code == 124
+    pid = int(pidfile.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_the_gate_step_does_not_read_standard_error(monkeypatch):
+    seen = []
+
+    def fake_run(argv, seconds, **kwargs):
+        seen.append(kwargs)
+        return 0, "{}", 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    train._gate("finance_report/app", "a" * 40, "img", "example.test")
+    assert seen == [{}]
+
+
+def test_a_marker_message_is_scrubbed_and_kept_to_one_line(monkeypatch):
+    monkeypatch.setenv("MY_API_TOKEN", "SECRETVALUE1234567890")
+    marker = json.dumps({"message": "SECRETVALUE1234567890\n" + "m" * 1000})
+    detail = train._deploy_detail(3, marker, "img")
+    assert "SECRETVALUE" not in detail and "\n" not in detail
+    assert len(detail) <= train.CAUSE_CHARS
+
+
 def test_a_secret_is_scrubbed_before_the_cut_and_in_every_source(monkeypatch):
     monkeypatch.setenv("MY_API_TOKEN", "SECRETVALUE1234567890")
     monkeypatch.setenv("DATABASE_URL", "postgres://u:p@h/db")
