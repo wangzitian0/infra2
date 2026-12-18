@@ -146,6 +146,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
         "contract",
         "provenance",
         "public_edge",
+        "origin_reachable",
         "app_pins",
         "observability_dry_run",
     ]
@@ -921,12 +922,13 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
     A production run checks out `main` and deploys an older tag (#2239).
 
     ### Mutation evidence
-    - `check_public_edge` of `pre` with no `after=` fails this test.
+    - `check_public_edge` or `check_origin_reachable` of `pre` with no `after=` fails this test.
     - A `canary_verify` loop that reads the lines of the checkout fails this test.
     """
     lines = _lines()
     asked: list[str] = []
     edge: list[str] = []
+    origin: list[str] = []
     ingress: list[str] = []
 
     def _release_lines(after: str, _root: Path):
@@ -942,6 +944,11 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
     )
     monkeypatch.setattr(
         reconcile,
+        "check_origin_reachable",
+        lambda _env, _root, *, after="": origin.append(after) or "origin",
+    )
+    monkeypatch.setattr(
+        reconcile,
         "check_public_ingress",
         lambda _env, _root, *, after="": ingress.append(after) or "ingress",
     )
@@ -954,6 +961,7 @@ def test_the_train_reads_the_canary_lines_of_the_release_that_it_deploys(
         )
     )
     assert edge == ["v3.1.23"]
+    assert origin == ["v3.1.23"]
     assert ingress == ["v3.1.23"]
     assert asked and set(asked) == {"v3.1.23"}
     assert [c.name for c in operation.checks if "canary_verify" in c.name] == [
