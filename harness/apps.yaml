@@ -38,3 +38,10 @@ apps:
     stores: {postgres: shared, redis: shared}
     images: [infra2-canary-todo]
     release_line: v4.16
+
+  - id: todo_v4_17
+    repository: infra2-sdk
+    path: canary/todo
+    stores: {postgres: shared, redis: shared}
+    images: [infra2-canary-todo]
+    release_line: v4.17

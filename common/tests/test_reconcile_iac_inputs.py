@@ -2198,8 +2198,7 @@ _REAL_FR_HOOKS_MANIFEST_JSON = r"""{
       ],
       "needs": [
         "code",
-        "running_service",
-        "real_llm"
+        "running_service"
       ],
       "writes": true,
       "accepts_scale": false,
