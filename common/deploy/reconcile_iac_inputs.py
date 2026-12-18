@@ -2957,10 +2957,15 @@ def plan_units(plan: ReconcilePlan) -> tuple[str, ...]:
 
 @contextmanager
 def timed_check(checks: list[CheckVerdict], name: str):
-    """Append one check for the block: green when it ends, red (and re-raise) when it raises."""
+    """Append one check for the block: green when it ends, red (and re-raise) when it raises.
+
+    The block may set ``note["detail"]``; a green check carries it, so that its record names
+    what was read (an empty green record cannot tell a probe that read a host from one that read
+    none)."""
     began = time.monotonic()
+    note: dict[str, str] = {}
     try:
-        yield
+        yield note
     except BaseException as exc:
         detail = str(exc) or type(exc).__name__
         checks.append(
@@ -2970,7 +2975,12 @@ def timed_check(checks: list[CheckVerdict], name: str):
         )
         raise
     checks.append(
-        CheckVerdict(name, True, "", seconds=round(time.monotonic() - began, 3))
+        CheckVerdict(
+            name,
+            True,
+            note.get("detail", "")[:300],
+            seconds=round(time.monotonic() - began, 3),
+        )
     )
 
 
@@ -3529,8 +3539,10 @@ def run_pre(
                 check_public_edge(target_env, repo_root, after=args.after)
             # A host that the edge cannot reach is no fault of this release: stop before
             # the deploy spends the tag, and re-run this run when the host is back (#2517).
-            with timed_check(checks, "origin_reachable"):
-                check_origin_reachable(target_env, repo_root, after=args.after)
+            with timed_check(checks, "origin_reachable") as note:
+                note["detail"] = check_origin_reachable(
+                    target_env, repo_root, after=args.after
+                )
         train = plan_train(
             args,
             repo_root,
@@ -3832,7 +3844,9 @@ def check_origin_reachable(
 ) -> str:
     """Raise when the edge cannot reach the host of a Canary line of ``after`` (521, 522, 523).
 
-    The message names the host, not the release: re-run the run when the host answers."""
+    The message names the host, not the release: re-run the run when the host answers. Returns
+    what was read, for the record of the check: one answer per host, or the reason that no host
+    was probed."""
     from common.deploy.origin_ready import probe_origin
 
     env_name = _env_name(target_env)
@@ -3847,6 +3861,8 @@ def check_origin_reachable(
                 "Fix the host, then re-run the failed jobs of this run: the tag is kept."
             )
         details.append(detail)
+    if not details:
+        return "no host probed: no Canary line is in production yet"
     return "; ".join(details)
 
 

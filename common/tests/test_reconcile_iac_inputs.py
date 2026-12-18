@@ -7665,6 +7665,41 @@ def test_origin_reachable_stops_pre_for_a_host_that_the_edge_cannot_reach(
     )
 
 
+def test_origin_reachable_names_the_hosts_it_read_in_the_green_record(
+    monkeypatch,
+) -> None:
+    """A green record that names no host cannot tell a probe that read a host from one that read
+    none (GREEN-WHILE-EMPTY): the verdict carries the answers, or the reason that none was read."""
+    from common.deploy import origin_ready
+
+    monkeypatch.setattr(
+        origin_ready,
+        "probe_origin",
+        lambda host, **_k: (True, f"{host}: GET /api/health answered 200"),
+    )
+    checks: list = []
+    with reconcile.timed_check(checks, "origin_reachable") as note:
+        note["detail"] = reconcile.check_origin_reachable("staging")
+    (verdict,) = checks
+    assert verdict.ok
+    assert all(
+        f"{line.host('staging')}: GET /api/health answered 200" in verdict.detail
+        for line in canary_lines()
+    )
+
+    monkeypatch.setattr(reconcile, "_canary_line_in_production", lambda _line: False)
+    assert (
+        reconcile.check_origin_reachable("prod")
+        == "no host probed: no Canary line is in production yet"
+    )
+
+    # A check that sets no note keeps its record as before.
+    plain: list = []
+    with reconcile.timed_check(plain, "other"):
+        pass
+    assert plain[0].ok and plain[0].detail == ""
+
+
 def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
     monkeypatch, tmp_path
 ) -> None:

@@ -99,7 +99,7 @@ Roles: Standing decisions D1 (Workspace tier). An App declares its checks as `in
 |---|---|
 | Commit SHA and image digest | What runs |
 | App release tag | An App commit that passed `preview.runtime`. **current:** the tag does not require the commit's own passing record |
-| infra2 release tag `vX.Y.Z` | A Staging candidate: one attempt |
+| infra2 release tag `vX.Y.Z` | A Staging candidate: one attempt. A train that stops at `origin_reachable` ran no deploy: the run is re-run, the tag is kept |
 | Marker `staging/vX.Y.Z` (**target**) | The release passed Staging: every unit of its `post` is green |
 | Marker `production/vX.Y.Z` | The release that production must run (`common/deploy/release_markers.py`) |
 

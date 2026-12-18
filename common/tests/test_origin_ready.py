@@ -56,11 +56,14 @@ def test_no_answer_is_the_case_of_the_edge_check_and_passes_here() -> None:
 def test_origin_status_reads_the_status_of_an_http_error_and_the_reason_of_no_answer(
     monkeypatch,
 ) -> None:
+    timeouts: list[float] = []
+
     class Opener:
         def __init__(self, outcome) -> None:
             self.outcome = outcome
 
         def open(self, request, timeout=0):
+            timeouts.append(timeout)
             assert request.full_url == "https://todo.example.test/api/health"
             if isinstance(self.outcome, BaseException):
                 raise self.outcome
@@ -86,3 +89,7 @@ def test_origin_status_reads_the_status_of_an_http_error_and_the_reason_of_no_an
     assert origin_ready.origin_status("todo.example.test") == 521
     assert origin_ready.origin_status("todo.example.test") == "name resolution failed"
     assert origin_ready.origin_status("todo.example.test") == 200
+    # 522 comes after the 19 seconds that the edge waits for the handshake: a shorter timeout
+    # reads "timed out" and passes a host that is off.
+    assert timeouts == [origin_ready.ORIGIN_TIMEOUT_SECONDS] * 3
+    assert origin_ready.ORIGIN_TIMEOUT_SECONDS > 19

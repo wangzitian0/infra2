@@ -9,6 +9,10 @@ This probe asks for ``/api/health`` of a Canary host, which the edge forwards to
 Cloudflare answers 521, 522 or 523 when it cannot reach the origin: the host or the proxy on
 it is down. No application sends these statuses. Any other answer passes, a 5xx of a broken
 Canary included, so a deploy that repairs the Canary is not stopped (#2194).
+
+522 comes only after the TCP handshake of the edge to the origin timed out, which Cloudflare
+documents as 19 seconds. A host that is off, or drops packets, answers 522 and not 521, so the
+timeout of one attempt must be longer than that, or the probe reads "timed out" and passes.
 """
 
 from __future__ import annotations
@@ -18,28 +22,30 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
-from common.core.constants import PUBLIC_PROBE_ATTEMPTS, PUBLIC_PROBE_PAUSE_SECONDS
+from common.core.constants import (
+    APP_HEALTH_PATH,
+    PUBLIC_PROBE_ATTEMPTS,
+    PUBLIC_PROBE_PAUSE_SECONDS,
+)
+from common.observability.canary_verify import _NoRedirectHandler
 
 #: The statuses of Cloudflare for an origin that it cannot reach (web server is down, connection
 #: timed out, origin is unreachable). 524 and 520 are not here: the origin answered or the
 #: reason is not known.
 ORIGIN_DOWN_STATUSES = frozenset({521, 522, 523})
-HEALTH_PATH = "/api/health"
+HEALTH_PATH = APP_HEALTH_PATH
+#: Longer than the 19 seconds that the edge waits for the handshake before it answers 522.
+ORIGIN_TIMEOUT_SECONDS = 25.0
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def origin_status(domain: str, timeout: float = 5.0) -> int | str:
+def origin_status(domain: str, timeout: float = ORIGIN_TIMEOUT_SECONDS) -> int | str:
     """The HTTP status of ``GET /api/health`` on ``domain``, or the reason that there is none."""
     request = urllib.request.Request(
         f"https://{domain}{HEALTH_PATH}",
         headers={"User-Agent": "infra2-origin-ready/1.0"},
     )
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(
+        with urllib.request.build_opener(_NoRedirectHandler()).open(
             request, timeout=timeout
         ) as response:
             return int(response.status)
