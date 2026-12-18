@@ -1,0 +1,34 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-11T13:25:37Z",
+ "head_branch": "main",
+ "head_sha": "ddade85521446a7a4b1b445c9e79a1265d736796",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 182.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T13:22:31Z",
+ "run_id": 48791384982,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48791384982/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T13:22:31Z",
+ "title": "Preview check finance_report/app 495ea9d2ab3e41e3e464959f0477fa28ac2e6138",
+ "workflow": "deploy.yml"
+}

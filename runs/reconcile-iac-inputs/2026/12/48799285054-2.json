@@ -1,0 +1,134 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-11T14:21:37Z",
+ "head_branch": "v4.10.16",
+ "head_sha": "0db8d2291ecc078f61c89994f7ff1e8c6751868e",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 199.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": false,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": null,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": false,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 20.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 5.0,
+ "records": [
+  {
+   "fresh": false,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.311,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.202,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 4.455,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-11T14:09:33Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.16",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48799285054",
+    "schema": 1,
+    "started_at": "2026-12-11T14:09:23Z",
+    "subject": "tag:v4.10.16",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "app:todo_v4_15/app",
+     "app:todo_v4_16/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": false,
+ "run_attempt": 2,
+ "run_created_at": "2026-12-11T14:09:13Z",
+ "run_id": 48799285054,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48799285054/attempts/2",
+ "schema": 1,
+ "started_at": "2026-12-11T14:17:51Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.16)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

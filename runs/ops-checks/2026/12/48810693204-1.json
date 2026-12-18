@@ -1,0 +1,233 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-11T15:48:23Z",
+ "head_branch": "main",
+ "head_sha": "97df8f8156178e811ded8013ccee67d2232e0161",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2208.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 1.9371234050000012,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:core_e2e",
+      "ok": true,
+      "seconds": 65.75134933300001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 7.426768199999998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 70.44399228999998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43] E   assert \"What is my net worth today, and what are my total income and my total expenses this month? Start your answer with three lines in this form: 'Net worth: <amount>', 'Income this month: <amount>', 'Expenses this month: <amount>'. Use the exact amounts.\" is None",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 349.418297801,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": true,
+      "seconds": 340.50191266799993,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 6.874841878999973,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43] run timed out after 1200s (check timeout 1200s)",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 1200.004760372,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.43] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 90.21316868199983,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": true,
+      "seconds": 1.4576125420003336,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 2.557246133999797,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.1]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.6366807960002916,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.1]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 2.2608785339998576,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.59]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 1.707580691000203,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.59] nightly verdict check failed: staging job_run_health: red since 2026-12-11T06:20:00+00:00 (9.5 h ago) \u2014 failed: output_invariants_check (2 of 7 runs failed, 8% to 64% against 6%). 21 jobs, 18 of 265 runs failed in 7 days",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.7337568140001167,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "dispatch",
+    "finished_at": "2026-12-11T15:47:47Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48810693204",
+    "schema": 1,
+    "started_at": "2026-12-11T15:11:50Z",
+    "subject": "sha:97df8f8156178e811ded8013ccee67d2232e0161",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.1"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T15:11:31Z",
+ "run_id": 48810693204,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48810693204/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T15:11:31Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}
