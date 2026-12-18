@@ -396,7 +396,7 @@ _WARNING_MARKERS = (
     "FutureWarning:",
     "warnings.warn(",
 )
-# `FAIL ` starts a failed item of a smoke walk, jest or go test; `FAILED ` one of pytest.
+# `FAIL ` starts a failed item of a smoke walk or a failed file of jest; `FAILED ` a test of pytest.
 _DIAG_PREFIXES = (
     "FAILED ",
     "FAIL ",

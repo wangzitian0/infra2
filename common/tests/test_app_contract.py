@@ -578,7 +578,7 @@ def test_first_diagnostic_line_skips_python_warning_noise() -> None:
 def test_first_diagnostic_line_names_the_failed_route_of_a_smoke_walk() -> None:
     """#2518: the record of a red `walk_tree` said `3 route(s) failed live smoke checks` and
     named no route (single-gate runs 50214890374, 50217391105, 50228440282). The walk prints
-    a `FAIL <what>` line on stdout for each failed route, as jest and go test do."""
+    a `FAIL <what>` line on stdout for each failed route, as jest does for a failed file."""
     from common.deploy.stage_hooks import _first_diagnostic_line
 
     stdout = (
