@@ -1,0 +1,68 @@
+name: Delivery ledger
+run-name: Delivery ledger (${{ github.event_name }})
+
+# Adds the finished run attempts to the branch `delivery-ledger` (common/delivery/ledger.py,
+# #2518). The job `sync-inputs` of reconcile-iac-inputs.yml harvests it every 4 hours; this
+# workflow harvests it when a Preview check ends, so that the verdict of a commit is on the
+# branch within minutes (#2517). The hourly run is the backstop for an event that GitHub
+# drops; a manual run replays it. The ledger reports and no gate reads it, so a red run
+# leaves the ledger behind and changes nothing else.
+#
+# A workflow_run job runs the code of `main`, never the code of the run that ended: it checks
+# out `main` and reads that run only through the API.
+
+"on":
+  workflow_run:
+    workflows: ["Deploy (deploy_v2)"]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # One harvest at a time; a harvest that waits reads every attempt that the one before it left.
+  group: delivery-ledger
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    name: harvest (finished run attempts)
+    # An event of a run on another branch (a gate-only rerun) adds nothing the hourly run
+    # does not add.
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          # The push of the ledger branch uses the credentials of the checkout.
+          token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+
+      - name: Set up the train
+        uses: ./.github/actions/train-setup
+        with:
+          fetch_main: "false"
+
+      # A push that another harvest won is refused (the push is never forced): read the
+      # branch again and build the same entries. Exit 1 is an attempt that could not be read.
+      - name: Harvest the delivery ledger
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            git fetch --no-tags --quiet origin +refs/heads/delivery-ledger:refs/remotes/origin/delivery-ledger || true
+            rc=0
+            python -m tools.delivery_ledger || rc=$?
+            [[ "$rc" -eq 0 ]] && exit 0
+            echo "::warning::delivery ledger: attempt $attempt of 3 ended with exit $rc"
+            sleep 10
+          done
+          exit "$rc"

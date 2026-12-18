@@ -688,3 +688,34 @@ def test_a_change_of_the_ledger_redeploys_no_service() -> None:
     ]
     assert all((ROOT / path).is_file() for path in paths)
     assert match_changed_services(paths) == set()
+
+
+def test_the_ledger_workflow_follows_the_preview_check_and_runs_main_only() -> None:
+    """A Preview check ends: the ledger holds its record within minutes, not at the next
+    harvest of ``sync-inputs`` (#2517). The trigger names the workflow of the check, so a
+    rename of it must fail here and not turn the trigger off. The job holds a bot token and
+    never runs the code of the run that ended."""
+    workflows = ROOT / ".github" / "workflows"
+    ledger = yaml.safe_load((workflows / "delivery-ledger.yml").read_text())
+    deploy = yaml.safe_load((workflows / "deploy.yml").read_text())
+
+    triggers = ledger["on"]
+    assert triggers["workflow_run"] == {
+        "workflows": [deploy["name"]],
+        "types": ["completed"],
+    }
+    # The backstop for an event that GitHub drops, and a manual replay.
+    assert triggers["schedule"] and "workflow_dispatch" in triggers
+
+    assert ledger["permissions"] == {"contents": "read", "actions": "read"}
+    job = ledger["jobs"]["harvest"]
+    assert "workflow_run.head_branch == 'main'" in job["if"]
+    for step in job["steps"]:
+        # No step takes a ref, a repository or a path from the run that ended.
+        assert "workflow_run" not in json.dumps(step), step
+    assert any("tools.delivery_ledger" in step.get("run", "") for step in job["steps"])
+    # One harvest at a time; the next one reads what the one before it left.
+    assert ledger["concurrency"] == {
+        "group": "delivery-ledger",
+        "cancel-in-progress": False,
+    }
