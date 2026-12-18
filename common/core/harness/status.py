@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.client
-import json
 import re
 import subprocess
 import urllib.error
@@ -14,7 +13,6 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from common.core._sdk_wire import sdk_version_from_lock_text
 from common.core.constants import (
@@ -23,6 +21,11 @@ from common.core.constants import (
     PROD_PROMPT_VERIFIED_TAGS,
     _load_app_repo_id_to_service,
     load_app_sdk_locks,
+)
+from common.core.harness.health_route import (
+    HEALTH_TIMEOUT_SECONDS,
+    Fetcher,
+    fetch_json,
 )
 from common.core.harness.prod_queue import ProductionQueue, render_queue_lines
 from common.core.harness.manifest import (
@@ -35,15 +38,6 @@ from common.core.harness.manifest import (
 from common.deploy.train_queue import summarize_queue
 
 Runner = Callable[..., subprocess.CompletedProcess]
-# fetcher(url, timeout) returns the decoded JSON body. It raises OSError when nothing
-# answers and ValueError when the body is not JSON. `fetch_json` is the real one.
-Fetcher = Callable[[str, float], Any]
-HEALTH_TIMEOUT_SECONDS = 8.0
-MAX_BODY_BYTES = 1024 * 1024
-HEALTH_USER_AGENT = (
-    "Mozilla/5.0 (compatible; infra2-harness-status/1.0; "
-    "+https://github.com/wangzitian0/infra2)"
-)
 
 
 @dataclass(frozen=True)
@@ -305,25 +299,6 @@ def workspace_status(
             if isinstance(repository, dict)
         )
     )
-
-
-def fetch_json(url: str, timeout: float = HEALTH_TIMEOUT_SECONDS) -> Any:
-    """GET an https URL and decode the JSON body. The only network call of `status`."""
-    if not url.startswith("https://"):
-        raise ValueError(f"not an https URL: {url!r}")
-    origin = urlsplit(url)
-    request = urllib.request.Request(url, headers={"User-Agent": HEALTH_USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        final_url = response.geturl()
-        if not final_url.startswith("https://"):  # urllib follows redirects
-            raise ValueError("redirected to a URL that is not https")
-        final = urlsplit(final_url)
-        if (final.hostname, final.port) != (origin.hostname, origin.port):
-            raise ValueError(f"redirected to another host: {final.netloc!r}")
-        body = response.read(MAX_BODY_BYTES + 1)
-    if len(body) > MAX_BODY_BYTES:
-        raise ValueError("response body is larger than 1 MiB")
-    return json.loads(body)
 
 
 def served_release(url: str, fetcher: Fetcher) -> tuple[str, str]:

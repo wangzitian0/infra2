@@ -1958,16 +1958,18 @@ def served_release_tags(
     health route of each App serves, read as ``python -m tools.harness reality`` reads it
     (#2545). ``release`` is empty, and ``problem`` says why, when the route is missing or
     does not read, or its body gives no ``version`` or one that is not a release tag."""
-    from common.core.harness import status
-    from common.core.harness.manifest import load_manifest
-    from common.delivery.reality import _text, health_urls, read_health
+    # The leaf module only: the status and delivery modules stay out of the release code.
+    import common.core.harness.health_route as health_route
     from common.deploy.instance_names import load_app_rows
 
     root = Path(repo_root)
     apps = [
         (row.id, row.repository) for row in load_app_rows(root / "harness/apps.yaml")
     ]
-    urls = health_urls(load_manifest(root / HARNESS_REPOS_PATH), apps)
+    repos = safe_load_text(
+        yaml, (root / HARNESS_REPOS_PATH).read_text(encoding="utf-8")
+    )
+    urls = health_route.health_urls(repos if isinstance(repos, Mapping) else {}, apps)
     served: dict[str, tuple[str, str]] = {}
     for service in services:
         url = urls.get(service.split("/", 1)[0], {}).get(environment, "")
@@ -1977,8 +1979,8 @@ def served_release_tags(
                 f"no {environment} health route in {HARNESS_REPOS_PATH}",
             )
             continue
-        body, problem = read_health(url, status.fetch_json)
-        version = _text(body, "version")
+        body, problem = health_route.read_health(url, health_route.fetch_json)
+        version = health_route.body_text(body, "version")
         if problem or not version:
             served[service] = ("", f"{url}: {problem or 'no version'}")
         elif not RELEASE_TAG_RE.fullmatch(version):

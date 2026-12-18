@@ -9255,13 +9255,12 @@ def _serve_staging(
     """Fake the GET of each Staging health route of the App table: ``served[service]`` is
     the ``version`` of its body, None for a body with none, or an exception for a route
     that does not read. Returns the service of each read, in order. No network."""
-    from common.core.harness import status
-    from common.core.harness.manifest import load_manifest
-    from common.delivery.reality import health_urls
+    from common.core.harness import health_route
     from common.deploy.instance_names import load_app_rows
 
     apps = [(r.id, r.repository) for r in load_app_rows(ROOT / "harness/apps.yaml")]
-    routes = health_urls(load_manifest(ROOT / "harness/repos.yaml"), apps)
+    repos = yaml.safe_load((ROOT / "harness/repos.yaml").read_text(encoding="utf-8"))
+    routes = health_route.health_urls(repos, apps)
     by_url = {route["staging"]: f"{app}/app" for app, route in routes.items()}
     reads: list[str] = []
 
@@ -9273,7 +9272,7 @@ def _serve_staging(
             raise value
         return {"status": "ok", **({} if value is None else {"version": value})}
 
-    monkeypatch.setattr(status, "fetch_json", fetch)
+    monkeypatch.setattr(health_route, "fetch_json", fetch)
     return reads
 
 

@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from common.core.harness.health_route import HEALTH_ENVIRONMENTS
+
 Runner = Callable[..., subprocess.CompletedProcess]
 
 SCHEMA_VERSION = 1
@@ -29,8 +31,6 @@ ALLOWED_CONTRACTS = {"pinned", "snapshot"}
 # instead (core.harness.md §1; dev_env #51). Absent the key, the default stays
 # "a Repo layer exists", so this is opt-out, not opt-in.
 ALLOWED_RULES_LAYER = {"none"}
-# `health` maps an environment to the https URL of an App health endpoint (`status --online`).
-HEALTH_ENVIRONMENTS = ("staging", "production")
 #: The App table, relative to the workspace root (`common.deploy.instance_names`).
 APP_TABLE = "harness/apps.yaml"
 
