@@ -1488,6 +1488,7 @@ def _run_runner_block(
     blank: tuple[str, ...] = (),
     health_status: str = "200",
     ssh_exit: int = 0,
+    host_admission: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the update block with stubbed ssh, curl and sleep; return the run and the ssh calls."""
     import os
@@ -1545,6 +1546,8 @@ def _run_runner_block(
     }
     for name in blank:
         env[name] = ""
+    if host_admission is not None:
+        env["HOST_ADMISSION"] = host_admission
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", header + _runner_bootstrap_block()],
         cwd=repo,
@@ -1571,6 +1574,28 @@ def test_runner_bootstrap_update_updates_staging_runner_on_staging_run(
     assert len(ssh_calls) == 1
     assert "IAC_RUNNER_TARGET_ENV='staging'" in ssh_calls[0]
     assert "Deploy IaC Runner bootstrap changes (staging)" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("admission", "rebuilds"), [("timed_out", 0), ("unreadable", 0), ("clear", 1)]
+)
+def test_wave0_rebuilds_no_runner_on_a_host_that_the_wait_did_not_free(
+    tmp_path, admission: str, rebuilds: int
+) -> None:
+    """Review of #2545 slice 6.2: the wait step exits 0, so Wave 0 checks its outcome."""
+    result, ssh_calls = _run_runner_block(
+        tmp_path,
+        promote_prod=False,
+        changed_files=_RUNNER_CHANGE,
+        host_admission=admission,
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(ssh_calls) == rebuilds
+    if not rebuilds:
+        assert (
+            f"no runner rebuild, the shared host is not free ({admission})"
+            in result.stdout
+        )
 
 
 def test_runner_bootstrap_update_skips_ssh_when_wave0_hash_matches(tmp_path) -> None:

@@ -472,7 +472,8 @@ def build(
                     seconds=_worked([record for fresh, record in items if fresh]),
                     queue=None
                     if (waited := _waited(entry)) is None
-                    else waited + _host_wait(records),
+                    else waited
+                    + _host_wait([record for fresh, record in items if fresh]),
                 )
             )
             if not entry.get("records_complete", True):

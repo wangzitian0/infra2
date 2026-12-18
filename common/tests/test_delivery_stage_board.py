@@ -975,6 +975,19 @@ def test_an_attempt_with_another_red_beside_the_environment_is_red() -> None:
     assert (stage.runs, stage.passed, board.environment) == (1, 0, 0)
 
 
+def test_the_wait_of_a_carried_record_is_not_counted_again() -> None:
+    """A rerun of `post` carries the operation record of the first attempt."""
+    first = _train(1, "v1", red="post", queue=4.0, job_queues=(4.0,))
+    first["records"][1]["record"]["checks"].insert(
+        0, _check("host_admission", True, 412.0, "clear: waited 412 s")
+    )
+    second = _train(1, "v1", attempt=2, at="08:30:00", queue=4.0, job_queues=(4.0,))
+    second["records"][1] = {**first["records"][1], "fresh": False}
+    second["records"][0]["fresh"] = False
+    stage = _rows([first, second])[STAGING, "*", "*"]
+    assert (stage.queue_p50, stage.queue_p90) == (4.0, 416.0)
+
+
 def test_the_wait_for_a_free_host_is_queue_seconds() -> None:
     train = _train(1, "v1", queue=4.0, job_queues=(4.0,))
     operation = train["records"][1]["record"]

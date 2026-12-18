@@ -259,15 +259,20 @@ def _ops_checks_audit_holds_staging(job: Mapping[str, Any]) -> bool:
 
 
 def _preview_check_holds_host(job: Mapping[str, Any]) -> bool:
-    """True when a Preview check deploys its environment or runs its gate (#2545)."""
+    """True from the start of a Preview check job until it ends, unless it skips its work.
+
+    Its setup counts: a Preview check that the concurrency group of `deploy.yml` held starts
+    the moment the one before ends, and a wait that saw the host free in its setup would run
+    beside its deploy and gate (#2545)."""
     if job.get("name") != PREVIEW_JOB_NAME or job.get("status") != "in_progress":
         return False
-    return any(
-        isinstance(step, Mapping)
-        and step.get("name") in PREVIEW_WORK_STEP_NAMES
-        and step.get("status") in ("in_progress", "completed")
-        and str(step.get("conclusion") or "").lower() != "skipped"
+    work = [
+        step
         for step in job.get("steps") or ()
+        if isinstance(step, Mapping) and step.get("name") in PREVIEW_WORK_STEP_NAMES
+    ]
+    return not work or any(
+        str(step.get("conclusion") or "").lower() != "skipped" for step in work
     )
 
 

@@ -823,7 +823,7 @@ PREVIEW_RUN = {
 @pytest.mark.parametrize(
     ("job", "holds"),
     [
-        (_preview_job(("Set up the train", "in_progress", "")), False),
+        (_preview_job(("Set up the train", "in_progress", "")), True),
         (_preview_job(("Run deploy_v2", "in_progress", "")), True),
         (
             _preview_job(
@@ -850,7 +850,8 @@ PREVIEW_RUN = {
 def test_a_preview_check_holds_the_host_once_it_deploys_or_runs_its_gate(
     tmp_path: Path, job: dict, holds: bool
 ) -> None:
-    """#2545: setup holds nothing; the deploy of the Preview environment and its gate do."""
+    """#2545: a Preview check holds the host from the start of its job, setup too, unless it
+    skips its deploy and its gate."""
     runner = _host_runner(previews=[PREVIEW_RUN], jobs={970: [job]})
     ids, err = prod_queue.find_active_preview_checks(tmp_path, runner=runner)
     assert err == ""

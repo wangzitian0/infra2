@@ -366,7 +366,11 @@ jobs:
 
           # IaC Runner Bootstrap Update (in-train before tools.reconcile_iac_inputs):
           # bootstrap/06.iac_runner/**, scripts/deploy_iac_runner_bootstrap.sh, uv.lock, tools/sdk_requirement.py
-          if [[ "$dry_run" != "true" ]]; then
+          # A host that the wait did not free gets no rebuild: the operation phase below records
+          # `host_admission` red and deploys nothing (#2545).
+          if [[ "$dry_run" != "true" && "${HOST_ADMISSION:-clear}" != "clear" ]]; then
+            echo "Wave 0: no runner rebuild, the shared host is not free (${HOST_ADMISSION})"
+          elif [[ "$dry_run" != "true" ]]; then
             bootstrap_changed="false"
             manual_bootstrap=""
             while IFS= read -r file; do
