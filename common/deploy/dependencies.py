@@ -44,6 +44,43 @@ def _app_roots() -> tuple[str, ...]:
     return tuple(app_layers(_ROOT))
 
 
+#: ``{app}`` in a glob of ``deploy-dependencies.yaml`` stands for each App id of the App
+#: table; ``{canary}`` in a service key (and in its globs) for each Canary App id (a row
+#: with ``release_line``). A new App row then needs no edit of the manifest.
+APP_TOKEN = "{app}"
+CANARY_TOKEN = "{canary}"
+
+
+def _app_table() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(each App id, each Canary App id), in the order of the App table."""
+    # Imported here: instance_names needs PyYAML, and this module imports without it.
+    from common.deploy.instance_names import load_app_rows
+
+    rows = load_app_rows(_ROOT / "harness" / "apps.yaml")
+    return tuple(r.id for r in rows), tuple(r.id for r in rows if r.release_line)
+
+
+def _expand_key(key: str, canaries: tuple[str, ...]) -> list[str]:
+    """The service keys of one manifest key: one per Canary App for a ``{canary}`` key."""
+    if CANARY_TOKEN not in key:
+        return [key]
+    return [key.replace(CANARY_TOKEN, c) for c in canaries]
+
+
+def _expand_globs(
+    globs: list[str], apps: tuple[str, ...], canary: str | None
+) -> list[str]:
+    out: list[str] = []
+    for glob in globs:
+        if canary is not None:
+            glob = glob.replace(CANARY_TOKEN, canary)
+        if APP_TOKEN in glob:
+            out.extend(glob.replace(APP_TOKEN, a) for a in apps)
+        else:
+            out.append(glob)
+    return out
+
+
 def canonical_service_roots() -> tuple[str, ...]:
     """Each top directory that holds service stacks: ``platform``, each App, ``bootstrap``."""
     return ("platform", *_app_roots(), "bootstrap")
@@ -107,10 +144,26 @@ def manifest_from_raw(raw: dict | None) -> dict[str, list[str]]:
     services = raw.get("services") or {}
     if not isinstance(services, dict):
         return {}
+    entries = [
+        (str(key), [str(g) for g in ((spec or {}).get("depends_on") or [])])
+        for key, spec in services.items()
+    ]
+    if not any(
+        APP_TOKEN in s or CANARY_TOKEN in s
+        for key, deps in entries
+        for s in (key, *deps)
+    ):
+        return dict(entries)
+    apps, canaries = _app_table()
     result: dict[str, list[str]] = {}
-    for key, spec in services.items():
-        deps = (spec or {}).get("depends_on") or []
-        result[str(key)] = [str(g) for g in deps]
+    for key, deps in entries:
+        for service in _expand_key(key, canaries):
+            if service in result:
+                raise ValueError(
+                    f"{MANIFEST_REL_PATH}: service {service!r} is declared twice"
+                )
+            canary = service.split("/", 1)[0] if CANARY_TOKEN in key else None
+            result[service] = _expand_globs(deps, apps, canary)
     return result
 
 
@@ -203,12 +256,17 @@ def diff_manifest_changed_services(
     if not isinstance(before_services, dict) or not isinstance(after_services, dict):
         return None, after_manifest
     all_keys = sorted(set(before_services) | set(after_services))
-    changed_keys = [
+    changed_raw = [
         str(key)
         for key in all_keys
         if before_services.get(key) != after_services.get(key)
     ]
-    return changed_keys, after_manifest
+    if not any(CANARY_TOKEN in key for key in changed_raw):
+        return changed_raw, after_manifest
+    # A changed ``{canary}`` entry changes the dependencies of each Canary App.
+    _, canaries = _app_table()
+    changed_keys = [s for key in changed_raw for s in _expand_key(key, canaries)]
+    return list(dict.fromkeys(changed_keys)), after_manifest
 
 
 def extra_dependency_globs(

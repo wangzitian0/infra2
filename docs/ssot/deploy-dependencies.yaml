@@ -23,6 +23,12 @@
 #
 # Globs are fnmatch-style against repo-relative changed-file paths.
 #
+# Two placeholders read the App table (harness/apps.yaml; common/deploy/dependencies.py):
+#   - `{app}` in a glob: one glob for each App id ("{app}/{app}/*/deploy.py").
+#   - `{canary}` in a service key (and in its globs): one service for each Canary
+#     App (a row with `release_line`); "{canary}/app" gives `<id>/app` for each.
+# A new App row needs no edit here.
+#
 # Host templates (#1438): a compose bind mount `${DATA_PATH}/<name>` renders a host
 # file from `<name>` or `<name>.tmpl` in the service directory. The config hash reads
 # that template, so a template edit flips the hash and `sync` deploys it. The guard
@@ -79,10 +85,7 @@ services:
       - tools/sdk_requirement.py
       - harness/apps.yaml
       - platform/*/deploy.py
-      - finance_report/finance_report/*/deploy.py
-      - truealpha/truealpha/*/deploy.py
-      - todo_v4_15/todo_v4_15/*/deploy.py
-      - todo_v4_16/todo_v4_16/*/deploy.py
+      - "{app}/{app}/*/deploy.py"
       - uv.lock
 
   # platform/signoz renders otel-collector-config.yaml on the host (#1438). The
@@ -110,24 +113,13 @@ services:
       - common/deploy/instance_names.py
       - harness/apps.yaml
       - platform/11.signoz/deploy.py
-      - finance_report/finance_report/*/deploy.py
-      - truealpha/truealpha/*/deploy.py
-      - todo_v4_15/todo_v4_15/*/deploy.py
-      - todo_v4_16/todo_v4_16/*/deploy.py
+      - "{app}/{app}/*/deploy.py"
       - finance_report/finance_report/observability/dashboard.json
       - truealpha/truealpha/observability/dashboard.json
 
-  todo_v4_15/app:
-    # Canary App v4.15 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).
-    depends_on:
-      - platform/**
-      - common/deploy/**
-      - common/security/**
-      - common/observability/**
-      - uv.lock
-
-  todo_v4_16/app:
-    # Canary App v4.16 gates platform/, shared deploy/security/observability modules, and uv.lock (#2239).
+  "{canary}/app":
+    # Each Canary App (a row of harness/apps.yaml with release_line) gates platform/,
+    # shared deploy/security/observability modules, and uv.lock (#2239).
     depends_on:
       - platform/**
       - common/deploy/**
