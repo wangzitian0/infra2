@@ -59,7 +59,7 @@ python -m tools.deploy_v2 --service finance_report/app --type staging --version-
 # Check status
 invoke fr-postgres.shared.status
 invoke fr-redis.shared.status
-DEPLOY_ENV=staging invoke fr-app.shared.status
+DEPLOY_ENV=staging invoke fr-app.status
 ```
 
 ## Environment Variables

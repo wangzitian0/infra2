@@ -55,7 +55,7 @@ python -m tools.deploy_v2 \
   --version-ref vX.Y.Z \
   --iac-ref vX.Y.Z \
   --domain zitian.party
-DEPLOY_ENV=staging invoke ta-data_engine.shared.status
+DEPLOY_ENV=staging invoke ta-data-engine.status
 ```
 
 ## Proof

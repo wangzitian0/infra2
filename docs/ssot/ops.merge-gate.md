@@ -56,4 +56,4 @@ Residual risks:
 ## After the merge
 
 - `infra-ci.yml` has `concurrency: cancel-in-progress: true`. A later push to `main` cancels the run of an earlier merge. Read the `concurrency` key of the workflow before you call a `cancelled` post-merge run a failure.
-- A failed post-merge check stops the next tag. Release and promotion: the `release-train` skill.
+- A red post-merge run does not stop the next Staging tag: `decide` in `common/deploy/release_tag.py` reads no workflow run. A production promotion needs the green `main` CI record of the tagged commit (`require_upstream_post` in `common/deploy/promotion_guard.py`). Release and promotion: the `release-train` skill.

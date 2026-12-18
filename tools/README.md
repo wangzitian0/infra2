@@ -14,7 +14,7 @@ Two entry-point classes exist:
 
 | Script | Upstream Logic / Doc | Role |
 |---|---|---|
-| `tools/deploy_v2.py` | [`common/deploy/`](../common/deploy/README.md) | Unified service/app deploy front door (`staging`, `production`, `preview`, `--down`) |
+| `tools/deploy_v2.py` | [`common/deploy/`](../common/deploy/README.md) | Unified service/app deploy front door (`--type` `staging`, `prod` or `preview`; `--down`) |
 | `tools/reconcile_iac_inputs.py` | `common.deploy.reconcile_iac_inputs` | Release-train orchestrator (`reconcile-iac-inputs.yml`) |
 | `tools/release_tag.py` | `common.deploy.release_tag` | D3 Staging release-tag batcher |
 | `tools/harness.py` | [`harness/README.md`](../harness/README.md) | Read-only workspace inventory & release-train status (`check`, `status`, `prod-queue`) |

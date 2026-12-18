@@ -36,6 +36,6 @@ compose through `iac_runner` (`invoke ta-app.sync`).
 export VAULT_ROOT_TOKEN=$(op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
 DEPLOY_ENV=<env> invoke vault.setup-approle --project=truealpha --service=app
 python -m tools.deploy_v2 --service truealpha/app --type staging --iac-ref vX.Y.Z --domain zitian.party
-invoke ta-app.shared.status
+invoke ta-app.status
 curl https://truealpha-staging.truealpha.club/api/health
 ```

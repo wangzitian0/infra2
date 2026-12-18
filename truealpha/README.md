@@ -35,8 +35,8 @@ python -m tools.deploy_v2 --service truealpha/app --type staging --version-ref v
 
 # Verify
 DEPLOY_ENV=staging uv run invoke ta-postgres.shared.status
-DEPLOY_ENV=staging uv run invoke ta-app.shared.status
-DEPLOY_ENV=staging uv run invoke ta-data_engine.shared.status
+DEPLOY_ENV=staging uv run invoke ta-app.status
+DEPLOY_ENV=staging uv run invoke ta-data-engine.status
 ```
 
 ## Vault Secrets
