@@ -2090,9 +2090,10 @@ def plan_scheduled_audit_segments(
     cannot be read, or whose cell is empty, is one segment with no check list: it runs the
     whole cell and reports the error.
 
-    Each segment carries the release (``version_ref``, ``source_sha``) that the plan read,
-    so all segments of a service test one release even when a pin moves during the run;
-    ``position`` names its artifacts, and ``timeout_minutes`` is the timeout of its job.
+    Each segment of an App carries the release (``version_ref``, ``source_sha``) that the
+    plan read; a segment whose pin moved by its turn runs nothing (``run_scheduled_app_audits``).
+    A local service has no pin, and both are empty. ``position`` names its artifacts, and
+    ``timeout_minutes`` is the timeout of its job.
     """
     slot = "scheduled_audit"
     local_manifests, target_services = _scheduled_audit_services(repo_root, services)
@@ -2102,7 +2103,7 @@ def plan_scheduled_audit_segments(
         rows: list[tuple[str, int]] = []
         version_ref = source_sha = ""
         try:
-            manifest, version_ref, source_sha, _url, _dir = _scheduled_audit_manifest(
+            manifest, ref, sha, _url, local_dir = _scheduled_audit_manifest(
                 service,
                 repo_root=repo_root,
                 local_manifests=local_manifests,
@@ -2112,6 +2113,8 @@ def plan_scheduled_audit_segments(
                 manifest_fetcher=manifest_fetcher,
                 runner=runner,
             )
+            if local_dir is None:
+                version_ref, source_sha = ref, sha
             rows = [(c.id, c.timeout_seconds) for c in cell_checks(manifest, slot)]
         except Exception as exc:  # noqa: BLE001 - its whole-cell segment reports the error
             print(
@@ -2140,6 +2143,11 @@ def plan_scheduled_audit_segments(
     return segments
 
 
+#: The status of a scheduled audit result that proves nothing: its release moved during the
+#: audit. It is neither red nor green, and its service stays unevaluated (#2545).
+AUDIT_UNEVALUATED = "unevaluated"
+
+
 def run_scheduled_app_audits(
     repo_root: Path = REPO_ROOT,
     *,
@@ -2163,7 +2171,9 @@ def run_scheduled_app_audits(
 
     ``checks`` runs those checks of the one service in ``services``: one segment of
     ``plan_scheduled_audit_segments`` (#2545). ``pinned_ref`` and ``pinned_sha`` are the
-    release of that service that the plan read: the run tests it and reads no pin again.
+    release of that service that the plan read. After its turn wait the run reads the pin
+    again: when it moved, a Staging train deployed another release during the audit, and
+    the segment runs nothing and is ``unevaluated`` (no red, no green).
     """
     if slot not in HOOK_SLOTS:
         raise ValueError(f"unknown hook slot {slot!r}; allowed: {list(HOOK_SLOTS)}")
@@ -2194,17 +2204,41 @@ def run_scheduled_app_audits(
             ambient_env=effective_ambient,
             runner=runner,
         )
-        # A segment keeps the release of its plan: the pins are not read again.
-        if waited and not pinned_sha:
+        if waited:
             _fetch_origin_main_tags(repo_root, runner=runner)
-            # Re-read pinned_tags from origin/main after waiting so a finished Staging train's new pins are used (#2428).
-            pinned_tags = load_app_release_tags(
+            # Read the pins from origin/main after waiting: a finished Staging train may have
+            # deployed new releases (#2428).
+            current_tags = load_app_release_tags(
                 repo_root,
                 rev="origin/main"
                 if _has_origin_main(repo_root, runner=runner)
                 else None,
                 runner=runner,
             )
+            if not pinned_sha:
+                pinned_tags = current_tags
+            elif (service := target_services[0]) in APP_SOURCES and (
+                now := current_tags.get(service, "")
+            ) != pinned_ref:
+                # Staging serves another release than the plan's: its checks prove nothing.
+                moved = (
+                    f"release moved from {pinned_ref} to {now or 'an unreadable pin'} "
+                    "during the audit"
+                )
+                print(f"::warning::{service}: {moved}; this segment runs nothing")
+                return [
+                    {
+                        "service": service,
+                        "service_id": service,
+                        "slot": slot,
+                        "environment": hook_env_name,
+                        "version_ref": pinned_ref,
+                        "status": AUDIT_UNEVALUATED,
+                        "ok": False,
+                        "summary": moved,
+                        "checks": [],
+                    }
+                ]
 
     app_targets = [svc for svc in target_services if svc in APP_SOURCES]
     env_failures = (
@@ -5602,6 +5636,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     if bool(args.audit_version_ref) != bool(args.audit_source_sha):
         parser.error("--audit-version-ref and --audit-source-sha go together")
+    # A bad plan fails at once, before the turn wait.
+    if args.audit_source_sha and not re.fullmatch(
+        r"[0-9a-f]{40}", args.audit_source_sha
+    ):
+        parser.error(f"--audit-source-sha {args.audit_source_sha!r} is not 40-hex")
     promote_prod = bool(args.promote_prod or args.target_env in ("prod", "production"))
     target_env = "prod" if promote_prod else "staging"
 
@@ -5647,10 +5686,22 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.output_json).write_text(
                 json.dumps(out_payload, indent=2), encoding="utf-8"
             )
-        _emit_scheduled_audit_stage_record(
-            hook_results, repo_root=repo_root, started_at=started_at
-        )
-        return 1 if any(item.get("status") != "pass" for item in hook_results) else 0
+        # A result whose release moved proves nothing: it is not in the stage record, and
+        # its service stays unevaluated in the report of this segment (#2545).
+        moved = [r for r in hook_results if r.get("status") == AUDIT_UNEVALUATED]
+        if moved:
+            from common.deploy.deploy_guard_audit import REPORT_ENV, record_unevaluated
+
+            if os.environ.get(REPORT_ENV):
+                record_unevaluated(
+                    {str(r["service"]): str(r.get("summary") or "") for r in moved}
+                )
+        evaluated = [r for r in hook_results if r not in moved]
+        if evaluated or not moved:
+            _emit_scheduled_audit_stage_record(
+                evaluated, repo_root=repo_root, started_at=started_at
+            )
+        return 1 if any(item.get("status") != "pass" for item in evaluated) else 0
     if args.audit_app_hooks:
         audit_res = audit_app_hooks(
             repo_root,

@@ -851,10 +851,11 @@ def _dirs(root: Path) -> tuple[Path, Path]:
 
 
 def _planned_run(
-    root: Path, reports: dict, *, records: set[int]
+    root: Path, reports: dict, *, records: set[int], attempt: int = 1
 ) -> tuple[dict[str, str], str]:
     """Two planned segments, of `a/app` and `b/app`; ``reports`` and ``records`` say what
-    arrived of each, by plan position, as the report job downloads it."""
+    arrived of each in run attempt ``attempt``, by plan position, as the report job
+    downloads it."""
     import json
 
     segments_dir, records_dir = _dirs(root)
@@ -864,7 +865,8 @@ def _planned_run(
     ]
     for position, report in reports.items():
         folder = (
-            segments_dir / f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}{position}"
+            segments_dir
+            / f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}{position}-{attempt}"
         )
         folder.mkdir(parents=True)
         (folder / "deploy-guard-audit-report.json").write_text(
@@ -874,7 +876,7 @@ def _planned_run(
 
     name = "stage-staging.provider_regression-post-sha-abc"
     for position in records:
-        folder = records_dir / f"{name}-{position}"
+        folder = records_dir / f"{name}-{position}-{attempt}"
         folder.mkdir(parents=True)
         service = plan[position % 2]["service"]
         record = _segment_record(CheckVerdict(f"{service}:x", True, "[v1.0.0] ok"))
@@ -957,4 +959,59 @@ def test_a_failed_or_empty_plan_leaves_everything_unevaluated(
             "guard:scheduled-app-audit:plan",
             "- guard:scheduled-app-audit:plan: the plan of the audit segments failed or is empty",
         )
+    ]
+
+
+def test_a_rerun_reads_only_the_artifacts_of_its_own_attempt(tmp_path: Path) -> None:
+    """#2545: attempt 1 of segment `b/app 1` sent its files; attempt 2 sent none. The merge
+    of attempt 2 never reads the old files: the segment is lost."""
+    import json
+
+    green = {"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}
+    _planned_run(tmp_path, {0: green, 1: green}, records={0, 1}, attempt=1)
+    env, plan = _planned_run(tmp_path, {0: green}, records={0}, attempt=2)
+    merge = deploy_guard_audit.merge_report_files
+    assert merge(*_dirs(tmp_path), plan, attempt="1", env=env) == 0
+    assert merge(*_dirs(tmp_path), plan, attempt="2", env=env) == 1
+    saved = json.loads(Path(env[deploy_guard_audit.REPORT_ENV]).read_text("utf-8"))
+    assert saved["checks"]["guard:scheduled-app-audit"]["findings"] == {
+        "b/app#1": "segment b/app 1: no readable report arrived"
+    }
+    assert "app-hook:b/app:" in saved["unevaluated"]
+
+
+def test_a_segment_whose_release_moved_is_unevaluated_and_not_red(
+    tmp_path: Path,
+) -> None:
+    """#2545: the pin of `b/app` moved before its segment ran. The segment wrote no stage
+    record and marked `b/app` unevaluated: the merge passes, names no finding, and keeps
+    `b/app` unevaluated, so neither a page nor a resolve follows from it."""
+    import json
+
+    green = {"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}
+    env, plan = _planned_run(tmp_path, {0: green, 1: green}, records={0})
+    moved_report = (
+        _dirs(tmp_path)[0]
+        / f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}1-1"
+        / "deploy-guard-audit-report.json"
+    )
+    reason = "release moved from v1.0.0 to v1.0.1 during the audit"
+    deploy_guard_audit.record_unevaluated(
+        {"b/app": reason}, env={deploy_guard_audit.REPORT_ENV: str(moved_report)}
+    )
+    assert deploy_guard_audit.merge_report_files(*_dirs(tmp_path), plan, env=env) == 0
+    saved = json.loads(Path(env[deploy_guard_audit.REPORT_ENV]).read_text("utf-8"))
+    assert saved["checks"]["guard:scheduled-app-audit"] == {
+        "status": "pass",
+        "summary": "",
+        "segments": {"a/app 1": {"status": "pass"}, "b/app 1": {"status": "pass"}},
+    }
+    assert saved["unevaluated"] == ["app-hook:b/app:", "guard:scheduled-app-audit"]
+    assert saved["unevaluated_reasons"] == {"b/app": reason}
+    deploy_guard_audit.record_check("guard:canary-verify-staging", "pass", env=env)
+    keys = deploy_guard_audit.RUNTIME_GUARD_KEYS
+    assert deploy_guard_audit.confirmed_finding_pairs(env, keys=keys) == []
+    assert deploy_guard_audit.unevaluated_prefixes(env, keys=keys) == [
+        "app-hook:b/app:",
+        "guard:scheduled-app-audit",
     ]

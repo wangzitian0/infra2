@@ -456,10 +456,35 @@ def merge_reports(reports: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     return {"checks": merged}
 
 
-#: The report artifact of the segment at ``position`` of the plan is
-#: ``<prefix><position>``, and its stage record artifact ends in ``-<position>``
-#: (`ops-checks.yml`, #2545).
+#: The report artifact of the segment at ``position`` of the plan, in run attempt
+#: ``attempt``, is ``<prefix><position>-<attempt>``; its stage record artifact ends in
+#: ``-<position>-<attempt>`` (`ops-checks.yml`, #2545). A re-run reads only its own.
 SEGMENT_ARTIFACT_PREFIX = "scheduled-audit-segment-"
+
+
+def _audit_unevaluated(service: object) -> set[str]:
+    """The key prefixes that an unevaluated segment of ``service`` leaves unknown."""
+    return {f"{APP_HOOK_KEY_PREFIX}{service}:", SCHEDULED_AUDIT_STEP_KEY}
+
+
+def record_unevaluated(
+    reasons: Mapping[str, str], *, env: Mapping[str, str] | None = None
+) -> None:
+    """Mark each service of ``reasons`` unevaluated in the report of this segment: its
+    release moved during the audit, so its checks did not run (#2545). Not red, not green."""
+    path = report_path(env)
+    report = load_report(env)
+    named = report.get("unevaluated")
+    prefixes = set(named) if isinstance(named, list) else set()
+    for service in reasons:
+        prefixes |= _audit_unevaluated(service)
+    report["unevaluated"] = sorted(prefixes)
+    known = report.get("unevaluated_reasons")
+    report["unevaluated_reasons"] = {
+        **(known if isinstance(known, dict) else {}),
+        **reasons,
+    }
+    path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _read_json(path: Path) -> object:
@@ -485,24 +510,28 @@ def merge_report_files(
     records_dir: Path,
     plan_text: str,
     *,
+    attempt: str = "1",
     env: Mapping[str, str] | None = None,
 ) -> int:
     """Merge the report of each planned segment into the report of this job (#2545).
 
-    A planned segment whose report or stage record did not arrive, or does not read, is
-    lost: ``guard:scheduled-app-audit`` fails with a finding that names it, and the App
-    hook key of its service and that check are unevaluated, so no page resolves on half
-    the data. A failed or empty plan leaves everything unevaluated.
+    Only the artifacts of run attempt ``attempt`` count. A planned segment whose report or
+    stage record did not arrive, or does not read, is lost: ``guard:scheduled-app-audit``
+    fails with a finding that names it, and the App hook key of its service and that check
+    are unevaluated, so no page resolves on half the data. A segment whose release moved
+    (``record_unevaluated``) writes no stage record: it stays unevaluated, with no finding.
+    A failed or empty plan leaves everything unevaluated.
     """
     name = Path(DEFAULT_REPORT_PATH).name
     plan = _planned_segments(plan_text)
     records = {
-        path.parent.name.rsplit("-", 1)[-1]
+        tuple(path.parent.name.rsplit("-", 2)[-2:])
         for path in Path(records_dir).rglob("stage-*-post-*.json")
     }
     reports: dict[str, Mapping[str, Any]] = {}
     lost: dict[str, str] = {}
     unevaluated: set[str] = set()
+    reasons: dict[str, str] = {}
     if not plan:
         lost["plan"] = "the plan of the audit segments failed or is empty"
         unevaluated.add("")
@@ -510,21 +539,23 @@ def merge_report_files(
         position = str(segment.get("position", index))
         label = str(segment.get("label") or position)
         report = _read_json(
-            Path(reports_dir) / f"{SEGMENT_ARTIFACT_PREFIX}{position}" / name
+            Path(reports_dir) / f"{SEGMENT_ARTIFACT_PREFIX}{position}-{attempt}" / name
         )
-        if isinstance(report, dict) and position in records:
+        named = report.get("unevaluated") if isinstance(report, dict) else None
+        if isinstance(report, dict) and (
+            (position, attempt) in records or isinstance(named, list)
+        ):
             reports[label] = report
+            if isinstance(named, list):
+                unevaluated.update(str(prefix) for prefix in named)
+                known = report.get("unevaluated_reasons")
+                reasons.update(known if isinstance(known, dict) else {})
             continue
         missing = "report" if not isinstance(report, dict) else "stage record"
         lost[label.replace(" ", "#")] = (
             f"segment {label}: no readable {missing} arrived"
         )
-        unevaluated.update(
-            {
-                f"{APP_HOOK_KEY_PREFIX}{segment.get('service')}:",
-                SCHEDULED_AUDIT_STEP_KEY,
-            }
-        )
+        unevaluated.update(_audit_unevaluated(segment.get("service")))
     merged = merge_reports(reports)
     if lost:
         entry = merged["checks"].setdefault(SCHEDULED_AUDIT_STEP_KEY, {})
@@ -533,12 +564,18 @@ def merge_report_files(
         entry["summary"] = "; ".join(
             s for s in (f"{len(lost)} segment(s) lost", entry.get("summary")) if s
         )
+    if unevaluated:
         merged["unevaluated"] = sorted(unevaluated)
+    if reasons:
+        merged["unevaluated_reasons"] = reasons
     target = report_path(env)
     target.write_text(json.dumps(merged, indent=2, sort_keys=True), encoding="utf-8")
     print(
-        f"merged {len(reports)} of {len(plan)} planned segment report(s) into {target}"
+        f"merged {len(reports)} of {len(plan)} planned segment report(s) of attempt "
+        f"{attempt} into {target}"
     )
+    for service, reason in reasons.items():
+        print(f"unevaluated: {service}: {reason}")
     for finding, text in lost.items():
         print(f"ERROR: {finding}: {text}")
     return 1 if lost else 0
@@ -626,7 +663,12 @@ def cli(argv: list[str] | None = None) -> int:
                 "usage: deploy_guard_audit.py --merge-reports <reports dir> "
                 "<stage records dir> <plan json>"
             )
-        return merge_report_files(Path(args[1]), Path(args[2]), args[3])
+        return merge_report_files(
+            Path(args[1]),
+            Path(args[2]),
+            args[3],
+            attempt=os.environ.get("GITHUB_RUN_ATTEMPT") or "1",
+        )
     if args[:1] == ["--skip-check"] and len(args) >= 2:
         reason = args[2] if len(args) >= 3 else "skipped"
         record_check(args[1], "skipped", reason)

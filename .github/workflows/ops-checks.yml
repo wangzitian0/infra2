@@ -312,7 +312,7 @@ jobs:
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@v7
         with:
-          name: scheduled-audit-segment-${{ matrix.segment.position }}
+          name: scheduled-audit-segment-${{ matrix.segment.position }}-${{ github.run_attempt }}
           path: |
             scheduled-audit-artifacts
             deploy-guard-audit-report.json
@@ -320,13 +320,14 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      # Each segment writes one record of the same name; its plan position keeps each artifact.
+      # Each segment writes one record of the same name; its plan position and the run attempt
+      # keep each artifact, so a re-run never reads the files of an earlier attempt.
       - name: Upload scheduled audit stage record
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.STAGE_RECORD_POST != '' }}
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: ${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}
+          name: ${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}-${{ github.run_attempt }}
           path: stage-records/${{ env.STAGE_RECORD_POST }}.json
           if-no-files-found: ignore
           overwrite: true

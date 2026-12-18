@@ -9071,22 +9071,29 @@ def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
         )
 
 
-def test_a_segment_tests_the_release_of_its_plan_and_reads_no_pin_again(
+def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#2545: a pin that moves during the run never splits one service's segments over two
-    releases: a segment still waits for its turn, then tests the release of its plan."""
+    """#2545, #2428: a segment waits for its turn, then reads the pin from origin/main. The
+    same pin: it tests the release of its plan. A moved pin: a Staging train deployed
+    another release meanwhile, so it runs nothing and is unevaluated, not red, not green."""
     from common.deploy.stage_hooks import HookRunResult
 
     service, pinned_sha = "truealpha/app", "b" * 40
-
-    def no_pin_read(*_a, **_k):
-        raise AssertionError("a segment with a pinned release reads no pin")
-
+    current: dict[str, str] = {}
     fetched: list[str] = []
     waits: list[str] = []
     audited: list[object] = []
     ran: list[tuple[str, str]] = []
+
+    def pins(_root, *, rev=None, **_k):
+        assert rev == "origin/main", (
+            "a pinned segment reads only the pin after its wait"
+        )
+        return dict(current)
+
+    def no_resolve(*_a, **_k):
+        raise AssertionError("a pinned segment resolves no release")
 
     def fetch(svc, sha, **_k):
         fetched.append(sha)
@@ -9105,13 +9112,10 @@ def test_a_segment_tests_the_release_of_its_plan_and_reads_no_pin_again(
             duration_seconds=0.01,
         )
 
-    for name in (
-        "load_app_release_tags",
-        "_fetch_origin_main_tags",
-        "_has_origin_main",
-        "resolve_app_hook_coordinates",
-    ):
-        monkeypatch.setattr(reconcile, name, no_pin_read)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", pins)
+    monkeypatch.setattr(reconcile, "_fetch_origin_main_tags", lambda *_a, **_k: None)
+    monkeypatch.setattr(reconcile, "_has_origin_main", lambda *_a, **_k: True)
+    monkeypatch.setattr(reconcile, "resolve_app_hook_coordinates", no_resolve)
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", fetch)
     monkeypatch.setattr(
         reconcile,
@@ -9134,6 +9138,8 @@ def test_a_segment_tests_the_release_of_its_plan_and_reads_no_pin_again(
             tmp_path, services=[service], checks=("a",), force_replay=True, **pins
         )
 
+    # The pin did not move: the planned release runs.
+    current[service] = "v2.0.0"
     (result,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
     assert result["status"] == "pass" and result["source_sha"] == pinned_sha
     assert waits == ["waited"]
@@ -9141,9 +9147,100 @@ def test_a_segment_tests_the_release_of_its_plan_and_reads_no_pin_again(
     assert fetched == [pinned_sha]
     assert ran == [(service, "v2.0.0")]
 
+    # The pin moved, or cannot be read: nothing runs and the segment proves nothing.
+    for now, shown in (("v3.0.0", "v3.0.0"), ("", "an unreadable pin")):
+        current[service] = now
+        (moved,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+        assert moved["status"] == reconcile.AUDIT_UNEVALUATED
+        assert moved["summary"] == (
+            f"release moved from v2.0.0 to {shown} during the audit"
+        )
+        assert moved["checks"] == [] and moved["version_ref"] == "v2.0.0"
+    assert fetched == [pinned_sha] and ran == [(service, "v2.0.0")]
+    assert len(audited) == 1
+
     # A commit that is not 40-hex fails the segment; nothing runs.
+    current[service] = "v2.0.0"
     (bad,) = audit(pinned_ref="v2.0.0", pinned_sha="main")
     assert bad["status"] == "fail" and "is not 40-hex" in str(bad["summary"])
     assert ran == [(service, "v2.0.0")]
     with pytest.raises(ValueError, match="both"):
         audit(pinned_ref="v2.0.0")
+
+
+def test_a_moved_segment_writes_no_record_and_marks_its_service_unevaluated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: the CLI keeps a moved result out of the stage record (no red, no green, no
+    stale tag in the ledger) and out of its exit code, and marks the service unevaluated
+    in the report of the segment."""
+    from common.deploy import deploy_guard_audit
+
+    reason = "release moved from v2.0.0 to v3.0.0 during the audit"
+    moved = {"service": "truealpha/app", "status": "unevaluated", "summary": reason}
+    monkeypatch.setattr(
+        reconcile, "run_scheduled_app_audits", lambda *_a, **_k: [moved]
+    )
+    emitted: list[object] = []
+    monkeypatch.setattr(
+        reconcile,
+        "_emit_scheduled_audit_stage_record",
+        lambda results, **_k: emitted.append(results),
+    )
+    report = tmp_path / "deploy-guard-audit-report.json"
+    monkeypatch.setenv(deploy_guard_audit.REPORT_ENV, str(report))
+    argv = ["--repo-root", str(tmp_path), "--run-scheduled-audit"]
+    assert main([*argv, "--sync-service", "truealpha/app"]) == 0
+    assert emitted == []
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert saved["unevaluated"] == [
+        "app-hook:truealpha/app:",
+        "guard:scheduled-app-audit",
+    ]
+    assert saved["unevaluated_reasons"] == {"truealpha/app": reason}
+
+
+def test_a_bad_planned_commit_fails_before_the_turn_wait(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def never(*_a, **_k):
+        raise AssertionError("the audit must not start")
+
+    monkeypatch.setattr(reconcile, "run_scheduled_app_audits", never)
+    with pytest.raises(SystemExit) as stop:
+        main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--run-scheduled-audit",
+                "--sync-service",
+                "truealpha/app",
+                "--audit-version-ref",
+                "v2.0.0",
+                "--audit-source-sha",
+                "main",
+            ]
+        )
+    assert stop.value.code == 2
+
+
+def test_a_local_service_segment_names_no_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: a local service reads its manifest from the checkout; it has no pin to keep."""
+    rel = "platform/99.probe/runtime-hooks.manifest.json"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(
+        json.dumps(_audit_cell_manifest("platform/probe", {"a": 30}).to_dict()),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "_discover_local_service_hook_manifests",
+        lambda *_a: {"platform/probe": rel},
+    )
+    (segment,) = reconcile.plan_scheduled_audit_segments(
+        tmp_path, services=["platform/probe"]
+    )
+    assert segment["checks"] == ["a"]
+    assert (segment["version_ref"], segment["source_sha"]) == ("", "")

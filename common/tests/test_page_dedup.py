@@ -1889,12 +1889,13 @@ def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -
     )
 
 
-def test_a_lost_audit_segment_never_resolves_the_page_of_its_service(
-    step_env, tmp_path
+@pytest.mark.parametrize("night", ["lost", "moved"])
+def test_a_lost_or_moved_audit_segment_never_resolves_the_page_of_its_service(
+    step_env, tmp_path, night
 ) -> None:
-    """#2545: segment `b/app 1` sends no report. The other segment and the Canary check
-    pass, yet the open `app-hook:b/app` page stays open: the run pages the lost segment, and
-    the resolve step cannot prove the page gone."""
+    """#2545: segment `b/app 1` sends no report (lost), or its release moved before its turn
+    (moved). The other segment and the Canary check pass, yet the open `app-hook:b/app`
+    page stays open. A lost segment pages; a moved one pages nothing and resolves nothing."""
     import common.deploy.deploy_guard_audit as dga
     from common.core._sdk_wire import CheckVerdict, StageRecord
 
@@ -1907,7 +1908,7 @@ def test_a_lost_audit_segment_never_resolves_the_page_of_its_service(
     name = "stage-staging.provider_regression-post-sha-abc"
 
     def record(position: int, service: str, ok: bool) -> None:
-        folder = records / f"{name}-{position}"
+        folder = records / f"{name}-{position}-2"
         folder.mkdir(parents=True, exist_ok=True)
         rec = StageRecord(
             env="staging.provider_regression",
@@ -1939,27 +1940,45 @@ def test_a_lost_audit_segment_never_resolves_the_page_of_its_service(
     assert recorded_keys() == ["app-hook:b/app:scheduled_audit:staging"]
     shutil.rmtree(records)
 
-    # Day 2: the segment of `b/app` sends nothing; `a/app` passes.
+    # Day 2, run attempt 2: `a/app` passes; the segment of `b/app` is lost or moved.
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     record(0, "a/app", True)
     segments = tmp_path / "segments"
-    (segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}0").mkdir(parents=True)
-    (segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}0" / report.name).write_text(
-        json.dumps({"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}),
-        encoding="utf-8",
-    )
+    green = {"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}
+    for position in (0, 1) if night == "moved" else (0,):
+        folder = segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}{position}-2"
+        folder.mkdir(parents=True)
+        (folder / report.name).write_text(json.dumps(green), encoding="utf-8")
+    if night == "moved":
+        dga.record_unevaluated(
+            {"b/app": "release moved from v1.0.0 to v1.0.1 during the audit"},
+            env={
+                dga.REPORT_ENV: str(
+                    segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}1-2" / report.name
+                )
+            },
+        )
     plan = json.dumps(
         [
             {"service": "a/app", "label": "a/app 1", "position": 0, "checks": ["x"]},
             {"service": "b/app", "label": "b/app 1", "position": 1, "checks": ["x"]},
         ]
     )
-    assert dga.cli(["--merge-reports", str(segments), str(records), plan]) == 1
+    merged = dga.cli(["--merge-reports", str(segments), str(records), plan])
     canary_passes()
-    assert _execute("scheduled-app-audit", alert) == 0
-    assert "segment b/app 1: no readable report arrived" in ch.pages[-1]
-    assert "guard:scheduled-app-audit:b/app#1" in recorded_keys()
+    pages = len(ch.pages)
+    if night == "lost":
+        assert merged == 1
+        assert _execute("scheduled-app-audit", alert) == 0
+        assert "segment b/app 1: no readable report arrived" in ch.pages[-1]
+        assert "guard:scheduled-app-audit:b/app#1" in recorded_keys()
+    else:
+        # Every job passed, so only the resolve step runs: no page of a release red.
+        assert merged == 0
+        assert recorded_keys() == ["app-hook:b/app:scheduled_audit:staging"]
     assert _execute("scheduled-app-audit", resolve) == 0
     assert not any(page.startswith("✅ [已恢复]") for page in ch.pages)
+    assert len(ch.pages) == pages + (1 if night == "lost" else 0)
     assert api.open_titles() != []
 
 

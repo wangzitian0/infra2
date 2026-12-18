@@ -225,7 +225,8 @@ def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
     assert results_step["if"] == dry_run_if
     # The report job finds the report of each planned segment by this name.
     assert results_step["with"]["name"] == (
-        f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}${{{{ matrix.segment.position }}}}"
+        f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}"
+        "${{ matrix.segment.position }}-${{ github.run_attempt }}"
     )
     assert results_step["with"]["path"].split() == [
         "scheduled-audit-artifacts",
@@ -242,7 +243,7 @@ def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
     # The ledger harvest takes each artifact whose name starts with `stage-`.
     assert (
         record_step["with"]["name"]
-        == "${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}"
+        == "${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}-${{ github.run_attempt }}"
     )
 
     report_steps = _steps(jobs["scheduled-app-audit-report"])
