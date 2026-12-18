@@ -1331,11 +1331,13 @@ def verify_canary(
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             if resp.status == 200:
-                health_data = json.loads(resp.read().decode())
+                parsed = json.loads(resp.read().decode())
                 from common.deploy.canary_lines import canary_health_problem
 
-                health_reason = canary_health_problem(health_data)
+                health_reason = canary_health_problem(parsed)
                 health_ok = not health_reason
+                # A body that is not a JSON object stays a red reason, not a crash.
+                health_data = parsed if isinstance(parsed, dict) else {"body": parsed}
             else:
                 health_reason = f"HTTP {resp.status}"
     except urllib.error.HTTPError as err:
