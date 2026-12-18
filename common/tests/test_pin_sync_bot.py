@@ -12,12 +12,15 @@ import pytest
 
 import common.deploy.pin_sync_bot as pin_sync_bot
 import common.deploy.reconcile_iac_inputs as reconcile
+from common.deploy.dependencies import explain_fanout, load_dependency_manifest
+from common.deploy.reconcile_iac_inputs import MANIFEST_PATH
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 SHA = "a" * 40
 _FAKE_COPY = "finance_report/finance_report/10.app/env.manifest.json"
+_CANARY_COPY = "todo_v4_99/todo_v4_99/10.app/env.manifest.json"
 
 
 def _record_manifest_writes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
@@ -178,6 +181,14 @@ def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_up
     assert ["git", "reset", "--hard", "orig123456"] in calls
     assert any(c[:3] == ["gh", "pr", "create"] for c in calls)
     assert ["git", "add", "harness/repos.yaml", _FAKE_COPY] in calls
+    created = next(c for c in calls if c[:3] == ["gh", "pr", "create"])
+    title = created[created.index("--title") + 1]
+    body = created[created.index("--body") + 1]
+    assert (
+        title == "chore(train): advance app release tags (finance_report/app=v0.2.47)"
+    )
+    assert "### Updated App Release Pins" in body
+    assert "SDK lock" not in body
 
     repos_yaml.write_text(
         "schema_version: 1\n"
@@ -683,6 +694,12 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         f'version = 1\n\n[[package]]\nname = "infra2-sdk"\nversion = "{locked_ver}"\n',
         encoding="utf-8",
     )
+    manifest_path = tmp_path / MANIFEST_PATH
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        "services:\n  platform/alerting:\n    depends_on:\n      - uv.lock\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         pin_sync_bot, "APP_SOURCES", {"todo_v4_99/app": "wangzitian0/infra2-sdk"}
     )
@@ -703,7 +720,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     monkeypatch.setattr(
         pin_sync_bot,
         "write_app_manifest_copies",
-        lambda *_a, **_kw: ["todo_v4_99/todo_v4_99/10.app/env.manifest.json"],
+        lambda *_a, **_kw: [_CANARY_COPY],
     )
 
     dry = pin_sync_bot.sync_app_releases(
@@ -767,6 +784,30 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert bumped["updates"] == {"todo_v4_99/app": "v4.100.0"}
     assert bumped["pr_created"] is True
     assert bumped["pr_number"] == 2406
+    created = next(argv for argv in calls if argv[:3] == ["gh", "pr", "create"])
+    title = created[created.index("--title") + 1]
+    body = created[created.index("--body") + 1]
+    # One string for the commit and the title; the SDK move is named in it.
+    commit = next(argv for argv in calls if "commit" in argv)
+    assert commit[commit.index("-m") + 1] == title
+    assert title == (
+        "chore(train): advance app release tags "
+        "(todo_v4_99/app=v4.100.0, infra2-sdk lock=v4.100.0)"
+    )
+    assert "### Updated App Release Pins" in body
+    assert "### Also moves this repository's own SDK lock" in body
+    assert f"- `infra2-sdk`: `{locked_ver}` -> `4.100.0`" in body
+    assert "`review_required` (exit 3)" in body
+    # The services are those that explain_fanout selects for the committed files.
+    selected = explain_fanout(
+        ["pyproject.toml", "uv.lock", "harness/repos.yaml", _CANARY_COPY],
+        manifest=load_dependency_manifest(tmp_path / MANIFEST_PATH),
+        repo_root=tmp_path,
+    ).selected
+    assert selected, "the fixture manifest must select a service"
+    assert "platform/alerting" in selected
+    for svc, why in selected.items():
+        assert f"  - `{svc}`: {why}" in body
     assert new_wheel_suffix in pyproject.read_text(encoding="utf-8")
     assert "release_tag: v4.100.0" in repos_path.read_text(encoding="utf-8")
     expected_pkg = "infra2-sdk" + "==4.100.0"
