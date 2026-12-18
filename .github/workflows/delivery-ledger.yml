@@ -1,0 +1,72 @@
+name: Delivery ledger
+run-name: Delivery ledger (${{ github.event_name }})
+
+# Adds the finished run attempts to the branch `delivery-ledger` (common/delivery/ledger.py,
+# #2518). The job `sync-inputs` of reconcile-iac-inputs.yml harvests it every 4 hours; this
+# workflow harvests it when a Preview check ends, so that the verdict of a commit is on the
+# branch within minutes (#2517). The hourly run is the backstop for an event that GitHub
+# drops; a manual run replays it. The ledger reports and no gate reads it, so a red run
+# leaves the ledger behind and changes nothing else.
+#
+# A workflow_run job runs the code of `main`, never the code of the run that ended: it checks
+# out the default branch and reads that run only through the API. The job runs on `main`
+# only, so a manual dispatch from another ref never pushes with the bot token.
+
+"on":
+  workflow_run:
+    workflows: ["Deploy (deploy_v2)"]
+    types: [completed]
+    # An event of a run on another branch (a gate-only rerun) creates no run here: a run that
+    # the job `if` skips later would still take the concurrency slot of a pending harvest.
+    branches: [main]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # One harvest at a time; a harvest that waits reads every attempt that the one before it left.
+  group: delivery-ledger
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    name: harvest (finished run attempts)
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Depth 1 and no file contents: the harvest fetches the ledger branch itself and
+          # reads the blobs that it needs. A full fetch would grow with the ledger.
+          filter: blob:none
+          # The push of the ledger branch uses the credentials of the checkout.
+          token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+
+      # The harvest imports the standard library only: no dependency install, no SDK wheel.
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      # A push that another harvest won is refused (the push is never forced): read the
+      # branch again and build the same entries. Exit 1 is an attempt that could not be read.
+      - name: Harvest the delivery ledger
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            git fetch --no-tags --quiet origin +refs/heads/delivery-ledger:refs/remotes/origin/delivery-ledger || true
+            rc=0
+            python -m tools.delivery_ledger || rc=$?
+            [[ "$rc" -eq 0 ]] && exit 0
+            echo "::warning::delivery ledger: attempt $attempt of 3 ended with exit $rc"
+            [[ "$attempt" -lt 3 ]] && sleep 10
+          done
+          exit "$rc"
