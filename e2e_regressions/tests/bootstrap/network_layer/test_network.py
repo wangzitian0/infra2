@@ -13,10 +13,13 @@ from conftest import TestConfig
 
 
 def _service_urls(config: TestConfig):
-    urls = [config.DOKPLOY_URL, config.OP_URL, config.VAULT_URL, config.SSO_URL]
-    if config.PORTAL_URL:
-        urls.append(config.PORTAL_URL)
-    return urls
+    return [
+        config.DOKPLOY_URL,
+        config.OP_URL,
+        config.VAULT_URL,
+        config.SSO_URL,
+        config.PORTAL_URL,
+    ]
 
 
 @pytest.mark.smoke
