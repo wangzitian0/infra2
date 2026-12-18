@@ -519,12 +519,15 @@ def check_staging_prod_digest_continuity(
     *,
     resolve_digest: Callable[[str, str], str | None] | None = None,
 ) -> list[str]:
-    """Fail closed when Production candidate digests differ from verified Staging operation digests."""
+    """Fail closed when Production candidate digests differ from verified Staging operation digests.
+
+    A required service with no Staging operation digest to compare is refused: not
+    evaluated is never a pass (#2519).
+    """
     from common.deploy.contract import service_spec
     from common.deploy.preflight import resolve_image_component_digest
 
     digest_checks: dict[tuple[str, str], Mapping[str, Any]] = {}
-    has_any_digest_check = False
     for record in staging_op_records:
         for check in record.get("checks") or ():
             if not isinstance(check, Mapping):
@@ -532,7 +535,6 @@ def check_staging_prod_digest_continuity(
             name = str(check.get("name") or "")
             if not name.startswith("digest:"):
                 continue
-            has_any_digest_check = True
             parts = name.split(":", 2)
             if len(parts) != 3:
                 continue
@@ -541,10 +543,8 @@ def check_staging_prod_digest_continuity(
             # newest Staging operation digest for each (svc, repo) governs Production.
             digest_checks[(svc, repo)] = check
 
-    if not has_any_digest_check and resolve_digest is None:
-        return []
-
     refusals: list[str] = []
+    none_recorded = "no Staging operation digest was recorded for"
     lookup = resolve_digest or resolve_image_component_digest
     required_versions: dict[str, str] = {}
     for gate, ver in required.items():
@@ -556,15 +556,17 @@ def check_staging_prod_digest_continuity(
         try:
             spec = service_spec(svc)
         except KeyError:
+            refusals.append(f"{none_recorded} {svc}@{ver}: the service is unknown")
             continue
         repos = tuple(getattr(spec, "image_repositories", ()) or ())
+        if not repos:
+            refusals.append(
+                f"{none_recorded} {svc}@{ver}: the service names no image repository"
+            )
         for repo in repos:
             check = digest_checks.get((svc, repo))
             if check is None:
-                if has_any_digest_check:
-                    refusals.append(
-                        f"staging operation missing digest check for {svc}@{ver} ({repo})"
-                    )
+                refusals.append(f"{none_recorded} {svc}@{ver} ({repo})")
                 continue
             if check.get("ok") is not True:
                 refusals.append(
