@@ -59,6 +59,7 @@ def test_truealpha_prod_surface_fails_on_stale_pointer_red_verdict_or_open_mcp()
                     {
                         "check": "canary_pit",
                         "ok": False,
+                        "summary": "R1 provider utilization below floor",
                         "ran_at": (NOW - timedelta(hours=48)).isoformat(),
                     }
                 ],
@@ -69,7 +70,10 @@ def test_truealpha_prod_surface_fails_on_stale_pointer_red_verdict_or_open_mcp()
         "https://truealpha.club", requester=requester_bad_health, now=NOW
     )
     assert any("topt" in p and "governed_pointers" in p for p in problems), problems
-    assert any("nightly_verdict 'canary_pit' failed" in p for p in problems), problems
+    assert any(
+        "nightly_verdict 'canary_pit' failed: R1 provider utilization below floor" in p
+        for p in problems
+    ), problems
     assert any("nightly_verdict 'canary_pit' expired" in p for p in problems), problems
     assert any("expected 401" in p for p in problems), problems
 

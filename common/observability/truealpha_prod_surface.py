@@ -197,8 +197,11 @@ def verify_truealpha_prod_surface(
                             continue
                         ok_val = item.get("ok")
                         if ok_val is False:
+                            # The App's own reason, so the page names the cause (truealpha#2139).
+                            summary = str(item.get("summary") or "").strip()[:200]
                             problems.append(
                                 f"{health_url} nightly_verdict {name!r} failed"
+                                + (f": {summary}" if summary else "")
                             )
                         elif ok_val is None:
                             last_ok = _parse_iso_utc(item.get("last_ok_at"))
