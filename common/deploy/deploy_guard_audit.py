@@ -42,6 +42,7 @@ from common.deploy.dependencies import (  # noqa: E402
     fanout_coverage_violations,
     service_key_from_path,
 )
+from common.deploy.instance_names import load_app_rows  # noqa: E402
 from common.observability.ops_report_readers import (  # noqa: E402, F401
     ALL_GUARD_KEYS,
     RUNTIME_GUARD_KEYS,
@@ -81,31 +82,43 @@ _SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _REQUIRED_SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _COMPOSE_GLOB = "*compose*.y*ml"
 
-# Minimum (compose_count, input_count) per service root (#1123).
+# Minimum (compose_count, input_count) of the two roots that are not Apps (#1123).
 # Prevents silent drop when a service directory is renamed without a dot,
 # `_SERVICE_ROOTS` is truncated, or bind mounts/contexts are rewritten to bare `${VAR}`.
+# An App root has no entry: `service_root_floors` takes its floor from the App table.
 _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
     "platform": (11, 117),
-    # finance_report and truealpha use x-infra2 + prebuilt GHCR images across all
-    # stacks (including mode="preview" off 10.app/compose.yaml), leaving 3 compose
-    # files per root and 0 local Dockerfile/template bind-mount inputs.
-    "finance_report": (3, 0),
-    "truealpha": (3, 0),
     "bootstrap": (4, 12),
 }
-# The floor of an App root with no entry above: one compose file, zero local inputs.
-_DEFAULT_APP_ROOT_FLOOR: tuple[int, int] = (1, 0)
-# These roots are not Apps. Each needs its own entry in `_SERVICE_ROOT_FLOORS`.
-_ROOTS_WITHOUT_DEFAULT_FLOOR: tuple[str, ...] = ("platform", "bootstrap")
 
 
 def service_root_floors() -> dict[str, tuple[int, int]]:
-    """The floor of each root: its entry, or the default floor of an App root."""
+    """The floor of each root: its entry, or the floor that the App table gives.
+
+    An App root needs one compose file for each stack directory of its row
+    (`AppRow.owners`) and no local input: each App stack runs prebuilt GHCR images,
+    also for mode="preview" off 10.app/compose.yaml.
+    """
     floors = dict(_SERVICE_ROOT_FLOORS)
-    for service_root in _CANONICAL_SERVICE_ROOTS:
-        if service_root not in _ROOTS_WITHOUT_DEFAULT_FLOOR:
-            floors.setdefault(service_root, _DEFAULT_APP_ROOT_FLOOR)
+    for row in load_app_rows():
+        floors[row.id] = (len(row.owners), 0)
     return floors
+
+
+def unlisted_app_roots(root: Path = ROOT) -> list[str]:
+    """Top directories laid out as an App that are not a service root.
+
+    The audit reads the roots of the App table only. Without this check, a directory
+    `<name>/<name>/<nn>.<stack>/` with a compose file that has no row is skipped with
+    no finding.
+    """
+    unlisted: list[str] = []
+    for base in sorted(root.iterdir()):
+        if base.name in _SERVICE_ROOTS or base.name.startswith("."):
+            continue
+        if any((base / base.name).glob(f"[0-9][0-9].*/{_COMPOSE_GLOB}")):
+            unlisted.append(base.name)
+    return unlisted
 
 
 def _iter_compose_files(root: Path, service_roots: tuple[str, ...]) -> list[Path]:
@@ -261,6 +274,11 @@ def floor_violations(
     for rel in find_unmapped_composes(root=root):
         violations.append(
             f"{rel}: compose file does not map to a service key in service_key_from_path"
+        )
+    for name in unlisted_app_roots(root):
+        violations.append(
+            f"{name}: laid out as an App, but harness/apps.yaml has no row for it; "
+            "the audit does not read its compose files"
         )
     resolved_counts = (
         service_root_counts(composes, root=root) if counts is None else counts

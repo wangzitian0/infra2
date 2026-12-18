@@ -240,25 +240,33 @@ def test_truncating_service_roots_fails_audit(
     )
 
 
-def test_a_new_app_row_gets_the_default_floor_with_no_other_edit(
+def test_a_new_app_row_gets_its_floor_from_the_app_table(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An App root with no floor entry has the floor of one compose file and zero inputs."""
+    """The floor of an App root is one compose file for each stack directory of its row."""
     from common.deploy import dependencies
+    from common.deploy.instance_names import load_app_rows
 
-    (tmp_path / "harness").mkdir()
-    (tmp_path / "harness" / "apps.yaml").write_text(
+    table = tmp_path / "harness" / "apps.yaml"
+    table.parent.mkdir()
+    table.write_text(
         "schema_version: 1\napps:\n"
         "  - id: todo_v9_99\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
-        "    images: [infra2-canary-todo]\n",
+        "    images: [infra2-canary-todo]\n"
+        "  - id: shop\n"
+        "    repository: shop\n"
+        "    path: .\n"
+        "    stores: {postgres: own}\n"
+        "    images: [shop-app]\n"
+        "    companions: [worker]\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(dependencies, "_ROOT", tmp_path)
     roots = dependencies.canonical_service_roots()
-    assert roots == ("platform", "todo_v9_99", "bootstrap")
+    assert roots == ("platform", "todo_v9_99", "shop", "bootstrap")
     # The audit reads the roots when it is imported: read them again from this table.
     for name in (
         "_CANONICAL_SERVICE_ROOTS",
@@ -266,30 +274,56 @@ def test_a_new_app_row_gets_the_default_floor_with_no_other_edit(
         "_REQUIRED_SERVICE_ROOTS",
     ):
         monkeypatch.setattr(deploy_guard_audit, name, roots)
+    monkeypatch.setattr(
+        deploy_guard_audit, "load_app_rows", lambda: load_app_rows(table)
+    )
 
-    assert "todo_v9_99" not in deploy_guard_audit._SERVICE_ROOT_FLOORS
-    assert deploy_guard_audit.service_root_floors()["todo_v9_99"] == (1, 0)
+    floors = deploy_guard_audit.service_root_floors()
+    assert floors["todo_v9_99"] == (1, 0)
+    assert floors["shop"] == (3, 0)  # postgres, app, worker
     empty = deploy_guard_audit.floor_violations([], root=tmp_path)
     assert "todo_v9_99: found 0 compose files, below floor 1" in empty
+    assert "shop: found 0 compose files, below floor 3" in empty
     assert not any("_SERVICE_ROOT_FLOORS is missing" in v for v in empty)
 
-    compose = tmp_path / "todo_v9_99" / "todo_v9_99" / "10.app" / "compose.yaml"
-    compose.parent.mkdir(parents=True)
-    compose.write_text("services:\n  app:\n    image: alpine:3.20\n", encoding="utf-8")
+    for stack in (
+        "todo_v9_99/todo_v9_99/10.app",
+        "shop/shop/10.app",
+        "shop/shop/01.postgres",
+    ):
+        compose = tmp_path / stack / "compose.yaml"
+        compose.parent.mkdir(parents=True)
+        compose.write_text(
+            "services:\n  app:\n    image: alpine:3.20\n", encoding="utf-8"
+        )
     composes = deploy_guard_audit.find_service_composes(root=tmp_path)
-    assert composes == [compose]
+    assert len(composes) == 3
     present = deploy_guard_audit.floor_violations(composes, root=tmp_path)
     assert not any(v.startswith("todo_v9_99") for v in present)
+    # Two of the three stack directories of `shop` hold a compose file.
+    assert "shop: found 2 compose files, below floor 3" in present
 
 
-def test_an_entry_wins_over_the_default_floor_and_infra_roots_have_no_default(
+def test_app_floors_have_no_entry_to_delete_and_infra_roots_need_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from common.deploy.instance_names import load_app_rows
+
+    rows = load_app_rows()
     floors = deploy_guard_audit.service_root_floors()
     assert set(floors) == set(deploy_guard_audit._CANONICAL_SERVICE_ROOTS)
-    for service_root in ("platform", "finance_report", "truealpha", "bootstrap"):
-        entry = deploy_guard_audit._SERVICE_ROOT_FLOORS[service_root]
-        assert floors[service_root] == entry != (1, 0)
+    assert set(deploy_guard_audit._SERVICE_ROOT_FLOORS) == {"platform", "bootstrap"}
+    for row in rows:
+        assert floors[row.id] == (len(row.owners), 0)
+
+    # An App with more than one stack directory fails when one compose file is gone.
+    larger = next(row for row in rows if len(row.owners) > 1)
+    counts = dict(floors)
+    counts[larger.id] = (len(larger.owners) - 1, 0)
+    assert (
+        f"{larger.id}: found {len(larger.owners) - 1} compose files, "
+        f"below floor {len(larger.owners)}"
+    ) in deploy_guard_audit.floor_violations([], root=tmp_path, counts=counts)
 
     # `platform` and `bootstrap` are not Apps: without an entry they are missing.
     monkeypatch.setattr(deploy_guard_audit, "_SERVICE_ROOT_FLOORS", {})
@@ -299,7 +333,25 @@ def test_an_entry_wins_over_the_default_floor_and_infra_roots_have_no_default(
         in violations
     )
     assert not any(v.startswith(("platform:", "bootstrap:")) for v in violations)
-    assert "finance_report: found 0 compose files, below floor 1" in violations
+    # The floor of an App does not come from an entry, so it is still checked.
+    assert (
+        f"{larger.id}: found 0 compose files, below floor {len(larger.owners)}"
+        in violations
+    )
+
+
+def test_an_app_directory_with_no_row_is_a_finding(tmp_path: Path) -> None:
+    """The audit reads the roots of the App table: a directory it would skip is reported."""
+    for stack in ("ghost/ghost/10.app", "notes/notes/drafts", "tools/other/10.app"):
+        compose = tmp_path / stack / "compose.yaml"
+        compose.parent.mkdir(parents=True)
+        compose.write_text("services: {}\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+
+    assert deploy_guard_audit.unlisted_app_roots(tmp_path) == ["ghost"]
+    assert deploy_guard_audit.unlisted_app_roots() == []
+    violations = deploy_guard_audit.floor_violations([], root=tmp_path)
+    assert any(v.startswith("ghost: laid out as an App") for v in violations)
 
 
 def test_rewriting_mounts_and_contexts_to_bare_var_fails_dockerfile_canary_and_floors(

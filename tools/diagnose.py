@@ -18,7 +18,13 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from common.deploy.instance_names import APPS_YAML, load_app_rows, telemetry_names
+from common.deploy.instance_names import (
+    APPS_YAML,
+    EXCEPTIONS,
+    AppRow,
+    instance_names,
+    load_app_rows,
+)
 from common.deploy.vps_ssh import resolve_ssh_credentials, ssh_cmd
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX, RELEASE_TAG_RE
 from common.observability.signoz_queries import (
@@ -32,6 +38,23 @@ _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _CLICKHOUSE = "platform-clickhouse"
 
 
+def _telemetry_names(row: AppRow) -> tuple[str, ...]:
+    """Each telemetry name of an App: component ``app``, then each telemetry exception.
+
+    A name is the same in each environment. A component that follows the formula and is
+    not ``app`` is not in the result.
+    """
+    names = [
+        instance_names(row, "production", platform_domain="").telemetry_name("app")
+    ]
+    names += [
+        live
+        for (app, name, _qualifier), live in EXCEPTIONS.items()
+        if app == row.id and name == "telemetry"
+    ]
+    return tuple(dict.fromkeys(names))
+
+
 def app_service_components(apps_yaml: Path = APPS_YAML) -> dict[str, tuple[str, ...]]:
     """App alias -> OTEL service names, for each row of the App table.
 
@@ -39,7 +62,7 @@ def app_service_components(apps_yaml: Path = APPS_YAML) -> dict[str, tuple[str, 
     """
     components: dict[str, tuple[str, ...]] = {}
     for row in load_app_rows(apps_yaml):
-        names = telemetry_names(row)
+        names = _telemetry_names(row)
         components[row.id] = names
         components[row.dash] = names
     return components
