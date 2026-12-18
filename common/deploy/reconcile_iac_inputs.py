@@ -1328,16 +1328,20 @@ def resolve_app_hook_coordinates(
     domain: str = "zitian.party",
     source_sha: str = "",
     app_url: str = "",
+    version_ref: str = "",
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> tuple[str, str, str]:
-    """Resolve ``(version_ref, source_sha, app_url)`` for an App hook invocation (#1416)."""
+    """Resolve ``(version_ref, source_sha, app_url)`` for an App hook invocation (#1416).
+
+    A given ``version_ref`` is the release to resolve; else the pin at ``after`` is."""
     repo_slug = APP_SOURCES.get(service)
     if not repo_slug:
         raise ValueError(f"unknown app service {service!r}")
-    tags = load_app_release_tags(
-        repo_root, rev=after or None, runner=runner
-    ) or load_app_release_tags(repo_root, rev=None, runner=runner)
-    version_ref = tags.get(service) or after or "main"
+    if not version_ref:
+        tags = load_app_release_tags(
+            repo_root, rev=after or None, runner=runner
+        ) or load_app_release_tags(repo_root, rev=None, runner=runner)
+        version_ref = tags.get(service) or after or "main"
     resolved_sha = source_sha.strip()
     if not resolved_sha:
         resolved = resolve_image_ref(
@@ -1944,39 +1948,46 @@ def _wait_for_active_staging_train(
     return True
 
 
-def _fetch_origin_main_tags(
+def served_release_tags(
     repo_root: Path,
+    services: Sequence[str],
     *,
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> None:
-    """Refresh ``origin/main`` and release tags after waiting for a Staging train (#2428)."""
-    try:
-        runner(
-            ["git", "fetch", "--tags", "--force", "origin", "main"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return
+    environment: str = "staging",
+) -> dict[str, tuple[str, str]]:
+    """``{App service: (release, problem)}``: the release tag that the ``environment``
+    health route of each App serves, read as ``python -m tools.harness reality`` reads it
+    (#2545). ``release`` is empty, and ``problem`` says why, when the route is missing or
+    does not read, or its body gives no ``version`` or one that is not a release tag."""
+    # The leaf module only: the status and delivery modules stay out of the release code.
+    import common.core.harness.health_route as health_route
+    from common.deploy.instance_names import load_app_rows
 
-
-def _has_origin_main(
-    repo_root: Path,
-    *,
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> bool:
-    """True when ``origin/main`` resolves in ``repo_root``."""
-    try:
-        checked = runner(
-            ["git", "rev-parse", "--verify", "origin/main"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return checked.returncode == 0
+    root = Path(repo_root)
+    apps = [
+        (row.id, row.repository) for row in load_app_rows(root / "harness/apps.yaml")
+    ]
+    repos = safe_load_text(
+        yaml, (root / HARNESS_REPOS_PATH).read_text(encoding="utf-8")
+    )
+    urls = health_route.health_urls(repos if isinstance(repos, Mapping) else {}, apps)
+    served: dict[str, tuple[str, str]] = {}
+    for service in services:
+        url = urls.get(service.split("/", 1)[0], {}).get(environment, "")
+        if not url:
+            served[service] = (
+                "",
+                f"no {environment} health route in {HARNESS_REPOS_PATH}",
+            )
+            continue
+        body, problem = health_route.read_health(url, health_route.fetch_json)
+        version = health_route.body_text(body, "version")
+        if problem or not version:
+            served[service] = ("", f"{url}: {problem or 'no version'}")
+        elif not RELEASE_TAG_RE.fullmatch(version):
+            served[service] = ("", f"{url}: version {version!r} is not a release tag")
+        else:
+            served[service] = (version, "")
+    return served
 
 
 def _scheduled_audit_services(
@@ -2007,8 +2018,9 @@ def _scheduled_audit_manifest(
     """``(manifest, version_ref, source_sha, app_url, local_dir)`` of one audited service.
 
     A local service reads its manifest from this checkout, and ``local_dir`` is its hook
-    cwd. An App reads it at its pinned release, and ``local_dir`` is None. ``pinned_sha``
-    is the commit of that release that the plan resolved (#2545): no resolve again.
+    cwd. An App reads it at its release in ``pinned_tags`` (the served one, #2545), and
+    ``local_dir`` is None. ``pinned_sha`` is the commit of that release that the plan
+    resolved: no resolve again.
     """
     rel_local = local_manifests.get(service) or LOCAL_SERVICE_HOOK_MANIFESTS.get(
         service
@@ -2036,7 +2048,7 @@ def _scheduled_audit_manifest(
         version_ref, source_sha, app_url = resolve_app_hook_coordinates(
             service,
             repo_root=repo_root,
-            after=pinned_tags.get(service, ""),
+            version_ref=pinned_tags.get(service, ""),
             target_env=target_env,
             domain=domain,
             runner=runner,
@@ -2102,38 +2114,60 @@ def plan_scheduled_audit_segments(
     cannot be read, or whose cell is empty, is one segment with no check list: it runs the
     whole cell and reports the error.
 
-    Each segment of an App carries the release (``version_ref``, ``source_sha``) that the
-    plan read; a segment whose pin moved by its turn runs nothing (``run_scheduled_app_audits``).
-    A local service has no pin, and both are empty. ``position`` names its artifacts, and
-    ``timeout_minutes`` is the timeout of its job.
+    Each segment of an App carries the release (``version_ref``, ``source_sha``) that
+    Staging serves (``served_release_tags``), not the pin on main: a sync commit moves the
+    pin before a train deploys it. A segment whose served release moved by its turn runs
+    nothing (``run_scheduled_app_audits``). An App whose route does not read is planned with
+    the pin on main, so an outage of Staging stays red; with no pin either it is one segment
+    with no release that reads the route again at its turn. A local service has no release, and both are
+    empty. ``position`` names its artifacts, and ``timeout_minutes`` is the timeout of
+    its job.
     """
     slot = "scheduled_audit"
     local_manifests, target_services = _scheduled_audit_services(repo_root, services)
-    pinned_tags = load_app_release_tags(repo_root, runner=runner)
+    served = served_release_tags(
+        repo_root,
+        [s for s in target_services if s in APP_SOURCES],
+        environment="production" if target_env in ("prod", "production") else "staging",
+    )
     segments: list[dict[str, object]] = []
+    pins: dict[str, str] | None = None
     for service in target_services:
         rows: list[tuple[str, int]] = []
         version_ref = source_sha = ""
-        try:
-            manifest, ref, sha, _url, local_dir = _scheduled_audit_manifest(
-                service,
-                repo_root=repo_root,
-                local_manifests=local_manifests,
-                pinned_tags=pinned_tags,
-                target_env=target_env,
-                domain=domain,
-                manifest_fetcher=manifest_fetcher,
-                runner=runner,
-            )
-            if local_dir is None:
-                version_ref, source_sha = ref, sha
-            rows = [(c.id, c.timeout_seconds) for c in cell_checks(manifest, slot)]
-        except Exception as exc:  # noqa: BLE001 - its whole-cell segment reports the error
+        release, problem = served.get(service, ("", ""))
+        if service in APP_SOURCES and not release:
+            # A route that does not read is no reason to test nothing: the checks run
+            # against the pin on main, so an outage of Staging stays red (review of #2582).
+            if pins is None:
+                pins = load_app_release_tags(repo_root, runner=runner)
+            release = pins.get(service, "")
             print(
-                f"::warning::{service}: no check list ({type(exc).__name__}: {exc}); "
-                "one segment runs the whole cell",
+                f"::warning::{service}: no served release ({problem}); its segments test "
+                f"the pin on main ({release or 'none'})",
                 file=sys.stderr,
             )
+        if service not in APP_SOURCES or release:
+            try:
+                manifest, ref, sha, _url, local_dir = _scheduled_audit_manifest(
+                    service,
+                    repo_root=repo_root,
+                    local_manifests=local_manifests,
+                    pinned_tags={service: release} if release else {},
+                    target_env=target_env,
+                    domain=domain,
+                    manifest_fetcher=manifest_fetcher,
+                    runner=runner,
+                )
+                if local_dir is None:
+                    version_ref, source_sha = ref, sha
+                rows = [(c.id, c.timeout_seconds) for c in cell_checks(manifest, slot)]
+            except Exception as exc:  # noqa: BLE001 - its whole-cell segment reports the error
+                print(
+                    f"::warning::{service}: no check list ({type(exc).__name__}: {exc}); "
+                    "one segment runs the whole cell",
+                    file=sys.stderr,
+                )
         seconds = dict(rows)
         for index, checks in enumerate(pack_audit_checks(rows, limit) or [[]], 1):
             declared = sum(seconds[c] for c in checks)
@@ -2156,7 +2190,8 @@ def plan_scheduled_audit_segments(
 
 
 #: The status of a scheduled audit result that proves nothing: its release moved during the
-#: audit. It is neither red nor green, and its service stays unevaluated (#2545).
+#: audit, or Staging serves no release. It is neither red nor green, and its service stays
+#: unevaluated (#2545).
 AUDIT_UNEVALUATED = "unevaluated"
 
 
@@ -2183,9 +2218,11 @@ def run_scheduled_app_audits(
 
     ``checks`` runs those checks of the one service in ``services``: one segment of
     ``plan_scheduled_audit_segments`` (#2545). ``pinned_ref`` and ``pinned_sha`` are the
-    release of that service that the plan read. After its turn wait the run reads the pin
-    again: when it moved, a Staging train deployed another release during the audit, and
-    the segment runs nothing and is ``unevaluated`` (no red, no green).
+    release of that service that the plan read from Staging. After its turn wait the run
+    reads the served release of each App (``served_release_tags``) and tests it. When it
+    differs from the planned one, a Staging train deployed another release during the
+    audit; when there is none, nothing proves which release runs. Then that App runs
+    nothing and is ``unevaluated`` (no red, no green).
     """
     if slot not in HOOK_SLOTS:
         raise ValueError(f"unknown hook slot {slot!r}; allowed: {list(HOOK_SLOTS)}")
@@ -2202,57 +2239,62 @@ def run_scheduled_app_audits(
                 effective_ambient[str(k)] = str(v)
     hook_env_name = "production" if target_env in ("prod", "production") else "staging"
 
-    pinned_tags = (
-        {target_services[0]: pinned_ref}
-        if pinned_sha
-        else load_app_release_tags(repo_root, runner=runner)
-    )
     if (
         effective_ambient.get("WAIT_FOR_STAGING_READY") == "1"
         and hook_env_name == "staging"
     ):
-        waited = _wait_for_active_staging_train(
+        _wait_for_active_staging_train(
             repo_root,
             ambient_env=effective_ambient,
             runner=runner,
         )
-        if waited:
-            _fetch_origin_main_tags(repo_root, runner=runner)
-            # Read the pins from origin/main after waiting: a finished Staging train may have
-            # deployed new releases (#2428).
-            current_tags = load_app_release_tags(
-                repo_root,
-                rev="origin/main"
-                if _has_origin_main(repo_root, runner=runner)
-                else None,
-                runner=runner,
-            )
-            if not pinned_sha:
-                pinned_tags = current_tags
-            elif (service := target_services[0]) in APP_SOURCES and (
-                now := current_tags.get(service, "")
-            ) != pinned_ref:
-                # Staging serves another release than the plan's: its checks prove nothing.
-                moved = (
-                    f"release moved from {pinned_ref} to {now or 'an unreadable pin'} "
-                    "during the audit"
+    # Read the served releases after the wait: a Staging train may have deployed another
+    # one meanwhile (#2428). An App whose served release differs from the planned one, or
+    # that serves none, runs nothing: its checks would prove nothing (#2545).
+    pinned_tags: dict[str, str] = {}
+    unevaluated: dict[str, dict[str, object]] = {}
+    for service, (release, problem) in served_release_tags(
+        repo_root,
+        [svc for svc in target_services if svc in APP_SOURCES],
+        environment=hook_env_name,
+    ).items():
+        if not release:
+            # A route that does not read is no reason to test nothing: the checks run
+            # against the planned release, else the pin on main, so an outage of Staging
+            # stays red (review of #2582).
+            fallback = pinned_ref or load_app_release_tags(
+                repo_root, runner=runner
+            ).get(service, "")
+            if fallback:
+                print(
+                    f"::warning::{service}: no served release ({problem}); it tests "
+                    f"{fallback}",
+                    file=sys.stderr,
                 )
-                print(f"::warning::{service}: {moved}; this segment runs nothing")
-                return [
-                    {
-                        "service": service,
-                        "service_id": service,
-                        "slot": slot,
-                        "environment": hook_env_name,
-                        "version_ref": pinned_ref,
-                        "status": AUDIT_UNEVALUATED,
-                        "ok": False,
-                        "summary": moved,
-                        "checks": [],
-                    }
-                ]
+                pinned_tags[service] = fallback
+                continue
+            reason = f"no served release ({problem}) and no pin"
+        elif pinned_sha and release != pinned_ref:
+            reason = f"release moved from {pinned_ref} to {release} during the audit"
+        else:
+            pinned_tags[service] = release
+            continue
+        print(f"::warning::{service}: {reason}; it runs nothing")
+        unevaluated[service] = {
+            "service": service,
+            "service_id": service,
+            "slot": slot,
+            "environment": hook_env_name,
+            "version_ref": pinned_ref,
+            "status": AUDIT_UNEVALUATED,
+            "ok": False,
+            "summary": reason,
+            "checks": [],
+        }
 
-    app_targets = [svc for svc in target_services if svc in APP_SOURCES]
+    app_targets = [
+        svc for svc in target_services if svc in APP_SOURCES and svc in pinned_tags
+    ]
     env_failures = (
         _missing_env_errors(
             audit_app_hooks(
@@ -2272,6 +2314,9 @@ def run_scheduled_app_audits(
 
     results: list[dict[str, object]] = []
     for service in target_services:
+        if service in unevaluated:
+            results.append(unevaluated[service])
+            continue
         if service in env_failures:
             message = env_failures[service]
             version_ref = pinned_tags.get(service) or "main"
@@ -5836,8 +5881,9 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.output_json).write_text(
                 json.dumps(out_payload, indent=2), encoding="utf-8"
             )
-        # A result whose release moved proves nothing: it is not in the stage record, and
-        # its service stays unevaluated in the report of this segment (#2545).
+        # A result whose release moved, or that had no served release, proves nothing: it
+        # is not in the stage record, and its service stays unevaluated in the report of
+        # this segment (#2545).
         moved = [r for r in hook_results if r.get("status") == AUDIT_UNEVALUATED]
         if moved:
             from common.deploy.deploy_guard_audit import REPORT_ENV, record_unevaluated

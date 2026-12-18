@@ -5707,18 +5707,17 @@ def test_run_scheduled_app_audits_does_not_prepoll_health_before_hook(
     ]
 
 
-def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tags(
+def test_run_scheduled_app_audits_waits_for_staging_train_then_reads_the_served_release(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#2428: WAIT_FOR_STAGING_READY=1 waits for full Staging train and re-reads pinned_tags."""
+    """#2428, #2545: WAIT_FOR_STAGING_READY=1 waits for the full Staging train, then reads
+    the release that Staging serves: the one that the train deployed during the wait."""
     from common.core.harness import prod_queue
     from common.deploy.git_refs import ResolvedRef
     from common.deploy.stage_hooks import HookRunResult
 
     current_tag = ["v4.16.10"]
     seen_versions: list[str] = []
-    seen_revs: list[str | None] = []
-    git_calls: list[list[str]] = []
     polls = iter(
         [
             [
@@ -5764,22 +5763,16 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
                     ),
                     "",
                 )
-        if argv[:2] == ["git", "fetch"]:
-            git_calls.append(list(argv))
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[:3] == ["git", "rev-parse", "--verify"]:
-            git_calls.append(list(argv))
-            return subprocess.CompletedProcess(argv, 0, "abc123\n", "")
         raise AssertionError(f"unexpected runner call: {argv}")
 
     monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
 
-    def _fake_load_tags(*_a, **kw):
-        seen_revs.append(kw.get("rev"))
-        return {"todo_v4_16/app": current_tag[0]}
-
-    monkeypatch.setattr(reconcile, "load_app_release_tags", _fake_load_tags)
+    monkeypatch.setattr(
+        reconcile,
+        "served_release_tags",
+        lambda _root, services, **_k: {s: (current_tag[0], "") for s in services},
+    )
     monkeypatch.setattr(reconcile.httpx, "get", lambda *_a, **_k: httpx.Response(200))
     monkeypatch.setattr(
         reconcile,
@@ -5822,32 +5815,6 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
     )
     assert len(res) == 1 and res[0]["ok"] is True
     assert seen_versions == ["v4.16.11"]
-    assert ["git", "fetch", "--tags", "--force", "origin", "main"] in git_calls
-    assert ["git", "rev-parse", "--verify", "origin/main"] in git_calls
-    assert seen_revs[:2] == [None, "origin/main"]
-
-    # Local tempdir with no remote: git fetch error is ignored and rev=None fallback works.
-    seen_revs.clear()
-
-    def _no_remote_runner(argv, **_kwargs):
-        if argv[:2] == ["gh", "api"]:
-            return subprocess.CompletedProcess(
-                argv, 0, json.dumps({"workflow_runs": []}), ""
-            )
-        if argv[:2] in (["git", "fetch"], ["git", "rev-parse"]):
-            return subprocess.CompletedProcess(argv, 128, "", "fatal: no remote")
-        raise AssertionError(f"unexpected runner call: {argv}")
-
-    res_no_remote = reconcile.run_scheduled_app_audits(
-        tmp_path,
-        target_env="staging",
-        slot="scheduled_audit",
-        services=["todo_v4_16/app"],
-        runner=_no_remote_runner,
-        force_replay=True,
-    )
-    assert len(res_no_remote) == 1 and res_no_remote[0]["ok"] is True
-    assert seen_revs[:2] == [None, None]
 
 
 def test_preview_gate_touched_files_survives_build_hook_env(tmp_path) -> None:
@@ -8835,8 +8802,14 @@ def test_pack_audit_checks_keeps_order_and_puts_a_long_check_alone() -> None:
 def _fake_audit_sources(
     monkeypatch: pytest.MonkeyPatch, manifests: dict[str, object]
 ) -> list[str]:
-    """Each App's manifest from ``manifests``; an exception there is an unreadable one."""
+    """Staging serves v1.0.0 of each App; each App's manifest comes from ``manifests``, and
+    an exception there is an unreadable one."""
     asked: list[str] = []
+    monkeypatch.setattr(
+        reconcile,
+        "served_release_tags",
+        lambda _root, services, **_k: {s: ("v1.0.0", "") for s in services},
+    )
 
     def coordinates(service, **_kwargs):
         return "v1.0.0", SHA, f"https://{service.split('/')[0]}-staging.example.test"
@@ -9173,9 +9146,10 @@ def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
 def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#2545, #2428: a segment waits for its turn, then reads the pin from origin/main. The
-    same pin: it tests the release of its plan. A moved pin: a Staging train deployed
-    another release meanwhile, so it runs nothing and is unevaluated, not red, not green."""
+    """#2545, #2428: a segment waits for its turn, then reads the release that Staging
+    serves. The planned one: it tests it. Another one, or none: a Staging train deployed
+    another release meanwhile, so it runs nothing and is unevaluated, not red, not green.
+    The pin on main is not read."""
     from common.deploy.stage_hooks import HookRunResult
 
     service, pinned_sha = "truealpha/app", "b" * 40
@@ -9185,11 +9159,12 @@ def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
     audited: list[object] = []
     ran: list[tuple[str, str]] = []
 
-    def pins(_root, *, rev=None, **_k):
-        assert rev == "origin/main", (
-            "a pinned segment reads only the pin after its wait"
-        )
-        return dict(current)
+    def served(_root, services, **_k):
+        assert waits, "a segment reads the served release after its wait"
+        return {s: (current[s], "" if current[s] else "route down") for s in services}
+
+    def no_pin(*_a, **_k):
+        raise AssertionError("the audit reads no pin on main")
 
     def no_resolve(*_a, **_k):
         raise AssertionError("a pinned segment resolves no release")
@@ -9211,9 +9186,8 @@ def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
             duration_seconds=0.01,
         )
 
-    monkeypatch.setattr(reconcile, "load_app_release_tags", pins)
-    monkeypatch.setattr(reconcile, "_fetch_origin_main_tags", lambda *_a, **_k: None)
-    monkeypatch.setattr(reconcile, "_has_origin_main", lambda *_a, **_k: True)
+    monkeypatch.setattr(reconcile, "served_release_tags", served)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", no_pin)
     monkeypatch.setattr(reconcile, "resolve_app_hook_coordinates", no_resolve)
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", fetch)
     monkeypatch.setattr(
@@ -9237,7 +9211,7 @@ def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
             tmp_path, services=[service], checks=("a",), force_replay=True, **pins
         )
 
-    # The pin did not move: the planned release runs.
+    # Staging serves the planned release: it runs.
     current[service] = "v2.0.0"
     (result,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
     assert result["status"] == "pass" and result["source_sha"] == pinned_sha
@@ -9246,23 +9220,27 @@ def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
     assert fetched == [pinned_sha]
     assert ran == [(service, "v2.0.0")]
 
-    # The pin moved, or cannot be read: nothing runs and the segment proves nothing.
-    for now, shown in (("v3.0.0", "v3.0.0"), ("", "an unreadable pin")):
-        current[service] = now
-        (moved,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
-        assert moved["status"] == reconcile.AUDIT_UNEVALUATED
-        assert moved["summary"] == (
-            f"release moved from v2.0.0 to {shown} during the audit"
-        )
-        assert moved["checks"] == [] and moved["version_ref"] == "v2.0.0"
+    # The served release moved: nothing runs; it proves nothing.
+    current[service] = "v3.0.0"
+    (moved,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+    assert moved["status"] == reconcile.AUDIT_UNEVALUATED
+    assert moved["summary"] == "release moved from v2.0.0 to v3.0.0 during the audit"
+    assert moved["checks"] == [] and moved["version_ref"] == "v2.0.0"
     assert fetched == [pinned_sha] and ran == [(service, "v2.0.0")]
     assert len(audited) == 1
+
+    # The route cannot be read (Staging down): the planned release is tested, so the
+    # outage stays red instead of silent (review of #2582).
+    current[service] = ""
+    (unread,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+    assert unread["status"] != reconcile.AUDIT_UNEVALUATED
+    assert ran == [(service, "v2.0.0"), (service, "v2.0.0")]
 
     # A commit that is not 40-hex fails the segment; nothing runs.
     current[service] = "v2.0.0"
     (bad,) = audit(pinned_ref="v2.0.0", pinned_sha="main")
     assert bad["status"] == "fail" and "is not 40-hex" in str(bad["summary"])
-    assert ran == [(service, "v2.0.0")]
+    assert ran == [(service, "v2.0.0"), (service, "v2.0.0")]
     with pytest.raises(ValueError, match="both"):
         audit(pinned_ref="v2.0.0")
 
@@ -9343,3 +9321,266 @@ def test_a_local_service_segment_names_no_release(
     )
     assert segment["checks"] == ["a"]
     assert (segment["version_ref"], segment["source_sha"]) == ("", "")
+
+
+#: The commit of each release tag of the served-release tests.
+_RELEASE_SHAS = {"v0.3.63": "3" * 40, "v0.3.64": "4" * 40}
+
+
+def _serve_staging(
+    monkeypatch: pytest.MonkeyPatch, served: dict[str, object]
+) -> list[str]:
+    """Fake the GET of each Staging health route of the App table: ``served[service]`` is
+    the ``version`` of its body, None for a body with none, or an exception for a route
+    that does not read. Returns the service of each read, in order. No network."""
+    from common.core.harness import health_route
+    from common.deploy.instance_names import load_app_rows
+
+    apps = [(r.id, r.repository) for r in load_app_rows(ROOT / "harness/apps.yaml")]
+    repos = yaml.safe_load((ROOT / "harness/repos.yaml").read_text(encoding="utf-8"))
+    routes = health_route.health_urls(repos, apps)
+    by_url = {route["staging"]: f"{app}/app" for app, route in routes.items()}
+    reads: list[str] = []
+
+    def fetch(url: str, _timeout: float) -> object:
+        service = by_url[url]
+        reads.append(service)
+        value = served[service]
+        if isinstance(value, Exception):
+            raise value
+        return {"status": "ok", **({} if value is None else {"version": value})}
+
+    monkeypatch.setattr(health_route, "fetch_json", fetch)
+    return reads
+
+
+def _audit_release_fakes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> dict[str, list[object]]:
+    """Fake each step after the served read: the commit of a release tag, the manifest at
+    that commit, the env audit, the checkout and the hook run. The main pin of
+    finance_report/app is v0.3.64. Returns what each step saw."""
+    from common.deploy.git_refs import ResolvedRef
+    from common.deploy.stage_hooks import HookRunResult
+
+    seen: dict[str, list[object]] = {
+        "resolved": [],
+        "manifests": [],
+        "env_audit": [],
+        "ran": [],
+    }
+
+    def resolve(ref, **_kw):
+        seen["resolved"].append(ref)
+        return ResolvedRef(sha=_RELEASE_SHAS[ref], image_ref=ref, form="tag")
+
+    def fetch(service, sha, **_kw):
+        seen["manifests"].append(sha)
+        return _audit_cell_manifest(service, {"a": 30})
+
+    def fake_exec(loaded, slot, *, app_url, environment, version_ref, **_kw):
+        seen["ran"].append(version_ref)
+        return HookRunResult(
+            service=loaded.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.01,
+        )
+
+    monkeypatch.setattr(reconcile, "resolve_image_ref", resolve)
+    monkeypatch.setattr(reconcile, "fetch_hooks_manifest", fetch)
+    monkeypatch.setattr(
+        reconcile,
+        "audit_app_hooks",
+        lambda *_a, **k: (
+            seen["env_audit"].append(dict(k["pinned_tags"])) or {"services": {}}
+        ),
+    )
+    monkeypatch.setattr(
+        reconcile, "resolve_app_hook_cwd", lambda *_a, **_k: (tmp_path, None)
+    )
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", fake_exec)
+    # The pin on main, ahead of Staging after a sync commit and before its train.
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda *_a, **_k: {"finance_report/app": "v0.3.64"},
+    )
+    monkeypatch.delenv("WAIT_FOR_STAGING_READY", raising=False)
+    return seen
+
+
+def _quiet_runner(argv, **_kwargs):
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def test_the_audit_tests_the_served_release_when_the_pin_is_ahead_of_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: a sync commit moves the pin on main before a train deploys it (audit run
+    50255617341: each check failed on `expected v0.3.64, got v0.3.63`). The plan, and a
+    segment with no planned release, test the release that Staging serves."""
+    service = "finance_report/app"
+    reads = _serve_staging(monkeypatch, {service: "v0.3.63"})
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+
+    (segment,) = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert segment == _segment(service, 1, 0, ["a"], 30, 41, "v0.3.63", "3" * 40)
+
+    (result,) = reconcile.run_scheduled_app_audits(
+        ROOT, services=[service], runner=_quiet_runner, force_replay=True
+    )
+    assert result["status"] == "pass" and result["source_sha"] == "3" * 40
+    assert seen["ran"] == ["v0.3.63"]
+    assert seen["env_audit"] == [{service: "v0.3.63"}]
+    assert seen["resolved"] == ["v0.3.63", "v0.3.63"]
+    assert seen["manifests"] == ["3" * 40, "3" * 40]
+    assert reads == [service, service]
+
+
+@pytest.mark.parametrize(
+    ("served", "why"),
+    [
+        (urllib.error.URLError("refused"), "unreachable (URLError)"),
+        (None, "no version"),
+        ("main", "version 'main' is not a release tag"),
+        ("0.3.63", "version '0.3.63' is not a release tag"),
+    ],
+)
+def test_an_app_whose_served_release_does_not_read_tests_the_pin_on_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, served: object, why: str
+) -> None:
+    """Review of #2582: a route that does not read, a body with no version, or a version
+    that is not a release tag is no reason to test nothing. The App's segments test the pin
+    on main, so an outage of Staging stays red instead of silent."""
+    service = "finance_report/app"
+    pin = reconcile.load_app_release_tags(ROOT)[service]
+    _serve_staging(monkeypatch, {service: served})
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+
+    segments = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert {s["version_ref"] for s in segments} == {pin}
+
+    (result,) = reconcile.run_scheduled_app_audits(
+        ROOT, services=[service], runner=_quiet_runner, force_replay=True
+    )
+    assert result["status"] != reconcile.AUDIT_UNEVALUATED
+    assert seen["ran"] == [pin]
+
+
+def test_an_app_with_no_served_release_and_no_pin_is_not_evaluated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With neither a served release nor a pin there is no release to test: one segment
+    with no release, which runs nothing."""
+    service = "finance_report/app"
+    _serve_staging(monkeypatch, {service: None})
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", lambda *_a, **_k: {})
+
+    (segment,) = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert (segment["checks"], segment["version_ref"], segment["source_sha"]) == (
+        [],
+        "",
+        "",
+    )
+    (result,) = reconcile.run_scheduled_app_audits(
+        ROOT, services=[service], runner=_quiet_runner, force_replay=True
+    )
+    assert result["status"] == reconcile.AUDIT_UNEVALUATED
+    route = "https://report-staging.zitian.party/api/health"
+    assert result["summary"] == f"no served release ({route}: no version) and no pin"
+    assert seen == {"resolved": [], "manifests": [], "env_audit": [], "ran": []}
+
+
+def test_a_segment_is_not_evaluated_when_the_served_release_moves_during_its_wait(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: the plan read v0.3.63 from Staging; a train deploys v0.3.64 during the turn
+    wait. The read after the wait differs from the planned release: nothing runs."""
+    service = "finance_report/app"
+    served: dict[str, object] = {service: "v0.3.63"}
+    reads = _serve_staging(monkeypatch, served)
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+    (segment,) = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert segment["version_ref"] == "v0.3.63"
+
+    # What a Staging train deploys during the turn wait.
+    deployed: list[object] = ["v0.3.64"]
+
+    def wait(*_a, **_k):
+        reads.append("wait")
+        served[service] = deployed[0]
+        return True
+
+    monkeypatch.setattr(reconcile, "_wait_for_active_staging_train", wait)
+    monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
+
+    def audit():
+        return reconcile.run_scheduled_app_audits(
+            ROOT,
+            services=[service],
+            checks=segment["checks"],
+            pinned_ref=segment["version_ref"],
+            pinned_sha=segment["source_sha"],
+            runner=_quiet_runner,
+            force_replay=True,
+        )
+
+    (moved,) = audit()
+    assert moved["status"] == reconcile.AUDIT_UNEVALUATED
+    assert moved["summary"] == "release moved from v0.3.63 to v0.3.64 during the audit"
+    assert moved["version_ref"] == "v0.3.63" and moved["checks"] == []
+    assert reads == [service, "wait", service]
+    assert seen["ran"] == [] and seen["env_audit"] == []
+
+    # A route that stops reading during the wait: the planned release is tested, so an
+    # outage of Staging stays red instead of silent (review of #2582).
+    deployed[0] = urllib.error.URLError("refused")
+    (unread,) = audit()
+    assert unread["status"] != reconcile.AUDIT_UNEVALUATED
+    assert seen["ran"] == ["v0.3.63"]
+
+
+def test_a_served_release_equal_to_the_pin_audits_as_before(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: Staging serves the pin. The plan and its segment test that release, as
+    before."""
+    service = "finance_report/app"
+    _serve_staging(monkeypatch, {service: "v0.3.64"})
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        reconcile, "_wait_for_active_staging_train", lambda *_a, **_k: True
+    )
+    monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
+
+    (segment,) = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert segment == _segment(service, 1, 0, ["a"], 30, 41, "v0.3.64", "4" * 40)
+    (result,) = reconcile.run_scheduled_app_audits(
+        ROOT,
+        services=[service],
+        checks=segment["checks"],
+        pinned_ref=segment["version_ref"],
+        pinned_sha=segment["source_sha"],
+        runner=_quiet_runner,
+        force_replay=True,
+    )
+    assert result["status"] == "pass" and result["source_sha"] == "4" * 40
+    assert seen["ran"] == ["v0.3.64"]
+    assert seen["env_audit"] == [{service: "v0.3.64"}]
+    assert seen["manifests"] == ["4" * 40, "4" * 40]

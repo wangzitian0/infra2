@@ -148,6 +148,25 @@ def _no_live_runner_sdk_check(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_served_release_read(request, monkeypatch):
+    """A reconcile test does not read the health route of an App (#2545): each App serves
+    its pin in ``harness/repos.yaml`` of the repo root of the call. A test whose name
+    contains ``served_release`` keeps the real read and fakes the GET itself."""
+    if "served_release" in request.node.name:
+        return
+    import common.deploy.reconcile_iac_inputs as reconcile
+
+    def served(repo_root, services, **_kwargs):
+        pins = reconcile.load_app_release_tags(repo_root)
+        return {
+            s: (pins.get(s, ""), "" if pins.get(s) else "no pin in the test")
+            for s in services
+        }
+
+    monkeypatch.setattr(reconcile, "served_release_tags", served)
+
+
+@pytest.fixture(autouse=True)
 def _no_live_public_path_checks(request, monkeypatch):
     """A reconcile test does not reach the public Canary domain (#2194): neither the edge
     check of `pre` nor the result check after a deploy.
