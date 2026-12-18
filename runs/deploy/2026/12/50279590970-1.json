@@ -1,0 +1,91 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-18T10:52:01Z",
+ "head_branch": "main",
+ "head_sha": "930a7a735a2657bff2e7dd99644da3fa772e21cd",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 159.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 3.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image 9e5a80c",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 88.5,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://truealpha-branch-main.truealpha.club",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 34.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-18T10:51:52Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50279590970",
+    "schema": 1,
+    "started_at": "2026-12-18T10:49:35Z",
+    "subject": "sha:9e5a80c8c37e60dcc70593685c0fc5bff9dcafaa",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@9e5a80c8c37e60dcc70593685c0fc5bff9dcafaa",
+     "sdk:4.17.2"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-18T10:49:14Z",
+ "run_id": 50279590970,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50279590970/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-18T10:49:14Z",
+ "title": "Preview check truealpha/app 9e5a80c8c37e60dcc70593685c0fc5bff9dcafaa",
+ "workflow": "deploy.yml"
+}
