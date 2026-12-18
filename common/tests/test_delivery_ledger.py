@@ -397,12 +397,10 @@ def test_an_entry_that_the_ledger_holds_is_not_read_again() -> None:
     ]
 
 
-def test_an_event_that_github_drops_loses_nothing_the_next_harvest_does_not_take() -> (
-    None
-):
-    """The workflow has no schedule (#2517). The harvest of the next event lists every run of
-    the window and builds each finished attempt that the branch lacks: the attempt whose own
-    event was dropped comes with the attempt of the new event."""
+def test_a_lost_dispatch_loses_nothing_the_next_harvest_does_not_take() -> None:
+    """The workflow has no schedule (#2517). The next harvest lists every run of the window
+    and builds each finished attempt that the branch lacks: the attempt whose own dispatch was
+    lost or replaced comes with the attempt of the new dispatch."""
     run = _run()
     first = dl.entry_path(TRAIN, run["created_at"], run["id"], 1)
     second = dl.entry_path(TRAIN, run["created_at"], run["id"], 2)
@@ -414,8 +412,8 @@ def test_an_event_that_github_drops_loses_nothing_the_next_harvest_does_not_take
         present={second},
     )
     assert set(found.entries) == {first} and found.left == 0
-    # The run list is the window and nothing else: it names no branch, so a run of a release
-    # tag, whose end gives no event, is taken by the next harvest of a run on ``main``.
+    # The run list is the window and nothing else: it names no branch and no event, so a run of
+    # a release tag is taken by the next harvest like any run.
     github = Github({TRAIN: [run]}, STAGE_ARTIFACTS)
     _harvest(github)
     listed = {
@@ -704,6 +702,7 @@ def test_the_ledger_has_one_writer() -> None:
         "common.delivery.ledger",
         "common/delivery/ledger",
         "refs/heads/delivery-ledger",
+        ":delivery-ledger",
     )
     github = ROOT / ".github"
     writers = [
@@ -960,6 +959,7 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
     step = {
         "name": "Dispatch the delivery ledger",
         "continue-on-error": True,
+        "timeout-minutes": 1,
         "env": {"GH_TOKEN": "${{ github.token }}"},
         "run": (
             'gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" '
@@ -976,6 +976,20 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
         assert set(job["needs"]) == set(others), file
         assert job["if"] == "${{ always() }}", file
         assert job["permissions"] == {"actions": "write"}, file
+        # Neither the job nor its step can turn a run red: a hung `gh` or a runner that does not
+        # start ends the job, not the verdict of the run (the ledger reports, no gate reads it).
+        assert job["continue-on-error"] is True and job["timeout-minutes"] == 3, file
+        assert set(job) == {
+            "name",
+            "needs",
+            "if",
+            "continue-on-error",
+            "runs-on",
+            "timeout-minutes",
+            "permissions",
+            "steps",
+        }, file
+        assert job["runs-on"] == "ubuntu-24.04", file
         assert "environment" not in job and "secrets." not in json.dumps(job), file
         assert job["steps"] == [step], file
         # Nothing else of the file can dispatch or names the ledger.

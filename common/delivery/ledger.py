@@ -13,12 +13,12 @@ keeps each attempt: a reader fetches one branch and makes no API call.
 - One attempt that cannot be read is skipped and named; the other attempts are published.
 - ``publish`` adds the entries to the branch as one commit. It writes git objects through
   a temporary index, so the checkout keeps its branch, index and files. The workflow
-  ``delivery-ledger.yml`` runs it, and no other workflow does: when a run of one of
-  ``WORKFLOWS`` dispatches it with its run id (the harvest waits for that run to end), and by a manual
-  dispatch. It has no schedule, because a harvest
-  takes every finished attempt of the last ``WINDOW_DAYS`` days that the branch lacks, so an
-  event that GitHub drops loses nothing that the next harvest does not take;
-  ``tools/delivery_ledger.py`` is the entry point.
+  ``delivery-ledger.yml`` runs it, and no other workflow does: when the last job of a run of
+  one of ``WORKFLOWS`` dispatches it with the run id (the harvest waits for that run to end),
+  and by a manual dispatch. It has no schedule, because a harvest takes every finished attempt
+  of the last ``WINDOW_DAYS`` days that the branch lacks, so a dispatch that is lost or replaced
+  loses nothing that the next harvest does not take; ``tools/delivery_ledger.py`` is the entry
+  point.
 - ``read_window`` is the one way in for a reader: one git fetch of the branch, then the
   entries of the runs created since a time, on ``main`` or on a release tag
   (``on_delivery_ref``). ``run_records`` gives the stage records as they stand after the

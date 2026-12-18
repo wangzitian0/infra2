@@ -259,15 +259,17 @@ jobs:
         run: bash scripts/ci/bootstrap_remote.sh
 
   # The last job of the run: it asks the delivery ledger to harvest this run (#2517). The run
-  # that is still open is read by the harvest after it has ended (input `run_id`). The step
-  # never changes the verdict of the run: the ledger reports and no gate reads it. A dispatch
-  # that the run makes with its own token starts a run (GitHub: `workflow_dispatch` is the one
-  # event of GITHUB_TOKEN that does), where a `workflow_run` trigger did not (Preview checks
-  # 50247424404 and 50249642843). The token of this job can only dispatch and read workflows.
+  # that is still open is read by the harvest after it has ended (input `run_id`). Neither the
+  # step nor the job can change the verdict of the run (`continue-on-error` on both, one minute
+  # for the step): the ledger reports and no gate reads it. A `workflow_run` trigger started no
+  # run for Preview checks 50247424404 and 50249642843 (cause not proven); a dispatch with the
+  # token of the run is the documented way for a workflow to start another. The token of this
+  # job can only dispatch and read workflows.
   ledger:
     name: ledger (ask for a harvest of this run)
     needs: [deploy, bootstrap]
     if: ${{ always() }}
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -275,6 +277,7 @@ jobs:
     steps:
       - name: Dispatch the delivery ledger
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"

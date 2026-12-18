@@ -13,9 +13,10 @@ run-name: Delivery ledger (${{ inputs.run_id || 'manual' }})
 # red run leaves the ledger behind and changes nothing else.
 #
 # Why a dispatch and no `workflow_run`: the Preview checks 50247424404 and 50249642843 ended on
-# `main` and started no run through `workflow_run` (2026-12-18). Preview checks are dispatched
-# with the token of a workflow, and GitHub starts no run from an event of that token, except
-# `workflow_dispatch` and `repository_dispatch`.
+# `main` and started no run through `workflow_run` (2026-12-18). The cause is not proven: the
+# checks are dispatched with the token of a workflow (GitHub starts no run from an event of that
+# token, except `workflow_dispatch` and `repository_dispatch`), and their run name is the
+# `run-name`, not the workflow name. A dispatch does not depend on either.
 #
 # The job runs the code of `main` only, so a dispatch from another ref never pushes with the bot
 # token. It has no `needs`, no environment and no deploy step; its one push, with the release bot
