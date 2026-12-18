@@ -397,6 +397,30 @@ def test_an_entry_that_the_ledger_holds_is_not_read_again() -> None:
     ]
 
 
+def test_an_event_that_github_drops_loses_nothing_the_next_harvest_does_not_take() -> (
+    None
+):
+    """The workflow has no schedule (#2517). The harvest of the next event lists every run of
+    the window and builds each finished attempt that the branch lacks: the attempt whose own
+    event was dropped comes with the attempt of the new event."""
+    run = _run()
+    first = dl.entry_path(TRAIN, run["created_at"], run["id"], 1)
+    second = dl.entry_path(TRAIN, run["created_at"], run["id"], 2)
+    found = dl.harvest(
+        REPO,
+        "token",
+        now=NOW,
+        opener=Github({TRAIN: [run]}, STAGE_ARTIFACTS),
+        present={second},
+    )
+    assert set(found.entries) == {first} and found.left == 0
+    # The run list is the window and nothing else: it names no branch, so a run of a release
+    # tag, whose end gives no event, is taken by the next harvest of a run on ``main``.
+    github = Github({TRAIN: [run]}, STAGE_ARTIFACTS)
+    _harvest(github)
+    assert github.queries and all("branch" not in q for q in github.queries)
+
+
 def test_a_harvest_takes_the_newest_attempts_up_to_its_limit() -> None:
     github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
     entries = _harvest(github, max_attempts=1)
@@ -665,19 +689,19 @@ def test_the_alert_job_keeps_one_artifact_for_each_attempt() -> None:
     )
 
 
-def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
-    job = _train()["jobs"]["sync-inputs"]
-    step = job["steps"][-1]
-    assert "python -m tools.delivery_ledger" in step["run"]
-    # A dry run of the workflow pushes no ledger commit.
-    assert '[[ "$INPUT_DRY_RUN" == "true" ]] && ledger_args+=(--dry-run)' in step["run"]
-    assert step["continue-on-error"] is True
-    assert step["timeout-minutes"] * 60 > dl.BUDGET_SECONDS
-    assert step["timeout-minutes"] < job["timeout-minutes"]
-    assert step["if"] == "${{ !cancelled() }}"
-    # It reads with the token of the job; the token of the checkout is not in its env.
-    assert step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
-    assert not [value for value in step["env"].values() if "secrets." in str(value)]
+def test_the_ledger_has_one_writer() -> None:
+    """The job ``sync-inputs`` harvested the ledger every 4 hours; ``delivery-ledger.yml`` is
+    the only writer now (#2517). A second writer races the first on the branch."""
+    writers = [
+        path.name
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        if "tools.delivery_ledger" in path.read_text(encoding="utf-8")
+    ]
+    assert writers == ["delivery-ledger.yml"]
+    train = (ROOT / ".github" / "workflows" / TRAIN).read_text(encoding="utf-8")
+    assert "Harvest the delivery ledger" not in train
+    # The train still uploads the artifact of each attempt that the harvest reads.
+    assert "delivery-ledger-${{ github.run_id }}" in train
 
 
 def test_a_change_of_the_ledger_redeploys_no_service() -> None:
@@ -690,24 +714,25 @@ def test_a_change_of_the_ledger_redeploys_no_service() -> None:
     assert match_changed_services(paths) == set()
 
 
-def test_the_ledger_workflow_follows_the_preview_check_and_runs_main_only() -> None:
-    """A Preview check ends: the ledger holds its record within minutes, not at the next
-    harvest of ``sync-inputs`` (#2517). The trigger names the workflow of the check, so a
-    rename of it must fail here and not turn the trigger off. The job holds a bot token, runs
-    on ``main`` only and never runs the code of the run that ended."""
+def test_the_ledger_workflow_follows_the_runs_that_write_stage_records_on_main_only() -> (
+    None
+):
+    """A run that writes stage records ends on ``main``: the ledger holds its attempts within
+    minutes (#2517). The trigger names the workflows by the ``name`` of their files, so a rename
+    of one must fail here and not turn the trigger off. There is no schedule. The job holds a
+    bot token, runs on ``main`` only and never runs the code of the run that ended."""
     workflows = ROOT / ".github" / "workflows"
     ledger = yaml.safe_load((workflows / "delivery-ledger.yml").read_text())
-    deploy = yaml.safe_load((workflows / "deploy.yml").read_text())
+    names = [yaml.safe_load((workflows / f).read_text())["name"] for f in dl.WORKFLOWS]
 
     triggers = ledger["on"]
-    assert set(triggers) == {"workflow_run", "schedule", "workflow_dispatch"}
+    assert set(triggers) == {"workflow_run", "workflow_dispatch"}
     assert triggers["workflow_run"] == {
-        "workflows": [deploy["name"]],
+        "workflows": names,
         "types": ["completed"],
         "branches": ["main"],
     }
-    # The backstop for an event that GitHub drops, and a manual replay.
-    assert triggers["schedule"] and "workflow_dispatch" in triggers
+    assert len(set(names)) == len(dl.WORKFLOWS) == 3
 
     assert ledger["permissions"] == {"contents": "read", "actions": "read"}
     # One harvest at a time; the next one reads what the one before it left.

@@ -2,25 +2,31 @@ name: Delivery ledger
 run-name: Delivery ledger (${{ github.event_name }})
 
 # Adds the finished run attempts to the branch `delivery-ledger` (common/delivery/ledger.py,
-# #2518). The job `sync-inputs` of reconcile-iac-inputs.yml harvests it every 4 hours; this
-# workflow harvests it when a Preview check ends, so that the verdict of a commit is on the
-# branch within minutes (#2517). The hourly run is the backstop for an event that GitHub
-# drops; a manual run replays it. The ledger reports and no gate reads it, so a red run
-# leaves the ledger behind and changes nothing else.
+# #2518), and is the only writer of that branch (#2517). It runs when a run of a workflow that
+# writes stage records ends on `main` (`common.delivery.ledger.WORKFLOWS`: Preview, the train
+# for Staging and Production, the daily ops checks), so that the verdict of a commit is on the
+# branch within minutes; a manual run replays it. There is no schedule: one harvest reads every
+# finished attempt of the last `WINDOW_DAYS` days that the branch lacks (`harvest()` lists the
+# runs of the three workflows and skips the entries that `present` holds), so an event that
+# GitHub drops loses nothing that the next harvest does not take. The ledger reports and no
+# gate reads it, so a red run leaves the ledger behind and changes nothing else.
 #
 # A workflow_run job runs the code of `main`, never the code of the run that ended: it checks
 # out the default branch and reads that run only through the API. The job runs on `main`
-# only, so a manual dispatch from another ref never pushes with the bot token.
+# only, so a manual dispatch from another ref never pushes with the bot token. The job has no
+# `needs`, no environment and no deploy step; its one push, with the release bot token of the
+# checkout, is to the branch `delivery-ledger`, also when the run that ended was a production run.
 
 "on":
   workflow_run:
-    workflows: ["Deploy (deploy_v2)"]
+    # The file names are `common.delivery.ledger.WORKFLOWS`; a test compares the names.
+    workflows: ["Deploy (deploy_v2)", "Reconcile IaC Inputs", "Ops Checks"]
     types: [completed]
     # An event of a run on another branch (a gate-only rerun) creates no run here: a run that
     # the job `if` skips later would still take the concurrency slot of a pending harvest.
+    # A run of a tag push (a Staging train started by a tag) has the tag as its branch and
+    # gives no event; the next event on `main` takes it.
     branches: [main]
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -28,7 +34,8 @@ permissions:
   actions: read
 
 concurrency:
-  # One harvest at a time; a harvest that waits reads every attempt that the one before it left.
+  # One harvest at a time. A pending harvest that a newer one replaces loses nothing: the newer
+  # one reads every attempt that the branch lacks.
   group: delivery-ledger
   cancel-in-progress: false
 
