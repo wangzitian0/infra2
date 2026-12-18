@@ -1,0 +1,215 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-18T03:22:40Z",
+ "head_branch": "main",
+ "head_sha": "3914103095d709132e9445279c496d85c826b0e3",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 1.0,
+   "seconds": 2365.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 4.039910883999994,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 9.319738783999995,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 94.760798105,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": true,
+      "seconds": 501.40079626599993,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 7.3657055769999715,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63]",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": true,
+      "seconds": 1375.7816664030001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.63] run timed out after 295s (check timeout 295s)",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 295.03692887800025,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:health",
+      "ok": true,
+      "seconds": 1.4348376549996829,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.16]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.3037110769996616,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.9]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.703474761999587,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.9]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.3034517729997788,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.66]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 1.5687506919998668,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.66] nightly verdict check failed: staging job_run_health: red since 2026-12-17T06:20:00+00:00 (21.0 h ago) \u2014 failed: qqq_live_pipeline (5 of 7 runs failed, 36% to 92% against 12%); research_card_materialization_pipeline (5 of 15 runs failed, 15% to 58% against 12%); topt_live_pipeline (8 of 17",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.652055621999807,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-18T03:22:05Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50211577364",
+    "schema": 1,
+    "started_at": "2026-12-18T02:43:32Z",
+    "subject": "sha:3914103095d709132e9445279c496d85c826b0e3",
+    "uncovered": [],
+    "units": [
+     "sdk:4.16.9"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-18T02:43:13Z",
+ "run_id": 50211577364,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50211577364/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-18T02:43:13Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

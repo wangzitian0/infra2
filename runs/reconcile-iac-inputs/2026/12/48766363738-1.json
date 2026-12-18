@@ -1,0 +1,19 @@
+{
+ "conclusion": "cancelled",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-11T10:52:17Z",
+ "head_branch": "main",
+ "head_sha": "3f94b0be871c08ab0829dbd6f5fddbc64f5b8e38",
+ "jobs": [],
+ "queue_seconds": null,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T10:43:29Z",
+ "run_id": 48766363738,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48766363738/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T10:43:29Z",
+ "title": "Reconcile IaC Inputs (staging main)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

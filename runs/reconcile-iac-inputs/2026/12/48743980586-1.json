@@ -1,0 +1,240 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-11T08:34:41Z",
+ "head_branch": "v4.10.11",
+ "head_sha": "594d830f2ffa3972ffa40dfda26564d81a4c5340",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 3.0,
+   "seconds": 34.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 2.0,
+   "seconds": 779.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 3.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.405,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.17,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 5.915,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-11T08:21:14Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.11",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48743980586",
+    "schema": 1,
+    "started_at": "2026-12-11T08:21:05Z",
+    "subject": "tag:v4.10.11",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:harness",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\u26a0\ufe0f Post-deploy hook FAILED for v4.10.11 (staging soak; container deploys succeeded): hook failed.\n- platform/todo [canary_verify @ v4.10.11]: canary_verify failed (staging, line 4.14): openpanel: OPENPANEL_CLIENT_ID missing from UI HTML; op1.js tag missing from UI HTML; setGlobalProperties missing\nRun: https://github.com/wangzitian0/infra2/actions/runs/48743980586",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 1.051,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v4.10.11 uv.lock (infra2-sdk 4.15.15)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.378,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:platform/alerting,platform/portal,platform/todo",
+      "ok": true,
+      "seconds": 347.096,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:todo_v4_15/app",
+      "ok": true,
+      "seconds": 291.309,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.10.11] smoke passed",
+      "failure_domain": "",
+      "name": "platform/todo:smoke#4.14.4",
+      "ok": true,
+      "seconds": 1.185,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.15] smoke passed",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:smoke#4.15.15",
+      "ok": true,
+      "seconds": 3.384,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.15, sdk=4.15.15, attempt 1 of 4); LLM summary passed (stream ok, spans=2, cost_spans=2, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:canary_verify#4.15.15",
+      "ok": true,
+      "seconds": 23.102,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify failed (staging, line 4.14): openpanel: OPENPANEL_CLIENT_ID missing from UI HTML; op1.js tag missing from UI HTML; setGlobalProperties missing from UI HTML; todo POST status=None; todo DELETE status=None; 0 canary_todo_created events in openpanel.events",
+      "failure_domain": "",
+      "name": "platform/todo:canary_verify#4.14.4",
+      "ok": false,
+      "seconds": 84.392,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "platform/alerting": "deployed",
+     "platform/portal": "deployed",
+     "platform/todo": "deployed",
+     "todo_v4_15/app": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-11T08:34:18Z",
+    "phase": "operation",
+    "ref": "refs/tags/v4.10.11",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48743980586",
+    "schema": 1,
+    "started_at": "2026-12-11T08:21:46Z",
+    "subject": "tag:v4.10.11",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:harness",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T08:20:42Z",
+ "run_id": 48743980586,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48743980586/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T08:20:42Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.11)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

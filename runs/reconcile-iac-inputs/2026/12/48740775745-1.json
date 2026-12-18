@@ -1,0 +1,216 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-11T08:19:54Z",
+ "head_branch": "main",
+ "head_sha": "c15e812991e939d9b6f181618ead38c8d132d4a2",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 28.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 69.0,
+   "seconds": 1134.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 3.0,
+   "seconds": 25.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.006,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.168,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 1.332,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": true,
+      "seconds": 7.285,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-11T07:59:17Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48740775745",
+    "schema": 1,
+    "started_at": "2026-12-11T07:59:05Z",
+    "subject": "tag:v4.10.10",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/clickhouse",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\udea8 IaC reconcile FAILED for v4.10.10 (PRODUCTION promotion): deploy failed.\n- prod platform/alerting,platform/clickhouse,platform/openpanel,platform/portal,platform/prefect,platform/redis,platform/signoz,platform/todo: deploy_v2 failed: platform batch deploy of ['platform/alerting', 'platform/clickhouse', 'platform/openpanel', 'platform/portal', 'platform/prefect', 'platform/redis', 'platform/signoz', 'platform/todo\nRun: https://github.com/wangzitian0/infra2/actions/runs/48740775745",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 1.377,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v4.10.10 uv.lock (infra2-sdk 4.15.15)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 0.439,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.007,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": " deploy.postgres_role=2.2s deploy.record_wait=8m41.4s deploy=8m46.1s verify.config_hash=0.7s verify.identity=0.6s verify.runtime=0.0s verify.in_service=11.8s verify.dependents=0.1s verify=13.2s']}]}}\n",
+      "failure_domain": "",
+      "name": "prod:platform/alerting,platform/clickhouse,platform/openpanel,platform/portal,platform/prefect,platform/redis,platform/signoz,platform/todo",
+      "ok": false,
+      "seconds": 1053.932,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "platform/alerting": "failed",
+     "platform/clickhouse": "failed",
+     "platform/openpanel": "failed",
+     "platform/portal": "failed",
+     "platform/prefect": "failed",
+     "platform/redis": "failed",
+     "platform/signoz": "failed",
+     "platform/todo": "failed"
+    },
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-11T08:19:22Z",
+    "phase": "operation",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48740775745",
+    "schema": 1,
+    "started_at": "2026-12-11T08:01:47Z",
+    "subject": "tag:v4.10.10",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/clickhouse",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T07:58:51Z",
+ "run_id": 48740775745,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48740775745/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T07:58:51Z",
+ "title": "Reconcile IaC Inputs (PROD v4.10.10)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

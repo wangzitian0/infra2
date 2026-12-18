@@ -1,0 +1,75 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-10T11:23:06Z",
+ "head_branch": "main",
+ "head_sha": "982454caa564226666ccf68d8a36f1a9eef3dd35",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 256.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image de179a2",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 128.4,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://report-branch-main.zitian.party",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 75.1,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-10T11:23:02Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48534104671",
+    "schema": 1,
+    "started_at": "2026-12-10T11:19:13Z",
+    "subject": "sha:de179a29a30ccc2ebdc38b3b859c45b0ac645d60",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@de179a29a30ccc2ebdc38b3b859c45b0ac645d60",
+     "sdk:4.15.13"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-10T11:18:46Z",
+ "run_id": 48534104671,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48534104671/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-10T11:18:46Z",
+ "title": "Preview check finance_report/app de179a29a30ccc2ebdc38b3b859c45b0ac645d60",
+ "workflow": "deploy.yml"
+}

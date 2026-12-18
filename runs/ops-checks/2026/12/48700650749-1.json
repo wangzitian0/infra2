@@ -1,0 +1,204 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-11T03:18:08Z",
+ "head_branch": "main",
+ "head_sha": "218ca7e05045e678be598281921711c6fb219d0d",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 1943.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": 1.0,
+   "seconds": 19.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Hook duration against budget",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.35]",
+      "failure_domain": "",
+      "name": "finance_report/app:core_e2e",
+      "ok": true,
+      "seconds": 83.349305151,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 6.85638999599999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 80.08952861699998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35] E   AssertionError: statement approval failed outside the review boundary: HTTP 400: {\"error_id\":\"envelope_confirmation_required\",\"detail\":\"Current source facts require an explicit reviewed envelope before posting: balances\",\"request_id\":\"bd927da0-1f8e-4957-a98a-84b40c6303be\"}",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 453.97358171999997,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35] E   AssertionError: assert Decimal('0.00') == Decimal('35000.00')",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 158.256729682,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 2.7904221910000615,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35]",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": true,
+      "seconds": 866.1727685849999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.35] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 90.00264285200001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[main] RuntimeError: https://todo-staging.zitian.party/api/health: did not become healthy after 3 attempts (last status: HTTP 404)",
+      "failure_domain": "",
+      "name": "platform/todo:scheduled_audit",
+      "ok": false,
+      "seconds": 6.757143659000121,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.13]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.120147782999993,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.56] nightly verdict check failed: staging job_run_health: red since 2026-12-10T06:20:00+00:00 (21.0 h ago) \u2014 failed: output_invariants_check (2 of 7 runs failed, 8% to 64% against 6%). 21 jobs, 15 of 273 runs failed in 7 days",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.6181831339999917,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-11T03:17:16Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48700650749",
+    "schema": 1,
+    "started_at": "2026-12-11T02:46:23Z",
+    "subject": "sha:218ca7e05045e678be598281921711c6fb219d0d",
+    "uncovered": [],
+    "units": [
+     "sdk:4.15.13"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T02:45:42Z",
+ "run_id": 48700650749,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48700650749/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T02:45:42Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

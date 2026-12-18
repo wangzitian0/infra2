@@ -1,0 +1,84 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-11T08:33:04Z",
+ "head_branch": "main",
+ "head_sha": "594d830f2ffa3972ffa40dfda26564d81a4c5340",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 3.0,
+   "seconds": 528.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 5.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": false,
+      "seconds": 445.9,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "not run",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "exit 1",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-11T08:32:59Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48744501047",
+    "schema": 1,
+    "started_at": "2026-12-11T08:24:29Z",
+    "subject": "sha:b9f01250718534405253cf3cf4efdd29e6560a7d",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@b9f01250718534405253cf3cf4efdd29e6560a7d",
+     "sdk:4.15.15"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-11T08:24:11Z",
+ "run_id": 48744501047,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48744501047/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-11T08:24:11Z",
+ "title": "Preview check finance_report/app b9f01250718534405253cf3cf4efdd29e6560a7d",
+ "workflow": "deploy.yml"
+}
