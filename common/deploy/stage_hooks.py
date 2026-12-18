@@ -118,10 +118,14 @@ def parse_hooks_manifest(raw: Any) -> RuntimeHooksManifest:
             f"expected one of {ACCEPTED_HOOK_SCHEMA_VERSIONS}"
         )
     cleaned = _strip_optional_roles(raw)
+    # An App's manifest is written against that App's own SDK version: read it
+    # tolerantly, whatever the default of the SDK that infra2 pins.
     if schema_version == 4:
-        parsed = RuntimeHooksManifest.from_dict({**cleaned, "schema_version": 3})
+        parsed = RuntimeHooksManifest.from_dict(
+            {**cleaned, "schema_version": 3}, strict=False
+        )
         return parsed.model_copy(update={"schema_version": 4})
-    return RuntimeHooksManifest.from_dict(cleaned)
+    return RuntimeHooksManifest.from_dict(cleaned, strict=False)
 
 
 def load_hooks_manifest(

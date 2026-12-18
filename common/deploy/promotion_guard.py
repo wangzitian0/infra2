@@ -233,13 +233,22 @@ def _check_prod_canary_url(
         raise SystemExit(
             f"::error::upstream_post refused: live prod canary {url} returned invalid JSON ({exc})"
         ) from exc
+    # The body status is the verdict (infra2-sdk#413). A todo from before the SDK health
+    # route (the 4.15 and 4.16 lines) also reports `ok` and `canary.ok`: when a body has
+    # them, they must be true too. Drop this branch when the last such line leaves the
+    # App table.
     canary = body.get("canary") if isinstance(body, dict) else None
+    legacy_unhealthy = isinstance(body, dict) and (
+        ("ok" in body and body.get("ok") is not True)
+        or (
+            "canary" in body
+            and (not isinstance(canary, dict) or canary.get("ok") is not True)
+        )
+    )
     if (
         not isinstance(body, dict)
         or body.get("status") != APP_HEALTHY_STATUS
-        or body.get("ok") is not True
-        or not isinstance(canary, dict)
-        or canary.get("ok") is not True
+        or legacy_unhealthy
     ):
         raise SystemExit(
             f"::error::upstream_post refused: live prod canary {url} unhealthy ({body!r})"
