@@ -189,13 +189,157 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m common.observability.page_dedup resolve --preset deploy-guard-static
 
-  scheduled-app-audit:
-    # schedule-signal-exempt: isolates slow scheduled App runtime audits and Canary reality checks from fast static deploy guards (#1877)
-    name: Run scheduled App runtime audits and Canary verification
+  scheduled-app-audit-plan:
+    # schedule-signal-exempt: plans the segments of scheduled-app-audit; scheduled-app-audit-report pages (#2545)
+    name: Plan scheduled App runtime audit segments
     if: ${{ (github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit' || inputs.task == 'all')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      segments: ${{ steps.plan.outputs.segments }}
+    env:
+      INTERNAL_DOMAIN: ${{ vars.INTERNAL_DOMAIN || 'zitian.party' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: |
+          scripts/ci_retry.sh uv sync --locked --no-dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The App table and the hooks manifests give the segments; this file names no App.
+      - name: Plan the audit segments
+        id: plan
+        run: python -m tools.reconcile_iac_inputs --plan-audit-segments
+
+  scheduled-app-audit:
+    # schedule-signal-exempt: isolates slow scheduled App runtime audits from fast static deploy guards (#1877); one matrix job per segment frees the host between segments (#2545)
+    name: Run scheduled App runtime audits (${{ matrix.segment.label }})
+    needs: scheduled-app-audit-plan
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit' || inputs.task == 'all')) }}
+    strategy:
+      matrix:
+        segment: ${{ fromJSON(needs.scheduled-app-audit-plan.outputs.segments) }}
+      max-parallel: 1
+      fail-fast: false
     # Pinned to 24.04: ubuntu-latest is 26.04, where Playwright 1.57.0 has no chromium build (#1543).
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The plan sets it from the turn wait, the setup and the declared time of the checks.
+    timeout-minutes: ${{ matrix.segment.timeout_minutes }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      INTERNAL_DOMAIN: ${{ vars.INTERNAL_DOMAIN || 'zitian.party' }}
+      DEPLOY_GUARD_AUDIT_REPORT: ${{ github.workspace }}/deploy-guard-audit-report.json
+      GITHUB_SERVER_URL: ${{ github.server_url }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: |
+          scripts/ci_retry.sh uv sync --locked --no-dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Restore App tool caches
+        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
+        uses: ./.github/actions/app-caches
+
+      # Each segment waits for its turn on the host (WAIT_FOR_STAGING_READY) and tests the
+      # release that the plan read. The service, the check ids and the release come from the
+      # App table and App manifests, so they reach the shell as env values only.
+      - name: Run scheduled App runtime audits (#1493)
+        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TA_EMAIL: ${{ secrets.TA_EMAIL }}
+          TA_MEMBER_EMAIL: ${{ secrets.TA_MEMBER_EMAIL }}
+          TA_PASSWORD: ${{ secrets.TA_PASSWORD }}
+          WAIT_FOR_STAGING_READY: "1"
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AUDIT_SERVICE: ${{ matrix.segment.service }}
+          AUDIT_CHECKS: ${{ join(matrix.segment.checks, ' ') }}
+          AUDIT_VERSION_REF: ${{ matrix.segment.version_ref }}
+          AUDIT_SOURCE_SHA: ${{ matrix.segment.source_sha }}
+        run: |
+          read -ra checks <<< "${AUDIT_CHECKS}"
+          args=(--run-scheduled-audit --artifacts-dir scheduled-audit-artifacts --sync-service "${AUDIT_SERVICE}")
+          for check in "${checks[@]}"; do
+            args+=(--audit-check "${check}")
+          done
+          if [[ -n "${AUDIT_SOURCE_SHA}" ]]; then
+            args+=(--audit-version-ref "${AUDIT_VERSION_REF}" --audit-source-sha "${AUDIT_SOURCE_SHA}")
+          fi
+          python tools/deploy_guard_audit.py --record-check guard:scheduled-app-audit "scheduled App runtime audits" -- python -m tools.reconcile_iac_inputs "${args[@]}"
+
+      - name: Upload scheduled audit artifacts
+        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: scheduled-audit-segment-${{ matrix.segment.position }}-${{ github.run_attempt }}
+          path: |
+            scheduled-audit-artifacts
+            deploy-guard-audit-report.json
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+
+      # Each segment writes one record of the same name; its plan position and the run attempt
+      # keep each artifact, so a re-run never reads the files of an earlier attempt.
+      - name: Upload scheduled audit stage record
+        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.STAGE_RECORD_POST != '' }}
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: ${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}-${{ github.run_attempt }}
+          path: stage-records/${{ env.STAGE_RECORD_POST }}.json
+          if-no-files-found: ignore
+          overwrite: true
+
+  scheduled-app-audit-report:
+    # schedule-signal-exempt: merges the segments of scheduled-app-audit, runs the Canary reality check and pages once (#1877, #2545)
+    # Its name must not start with prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX: it does not hold the host.
+    name: Report scheduled App runtime audits and Canary verification
+    needs: [scheduled-app-audit-plan, scheduled-app-audit]
+    if: ${{ always() && ((github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit' || inputs.task == 'all'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -240,21 +384,28 @@ jobs:
           scripts/ci_retry.sh uv sync --locked --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
-      - name: Restore App tool caches
+      # Each artifact lands in its own directory: the segments share one record file name.
+      - name: Download the segment results
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
-        uses: ./.github/actions/app-caches
+        uses: actions/download-artifact@v8
+        with:
+          pattern: scheduled-audit-segment-*
+          path: scheduled-audit-segments
 
-      - name: Run scheduled App runtime audits (#1493)
+      - name: Download the segment stage records
+        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: stage-*
+          path: stage-records
+
+      # A planned segment whose report or record did not arrive fails and stays unevaluated;
+      # a failed plan leaves everything unevaluated.
+      - name: Merge the segment reports
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TA_EMAIL: ${{ secrets.TA_EMAIL }}
-          TA_MEMBER_EMAIL: ${{ secrets.TA_MEMBER_EMAIL }}
-          TA_PASSWORD: ${{ secrets.TA_PASSWORD }}
-          WAIT_FOR_STAGING_READY: "1"
-          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          python tools/deploy_guard_audit.py --record-check guard:scheduled-app-audit "scheduled App runtime audits" -- python -m tools.reconcile_iac_inputs --run-scheduled-audit --artifacts-dir scheduled-audit-artifacts
+          AUDIT_SEGMENTS: ${{ needs.scheduled-app-audit-plan.outputs.segments }}
+        run: python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments stage-records "${AUDIT_SEGMENTS}"
 
       - name: Configure SSH key for Canary reality verification
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY != '' }}
@@ -278,24 +429,15 @@ jobs:
         with:
           name: scheduled-audit-results
           path: |
-            scheduled-audit-artifacts
+            scheduled-audit-segments
             deploy-guard-audit-report.json
           retention-days: 30
           if-no-files-found: ignore
           overwrite: true
 
-      - name: Upload scheduled audit stage record
-        if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.STAGE_RECORD_POST != '' }}
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: ${{ env.STAGE_RECORD_POST }}
-          path: stage-records/${{ env.STAGE_RECORD_POST }}.json
-          if-no-files-found: ignore
-          overwrite: true
-
+      # One page for the whole audit: a failed plan or segment, or a failed step here.
       - name: Alert on confirmed failure
-        if: failure() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        if: ${{ !cancelled() && (failure() || needs.scheduled-app-audit-plan.result != 'success' || needs.scheduled-app-audit.result != 'success') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INFRA2_REPORTS_FEISHU_APP_ID: ${{ secrets.INFRA2_REPORTS_FEISHU_APP_ID }}
@@ -304,7 +446,7 @@ jobs:
         run: python -m common.observability.page_dedup alert --preset deploy-guard-runtime
 
       - name: Resolve the paged failures
-        if: success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        if: ${{ success() && needs.scheduled-app-audit-plan.result == 'success' && needs.scheduled-app-audit.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m common.observability.page_dedup resolve --preset deploy-guard-runtime

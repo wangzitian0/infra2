@@ -195,3 +195,66 @@ def test_excluded_override_handles_explicit_tuple_cells() -> None:
 
     check = SimpleNamespace(off=None, cells=("staging.post",))
     assert _excluded_override(check, "preview.post") is None
+
+
+def _audit_manifest(tmp_path: Path):
+    """Three scheduled_audit checks; each writes its id to ``ran.txt``."""
+    ran = tmp_path / "ran.txt"
+    script = "import pathlib, sys; pathlib.Path(sys.argv[1]).open('a').write(sys.argv[2] + '\\n')"
+    return ran, parse_hooks_manifest(
+        {
+            "schema_version": 3,
+            "service": "svc/app",
+            "checks": [
+                {
+                    "id": check_id,
+                    "argv": [sys.executable, "-c", script, str(ran), check_id],
+                    "needs": ["running_service"],
+                    "timeout_seconds": 10,
+                    "cells": ["scheduled_audit"],
+                }
+                for check_id in ("first", "second", "third")
+            ],
+        }
+    )
+
+
+def test_run_cell_only_runs_the_chosen_checks_of_the_cell(tmp_path: Path) -> None:
+    """#2545: one audit segment runs its own checks of the cell, in manifest order."""
+    from common.deploy.stage_hooks import cell_checks
+
+    ran, manifest = _audit_manifest(tmp_path)
+    assert [c.id for c in cell_checks(manifest, "scheduled_audit")] == [
+        "first",
+        "second",
+        "third",
+    ]
+    res = run_cell(
+        manifest,
+        "scheduled_audit",
+        app_url="https://svc-staging.example.test",
+        environment="staging",
+        version_ref="v1.0.0",
+        cwd=tmp_path,
+        only=("third", "first"),
+    )
+    assert res.status == "pass", res.summary
+    assert [c.name for c in res.checks] == ["first", "third"]
+    assert ran.read_text(encoding="utf-8").split() == ["first", "third"]
+
+
+def test_run_cell_only_refuses_a_name_that_is_not_a_check_of_the_cell(
+    tmp_path: Path,
+) -> None:
+    """#2545: a segment planned from another manifest fails loudly and runs nothing."""
+    ran, manifest = _audit_manifest(tmp_path)
+    with pytest.raises(ValueError, match=r"\['gone'\] are not checks of cell"):
+        run_cell(
+            manifest,
+            "scheduled_audit",
+            app_url="https://svc-staging.example.test",
+            environment="staging",
+            cwd=tmp_path,
+            only=("first", "gone"),
+        )
+    assert not ran.exists()

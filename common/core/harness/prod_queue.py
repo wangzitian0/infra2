@@ -34,7 +34,9 @@ STAGING_TAG_TITLE = re.compile(r"\(staging\s+(?P<tag>v\d+\.\d+\.\d+)\)")
 STAGING_ANY_TITLE = re.compile(r"\(staging\s+[^\s)]+\)")
 PEER_WAIT_STEP_NAME = "Wait for peer train operation on shared host"
 OPERATION_PHASE_STEP_NAME = "Operation phase"
-OPS_CHECKS_AUDIT_JOB_NAME = "Run scheduled App runtime audits and Canary verification"
+# Each segment of the scheduled App audit is one matrix job `<prefix> (<service> <n>)`;
+# the report job that pages for them does not start with the prefix (#2545).
+OPS_CHECKS_AUDIT_JOB_PREFIX = "Run scheduled App runtime audits"
 OPS_CHECKS_CACHE_STEP_NAME = "Restore App tool caches"
 OPS_CHECKS_AUDIT_STEP_NAME = "Run scheduled App runtime audits (#1493)"
 # A Preview check is the job `deploy_v2 preview` of `deploy.yml`: it deploys the Preview
@@ -221,7 +223,8 @@ def _staging_train_active(job: Mapping[str, Any]) -> bool:
 
 
 def _ops_checks_audit_holds_staging(job: Mapping[str, Any]) -> bool:
-    """True when ops-checks `scheduled-app-audit` is past cache setup (not dry-run skipped).
+    """True when a segment of ops-checks `scheduled-app-audit` is past cache setup (not
+    dry-run skipped). Between two segments, in the setup of the next, the host is free (#2545).
 
     Asymmetric tie-breaker against `wait_for_audit_turn`: `scheduled-app-audit`
     yields only to Staging `pre`, host-holding `operation`, or `post` (never to a Staging
@@ -230,7 +233,7 @@ def _ops_checks_audit_holds_staging(job: Mapping[str, Any]) -> bool:
     manual `workflow_dispatch inputs.task == 'all'` cannot deadlock (#2428).
     """
     if (
-        str(job.get("name") or "") != OPS_CHECKS_AUDIT_JOB_NAME
+        not str(job.get("name") or "").startswith(OPS_CHECKS_AUDIT_JOB_PREFIX)
         or job.get("status") != "in_progress"
     ):
         return False
@@ -345,8 +348,9 @@ def _find_active_runs(
         run_id = int(raw["id"])
         if exclude_run_id is not None and run_id == exclude_run_id:
             continue
+        # One page holds every job of a run with one matrix job per audit segment (#2545).
         jobs_endpoint = (
-            f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=30"
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=100"
         )
         try:
             jobs_completed = runner(
@@ -509,7 +513,7 @@ def active_host_runs_via_api(
     def _jobs(run_id: int) -> Sequence[Any]:
         return (
             get_json_fn(
-                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=30",
+                f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100",
                 token,
                 opener,
                 user_agent,
@@ -818,7 +822,7 @@ __all__ = [
     "API_TIMEOUT_SECONDS",
     "HOST_ADMISSION_CHECK",
     "OPERATION_PHASE_STEP_NAME",
-    "OPS_CHECKS_AUDIT_JOB_NAME",
+    "OPS_CHECKS_AUDIT_JOB_PREFIX",
     "OPS_CHECKS_AUDIT_STEP_NAME",
     "OPS_CHECKS_CACHE_STEP_NAME",
     "OPS_CHECKS_WORKFLOW_FILE",

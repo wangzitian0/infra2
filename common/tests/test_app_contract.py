@@ -634,6 +634,46 @@ def test_fetch_and_execute_app_hook_slot(tmp_path: Path) -> None:
     assert result.exit_code == 0
 
 
+def test_execute_app_hook_slot_passes_the_segment_checks_to_run_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2545: ``only`` reaches ``run_cell``, which runs that subset of the cell."""
+    manifest = RuntimeHooksManifest.from_dict(
+        {
+            "schema_version": 3,
+            "service": "svc/app",
+            "checks": [
+                {
+                    "id": check_id,
+                    "argv": ["python3", "-c", "print('ok')"],
+                    "needs": ["running_service"],
+                    "timeout_seconds": 30,
+                    "cells": ["scheduled_audit"],
+                }
+                for check_id in ("a", "b")
+            ],
+        }
+    )
+    seen: dict[str, object] = {}
+
+    def fake_run_cell(_manifest, slot, **kwargs):
+        seen.update(kwargs, slot=slot)
+        return "ran"
+
+    monkeypatch.setattr(app_contract, "run_cell", fake_run_cell)
+    monkeypatch.setattr(app_contract, "app_hook_sdk_requirement", lambda *_a: "")
+    result = app_contract.execute_app_hook_slot(
+        manifest,
+        "scheduled_audit",
+        app_url="https://svc-staging.example.test",
+        cwd=tmp_path,
+        only=("b",),
+    )
+    assert result == "ran"
+    assert seen["slot"] == "scheduled_audit"
+    assert seen["only"] == ("b",)
+
+
 def test_unmet_rejects_unmigrated_legacy_primary_names_and_attribute_mismatch() -> None:
     provided = [
         app_contract.parse_contract(

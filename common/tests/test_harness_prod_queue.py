@@ -32,6 +32,8 @@ from common.tests.test_harness_status import (
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+#: The name of one matrix job of the scheduled App audit (#2545).
+SEGMENT_JOB = f"{prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX} (svc/app 2)"
 
 
 def _run(run_id: int, title: str, status: str, created: str) -> dict:
@@ -645,7 +647,7 @@ def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
     }
     setup_in_progress = [
         {
-            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "name": SEGMENT_JOB,
             "status": "in_progress",
             "steps": [
                 {
@@ -658,7 +660,7 @@ def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
     ]
     dry_run_skipped = [
         {
-            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "name": SEGMENT_JOB,
             "status": "in_progress",
             "steps": [
                 {
@@ -676,7 +678,7 @@ def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
     ]
     holding_audit = [
         {
-            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "name": SEGMENT_JOB,
             "status": "in_progress",
             "steps": [
                 {
@@ -947,7 +949,7 @@ def test_the_preview_plan_yields_to_an_audit_past_its_setup() -> None:
     audit = {"id": 950, "display_title": "Ops Checks"}
     holding = [
         {
-            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "name": SEGMENT_JOB,
             "status": "in_progress",
             "steps": [
                 {
@@ -1078,3 +1080,37 @@ def test_a_preview_check_that_waits_for_its_turn_holds_the_host(
     out = capsys.readouterr().out
     assert "waiting for Preview check run(s): 970" in out
     assert "waiting for Preview check run(s): 971" in out
+
+
+def _audit_job(name: str, *, cache: str, audit: str) -> dict:
+    return {
+        "name": name,
+        "status": "in_progress",
+        "steps": [
+            {
+                "name": prod_queue.OPS_CHECKS_CACHE_STEP_NAME,
+                "status": "completed" if cache != "in_progress" else cache,
+                "conclusion": cache if cache != "in_progress" else None,
+            },
+            {"name": prod_queue.OPS_CHECKS_AUDIT_STEP_NAME, "status": audit},
+        ],
+    }
+
+
+def test_a_segment_past_its_cache_step_holds_the_host_and_the_report_job_does_not() -> (
+    None
+):
+    """#2545: each matrix segment of the audit holds the host from its cache step on; in
+    the setup of the next segment the host is free; the report job never holds it."""
+    holds = prod_queue._ops_checks_audit_holds_staging
+    assert holds(_audit_job(SEGMENT_JOB, cache="success", audit="in_progress"))
+    # The next segment in its setup: the host is free between two segments.
+    assert not holds(_audit_job(SEGMENT_JOB, cache="in_progress", audit="queued"))
+    report = "Report scheduled App runtime audits and Canary verification"
+    assert not report.startswith(prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX)
+    assert not holds(_audit_job(report, cache="success", audit="in_progress"))
+    # The one job of a run that started before the matrix still holds the host.
+    old = "Run scheduled App runtime audits and Canary verification"
+    assert holds(_audit_job(old, cache="success", audit="in_progress"))
+    # A dry run skips the work of a segment: it holds nothing.
+    assert not holds(_audit_job(SEGMENT_JOB, cache="skipped", audit="queued"))
