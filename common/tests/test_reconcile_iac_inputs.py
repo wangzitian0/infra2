@@ -9910,3 +9910,23 @@ def test_app_provisioned_does_not_stop_when_the_env_or_the_client_cannot_be_read
     monkeypatch.setattr(dokploy_client, "get_dokploy", no_key)
     detail = reconcile.check_apps_provisioned("staging", _app_cmds("todo_v4_17/app"))
     assert detail.startswith("not read: Dokploy lookup failed (ValueError)")
+
+
+def test_app_provisioned_does_not_blame_credentials_for_a_compose_that_fails_to_compile(
+    monkeypatch,
+) -> None:
+    """`ComposeSourceError` is a ValueError: it is a fault of the release's compose, not a missing key."""
+    from common.deploy.compose_compile import ComposeSourceError
+    from common.deploy.steps import app_rollout
+
+    def bad(*_a, **_k):
+        raise ComposeSourceError("cannot compile")
+
+    monkeypatch.setattr(app_rollout, "assert_approle_creds_present", bad)
+    client = _provisioned_client({("todo_v4_17", "staging"): [("app", "id-17")]})
+    assert (
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("todo_v4_17/app"), client=client
+        )
+        == "todo_v4_17/app: credentials not read (ComposeSourceError)"
+    )

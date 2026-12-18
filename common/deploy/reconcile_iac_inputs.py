@@ -4292,6 +4292,7 @@ def check_apps_provisioned(target_env: str, commands, *, client=None) -> str:
     it were deployed (2026-12-18, ``todo_v4_17``). Read before the first unit, the stop names the
     command and keeps the tag. A Dokploy read that fails is no proof: the record says so, and the
     rollout stops on the same fact if it holds. Returns what was read, for the record."""
+    from common.deploy.compose_compile import ComposeSourceError
     from common.deploy.compose_id_drift import check_target
     from common.deploy.env_config import app_compose_target
     from common.deploy.steps.app_rollout import assert_approle_creds_present
@@ -4332,6 +4333,10 @@ def check_apps_provisioned(target_env: str, commands, *, client=None) -> str:
             try:
                 assert_approle_creds_present(
                     target.service, client, row.live_compose_id or ""
+                )
+            except ComposeSourceError as exc:
+                read.append(
+                    f"{target.service}: credentials not read ({type(exc).__name__})"
                 )
             except ValueError:
                 stops.append(
