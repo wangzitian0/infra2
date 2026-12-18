@@ -473,13 +473,13 @@ def test_config_hash_change_reconciles_all_iac_pinned_services() -> None:
     while common/deploy/deployer.py edits do not trigger an all-stack fanout."""
     plan = build_plan(["common/deploy/config_hash.py"])
 
-    # Each Canary row of the App table declares `common/deploy/**` in
-    # docs/ssot/deploy-dependencies.yaml, so both changes select each Canary App.
+    # The `{canary}/app` block of docs/ssot/deploy-dependencies.yaml gives each Canary
+    # row of the App table `common/deploy/**`, so both changes select each Canary App.
     canaries = set(_canary_services())
     assert "todo_v4_15/app" in canaries
     unselected = sorted(canaries - set(plan.services))
     assert not unselected, (
-        f"{unselected} need a block in docs/ssot/deploy-dependencies.yaml"
+        f"{unselected} miss the `{{canary}}/app` block of docs/ssot/deploy-dependencies.yaml"
     )
     assert set(plan.services) == set(reconcile.iac_pinned_services()) | canaries
     assert (

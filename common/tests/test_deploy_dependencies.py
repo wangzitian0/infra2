@@ -5,6 +5,8 @@ declared deps must select exactly the right services, and the autoDeploy audit
 must flag non-allowlisted Dokploy-native triggers.
 """
 
+import pytest
+
 from common.deploy.dependencies import (
     autodeploy_violations,
     config_hash_input_count,
@@ -437,8 +439,12 @@ def test_the_audit_scans_every_service_root():
     assert deploy_guard_audit._REQUIRED_SERVICE_ROOTS == canonical_service_roots()
 
 
-def _root_with_app_table(root, *app_ids):
-    """Write ``harness/apps.yaml`` under ``root`` with one row for each id."""
+def _root_with_app_table(root, *app_ids, release_lines=None):
+    """Write ``harness/apps.yaml`` under ``root`` with one row for each id.
+
+    ``release_lines`` maps an id to its ``release_line``: that row is a Canary App.
+    """
+    lines = release_lines or {}
     (root / "harness").mkdir()
     (root / "harness" / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
@@ -448,6 +454,7 @@ def _root_with_app_table(root, *app_ids):
             "    path: canary/todo\n"
             "    stores: {postgres: shared, redis: shared}\n"
             "    images: [infra2-canary-todo]\n"
+            + (f"    release_line: {lines[app_id]}\n" if app_id in lines else "")
             for app_id in app_ids
         ),
         encoding="utf-8",
@@ -484,6 +491,140 @@ def test_canonical_service_roots_follow_the_app_table(tmp_path, monkeypatch):
         "x-infra2: {}\nservices:\n  app:\n    image: alpine:3.20\n", encoding="utf-8"
     )
     assert deps_mod.x_infra2_stacks(root) == {"todo_v9_99/app": rel}
+
+
+def test_app_placeholders_expand_to_the_rows_of_the_app_table(tmp_path, monkeypatch):
+    """A new App row or Canary line needs no edit of deploy-dependencies.yaml."""
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(
+        tmp_path,
+        "zeta_app",
+        "todo_v9_98",
+        "todo_v9_99",
+        release_lines={"todo_v9_98": "v9.98", "todo_v9_99": "v9.99"},
+    )
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    manifest = deps_mod.manifest_from_raw(
+        {
+            "services": {
+                "platform/alerting": {
+                    "depends_on": ["harness/apps.yaml", "{app}/{app}/*/deploy.py"]
+                },
+                "{canary}/app": {"depends_on": ["platform/**", "{canary}/extra.txt"]},
+            }
+        }
+    )
+    assert manifest == {
+        "platform/alerting": [
+            "harness/apps.yaml",
+            "zeta_app/zeta_app/*/deploy.py",
+            "todo_v9_98/todo_v9_98/*/deploy.py",
+            "todo_v9_99/todo_v9_99/*/deploy.py",
+        ],
+        "todo_v9_98/app": ["platform/**", "todo_v9_98/extra.txt"],
+        "todo_v9_99/app": ["platform/**", "todo_v9_99/extra.txt"],
+    }
+    assert deps_mod.matches_service_dependencies(
+        "platform/alerting",
+        ["todo_v9_99/todo_v9_99/10.app/deploy.py"],
+        manifest=manifest,
+    )
+    assert not deps_mod.matches_service_dependencies(
+        "todo_v9_98/app", ["todo_v9_99/extra.txt"], manifest=manifest
+    )
+
+
+def test_a_service_from_a_placeholder_and_by_hand_is_refused(tmp_path, monkeypatch):
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(
+        tmp_path, "todo_v9_99", release_lines={"todo_v9_99": "v9.99"}
+    )
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    with pytest.raises(ValueError, match="todo_v9_99/app.*declared twice"):
+        deps_mod.manifest_from_raw(
+            {
+                "services": {
+                    "{canary}/app": {"depends_on": ["uv.lock"]},
+                    "todo_v9_99/app": {"depends_on": ["uv.lock"]},
+                }
+            }
+        )
+
+
+def test_a_placeholder_takes_the_id_of_its_row_and_is_never_left(tmp_path, monkeypatch):
+    """`{canary}` in a glob is the id of the expanded row, wherever the key puts it."""
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(
+        tmp_path, "todo_v9_99", release_lines={"todo_v9_99": "v9.99"}
+    )
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    assert deps_mod.manifest_from_raw(
+        {"services": {"x/{canary}": {"depends_on": ["{canary}/f.txt"]}}}
+    ) == {"x/todo_v9_99": ["todo_v9_99/f.txt"]}
+    for services in (
+        {"platform/p": {"depends_on": ["{canary}/f.txt"]}},
+        {"{app}/app": {"depends_on": ["uv.lock"]}},
+    ):
+        with pytest.raises(ValueError, match="placeholder left"):
+            deps_mod.manifest_from_raw({"services": services})
+
+
+def test_a_changed_canary_entry_selects_each_canary_app(tmp_path, monkeypatch):
+    """The diff of deploy-dependencies.yaml between two refs names service keys."""
+    import subprocess
+
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(
+        tmp_path,
+        "zeta_app",
+        "todo_v9_98",
+        "todo_v9_99",
+        release_lines={"todo_v9_98": "v9.98", "todo_v9_99": "v9.99"},
+    )
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    texts = {
+        "before": "services:\n  '{canary}/app':\n    depends_on: [uv.lock]\n"
+        "  platform/portal:\n    depends_on: ['{app}/{app}/*/deploy.py']\n",
+        "after": "services:\n  '{canary}/app':\n    depends_on: [uv.lock, platform/**]\n"
+        "  platform/portal:\n    depends_on: ['{app}/{app}/*/deploy.py']\n",
+    }
+
+    def runner(cmd, **_kwargs):
+        rev = cmd[2].split(":", 1)[0]
+        return subprocess.CompletedProcess(cmd, 0, stdout=texts[rev], stderr="")
+
+    changed, after = deps_mod.diff_manifest_changed_services(
+        root, before="before", after="after", runner=runner
+    )
+    assert changed == ["todo_v9_98/app", "todo_v9_99/app"]
+    assert after["todo_v9_99/app"] == ["uv.lock", "platform/**"]
+
+
+def test_the_shipped_manifest_names_no_canary_line_by_hand():
+    """Each App row has its deploy.py glob, each Canary row its block, from the App table."""
+    from pathlib import Path
+
+    from common.deploy.instance_names import load_app_rows
+
+    root = Path(__file__).resolve().parents[2]
+    rows = load_app_rows(root / "harness" / "apps.yaml")
+    manifest = load_dependency_manifest()
+    assert "todo_v4_16/todo_v4_16/*/deploy.py" in manifest["platform/alerting"]
+    assert "common/deploy/**" in manifest["todo_v4_15/app"]
+    for row in rows:
+        for service in ("platform/alerting", "platform/portal"):
+            assert f"{row.id}/{row.id}/*/deploy.py" in manifest[service]
+        if row.release_line:
+            assert "common/deploy/**" in manifest[f"{row.id}/app"]
+    text = (root / "docs" / "ssot" / "deploy-dependencies.yaml").read_text(
+        encoding="utf-8"
+    )
+    named = [row.id for row in rows if row.release_line and row.id in text]
+    assert not named, f"{named}: use {{canary}} or {{app}}, not the id"
 
 
 def test_the_module_imports_without_pyyaml_and_reads_the_app_table_late():

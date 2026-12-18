@@ -87,6 +87,10 @@ SCHEDULED_AUTOMATION_FILES = (
     "common/deploy/host_hygiene_schedule.py",
     "bootstrap/01.dokploy_install/host_guard/quarantine_purge.py",
 )
+# The writers of the delivery ledger. An App reads the ledger to cut its release tag
+# (infra2-sdk#423), so a change to the code that writes it decides which commit gets a tag.
+# The walk adds the modules that the entrypoint imports (common/delivery/ledger.py).
+DELIVERY_LEDGER_FILES = ("tools/delivery_ledger.py",)
 # Release dispatch & deploy entrypoints tracked in the review-set closure (#2064, AGENTS.md Gate Rule 4).
 RELEASE_CODE_FILES = (
     "tools/deploy_v2.py",
@@ -162,7 +166,14 @@ def self_governing_files() -> frozenset[str]:
     """Everything a change to which would let this gate judge its own rewrite."""
     root = _get_root()
     seed = "tools/pr_merge_gate.py"
-    seeds = {seed, *(f for f in RELEASE_CODE_FILES if (root / f).is_file())}
+    seeds = {
+        seed,
+        *(
+            f
+            for f in (*RELEASE_CODE_FILES, *DELIVERY_LEDGER_FILES)
+            if (root / f).is_file()
+        ),
+    }
     closure = set(seeds)
     frontier = set(seeds)
     while frontier:
