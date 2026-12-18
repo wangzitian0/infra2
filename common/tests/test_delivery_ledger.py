@@ -316,20 +316,61 @@ def test_a_stage_artifact_that_expired_is_not_downloaded() -> None:
     assert sum(call.endswith("/zip") for call in github.calls) == 2
 
 
-def test_a_rate_limit_ends_the_harvest() -> None:
-    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+def _refused(github: Github, part: str, code: int, headers: dict[str, str]):
+    """An opener that answers ``code`` to each call whose address holds ``part``."""
 
-    def limited(request, timeout: float = 0):
-        if request.full_url.split("?")[0].endswith("/jobs"):
-            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+    def opener(request, timeout: float = 0):
+        if part in request.full_url:
+            raise urllib.error.HTTPError(request.full_url, code, "no", headers, None)
         return github(request, timeout)
 
-    found = dl.harvest(REPO, "token", now=NOW, opener=limited)
+    return opener
+
+
+@pytest.mark.parametrize(
+    ("code", "headers"),
+    [
+        (429, {}),
+        (403, {"x-ratelimit-remaining": "0"}),
+        (403, {"retry-after": "60"}),
+    ],
+)
+def test_a_rate_limit_ends_the_harvest(code: int, headers: dict[str, str]) -> None:
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+    found = dl.harvest(
+        REPO, "token", now=NOW, opener=_refused(github, "/jobs", code, headers)
+    )
     second = f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json"
     assert (found.entries, list(found.skipped), found.left) == ({}, [second], 1)
-    assert "403" in found.skipped[second]
+    assert str(code) in found.skipped[second]
     # The first attempt was not started: no call names it.
     assert not [call for call in github.calls if "/attempts/1" in call]
+
+
+@pytest.mark.parametrize(
+    ("code", "headers"),
+    [(403, {}), (403, {"x-ratelimit-remaining": "4000"}), (404, {}), (500, {})],
+)
+def test_a_refusal_that_is_no_rate_limit_skips_one_attempt_only(
+    code: int, headers: dict[str, str]
+) -> None:
+    """A 403 of one file is not a rate limit: the older attempts are still read."""
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+    found = dl.harvest(
+        REPO,
+        "token",
+        now=NOW,
+        opener=_refused(github, "/attempts/2/jobs", code, headers),
+    )
+    first, second = (
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-1.json",
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json",
+    )
+    assert (list(found.entries), list(found.skipped), found.left) == (
+        [first],
+        [second],
+        0,
+    )
 
 
 def test_a_harvest_stops_at_its_time_budget_and_keeps_what_it_has() -> None:
@@ -450,6 +491,22 @@ def test_publish_adds_to_a_branch_whose_earlier_blobs_the_checkout_lacks(
     assert dl.ledger_paths(partial, two) == {first, second}
     assert _git(origin, "rev-parse", "refs/heads/delivery-ledger") == two
     assert missing() == 2
+
+
+def test_read_entries_fetches_nothing_when_it_may_not(checkout: Path) -> None:
+    """In a clone made with a blob filter, git fetches an entry on demand, one fetch each."""
+    entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
+    one = dl.publish(checkout, entries, tip=None)
+    origin, partial = checkout.parent / "origin.git", checkout.parent / "partial"
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(
+        checkout.parent, "clone", "--quiet", "--no-checkout", "--filter=blob:none",
+        origin.as_uri(), str(partial),
+    )  # fmt: skip
+    assert dl.ledger_tip(partial) == one
+    with pytest.raises(ValueError, match="not a file of this clone"):
+        list(dl.read_entries(partial, one, lazy=False))
+    assert list(dl.read_entries(partial, one)) == [entries[p] for p in sorted(entries)]
 
 
 def test_publish_refuses_a_tip_that_moved(checkout: Path) -> None:

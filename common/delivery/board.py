@@ -1,7 +1,9 @@
 """Print six delivery numbers for each stage, unit and check, read from the delivery ledger.
 
 The board reports and gates nothing. It reads the branch ``delivery-ledger``
-(``common.delivery.ledger``) with one git fetch: no API call and no artifact download.
+(``common.delivery.ledger``) with one git fetch: no API call and no artifact download. In a
+clone made with a blob filter, git also fetches each entry that the clone lacks; ``--offline``
+forbids that.
 
 Words. A run attempt is one ledger entry; its stage is the ``env`` of its records. A run
 is the attempts of one workflow run. A row is a stage (``* *``), a unit of a stage
@@ -15,25 +17,32 @@ Numbers of a row:
 - ``pass``: the share of the runs whose newest attempt is green.
 - ``first``: the share whose first attempt is green, of the runs whose first attempt has a
   verdict in the ledger.
-- ``false-red``: of the red verdicts, the share that a later attempt of the same stage and
-  subject turned green with no different image digest. A red before the deploy has no
-  digest, so the subject alone decides.
+- ``false-red``: of the red verdicts, the share that a later attempt turned green with
+  nothing changed: the same stage and subject, the same workflow commit (``head_sha``) and
+  no different image digest. A red before the deploy has no digest. It is a lower bound: a
+  red that turned green after a commit to ``main`` is not counted, because that commit can
+  be its fix.
 - ``escape`` (stage and unit rows): of the App releases that were green here and reached the
   next stage, the share whose first attempt there was red for that App. Staging and
-  production name a release in the detail of a check (``[v1.2.3] ...``). A Preview run
-  names a commit, so it needs the commit of each release tag (``release_commits``).
-- ``s-p50``, ``s-p90``: the seconds of the work that the attempt did itself: for a stage from
-  the start of its first record to the end of its last, for a check its ``seconds``, for a
-  unit the sum of its checks. A deploy of several units in one step gives them no seconds.
+  production name the release of a unit in the detail of a check (``[v1.2.3] ...``); the
+  pins of a subject do not change, so one attempt that names it serves each attempt of the
+  subject. A Preview run names a commit, so it needs the commit of each release tag
+  (``release_commits``).
+- ``s-p50``, ``s-p90``: the seconds of the work that the attempt did itself: for a stage the
+  time that its records cover (the wait between two jobs is in ``queue``), for a check its
+  ``seconds``, for a unit the sum of its checks. A deploy of several units in one step
+  gives them no seconds, and a check with no measured seconds gives no sample.
 - ``queue-p50``, ``queue-p90`` (stage rows): the seconds that the attempt waited: the run
   before its first job (its turn), and each later job before its start (a runner or an
   approval).
 
 Not counted: a cancelled attempt; a green run that stopped before its last step (a run of
-one phase); an attempt with no stage record; a check that did not run (``skipped``, or the
-``hash_skip`` check of an unchanged unit); a red check with no release in its detail in an
-escape rate. An attempt whose records a rerun replaced (``records_complete`` is false) is
-judged by its conclusion and gives no unit or check verdict.
+one phase); an attempt with no stage record (the header counts the failed ones for each
+workflow: the ledger cannot tell their stage); a check that did not run (``skipped``, the
+``not run`` verdict of a Preview gate, or the ``hash_skip`` check of an unchanged unit); in
+an escape rate, a unit whose release no attempt of its subject names. An attempt whose
+records a rerun replaced (``records_complete`` is false) is judged by its conclusion and
+gives no unit or check verdict.
 """
 
 from __future__ import annotations
@@ -71,6 +80,10 @@ NO_UNIT = "-"
 #: ``emit_post_record`` (``common.deploy.reconcile_iac_inputs``) writes this check for a unit
 #: that it did not deploy or gate again.
 _CARRIED_CHECK = "hash_skip"
+#: ``common.deploy.preview_train`` writes this detail for a gate that it did not start.
+_NOT_RUN = "not run"
+#: A record of a release train names its release as ``tag:<tag>``.
+_TAG_SUBJECT = "tag:"
 _UNIT_CHECK = re.compile(r"^(?P<unit>[a-z0-9_]+/[a-z0-9_]+):(?P<check>[^#]+)(#.*)?$")
 #: ``reconcile_iac_inputs`` starts the detail of an App check with the release of the App.
 _RELEASE = re.compile(r"^\[([^\]\s]+)\]")
@@ -98,6 +111,8 @@ class Seen:
     attempt: int
     at: str
     subject: str
+    #: The commit of the workflow file that ran.
+    head: str
     digests: tuple[tuple[str, str], ...]
     ok: bool
     fresh: bool = True
@@ -135,18 +150,28 @@ class Board:
     attempts: int
     #: ``finished_at`` of the newest entry, or ``""``.
     newest: str
+    #: ``run_created_at`` of the oldest entry, or ``""``: where the ledger starts.
+    oldest: str
     rows: tuple[Row, ...]
     #: Stage to its runs, for each stage with fewer runs than ``min_runs``.
     short: dict[str, int]
+    #: Attempts that did not run to their end.
     cancelled: int
     partial: int
+    #: Finished attempts with no stage record, and the failed ones of them for each workflow.
     no_record: int
+    no_record_failed: dict[str, int]
 
     @property
     def age_hours(self) -> float | None:
         if not self.newest:
             return None
         return (self.at - parse_iso_timestamp(self.newest)).total_seconds() / 3600
+
+    @property
+    def stale(self) -> bool:
+        age = self.age_hours
+        return age is not None and age > STALE_HOURS
 
 
 def _now() -> datetime:
@@ -157,12 +182,25 @@ def _stage_of(env: str) -> str | None:
     return next((s for s in LEDGER_ENVS if env == s or env.startswith(f"{s}.")), None)
 
 
-def _span(records: Sequence[Mapping[str, Any]]) -> float | None:
-    if not records:
+def _worked(records: Sequence[Mapping[str, Any]]) -> float | None:
+    """The seconds that the records cover. The time between two records is a wait."""
+    spans = sorted(
+        (
+            parse_iso_timestamp(str(record["started_at"])),
+            parse_iso_timestamp(str(record["finished_at"])),
+        )
+        for record in records
+    )
+    if not spans:
         return None
-    start = min(parse_iso_timestamp(str(r["started_at"])) for r in records)
-    end = max(parse_iso_timestamp(str(r["finished_at"])) for r in records)
-    return (end - start).total_seconds()
+    total, (start, end) = 0.0, spans[0]
+    for begin, finish in spans[1:]:
+        if begin > end:
+            total += (end - start).total_seconds()
+            start, end = begin, finish
+        else:
+            end = max(end, finish)
+    return total + (end - start).total_seconds()
 
 
 def _waited(entry: Mapping[str, Any]) -> float | None:
@@ -217,12 +255,13 @@ def _cells(
             NO_UNIT,
         )
         for check in record["checks"]:
-            name = str(check["name"])
-            if check.get("skipped") or name.startswith(_DIGEST):
-                continue
+            name, detail = str(check["name"]), str(check.get("detail") or "")
             ok = check.get("ok") is True
-            seconds = float(check.get("seconds") or 0.0) if fresh else None
-            release = _RELEASE.match(str(check.get("detail") or ""))
+            if check.get("skipped") or detail == _NOT_RUN or name.startswith(_DIGEST):
+                continue
+            measured = check.get("seconds")
+            seconds = float(measured) if fresh and measured else None
+            release = _RELEASE.match(detail)
             tag = release.group(1) if release else ""
             if name.startswith(deploy):
                 units = name[len(deploy) :].split(",")
@@ -269,6 +308,7 @@ def _numbers(seen: Sequence[Seen]) -> dict[str, Any]:
         any(
             later.ok
             and later.subject == red.subject
+            and later.head == red.head
             and later.at > red.at
             and _same_images(red, later)
             for later in seen
@@ -347,24 +387,32 @@ def build(
     since = now - timedelta(days=window_days)
     commits = release_commits or {}
     seen: dict[tuple[str, str, str], list[Seen]] = defaultdict(list)
-    releases: dict[str, list[tuple[str, str, frozenset[str], bool]]] = defaultdict(list)
+    #: Stage to one ``(time, subject, unit, ok)`` for each unit of each attempt.
+    verdicts: dict[str, list[tuple[str, str, str, bool]]] = defaultdict(list)
+    #: ``(stage, subject, unit)`` to the releases that an attempt of the subject names.
+    named: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     attempts = cancelled = partial = no_record = 0
-    newest = ""
+    no_record_failed: dict[str, int] = defaultdict(int)
+    newest = oldest = ""
     for entry in entries:
-        if parse_iso_timestamp(str(entry["run_created_at"])) < since:
+        created = str(entry["run_created_at"])
+        if parse_iso_timestamp(created) < since:
             continue
         attempts += 1
         at = str(entry["finished_at"])
         newest = max(newest, at)
+        oldest = min(oldest or created, created)
         staged: dict[str, list[tuple[bool, Mapping[str, Any]]]] = defaultdict(list)
         for item in entry.get("records") or ():
             if stage := _stage_of(str(item["record"]["env"])):
                 staged[stage].append((bool(item.get("fresh", True)), item["record"]))
-        if not staged:
-            no_record += 1
-            continue
         if entry.get("conclusion") not in FINISHED:
             cancelled += 1
+            continue
+        if not staged:
+            no_record += 1
+            if entry.get("conclusion") != "success":
+                no_record_failed[str(entry.get("workflow") or "?")] += 1
             continue
         for stage, items in staged.items():
             records = [record for _, record in items]
@@ -373,18 +421,20 @@ def build(
                 partial += 1
                 continue
 
+            subject = str(records[0]["subject"])
             base = {
                 "run_id": int(entry["run_id"]),
                 "attempt": int(entry["run_attempt"]),
                 "at": at,
-                "subject": str(records[0]["subject"]),
+                "subject": subject,
+                "head": str(entry.get("head_sha") or ""),
                 "digests": _digests(records),
             }
             seen[stage, ALL, ALL].append(
                 Seen(
                     **base,
                     ok=ok,
-                    seconds=_span([record for fresh, record in items if fresh]),
+                    seconds=_worked([record for fresh, record in items if fresh]),
                     queue=_waited(entry),
                 )
             )
@@ -413,11 +463,24 @@ def build(
                         seconds=sum(ran) if ran else None,
                     )
                 )
-                tags = {cell[3] for cell in cells if cell[3]}
-                tags |= set(commits.get(unit, {}).get(shas.get(unit, ""), ()))
-                if tags:
-                    releases[stage].append((at, unit, frozenset(tags), green))
+                # A prover that gives no result names the release of the train, not of the App.
+                own = subject.removeprefix(_TAG_SUBJECT)
+                named[stage, subject, unit] |= {
+                    cell[3] for cell in cells if cell[3] and cell[3] != own
+                }
+                named[stage, subject, unit] |= set(
+                    commits.get(unit, {}).get(shas.get(unit, ""), ())
+                )
+                verdicts[stage].append((at, subject, unit, green))
 
+    releases = {
+        stage: [
+            (at, unit, frozenset(named[stage, subject, unit]), green)
+            for at, subject, unit, green in found
+            if named[stage, subject, unit]
+        ]
+        for stage, found in verdicts.items()
+    }
     escaped = _escapes(releases)
     totals: dict[str, tuple[int, int]] = defaultdict(lambda: (0, 0))
     for (stage, _), (count, reached) in escaped.items():
@@ -456,11 +519,13 @@ def build(
         min_runs=min_runs,
         attempts=attempts,
         newest=newest,
+        oldest=oldest,
         rows=tuple(rows),
         short=dict(sorted(short.items(), key=lambda item: LEDGER_ENVS.index(item[0]))),
         cancelled=cancelled,
         partial=partial,
         no_record=no_record,
+        no_record_failed=dict(sorted(no_record_failed.items())),
     )
 
 
@@ -478,14 +543,19 @@ def render(board: Board) -> list[str]:
     state = (
         "no entry"
         if age is None
-        else f"newest entry {board.newest} ({age:.1f} h old)"
-        + (f" STALE: older than {STALE_HOURS:g} h" if age > STALE_HOURS else "")
+        else f"runs created from {board.oldest}, newest entry {board.newest} "
+        f"({age:.1f} h old)"
+        + (f" STALE: older than {STALE_HOURS:g} h" if board.stale else "")
+    )
+    failed = ", ".join(
+        f"{workflow} {count}" for workflow, count in board.no_record_failed.items()
     )
     lines = [
         f"delivery board: ledger {board.tip[:7] or '-'}, {board.attempts} run attempts "
-        f"of {board.window_days} days, {state}",
+        f"in a window of {board.window_days} days, {state}",
         f"not counted: {board.cancelled} cancelled, {board.partial} runs of one phase, "
-        f"{board.no_record} with no stage record",
+        f"{board.no_record} with no stage record"
+        + (f" (failed with none: {failed})" if failed else ""),
     ]
     table = [
         (
@@ -638,22 +708,39 @@ def main(argv: list[str] | None = None) -> int:
             )
     try:
         tip = _git(root, "rev-parse", "--verify", "--quiet", _TRACKING)
-    except subprocess.CalledProcessError:
+    except (OSError, subprocess.SubprocessError):
         tip = ""
     since = now - timedelta(days=args.window_days)
-    entries = list(read_entries(root, tip, since=since)) if tip else []
+    entries: list[dict[str, Any]] = []
+    try:
+        if tip:
+            entries = [
+                entry
+                for entry in read_entries(root, tip, since=since, lazy=not args.offline)
+                if parse_iso_timestamp(str(entry["run_created_at"])) >= since
+            ]
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        notes.append(f"the ledger entries were not read ({type(exc).__name__}: {exc})")
     if not entries:
         print(
             f"no delivery ledger entry of the last {args.window_days} days at {_TRACKING}",
+            *(f"note: {note}" for note in notes),
+            sep="\n",
             file=sys.stderr,
         )
         return 1
     commits: dict[str, dict[str, tuple[str, ...]]] = {}
     if not args.offline:
-        commits, tag_reads, failed = release_commits(root, entries)
-        reads += tag_reads
-        if failed:
-            notes.append(f"no tag list of {', '.join(failed)}: no Preview escape rate")
+        try:
+            commits, tag_reads, failed = release_commits(root, entries)
+        except (OSError, ValueError) as exc:
+            notes.append(f"no App table ({type(exc).__name__}): no Preview escape rate")
+        else:
+            reads += tag_reads
+            if failed:
+                notes.append(
+                    f"no tag list of {', '.join(failed)}: no Preview escape rate"
+                )
     board = build(
         entries,
         now=now,
@@ -671,6 +758,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = {
             **asdict(board),
             "at": board.at.isoformat(),
+            "age_hours": board.age_hours,
+            "stale": board.stale,
             **counts,
             "notes": notes,
         }
