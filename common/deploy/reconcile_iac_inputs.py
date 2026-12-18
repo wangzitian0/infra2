@@ -2889,6 +2889,43 @@ def _partition_staging_app_waves(
     return waves
 
 
+def unit_dependencies() -> dict[str, frozenset[str]]:
+    """The units that each App service waits for in a Staging deploy (#2520).
+
+    From the App rows of ``harness/apps.yaml``: an App waits for its stores (``own``:
+    ``<app>/<store>``, ``shared``: ``platform/<store>``), and a companion also for its App.
+    Every other unit waits for nothing.
+    """
+    from common.deploy.instance_names import load_app_rows
+
+    edges: dict[str, frozenset[str]] = {}
+    for row in load_app_rows(REPO_ROOT / "harness" / "apps.yaml"):
+        stores = frozenset(
+            f"{row.id}/{store}" if place == "own" else f"platform/{store}"
+            for store, place in row.stores.items()
+        )
+        edges[f"{row.id}/app"] = stores
+        for companion in row.companions:
+            edges[f"{row.id}/{companion}"] = stores | {f"{row.id}/app"}
+    return edges
+
+
+def red_dependencies(
+    command: DeployCommand,
+    red: Collection[str],
+    edges: Mapping[str, Collection[str]],
+) -> list[str]:
+    """The red units that ``command`` waits for (``unit_dependencies``)."""
+    return sorted(
+        {
+            dep
+            for svc in applied_services([command])
+            for dep in edges.get(svc, ())
+            if dep in red
+        }
+    )
+
+
 def run_deploy_commands(
     commands: Sequence[DeployCommand],
     *,
@@ -2900,13 +2937,21 @@ def run_deploy_commands(
 ) -> list[dict]:
     """Run deploy commands sequentially for platform/prod units and in companion waves across staging apps.
 
-    Platform and prod units retain dependency order and immediate fail-fast on non-zero exit
-    (with bounded retry backoff for transient platform faults). Contiguous staging app-artifact
-    commands are partitioned into topological waves by `companions`: independent commands in a wave
-    run concurrently while halting before any subsequent wave if any command exits non-zero.
+    Platform and prod units retain dependency order (with bounded retry backoff for
+    transient platform faults). Contiguous staging app-artifact commands are partitioned
+    into topological waves by `companions`, and independent commands in a wave run
+    concurrently. Production stops at the first non-zero exit. A red staging command stops
+    only the later commands that wait for one of its units (``unit_dependencies``, #2520):
+    such a command does not run and has no result.
     """
     results: list[dict] = []
-    for _key, group in itertools.groupby(
+    red: set[str] = set()
+    edges = (
+        unit_dependencies()
+        if any(command.deploy_type == "staging" for command in commands)
+        else {}
+    )
+    for (deploy_type, _), group in itertools.groupby(
         commands,
         key=lambda command: (
             command.deploy_type,
@@ -2914,19 +2959,26 @@ def run_deploy_commands(
         ),
     ):
         batch = list(group)
+        fail_fast = deploy_type != "staging"
+        if fail_fast and red:
+            break
         failed = False
         for wave in _partition_staging_app_waves(batch):
-            if len(wave) == 1:
-                record = _run_one_command(
-                    wave[0], runner=runner, sleep=sleep, clock=clock
-                )
-                results.append(record)
-                if record["returncode"] != 0:
-                    failed = True
-                    break
-            else:
+            runnable = []
+            for command in wave:
+                if red_dependencies(command, red, edges):
+                    red |= applied_services([command])
+                else:
+                    runnable.append(command)
+            if len(runnable) == 1:
+                wave_records = [
+                    _run_one_command(
+                        runnable[0], runner=runner, sleep=sleep, clock=clock
+                    )
+                ]
+            elif runnable:
                 with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=len(wave)
+                    max_workers=len(runnable)
                 ) as executor:
                     futures = [
                         executor.submit(
@@ -2936,14 +2988,23 @@ def run_deploy_commands(
                             sleep=sleep,
                             clock=clock,
                         )
-                        for command in wave
+                        for command in runnable
                     ]
                     wave_records = [future.result() for future in futures]
-                results.extend(wave_records)
-                if any(record["returncode"] != 0 for record in wave_records):
+            else:
+                wave_records = []
+            results.extend(wave_records)
+            for record in wave_records:
+                if record["returncode"] != 0:
                     failed = True
-                    break
-        if failed:
+                    red |= {
+                        s.strip()
+                        for s in str(record["service"]).split(",")
+                        if s.strip()
+                    }
+            if failed and fail_fast:
+                break
+        if failed and fail_fast:
             break
     return results
 
@@ -3070,6 +3131,17 @@ def failure_alert_text(
                 ]
                 detail = (verdict or stderr_lines or ["no diagnostic"])[-1]
                 lines.append(f"- {env} {services}: {detail[:200]}")
+        # A Staging train goes on after a red unit (#2520): name the other red units too.
+        lines += [
+            failed_hook_line(item, default_vref=after or "?")
+            for item in hook_results
+            if item.get("status") != "pass"
+        ]
+        lines += [
+            f"- {check.name}: {check.detail.strip()[:200]}"
+            for check in failed_checks
+            if check.skipped
+        ]
         lines.append(f"Run: {run_url}")
         return "\n".join(lines)
 
@@ -3079,6 +3151,11 @@ def failure_alert_text(
         lines = [head[:-1] + f": {ALERT_STATE_BY_JOB['post']}." if failed_job else head]
         lines += [
             failed_hook_line(item, default_vref=after or "?") for item in failed_hooks
+        ]
+        lines += [
+            f"- {check.name}: {check.detail.strip()[:200]}"
+            for check in failed_checks
+            if check.skipped
         ]
         lines.append(f"Run: {run_url}")
         return "\n".join(lines)
@@ -3446,6 +3523,84 @@ def operation_checks(results: Sequence[dict], *, dry_run: bool) -> list[CheckVer
             )
         )
     return checks
+
+
+#: The first part of the name of a deploy check (``operation_checks``).
+_DEPLOY_CHECK_TYPES = ("staging", "prod")
+
+
+def check_units(name: str) -> tuple[str, ...]:
+    """The services that one check of an ``operation`` record judges; ``()`` for the train.
+
+    ``staging:<a>,<b>`` (a deploy), ``digest:<service>:<image>`` and
+    ``<service>:<check>[#<line>]`` name their services. ``hook_env``, ``runner_sdk``,
+    ``canary_lines`` and ``host_admission`` run before any deploy and judge the train (#2520).
+    """
+    head, sep, rest = name.partition(":")
+    if not sep:
+        return ()
+    if head in _DEPLOY_CHECK_TYPES:
+        return tuple(s.strip() for s in rest.split(",") if s.strip())
+    if head == "digest":
+        return (rest.split(":", 1)[0].split("#", 1)[0],)
+    return (head,) if "/" in head else ()
+
+
+def _field(item: object, key: str, default: object = None) -> Any:
+    """``key`` of a record or check, read from a ``StageRecord`` or from its JSON."""
+    if isinstance(item, Mapping):
+        return item.get(key, default)
+    return getattr(item, key, default)
+
+
+def operation_unit_verdicts(
+    record: StageRecord | Mapping[str, Any],
+    deployed: Iterable[str],
+    live: Iterable[str] = (),
+) -> dict[str, str]:
+    """For each service, why it gets no ``post`` gate after this ``operation``; ``""`` when
+    its operation passed (#2520).
+
+    ``deployed`` are the services that the train deploys: each needs the deploy outcome
+    ``deployed`` or ``skipped``. ``live`` are services that ``post`` gates though the train
+    did not deploy them (a live Canary line). A service passes when no red check judges it
+    (``check_units``); a not-evaluated check is not red. A red check that judges no service
+    stopped the train before any deploy, so then no service passes.
+    """
+    outcomes = dict(_field(record, "deploy_outcomes") or {})
+    reds: dict[str, list[str]] = {}
+    not_run: dict[str, str] = {}
+    train_reds: list[str] = []
+    for check in _field(record, "checks") or ():
+        name = str(_field(check, "name", ""))
+        units = check_units(name)
+        if _field(check, "skipped") is True:
+            # A deploy that did not run: a dependency of the unit is red (``run_operation``).
+            if name.partition(":")[0] in _DEPLOY_CHECK_TYPES:
+                for svc in units:
+                    not_run[svc] = str(_field(check, "detail", "") or "")
+            continue
+        if _field(check, "ok") is True:
+            continue
+        if not units:
+            train_reds.append(name)
+        for svc in units:
+            reds.setdefault(svc, []).append(name)
+    deployed = set(deployed)
+    verdicts: dict[str, str] = {}
+    for svc in sorted(deployed | set(live)):
+        if train_reds:
+            why = f"the train stopped before any deploy: {', '.join(train_reds)}"
+        elif outcomes.get(svc) == "failed":
+            why = "its deploy failed"
+        elif svc in reds:
+            why = f"red in operation: {', '.join(reds[svc])}"
+        elif svc in deployed and outcomes.get(svc) not in ("deployed", "skipped"):
+            why = not_run.get(svc) or "not deployed: no deploy outcome"
+        else:
+            why = ""
+        verdicts[svc] = why
+    return verdicts
 
 
 def post_checks(hook_results: Sequence[dict]) -> list[CheckVerdict]:
@@ -4652,7 +4807,10 @@ def record_deferred_production_marker(args: argparse.Namespace, repo_root: Path)
 
 
 def _wave2_app_services(repo_root: Path = REPO_ROOT) -> frozenset[str]:
-    """Non-Canary App services and their registry companions (deployed after Canary proof)."""
+    """Non-Canary App services and their registry companions: Wave 2, deployed after Wave 1.
+
+    Wave 2 waits for the end of Wave 1, not for its result: a unit waits only for the units
+    of ``unit_dependencies`` (#2520)."""
     canary_svcs = _canary_app_services(repo_root)
     wave2: set[str] = set()
     for app_svc in APP_SOURCES:
@@ -4765,12 +4923,18 @@ def _run_canary_verify_lines(
     hook_results: list[dict[str, object]],
     green_results: list[dict[str, object]],
     canary_verify_checks: list[CheckVerdict],
+    red_services: Collection[str] = (),
 ) -> bool:
-    """Run ``canary_verify`` for active Canary lines and return True when all pass."""
+    """Run ``canary_verify`` for active Canary lines and return True when all pass.
+
+    A line whose unit is in ``red_services`` (its deploy or smoke is red) is not verified:
+    its own red check names it (#2520)."""
     all_ok = True
     # Each Canary line gets its own check: a red line revokes only its own proof (#2239).
     for line in deployed_canary_lines(args.after, repo_root):
         if promote_prod and not _canary_line_in_production(line):
+            continue
+        if line.service in red_services:
             continue
         cv_began = time.monotonic()
         cv_ok, cv_detail = run_canary_reality_gate(
@@ -4804,6 +4968,21 @@ def _run_canary_verify_lines(
     return all_ok
 
 
+def _public_ingress_service(after: str, repo_root: Path, *, promote_prod: bool) -> str:
+    """The Canary service that the ``public_ingress`` check of ``operation`` names: the
+    newest active Canary line, else the first Canary App."""
+    fallback = next(iter(sorted(_canary_app_services(repo_root))), NO_CANARY_SERVICE)
+    try:
+        active_lines = [
+            line
+            for line in deployed_canary_lines(after, repo_root)
+            if not (promote_prod and not _canary_line_in_production(line))
+        ]
+    except ValueError:
+        return fallback
+    return active_lines[0].service if active_lines else fallback
+
+
 def run_operation(
     args: argparse.Namespace,
     repo_root: Path,
@@ -4819,6 +4998,10 @@ def run_operation(
     after both passed: a failed gate leaves the marker behind, so the next promotion still
     scans the staging gates of this release (#1563). A ``post`` job that pushed the marker
     would hold ``contents: write`` and need a second owner approval.
+
+    A Staging run judges each unit apart (#2520): a red unit stops only the units that wait
+    for it, a unit that did not deploy gets a not-evaluated deploy check, and the phase is
+    red when any unit is red. A production run stops at its first red step, as before.
     """
     checks: list[CheckVerdict] = []
     started = utc_now()
@@ -4911,119 +5094,102 @@ def run_operation(
             )
             _write_payload(args, op_pre_payload, stage)
             raise
-    wave1_cmds, wave2_cmds = (
-        _partition_staging_wave_commands(train.applied, repo_root)
-        if not promote_prod and not args.dry_run
-        else (list(train.applied), [])
-    )
-    two_wave_staging = bool(not promote_prod and not args.dry_run and wave2_cmds)
+    staging_by_unit = not promote_prod and not args.dry_run
     canary_verify_checks: list[CheckVerdict] = []
     green_results: list[dict[str, object]] = []
     canary_services = _canary_app_services(repo_root)
     hooks_started = utc_now()
-    if two_wave_staging:
-        # Wave 1 deploys platform + Canary and verifies Canary before Wave 2 Apps deploy.
-        if wave1_cmds:
-            results = run_deploy_commands(wave1_cmds)
-        deploy_outcomes = deploy_outcomes_from_results(results)
-        deploy_failed = any(result.get("returncode") != 0 for result in results)
-        w1_applied, w1_skipped, w1_active = _skipped_services_for_commands(
-            wave1_cmds,
-            outcomes=deploy_outcomes,
-            train=train,
-            after=args.after,
-            repo_root=repo_root,
-            promote_prod=False,
-        )
-        if wave1_cmds and not deploy_failed and operation_slots:
-            hook_results.extend(
-                _run_operation_slots(
-                    train,
-                    wave1_cmds,
-                    skipped_services=w1_skipped,
-                    active_services=w1_active,
-                    force_explicit_services=True,
-                    repo_root=repo_root,
-                    after=args.after,
-                    target_env=target_env,
-                    domain=args.domain,
-                    operation_slots=operation_slots,
-                    canary_deployed=True,
-                    results=results,
+    #: Staging: each red unit, with why (#2520).
+    red_units: dict[str, str] = {}
+    if staging_by_unit:
+        # Verdicts by unit (#2520). Wave 1 (platform and Canary) deploys and is verified
+        # before Wave 2 (the other Apps). A red unit stops only the units that wait for it:
+        # an App waits for its stores, a companion for its App (``unit_dependencies``). A red
+        # Canary line, a red smoke or another red unit stops no other unit.
+        edges = unit_dependencies()
+        blocked: list[CheckVerdict] = []
+        for wave, wave_cmds in enumerate(
+            _partition_staging_wave_commands(train.applied, repo_root)
+        ):
+            runnable = [
+                cmd for cmd in wave_cmds if not red_dependencies(cmd, red_units, edges)
+            ]
+            wave_results = run_deploy_commands(runnable) if runnable else []
+            results.extend(wave_results)
+            for item in wave_results:
+                if item.get("returncode") != 0:
+                    for svc in str(item.get("service") or "").split(","):
+                        red_units[svc.strip()] = "its deploy failed"
+            ran = {str(item.get("service")) for item in wave_results}
+            for cmd in wave_cmds:
+                if cmd.service in ran:
+                    continue
+                waits = red_dependencies(cmd, red_units, edges)
+                why = f"not deployed: it waits for red {', '.join(waits) or 'units'}"
+                blocked.append(
+                    CheckVerdict(
+                        f"{cmd.deploy_type}:{cmd.service}",
+                        False,
+                        f"not evaluated: {why}"[:300],
+                        skipped=True,
+                    )
                 )
-            )
-        hooks_failed = any(item.get("status") != "pass" for item in hook_results)
-        if not deploy_failed and not hooks_failed:
-            cv_all_ok = _run_canary_verify_lines(
-                args=args,
-                repo_root=repo_root,
-                promote_prod=False,
-                target_env=target_env,
-                hook_results=hook_results,
-                green_results=green_results,
-                canary_verify_checks=canary_verify_checks,
-            )
-            hooks_failed = hooks_failed or not cv_all_ok
-        # Hard barrier: Wave 2 Apps never deploy unless Wave 1 deploy, smoke, and canary_verify pass.
-        if not deploy_failed and not hooks_failed:
-            results.extend(run_deploy_commands(wave2_cmds))
+                red_units.update(dict.fromkeys(applied_services([cmd]), why))
             deploy_outcomes = deploy_outcomes_from_results(results)
-            deploy_failed = any(result.get("returncode") != 0 for result in results)
-            _, skipped_op_services, active_op_services = _skipped_services_for_commands(
-                train.applied,
+            _, wave_skipped, wave_active = _skipped_services_for_commands(
+                wave_cmds,
                 outcomes=deploy_outcomes,
                 train=train,
                 after=args.after,
                 repo_root=repo_root,
                 promote_prod=False,
             )
-            if not deploy_failed and operation_slots:
-                if wave1_cmds:
-                    w2_applied, w2_skipped, w2_active = _skipped_services_for_commands(
-                        wave2_cmds,
-                        outcomes=deploy_outcomes,
-                        train=train,
-                        after=args.after,
+            if operation_slots:
+                hook_results.extend(
+                    _run_operation_slots(
+                        train,
+                        wave_cmds,
+                        skipped_services=wave_skipped,
+                        active_services=wave_active - set(red_units),
+                        force_explicit_services=bool(red_units),
                         repo_root=repo_root,
-                        promote_prod=False,
+                        after=args.after,
+                        target_env=target_env,
+                        domain=args.domain,
+                        operation_slots=operation_slots,
+                        canary_deployed=True,
+                        results=results,
                     )
-                    del w2_applied
-                    hook_results.extend(
-                        _run_operation_slots(
-                            train,
-                            wave2_cmds,
-                            skipped_services=w2_skipped,
-                            active_services=w2_active,
-                            force_explicit_services=True,
-                            repo_root=repo_root,
-                            after=args.after,
-                            target_env=target_env,
-                            domain=args.domain,
-                            operation_slots=operation_slots,
-                            canary_deployed=True,
-                            results=results,
-                        )
-                    )
-                else:
-                    # Single-wave App-only update (no Wave 1 deploy): preserve unified smoke hook pass.
-                    hook_results.extend(
-                        _run_operation_slots(
-                            train,
-                            train.applied,
-                            skipped_services=skipped_op_services,
-                            active_services=active_op_services,
-                            repo_root=repo_root,
-                            after=args.after,
-                            target_env=target_env,
-                            domain=args.domain,
-                            operation_slots=operation_slots,
-                            canary_deployed=True,
-                            results=results,
-                        )
-                    )
-                hooks_failed = any(
-                    item.get("status") != "pass" for item in hook_results
                 )
+            if wave == 0:
+                _run_canary_verify_lines(
+                    args=args,
+                    repo_root=repo_root,
+                    promote_prod=False,
+                    target_env=target_env,
+                    hook_results=hook_results,
+                    green_results=green_results,
+                    canary_verify_checks=canary_verify_checks,
+                    red_services={
+                        *red_units,
+                        *(
+                            str(item["service"])
+                            for item in hook_results
+                            if item.get("status") != "pass"
+                        ),
+                    },
+                )
+            for item in hook_results:
+                if item.get("status") != "pass":
+                    red_units.setdefault(
+                        str(item["service"]), f"its {item.get('slot')} is red"
+                    )
+        checks.extend(blocked)
+        deploy_outcomes = deploy_outcomes_from_results(results)
+        deploy_failed = bool(blocked) or any(
+            item.get("returncode") != 0 for item in results
+        )
+        hooks_failed = any(item.get("status") != "pass" for item in hook_results)
     else:
         if train.applied:
             results = run_deploy_commands(train.applied)
@@ -5075,7 +5241,15 @@ def run_operation(
             hooks_failed = hooks_failed or not cv_all_ok
     # The result of each deploy on the public path, through Cloudflare: the Canary health
     # answers 200 and its summary needs a login. Red keeps the production marker (#2194).
-    if train.applied and not args.dry_run and not deploy_failed and not hooks_failed:
+    # Staging: the check judges the Canary line that it names, so it runs unless that line
+    # is red (#2520).
+    ingress_due = not deploy_failed and not hooks_failed
+    if staging_by_unit and train.applied:
+        ingress_due = (
+            _public_ingress_service(args.after, repo_root, promote_prod=promote_prod)
+            not in red_units
+        )
+    if train.applied and not args.dry_run and ingress_due:
         ingress_began = time.monotonic()
         try:
             ingress_detail, ingress_ok = (
@@ -5086,18 +5260,9 @@ def run_operation(
             ingress_detail, ingress_ok = str(exc), False
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
         # As a hook result, the alert names it, and a green run clears its page key.
-        fallback_ingress = next(iter(sorted(canary_services)), NO_CANARY_SERVICE)
-        try:
-            active_lines = [
-                line
-                for line in deployed_canary_lines(args.after, repo_root)
-                if not (promote_prod and not _canary_line_in_production(line))
-            ]
-            ingress_service = (
-                active_lines[0].service if active_lines else fallback_ingress
-            )
-        except ValueError:
-            ingress_service = fallback_ingress
+        ingress_service = _public_ingress_service(
+            args.after, repo_root, promote_prod=promote_prod
+        )
         canary_verify_checks.append(
             CheckVerdict(
                 f"{ingress_service}:public_ingress",
@@ -5106,7 +5271,7 @@ def run_operation(
                 seconds=ingress_seconds,
             )
         )
-        hooks_failed = not ingress_ok
+        hooks_failed = hooks_failed or not ingress_ok
         (green_results if ingress_ok else hook_results).append(
             {
                 "service": ingress_service,
@@ -5363,6 +5528,7 @@ def run_post(
     *,
     promote_prod: bool,
     target_env: str,
+    operation_failed: bool = False,
 ) -> PhaseOutcome:
     """Phase ``post``: the gate hooks (``staging_gate`` or ``prod_gate``). It never deploys,
     so it can run again alone on a tag. It writes only its record.
@@ -5373,6 +5539,11 @@ def run_post(
     finds a green gate of its release for skips its hook and records the carried
     ``<service>:hash_skip``; an App with nothing to carry runs its gate like any active
     unit. A unit with no gate (not an App) gets no check and stays in ``uncovered``.
+
+    After a red Staging ``operation`` (``operation_failed``, #2520) it gates only the units
+    whose operation passed (``operation_unit_verdicts``). Each other unit, and a unit whose
+    prover is red, gets the not-evaluated check ``<service>:post``, stays in ``uncovered``
+    and makes the phase red: the record of a red tag is never all green.
     """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
@@ -5380,9 +5551,25 @@ def run_post(
         post_slots = stage_hook_plan(target_env).post_slot or ""
     hook_results: list[dict[str, object]] = []
     all_applied = applied_services(train.applied)
-    skipped_services = _skipped_services_for_post(
-        args, repo_root, stage, train, promote_prod=promote_prod
-    )
+    canary_services = _canary_app_services(repo_root)
+    red_units: dict[str, str] = {}
+    if operation_failed and not promote_prod:
+        op_record = _load_operation_stage_record(stage)
+        if op_record is None:
+            red_units = dict.fromkeys(
+                all_applied | canary_services,
+                "the operation job failed and its record was not read",
+            )
+        else:
+            verdicts = operation_unit_verdicts(op_record, all_applied, canary_services)
+            red_units = {svc: why for svc, why in verdicts.items() if why}
+    skipped_services = [
+        svc
+        for svc in _skipped_services_for_post(
+            args, repo_root, stage, train, promote_prod=promote_prod
+        )
+        if svc not in red_units
+    ]
     # Only an App has a gate in post (hooks run for APP_SOURCES only).
     skipped_apps = {
         svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
@@ -5407,10 +5594,9 @@ def run_post(
                     f"post: {svc} has no green gate to carry; its gate runs ({check.detail})"
                 )
         skipped_services = [svc for svc in skipped_services if svc not in gated_again]
-    active_services = all_applied - set(skipped_services)
+    active_services = all_applied - set(skipped_services) - set(red_units)
     op_record = _load_operation_stage_record(stage)
     service_digests = _service_digests_from_stage_record(op_record)
-    canary_services = _canary_app_services(repo_root)
     canary_post = (not promote_prod) or args.phase == "post"
     if (train.applied or canary_post) and not args.dry_run and post_slots:
         run_hooks = functools.partial(
@@ -5424,15 +5610,21 @@ def run_post(
             **({"service_digests": service_digests} if service_digests else {}),
             **({"max_workers": 1} if not promote_prod else {}),
         )
-        if not skipped_services:
+        if not skipped_services and not red_units:
             if train.applied:
                 hook_results = run_hooks(slot=post_slots)
         elif active_services:
             hook_results = run_hooks(slot=post_slots, services=active_services)
         hooked = {str(item["service"]) for item in hook_results}
         unhooked = active_services - hooked
+        for service in sorted(unhooked):
+            prover = hook_prover(service, target_env=target_env)
+            if prover in red_units:
+                red_units[service] = f"its prover {prover} is red in operation"
         provers = {
-            hook_prover(service, target_env=target_env) for service in unhooked
+            hook_prover(service, target_env=target_env)
+            for service in unhooked
+            if service not in red_units
         } - hooked
         if provers:
             smoke = stage_hook_plan(target_env).operation_slot
@@ -5474,7 +5666,9 @@ def run_post(
                     or not getattr(service_spec(svc), "not_yet_in_production", False)
                 )
             missing_canary_post = {
-                svc for svc in post_canary_services if svc not in hooked
+                svc
+                for svc in post_canary_services
+                if svc not in hooked and svc not in red_units
             }
             if missing_canary_post:
                 hook_results += run_hooks(
@@ -5494,7 +5688,14 @@ def run_post(
                     repo_root,
                     domain=args.domain,
                 )
-    post_ok = not any(item.get("status") != "pass" for item in hook_results)
+    # A unit red in operation is not evaluated, never green (#2520).
+    not_evaluated = [
+        CheckVerdict(f"{svc}:post", False, f"not evaluated: {why}"[:300], skipped=True)
+        for svc, why in sorted(red_units.items())
+    ]
+    post_ok = not not_evaluated and not any(
+        item.get("status") != "pass" for item in hook_results
+    )
     if not args.dry_run:
         post_alert = (
             (
@@ -5505,6 +5706,7 @@ def run_post(
                     run_url=stage.run_url,
                     promote_prod=promote_prod,
                     failed_job="post",
+                    failed_checks=not_evaluated,
                 )
                 or ""
             )
@@ -5513,7 +5715,11 @@ def run_post(
         )
         # A skipped unit with no gate gets no check and stays in `uncovered`.
         emit_post_record(
-            stage, started, hook_results, skip_checks=skip_checks, alert_text=post_alert
+            stage,
+            started,
+            hook_results,
+            skip_checks=[*skip_checks, *not_evaluated],
+            alert_text=post_alert,
         )
     return PhaseOutcome(
         post_ok,
@@ -5556,18 +5762,25 @@ def run_train(
     failed_job = ""
     for name, run in (("operation", run_operation), ("post", run_post)):
         # a full production train executes its gate inside `operation`, while explicit
-        # `--phase post --promote-prod` runs read-only `prod_gate` replay cleanly.
+        # `--phase post --promote-prod` runs read-only `prod_gate` replay cleanly. A red
+        # Staging `operation` still runs `post` for the units that passed (#2520).
         if (
             name not in phases
-            or failed_job
+            or (failed_job and (promote_prod or name != "post"))
             or (name == "post" and promote_prod and args.phase != "post")
         ):
             continue
-        outcome = run(args, repo_root, stage, train, **kwargs)
+        extra = (
+            {"operation_failed": True}
+            if name == "post"
+            and (failed_job or getattr(args, "operation_failed", False))
+            else {}
+        )
+        outcome = run(args, repo_root, stage, train, **kwargs, **extra)
         results += outcome.results
         hook_results += outcome.hook_results
         facts |= outcome.facts
-        failed_job = "" if outcome.ok else name
+        failed_job = failed_job or ("" if outcome.ok else name)
     payload = _alert_payload(
         args,
         failed_job or phases[-1],
@@ -5687,6 +5900,14 @@ def main(argv: list[str] | None = None) -> int:
             "run one phase of the release train: pre (guards and the upstream record), "
             "operation (deploy, smoke, marker) or post (the gate hooks, no deploy). "
             "The default runs the three in order (#1646)"
+        ),
+    )
+    parser.add_argument(
+        "--operation-failed",
+        action="store_true",
+        help=(
+            "with --phase post on Staging: the operation job of this run failed, so post "
+            "gates only the units whose operation passed (#2520)"
         ),
     )
     parser.add_argument(

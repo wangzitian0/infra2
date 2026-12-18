@@ -635,7 +635,9 @@ def test_deploy_commands_batch_services_by_environment() -> None:
     assert "todo_v4_16/app" in [command.service for command in prod[1:]]
 
 
-def test_run_deploy_commands_stops_on_first_failure() -> None:
+def test_run_deploy_commands_stops_only_the_dependants_of_a_red_staging_unit() -> None:
+    """A red staging command stops only the commands that wait for one of its units
+    (#2520); no production command runs after a red one."""
     plan = build_plan(
         [
             "platform/12.alerting/compose.yaml",
@@ -655,9 +657,18 @@ def test_run_deploy_commands_stops_on_first_failure() -> None:
 
     results = run_deploy_commands(commands, runner=fake_runner)
 
-    assert len(results) == 1
-    assert results[-1]["returncode"] == 1
-    assert len(calls) == 1
+    staging = [c.service for c in commands if c.deploy_type == "staging"]
+    # The Canary lines wait for platform/postgres and platform/redis, not for the red
+    # platform/alerting,platform/prefect command.
+    assert sorted(r["service"] for r in results) == sorted(staging)
+    assert results[0]["returncode"] == 1
+    assert all(r["type"] == "staging" for r in results)
+    assert len(calls) == len(staging)
+
+    prod = [c for c in commands if c.deploy_type == "prod"]
+    calls.clear()
+    results = run_deploy_commands(prod, runner=fake_runner)
+    assert len(results) == 1 and len(calls) == 1
 
 
 def test_zero_sha_detection() -> None:
@@ -7506,7 +7517,8 @@ def test_run_deploy_commands_partitions_staging_apps_into_companion_waves() -> N
     ]
     assert order[-1] == "de"
 
-    # Any Wave 1 failure halts before Wave 2 (truealpha/data_engine never runs).
+    # A red App stops only the units that wait for it (#2520): truealpha/data_engine waits
+    # for truealpha/app, not for finance_report/app.
     seen_on_fail: list[str] = []
 
     def wave1_fail_runner(argv, **_kwargs):
@@ -7515,8 +7527,8 @@ def test_run_deploy_commands_partitions_staging_apps_into_companion_waves() -> N
         return subprocess.CompletedProcess(argv, rc, "", "boom" if rc else "")
 
     fail_res = run_deploy_commands([fr, ta, de], runner=wave1_fail_runner)
-    assert "de" not in seen_on_fail
-    assert len(fail_res) == 2
+    assert seen_on_fail[-1] == "de"
+    assert len(fail_res) == 3
 
 
 def test_build_plan_manifest_per_key_diff_and_fail_closed_fallbacks(
@@ -8269,10 +8281,11 @@ def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
     )
 
 
-def test_staging_run_operation_two_wave_barrier_aborts_before_wave2_apps(
+def test_staging_run_operation_two_waves_keep_their_order_but_not_a_barrier(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Wave 1 (platform + Canary + canary_verify) must pass before Wave 2 non-Canary Apps deploy."""
+    """Wave 1 (platform + Canary + canary_verify) runs before Wave 2 non-Canary Apps deploy.
+    A red Canary verification no longer stops Wave 2 (#2520): the train is still red."""
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
     monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_kw: {"errors": []})
     monkeypatch.setattr(
@@ -8338,7 +8351,7 @@ def test_staging_run_operation_two_wave_barrier_aborts_before_wave2_apps(
         after="v3.2.136", domain="zitian.party", dry_run=False, output_json=""
     )
 
-    # Wave 1 canary_verify fails -> Wave 2 NEVER deploys.
+    # Wave 1 canary_verify fails -> Wave 2 still deploys and gets its smoke; the run is red.
     stage_fail = reconcile.StageRun(
         env="staging.release_validation",
         subject="tag:v3.2.136",
@@ -8349,7 +8362,8 @@ def test_staging_run_operation_two_wave_barrier_aborts_before_wave2_apps(
         args, ROOT, stage_fail, train, promote_prod=False, target_env="staging"
     )
     assert op_fail.ok is False
-    assert all("finance_report/app" not in ev for ev in events), events
+    assert "deploy:finance_report/app" in events, events
+    assert "hooks:smoke:finance_report/app" in events, events
     assert any(ev.startswith("canary_verify:") for ev in events)
 
     # Wave 1 canary_verify passes -> Wave 1 deploy & verify finishes BEFORE Wave 2 deploys.

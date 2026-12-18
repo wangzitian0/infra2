@@ -242,7 +242,10 @@ def test_post_follows_a_passed_operation_and_can_run_alone_on_a_dispatch() -> No
     run = _if("post")
     push = {"event": "push", "inputs": {}}
     assert _runs(run, needs={"operation": "success"}, **push)
-    for result in ("failure", "cancelled", "skipped"):
+    # A red Staging operation still runs post for the units that passed (#2520); a
+    # cancelled operation, or one that a red `pre` skipped, gets none.
+    assert _runs(run, needs={"operation": "failure"}, **push)
+    for result in ("cancelled", "skipped"):
         assert not _runs(run, needs={"operation": result}, **push), result
     alone = {"event": "workflow_dispatch", "inputs": {"phase": "post"}}
     assert not _runs(_if("pre"), **alone)
@@ -254,6 +257,32 @@ def test_post_follows_a_passed_operation_and_can_run_alone_on_a_dispatch() -> No
         needs={"operation": "skipped"},
         event="workflow_dispatch",
         inputs={"phase": "all"},
+    )
+    assert _runs(
+        run,
+        needs={"operation": "failure"},
+        event="workflow_dispatch",
+        inputs={"phase": "all"},
+    )
+
+
+def test_a_production_promotion_runs_no_post_job_after_any_operation_result() -> None:
+    """#2520 changes Staging only: a production promotion runs `prod_gate` inside the
+    owner-approved `operation`, so its `post` job stays skipped, red operation or green."""
+    run = _if("post")
+    prod = {"event": "workflow_dispatch", "inputs": {"promote_prod": True}}
+    for result in ("success", "failure", "cancelled", "skipped"):
+        assert not _runs(run, needs={"operation": result}, **prod), result
+
+
+def test_post_passes_a_red_operation_to_the_tool() -> None:
+    step = next(
+        s for s in _load()["jobs"]["post"]["steps"] if s.get("name") == "Post phase"
+    )
+    assert step["env"]["OPERATION_RESULT"] == "${{ needs.operation.result }}"
+    assert (
+        '[[ "$OPERATION_RESULT" == "failure" ]] && args+=(--operation-failed)'
+        in step["run"]
     )
 
 

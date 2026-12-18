@@ -192,18 +192,31 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert {r.verdict for r in loaded.values()} == {"pass"}
 
 
-def test_failed_operation_writes_no_post_record_and_a_red_operation_record(
+def test_failed_operation_writes_a_red_operation_record_and_a_post_record_by_unit(
     monkeypatch, tmp_path
 ) -> None:
+    """A red Staging operation still writes its post record (#2520): the unit whose deploy
+    failed is not evaluated there, and the live Canary lines keep their own gate."""
     records = _drive_staging_reconcile(monkeypatch, tmp_path, returncode=1)
     names = sorted(p.name.split("-")[2] for p in records.iterdir())
-    assert names == ["operation", "pre"]
+    assert names == ["operation", "post", "pre"]
     operation = StageRecord.from_dict(
         json.loads(next(p for p in records.glob("*-operation-*")).read_text())
     )
     assert operation.verdict == "fail"
     deploy = next(c for c in operation.checks if c.name.startswith("staging:"))
     assert deploy.detail == "boom"
+    post = StageRecord.from_dict(
+        json.loads(next(p for p in records.glob("*-post-*")).read_text())
+    )
+    red = next(c for c in post.checks if c.name == "platform/alerting:post")
+    assert red.skipped and not red.ok and "its deploy failed" in red.detail
+    assert "infra:platform/alerting" in post.uncovered
+    # The reader of a post record (``read_record``) passes it only when every check is ok.
+    assert not all(c.ok for c in post.checks)
+    assert {c.name for c in post.checks if c.ok} == {
+        f"{line.service}:staging_gate" for line in canary_lines()
+    }
 
 
 def test_a_failed_guard_writes_a_red_pre_record_and_reraises(
