@@ -614,7 +614,7 @@ def test_the_shipped_manifest_names_no_canary_line_by_hand():
     rows = load_app_rows(root / "harness" / "apps.yaml")
     manifest = load_dependency_manifest()
     assert "todo_v4_16/todo_v4_16/*/deploy.py" in manifest["platform/alerting"]
-    assert "common/deploy/**" in manifest["todo_v4_15/app"]
+    assert "common/deploy/**" in manifest["todo_v4_16/app"]
     for row in rows:
         for service in ("platform/alerting", "platform/portal"):
             assert f"{row.id}/{row.id}/*/deploy.py" in manifest[service]
@@ -818,7 +818,7 @@ def test_explain_fanout_compile_equivalence_filters_uv_lock_and_compiler_modules
         before_ref="1" * 40,
         after_ref="2" * 40,
     )
-    assert "todo_v4_15/app" in decision_fallback.selected
+    assert "todo_v4_16/app" in decision_fallback.selected
     assert len(decision_fallback.selected) > 1
 
 

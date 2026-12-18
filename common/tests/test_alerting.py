@@ -1149,7 +1149,7 @@ def test_alerting_health_and_readyz_fail_on_a_bad_delivery_config(
 ) -> None:
     """A bad delivery config marks /health degraded and /health/feishu 503 (#1209).
 
-    SDK v4.15.10+ keeps /health at HTTP 200 with status="degraded" and sanitized
+    SDK 4.15.10+ keeps /health at HTTP 200 with status="degraded" and sanitized
     check details, while /health/feishu returns 503 with the config error.
     """
     from starlette.testclient import TestClient

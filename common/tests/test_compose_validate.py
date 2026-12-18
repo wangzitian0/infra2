@@ -150,7 +150,7 @@ def test_ci_compose_env_holds_the_deploy_variables(key):
 
 def test_validate_runs_preview_mode_for_x_infra2_preview_stacks():
     seen: list[tuple[list[str], str]] = []
-    todo_v4_15 = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
+    todo_v4_16 = "todo_v4_16/todo_v4_16/10.app/compose.yaml"
 
     def fake_run(cmd, *, env, capture_output, text):
         assert capture_output is True and text is True
@@ -160,10 +160,10 @@ def test_validate_runs_preview_mode_for_x_infra2_preview_stacks():
         seen.append((list(cmd), compiled_text))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    assert validate([todo_v4_15], run=fake_run) == []
+    assert validate([todo_v4_16], run=fake_run) == []
     assert len(seen) == 2
-    assert "todo_v4_15-preview-db" not in seen[0][1]
-    assert "todo_v4_15-preview-db" in seen[1][1]
+    assert "todo_v4_16-preview-db" not in seen[0][1]
+    assert "todo_v4_16-preview-db" in seen[1][1]
 
 
 def test_validate_fails_when_preview_mode_compile_fails(tmp_path, capsys):

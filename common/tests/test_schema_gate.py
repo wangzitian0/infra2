@@ -51,14 +51,33 @@ _PULLED = _ok()
 # --- gate_applies -----------------------------------------------------------------
 
 
-def test_gate_applies_true_for_a_registered_service():
-    assert sg.gate_applies("todo_v4_15/app") is True
+def test_gate_applies_true_for_a_service_whose_manifest_declares_schema_check():
+    manifest = json.dumps(
+        {
+            "schema_version": 3,
+            "service": "todo_v4_16/app",
+            "checks": [],
+            "schema_check": {
+                "image_repository": "ghcr.io/wangzitian0/infra2-canary-todo",
+                "metadata": "canary_schema:METADATA",
+            },
+        }
+    ).encode("utf-8")
+    assert (
+        sg.gate_applies(
+            "todo_v4_16/app",
+            source_sha="a" * 40,
+            manifest_fetcher=lambda _url: manifest,
+        )
+        is True
+    )
 
 
 def test_gate_applies_false_for_an_unregistered_service():
-    # Without source_sha + manifest declaration, only todo_v4_15/app uses legacy fallback (#2464).
+    # Without source_sha + a manifest declaration no service is gated (#2464).
     assert sg.gate_applies("finance_report/app") is False
     assert sg.gate_applies("todo_v4_16/app") is False
+    assert sg.gate_applies("todo_v4_17/app") is False
     assert sg.gate_applies("truealpha/app") is False
     assert sg.gate_applies("platform/redis") is False
 
@@ -548,9 +567,9 @@ def test_database_url_from_store_composes_the_field_of_the_manifest(
         _deployer_with(_Store({"POSTGRES_PASSWORD": "word"}), environments),
     )
     url = sg.database_url_from_store(
-        "todo_v4_15/app", environment, env_suffix=env_suffix
+        "todo_v4_16/app", environment, env_suffix=env_suffix
     )
-    assert url == f"postgresql://todo_v4_15_app:word@{host}:5432/todo_v4_15"
+    assert url == f"postgresql://todo_v4_16_app:word@{host}:5432/todo_v4_16"
     assert environments == [environment]
 
 
@@ -574,7 +593,7 @@ def test_database_url_from_store_stops_when_the_store_holds_no_value(monkeypatch
         "common.deploy.deployer.load_deployer_class", _deployer_with(_Store(), [])
     )
     with pytest.raises(sg.SchemaGateError, match="holds no POSTGRES_PASSWORD"):
-        sg.database_url_from_store("todo_v4_15/app", "staging", env_suffix="-staging")
+        sg.database_url_from_store("todo_v4_16/app", "staging", env_suffix="-staging")
 
 
 def test_database_url_from_store_keeps_the_store_error_out_of_the_message(monkeypatch):
@@ -584,7 +603,7 @@ def test_database_url_from_store_keeps_the_store_error_out_of_the_message(monkey
         _deployer_with(_Store(error=RuntimeError(marker)), []),
     )
     with pytest.raises(sg.SchemaGateError) as exc_info:
-        sg.database_url_from_store("todo_v4_15/app", "staging", env_suffix="-staging")
+        sg.database_url_from_store("todo_v4_16/app", "staging", env_suffix="-staging")
     assert marker not in str(exc_info.value)
     assert "(RuntimeError)" in str(exc_info.value)
 
@@ -1076,20 +1095,6 @@ def test_launcher_with_the_installed_sdk_and_no_url_is_not_evaluated(tmp_path):
 # --- the service declaration ---------------------------------------------------------
 
 
-def test_schema_check_specs_name_a_registered_backend_image():
-    """Only legacy todo_v4_15/app remains in _SCHEMA_CHECK_SPECS until retirement (#2464)."""
-    from common.deploy.contract import SERVICES
-
-    assert set(sg._SCHEMA_CHECK_SPECS) == {"todo_v4_15/app"}
-    for service, spec in sg._SCHEMA_CHECK_SPECS.items():
-        assert spec.image_repository in SERVICES[service].image_repositories
-    todo_spec = sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
-    assert todo_spec.image_repository == "ghcr.io/wangzitian0/infra2-canary-todo"
-    assert todo_spec.metadata == "canary_schema:METADATA"
-    assert todo_spec.imports == ()
-    assert todo_spec.alembic_config == "alembic.ini"
-
-
 def test_schema_check_argv_lists_each_import_in_order():
     spec = sg.SchemaCheckSpec(image_repository="r", metadata="a:b", imports=("x", "y"))
     assert sg.schema_check_argv("s/app", spec) == [
@@ -1389,17 +1394,19 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         "30",
     ]
 
-    # Legacy fallback when runtime-hooks.manifest.json omits schema_check:
-    # only todo_v4_15/app retains fallback; finance_report/app & todo_v4_16/app return None.
+    # A manifest that omits schema_check leaves the service ungated (no legacy fallback
+    # table remains): todo_v4_16/app, finance_report/app & truealpha/app return None.
     no_block_todo = json.dumps(
-        {"schema_version": 3, "service": "todo_v4_15/app", "checks": []}
+        {"schema_version": 3, "service": "todo_v4_16/app", "checks": []}
     ).encode("utf-8")
-    fallback = sg.resolve_schema_check_spec(
-        "todo_v4_15/app",
-        source_sha="a" * 40,
-        manifest_fetcher=lambda _url: no_block_todo,
+    assert (
+        sg.resolve_schema_check_spec(
+            "todo_v4_16/app",
+            source_sha="a" * 40,
+            manifest_fetcher=lambda _url: no_block_todo,
+        )
+        is None
     )
-    assert fallback == sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
     no_block_fr = json.dumps(
         {"schema_version": 3, "service": "finance_report/app", "checks": []}
     ).encode("utf-8")
@@ -1479,11 +1486,11 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
 
     assert (
         sg.resolve_schema_check_spec(
-            "todo_v4_15/app",
+            "todo_v4_16/app",
             source_sha=sha_with_404,
             manifest_fetcher=_fetch_404,
         )
-        == sg._SCHEMA_CHECK_SPECS["todo_v4_15/app"]
+        is None
     )
     assert (
         sg.resolve_schema_check_spec(

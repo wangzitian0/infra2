@@ -112,7 +112,13 @@ jobs:
           changed=$(git diff --name-only "$base" "$head")
           echo "Changed files:"
           echo "$changed"
-          if echo "$changed" | grep -qvE '\.md$' \
+          # A push (main only) writes the CI stage record of its commit, and any main
+          # commit can become a release tag. A docs-only skip there leaves a record in
+          # which no job ran: not evaluated, which the production guard refuses (R2 of
+          # docs/ssot/ops.pipeline.md section 2.0, #2519). Pull requests keep the skip.
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "has_non_doc=true" >> "$GITHUB_OUTPUT"
+          elif echo "$changed" | grep -qvE '\.md$' \
             || echo "$changed" | grep -qE '^(AGENTS|CLAUDE)\.md$' \
             || echo "$changed" | grep -qE '^\.agents/skills/.*\.md$' \
             || echo "$changed" | grep -qE '^docs/project/.*\.md$' \

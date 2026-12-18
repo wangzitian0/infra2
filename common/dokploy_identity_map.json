@@ -17,7 +17,6 @@
   "platform/redis": "platform/redis",
   "platform/s3": "platform/s3",
   "platform/signoz": "platform/signoz",
-  "todo_v4_15/app": "todo_v4_15/app",
   "todo_v4_16/app": "todo_v4_16/app",
   "todo_v4_17/app": "todo_v4_17/app",
   "truealpha/app": "truealpha/app",

@@ -33,8 +33,6 @@ CI_ENV = "github_ci.merge_authority"
 STAGING_ENV = CELL_POLICIES["staging.post"].stage_id
 PROD_ENV = CELL_POLICIES["prod.post"].stage_id
 SCHEDULED_AUDIT_ENV = CELL_POLICIES["scheduled_audit"].stage_id
-#: A job result that counts as green. GitHub counts a skipped required job as passed.
-GREEN_RESULTS = frozenset({"success", "skipped"})
 
 
 def utc_now() -> str:
@@ -109,16 +107,24 @@ def write_stage_record(
 
 
 def ci_checks(needs: Mapping[str, Mapping[str, object]]) -> list[CheckVerdict]:
-    """One check for each job in the ``needs`` context. Check id = job id."""
-    return [
-        CheckVerdict(
-            name=job,
-            ok=str(info.get("result")) in GREEN_RESULTS,
-            detail=str(info.get("result")),
-            seconds=0.0,
-        )
-        for job, info in sorted(needs.items())
-    ]
+    """One check for each job in the ``needs`` context. Check id = job id.
+
+    A skipped job is not evaluated, never a pass (#2519): GitHub skips a job whose path
+    filter does not apply, and also each job after a failed ``detect-changes``. The verdict
+    leaves it out, so a record with no job that ran does not pass.
+    """
+    checks = []
+    for job, info in sorted(needs.items()):
+        result = str(info.get("result"))
+        if result == "skipped":
+            checks.append(
+                CheckVerdict(
+                    job, False, "skipped: not evaluated", seconds=0.0, skipped=True
+                )
+            )
+        else:
+            checks.append(CheckVerdict(job, result == "success", result, seconds=0.0))
+    return checks
 
 
 def ci_post_record(env: Mapping[str, str], directory: str | Path | None = None):

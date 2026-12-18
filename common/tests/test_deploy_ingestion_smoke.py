@@ -131,8 +131,8 @@ def test_resolve_trace_seed_url_targets_app_backend_openapi() -> None:
         == "http://finance_report-backend-staging:8000/openapi.json"
     )
     assert (
-        _resolve_trace_seed_url("todo_v4_15/app", "-staging")
-        == "http://todo_v4_15-app-staging:8000/openapi.json"
+        _resolve_trace_seed_url("todo_v4_16/app", "-staging")
+        == "http://todo_v4_16-app-staging:8000/openapi.json"
     )
     assert _resolve_trace_seed_url("missing/service", "-staging") is None
 

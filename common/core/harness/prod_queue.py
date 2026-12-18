@@ -293,15 +293,22 @@ def _find_active_runs(
     exclude_run_id: int | None,
     runner: Runner,
     queued: Callable[[Mapping[str, Any]], bool] | None = None,
+    unfinished: bool = False,
 ) -> tuple[list[int], str]:
     """Active runs of `workflow_file` (not a train run) with a job that `holds` the host.
+
+    One call lists the newest runs of every status; the status is filtered here.
 
     With ``queued``, a run that waits for its turn (``queued``, ``pending``, ``waiting``,
     ``requested``) and that ``queued`` names holds the host too: it starts the moment the run
     before it ends, so a wait must not see the gap between them as a free host.
+
+    With ``unfinished``, the jobs of every run that has not completed are read: GitHub reports
+    a run ``queued`` while one job of its matrix with ``max-parallel: 1`` runs and the next
+    wait (run 50261791392, #2545).
     """
-    endpoint = f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow_file}/runs" + (
-        "?per_page=30" if queued else "?status=in_progress&per_page=20"
+    endpoint = (
+        f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow_file}/runs?per_page=30"
     )
     try:
         completed = runner(
@@ -330,7 +337,7 @@ def _find_active_runs(
         if not isinstance(raw, Mapping):
             continue
         status = raw.get("status")
-        if status != "in_progress":
+        if status != "in_progress" and not (unfinished and status != "completed"):
             if (
                 queued is not None
                 and status in ("queued", "pending", "waiting", "requested")
@@ -386,13 +393,15 @@ def find_active_ops_checks_audits(
     exclude_run_id: int | None = None,
     runner: Runner = subprocess.run,
 ) -> tuple[list[int], str]:
-    """Return active `ops-checks.yml` run IDs running `scheduled-app-audit` past setup (#2428)."""
+    """Return unfinished `ops-checks.yml` run IDs with a `scheduled-app-audit` segment past
+    setup (#2428, #2545)."""
     return _find_active_runs(
         root,
         OPS_CHECKS_WORKFLOW_FILE,
         _ops_checks_audit_holds_staging,
         exclude_run_id=exclude_run_id,
         runner=runner,
+        unfinished=True,
     )
 
 
@@ -521,10 +530,10 @@ def active_host_runs_via_api(
             or ()
         )
 
-    def _running(workflow_file: str) -> Sequence[Any]:
+    def _listed(workflow_file: str, query: str) -> Sequence[Any]:
         return (
             get_json_fn(
-                f"/repos/{repo}/actions/workflows/{workflow_file}/runs?status=in_progress&per_page=20",
+                f"/repos/{repo}/actions/workflows/{workflow_file}/runs{query}",
                 token,
                 opener,
                 user_agent,
@@ -533,7 +542,7 @@ def active_host_runs_via_api(
         )
 
     active: list[int] = []
-    for raw in _running(WORKFLOW_FILE):
+    for raw in _listed(WORKFLOW_FILE, "?status=in_progress&per_page=20"):
         title = str(raw.get("display_title") or "")
         is_prod = PROD_TITLE.search(title) is not None
         is_staging = STAGING_ANY_TITLE.search(title) is not None
@@ -549,7 +558,11 @@ def active_host_runs_via_api(
         )
         if any(predicate(job) for job in _jobs(run_id) if isinstance(job, Mapping)):
             active.append(run_id)
-    for raw in _running(OPS_CHECKS_WORKFLOW_FILE):
+    # A segmented audit run reads `queued` while a segment runs: list every status, as
+    # `find_active_ops_checks_audits` does (#2545).
+    for raw in _listed(OPS_CHECKS_WORKFLOW_FILE, "?per_page=30"):
+        if raw.get("status") == "completed":
+            continue
         title = str(raw.get("display_title") or "")
         if PROD_TITLE.search(title) or STAGING_ANY_TITLE.search(title):
             continue

@@ -709,7 +709,7 @@ def test_the_current_registry_has_one_pager_per_condition(monkeypatch) -> None:
     }
     assert audit._condition_errors(inventory, [*inventory["signals"], rule]) == [
         "condition canary-todo has 2 paging owners: "
-        "['internal:production.todo-v4-15-app-http', "
+        "['internal:production.todo-v4-16-app-http', "
         "'signoz:production.PlatformTodoProbeFailures.signoz']"
     ]
 

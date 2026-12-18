@@ -1095,7 +1095,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     rc = dv2.main(
         [
             "--service",
-            "todo_v4_15/app",
+            "todo_v4_16/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -1109,7 +1109,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     assert rc == 0
     assert made == ["cloud.zitian.party"]
     assert isinstance(calls["preview"]["client"], _Client)
-    assert calls["preview"]["service"] == "todo_v4_15/app"
+    assert calls["preview"]["service"] == "todo_v4_16/app"
 
 
 def test_cli_platform_staging_builds_no_dokploy_client(monkeypatch):
@@ -2250,13 +2250,13 @@ def test_orthogonal_preview_type_resolves_branch_and_defaults_iac_ref(
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
 
     res_todo = deploy_v2(
-        service="todo_v4_15/app",
+        service="todo_v4_16/app",
         deploy_type="preview",
         version_ref="main",
         deps=DeployDeps(client=object()),
     )
     assert res_todo.backend == "sync-pipeline"
-    assert calls["preview"]["service"] == "todo_v4_15/app"
+    assert calls["preview"]["service"] == "todo_v4_16/app"
     assert calls["preview"]["value"] == "main"
 
 
@@ -3287,6 +3287,8 @@ def test_component_digest_resolution_and_compose_compilation(monkeypatch):
     assert "@sha256:" in raw
 
     assert app_rollout.service_exposes_health_digest("todo_v4_16/app") is True
+    assert app_rollout.service_exposes_health_digest("todo_v4_17/app") is True
     assert app_rollout.service_exposes_health_digest("truealpha/app") is True
     assert app_rollout.service_exposes_health_digest("finance_report/app") is True
-    assert app_rollout.service_exposes_health_digest("todo_v4_15/app") is False
+    # A Canary line below 4.16 does not expose the digest (the version threshold).
+    assert app_rollout.service_exposes_health_digest("todo_v4_14/app") is False
