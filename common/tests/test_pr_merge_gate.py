@@ -3900,7 +3900,9 @@ def test_an_unreadable_production_queue_does_not_touch_a_doc_only_pr(capsys):
 def test_the_hold_never_applies_to_another_repository():
     gh = _Gh(files=(WORKFLOW_EDIT,))
     gh.prod_runs = (PROD_RUN,)
-    assert gate.collect(704, repo="wangzitian0/truealpha", gh=gh).production_runs is None
+    assert (
+        gate.collect(704, repo="wangzitian0/truealpha", gh=gh).production_runs is None
+    )
     assert gh.queue_reads == 0
 
 
@@ -3943,7 +3945,9 @@ def test_the_production_hold_is_a_wait_kind_reason():
     )
     assert unread.exit_code == 4 and unread.unevaluable
     # Read-but-empty holds nothing.
-    assert gate.evaluate(_facts(files=("docs/a.md",), production_runs=()), now=NOW).ready
+    assert gate.evaluate(
+        _facts(files=("docs/a.md",), production_runs=()), now=NOW
+    ).ready
 
 
 def test_a_workflow_or_release_code_fact_without_a_queue_read_is_exit_four():
