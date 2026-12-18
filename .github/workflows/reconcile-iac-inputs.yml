@@ -258,7 +258,9 @@ jobs:
         uses: ./.github/actions/train-setup
 
       - name: Wait for peer train operation on shared host
-        if: ${{ !inputs.dry_run && !inputs.run_hook_slot }}
+        # A hook-slot dispatch loads the App like a train, so it waits too; a Preview hook slot
+        # or an explicit target URL tests another environment (#2545).
+        if: ${{ (!inputs.dry_run && !inputs.run_hook_slot) || (inputs.run_hook_slot && inputs.run_hook_slot != 'preview_gate' && !inputs.target_url) }}
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -270,7 +272,13 @@ jobs:
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_PROMOTE_PROD" == "true" ]]; then
             target_env="production"
           fi
-          python -m common.core.harness.prod_queue --wait-peer --env "$target_env" --run-id "$CURRENT_RUN_ID" --timeout 2700
+          # Staging: a wait that ends without a free host is the check host_admission of the
+          # operation record, not a red of the release (#2545). Production keeps the exit code.
+          admission=()
+          if [[ "$target_env" == "staging" ]]; then
+            admission=(--github-env "$GITHUB_ENV")
+          fi
+          python -m common.core.harness.prod_queue --wait-peer --env "$target_env" --run-id "$CURRENT_RUN_ID" --timeout 2700 "${admission[@]}"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -358,7 +366,11 @@ jobs:
 
           # IaC Runner Bootstrap Update (in-train before tools.reconcile_iac_inputs):
           # bootstrap/06.iac_runner/**, scripts/deploy_iac_runner_bootstrap.sh, uv.lock, tools/sdk_requirement.py
-          if [[ "$dry_run" != "true" ]]; then
+          # A host that the wait did not free gets no rebuild: the operation phase below records
+          # `host_admission` red and deploys nothing (#2545).
+          if [[ "$dry_run" != "true" && "${HOST_ADMISSION:-clear}" != "clear" ]]; then
+            echo "Wave 0: no runner rebuild, the shared host is not free (${HOST_ADMISSION})"
+          elif [[ "$dry_run" != "true" ]]; then
             bootstrap_changed="false"
             manual_bootstrap=""
             while IFS= read -r file; do

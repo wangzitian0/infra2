@@ -193,3 +193,148 @@ def test_runner_sdk_refusal_stops_before_any_deploy_unit(monkeypatch, tmp_path) 
     assert sdk.ok is False
     assert "8.5.0" in sdk.detail
     assert record.verdict == "fail"
+
+
+def test_host_admission_reads_the_wait_that_the_job_env_holds() -> None:
+    """#2545: `prod_queue --github-env` writes the wait; the operation phase reads it."""
+    assert reconcile.host_admission({}) is None
+    clear = reconcile.host_admission(
+        {
+            "HOST_ADMISSION": "clear",
+            "HOST_ADMISSION_SECONDS": "412",
+            "HOST_ADMISSION_DETAIL": "waited 412 s; clear (no active production operation)",
+        }
+    )
+    assert clear is not None
+    assert (clear.name, clear.ok, clear.seconds) == ("host_admission", True, 412.0)
+    busy = reconcile.host_admission(
+        {
+            "HOST_ADMISSION": "timed_out",
+            "HOST_ADMISSION_SECONDS": "2700",
+            "HOST_ADMISSION_DETAIL": "waited 2700 s; TIMED OUT waiting for Preview check run(s): 970",
+        }
+    )
+    assert busy is not None and busy.ok is False
+    assert busy.detail.startswith("timed_out: waited 2700 s;")
+    unreadable = reconcile.host_admission({"HOST_ADMISSION": "unreadable"})
+    assert unreadable is not None and unreadable.ok is False
+    assert unreadable.seconds == 0.0
+
+
+def _staging_train() -> reconcile.TrainPlan:
+    plan = reconcile.build_plan(["platform/12.alerting/compose.yaml"])
+    commands = reconcile.build_deploy_commands(
+        plan, iac_ref="v3.1.174", domain="zitian.party", timeout=600
+    )
+    return reconcile.TrainPlan(
+        plan=plan,
+        commands=commands,
+        applied=[c for c in commands if c.deploy_type == "staging"],
+        slots="smoke,staging_gate",
+        before="v3.1.173",
+    )
+
+
+def test_a_host_that_stays_busy_stops_the_operation_before_any_deploy(
+    monkeypatch, tmp_path
+) -> None:
+    """The record says why the release was not judged; no deploy unit and no hook ran."""
+    monkeypatch.setenv("HOST_ADMISSION", "timed_out")
+    monkeypatch.setenv("HOST_ADMISSION_SECONDS", "2700")
+    monkeypatch.setenv(
+        "HOST_ADMISSION_DETAIL",
+        "waited 2700 s; TIMED OUT waiting for scheduled-app-audit run(s): 950",
+    )
+    touched: list[str] = []
+    monkeypatch.setattr(
+        reconcile, "audit_app_hooks", lambda *_a, **_k: touched.append("hooks") or {}
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda *_a, **_k: touched.append("deploy") or [],
+    )
+    args = argparse.Namespace(
+        after="v3.1.174", dry_run=False, output_json=str(tmp_path / "result.json")
+    )
+    stage = reconcile.StageRun(
+        env="staging.release_validation", subject="tag:v3.1.174", dry_run=False
+    )
+
+    with pytest.raises(
+        SystemExit, match="shared host is not free.*scheduled-app-audit"
+    ):
+        reconcile.run_operation(
+            args,
+            ROOT,
+            stage,
+            _staging_train(),
+            promote_prod=False,
+            target_env="staging",
+        )
+
+    assert touched == []
+    record = stage.records[-1]
+    assert record.verdict == "fail"
+    assert [(c.name, c.ok, c.seconds) for c in record.checks] == [
+        ("host_admission", False, 2700.0)
+    ]
+
+
+def test_a_free_host_is_a_green_check_with_the_seconds_of_the_wait(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("HOST_ADMISSION", "clear")
+    monkeypatch.setenv("HOST_ADMISSION_SECONDS", "95")
+    monkeypatch.setenv("HOST_ADMISSION_DETAIL", "waited 95 s; clear")
+    monkeypatch.setenv("IAC_RUNNER_URL", URL)
+    monkeypatch.setattr(
+        reconcile, "_read_runner_health", lambda _url: {"sdk_version": "8.5.0"}
+    )
+    monkeypatch.setattr(
+        reconcile, "locked_sdk_version_at_ref", lambda _ref, _root: "8.7.0"
+    )
+    monkeypatch.setattr(
+        reconcile, "audit_app_hooks", lambda *_a, **_k: {"ok": True, "errors": []}
+    )
+    monkeypatch.setattr(reconcile, "run_deploy_commands", lambda *_a, **_k: [])
+    args = argparse.Namespace(
+        after="v3.1.174", dry_run=False, output_json=str(tmp_path / "result.json")
+    )
+    stage = reconcile.StageRun(
+        env="staging.release_validation", subject="tag:v3.1.174", dry_run=False
+    )
+    # The runner SDK refusal (the test above) stops the run after the admission.
+    with pytest.raises(SystemExit):
+        reconcile.run_operation(
+            args,
+            ROOT,
+            stage,
+            _staging_train(),
+            promote_prod=False,
+            target_env="staging",
+        )
+    first = stage.records[-1].checks[0]
+    assert (first.name, first.ok, first.seconds) == ("host_admission", True, 95.0)
+
+
+def test_a_hook_slot_dispatch_runs_no_hook_while_the_host_is_busy(monkeypatch) -> None:
+    """A single-gate dispatch waits like a train (#2545); after the wait it runs no hook."""
+    monkeypatch.setenv("HOST_ADMISSION", "timed_out")
+    monkeypatch.setenv("HOST_ADMISSION_DETAIL", "waited 2700 s; TIMED OUT")
+    monkeypatch.setattr(
+        reconcile,
+        "_discover_local_service_hook_manifests",
+        lambda *_a: (_ for _ in ()).throw(AssertionError("a hook was prepared")),
+    )
+    with pytest.raises(SystemExit, match="no hook run: the shared host is not free"):
+        reconcile.main(
+            [
+                "--run-hook-slot",
+                "staging_gate",
+                "--hook-service",
+                "finance_report/app",
+                "--domain",
+                "zitian.party",
+            ]
+        )
