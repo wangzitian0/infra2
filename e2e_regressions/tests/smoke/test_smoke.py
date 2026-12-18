@@ -34,16 +34,14 @@ def _is_check_healthy(value: object) -> bool:
 
 
 def _core_services(config: TestConfig):
-    services = {
+    return {
         "Dokploy": config.DOKPLOY_URL,
         "Vault": f"{config.VAULT_URL}/v1/sys/health",
         "SSO": config.SSO_URL,
         "1Password": f"{config.OP_URL}/heartbeat",
         "S3 Console": config.S3_CONSOLE_URL,
+        "Portal": config.PORTAL_URL,
     }
-    if config.PORTAL_URL:
-        services["Portal"] = config.PORTAL_URL
-    return services
 
 
 @dataclass(frozen=True)
@@ -52,7 +50,6 @@ class _SmokeTarget:
     url_fn: Callable[[TestConfig], str]
     allowed_statuses: frozenset[int]
     follow_redirects: bool = False
-    optional: bool = False
     check_health_json: bool = False
 
 
@@ -69,12 +66,7 @@ _SMOKE_TARGETS: tuple[_SmokeTarget, ...] = (
         frozenset({200}),
         follow_redirects=True,
     ),
-    _SmokeTarget(
-        "Portal",
-        lambda c: c.PORTAL_URL,
-        frozenset({200, 302}),
-        optional=True,
-    ),
+    _SmokeTarget("Portal", lambda c: c.PORTAL_URL, frozenset({200, 302})),
     _SmokeTarget(
         "Finance Report",
         lambda c: f"{c.FINANCE_REPORT_API_URL.rstrip('/')}/health",
@@ -111,9 +103,6 @@ async def test_s3_health(config: TestConfig):
 async def test_deployment_complete_smoke(config: TestConfig, target: _SmokeTarget):
     """Smoke test: verify each endpoint with strict TLS and exact allowed statuses."""
     url = target.url_fn(config)
-    if target.optional and not url:
-        pytest.skip(f"{target.name} URL not configured")
-
     async with httpx.AsyncClient(
         verify=True, timeout=15.0, follow_redirects=target.follow_redirects
     ) as client:

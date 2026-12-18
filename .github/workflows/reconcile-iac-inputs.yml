@@ -192,22 +192,6 @@ jobs:
           # 3 is wait or hold: no tag is due now.
           [[ "$rc" -eq 0 || "$rc" -eq 3 ]]
 
-      # The delivery ledger (#2518): one file for each finished run attempt, on the branch
-      # `delivery-ledger`. It reads with the job token and pushes with the credentials of the
-      # checkout. A failed harvest never fails the sync: the next run reads the same runs.
-      - name: Harvest the delivery ledger
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
-        run: |
-          set -euo pipefail
-          ledger_args=()
-          [[ "$INPUT_DRY_RUN" == "true" ]] && ledger_args+=(--dry-run)
-          python -m tools.delivery_ledger "${ledger_args[@]}"
-
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
     name: operation (deploy, smoke, marker)
@@ -717,3 +701,27 @@ jobs:
         if: ${{ !cancelled() && github.event_name != 'schedule' && !inputs.sync_app_releases && !inputs.run_hook_slot }}
         continue-on-error: true
         run: python -m common.alerting.stage_card stage-records
+
+  # The last job of the run: it asks the delivery ledger to harvest this run (#2517). The run
+  # that is still open is read by the harvest after it has ended (input `run_id`). Neither the
+  # step nor the job can change the verdict of the run (`continue-on-error` on both, one minute
+  # for the step): the ledger reports and no gate reads it. A `workflow_run` trigger started no
+  # run for Preview checks 50247424404 and 50249642843 (cause not proven); a dispatch with the
+  # token of the run is the documented way for a workflow to start another. The token of this
+  # job can only dispatch and read workflows.
+  ledger:
+    name: ledger (ask for a harvest of this run)
+    needs: [pre, sync-inputs, operation, post, alert]
+    if: ${{ always() }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the delivery ledger
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"

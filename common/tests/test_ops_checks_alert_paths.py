@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from common.deploy import deploy_guard_audit
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ops-checks.yml"
 WATCHDOG_WORKFLOW = ROOT / ".github" / "workflows" / "watchdog.yml"
@@ -162,8 +164,8 @@ def test_ops_checks_scheduled_app_audit_installs_uv_before_the_hook_audit() -> N
 def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_dedup() -> (
     None
 ):
-    """#1583/#1590: static deploy-guard steps run in `audit`, scheduled App hooks and
-    canary verify run in `scheduled-app-audit`, and each routes paging through `dedup_page`."""
+    """#1583/#1590/#2545: static deploy-guard steps run in `audit`, scheduled App hooks run in
+    `scheduled-app-audit`, and canary verify and paging run in `scheduled-app-audit-report`."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     audit_steps = jobs["audit"]["steps"]
@@ -185,38 +187,51 @@ def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_de
     app_steps = jobs["scheduled-app-audit"]["steps"]
     names = [step.get("name") for step in app_steps]
     hook_name = "Run scheduled App runtime audits (#1493)"
-    hook_idx = names.index(hook_name)
-    hook_step = app_steps[hook_idx]
+    hook_step = app_steps[names.index(hook_name)]
     assert "--run-scheduled-audit" in hook_step["run"]
     assert "scheduled-audit-result.json" not in hook_step["run"]
     assert "scheduled-audit-result.json" not in yaml.safe_dump(
         jobs["scheduled-app-audit"]
     )
+    # A segment never pages: the report job pages once for all of them.
+    assert "Alert on confirmed failure" not in names
+    assert "page_dedup" not in yaml.safe_dump(jobs["scheduled-app-audit"])
 
-    alert_idx = names.index("Alert on confirmed failure")
-    resolve_idx = names.index("Resolve the paged failures")
-    assert hook_idx < alert_idx < resolve_idx
-    alert_step = app_steps[alert_idx]
+    report_steps = jobs["scheduled-app-audit-report"]["steps"]
+    report_names = [step.get("name") for step in report_steps]
+    alert_idx = report_names.index("Alert on confirmed failure")
+    resolve_idx = report_names.index("Resolve the paged failures")
+    assert report_names.index("Verify Canary Todo reality (staging)") < alert_idx
+    assert alert_idx < resolve_idx
+    alert_step = report_steps[alert_idx]
     assert "common.observability.page_dedup alert" in alert_step["run"]
     assert "--preset deploy-guard-runtime" in alert_step["run"]
 
 
 def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
-    """audit runs in 10m; scheduled-app-audit has 90m timeout, artifacts, and stage record."""
+    """audit runs in 10m; a segment runs in the minutes that its plan sets and uploads its
+    artifacts and stage record under its plan position; the report job uploads the merged
+    results (#2545)."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     assert jobs["audit"]["timeout-minutes"] == 10
     app_audit_job = jobs["scheduled-app-audit"]
-    assert app_audit_job["timeout-minutes"] == 90
+    assert app_audit_job["timeout-minutes"] == "${{ matrix.segment.timeout_minutes }}"
     steps = _steps(app_audit_job)
     hook_step = steps["Run scheduled App runtime audits (#1493)"]
     assert "--artifacts-dir scheduled-audit-artifacts" in hook_step["run"]
+    dry_run_if = "${{ !cancelled() && github.event.inputs.dry_run != 'true' }}"
 
     results_step = steps["Upload scheduled audit artifacts"]
-    assert (
-        results_step["if"]
-        == "${{ !cancelled() && github.event.inputs.dry_run != 'true' }}"
+    assert results_step["if"] == dry_run_if
+    # The report job finds the report of each planned segment by this name.
+    assert results_step["with"]["name"] == (
+        f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}"
+        "${{ matrix.segment.position }}-${{ github.run_attempt }}"
     )
-    assert results_step["with"]["name"] == "scheduled-audit-results"
+    assert results_step["with"]["path"].split() == [
+        "scheduled-audit-artifacts",
+        "deploy-guard-audit-report.json",
+    ]
     assert results_step["with"]["retention-days"] == 30
 
     record_step = steps["Upload scheduled audit stage record"]
@@ -225,7 +240,148 @@ def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
         == "${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.STAGE_RECORD_POST != '' }}"
     )
     assert record_step["continue-on-error"] is True
-    assert record_step["with"]["name"] == "${{ env.STAGE_RECORD_POST }}"
+    # The ledger harvest takes each artifact whose name starts with `stage-`.
+    assert (
+        record_step["with"]["name"]
+        == "${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}-${{ github.run_attempt }}"
+    )
+
+    report_steps = _steps(jobs["scheduled-app-audit-report"])
+    merged = report_steps["Upload scheduled audit artifacts"]
+    assert merged["if"] == dry_run_if
+    assert merged["with"]["name"] == "scheduled-audit-results"
+    assert merged["with"]["retention-days"] == 30
+    assert "deploy-guard-audit-report.json" in merged["with"]["path"]
+
+
+def _audit_jobs() -> dict[str, dict]:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return {
+        name: jobs[name]
+        for name in (
+            "scheduled-app-audit-plan",
+            "scheduled-app-audit",
+            "scheduled-app-audit-report",
+        )
+    }
+
+
+def test_the_scheduled_audit_runs_one_matrix_job_per_planned_segment() -> None:
+    """#2545: a plan job writes the segments; the audit job is a serial matrix over them."""
+    from common.core.harness import prod_queue
+
+    jobs = _audit_jobs()
+    event_if = (
+        "(github.event_name == 'schedule' && github.event.schedule == '42 2 * * *') || "
+        "(github.event_name == 'workflow_dispatch' && (inputs.task == 'scheduled-app-audit'"
+        " || inputs.task == 'all'))"
+    )
+    plan, segment, report = jobs.values()
+
+    assert plan["if"] == "${{ " + event_if + " }}"
+    (plan_step,) = [s for s in plan["steps"] if s.get("id") == "plan"]
+    assert plan_step["run"].strip() == (
+        "python -m tools.reconcile_iac_inputs --plan-audit-segments"
+    )
+    assert plan["outputs"] == {"segments": "${{ steps.plan.outputs.segments }}"}
+    assert plan["permissions"] == {"contents": "read"}
+
+    assert segment["needs"] == "scheduled-app-audit-plan"
+    assert segment["if"] == "${{ " + event_if + " }}"
+    assert segment["strategy"] == {
+        "matrix": {
+            "segment": "${{ fromJSON(needs.scheduled-app-audit-plan.outputs.segments) }}"
+        },
+        "max-parallel": 1,
+        "fail-fast": False,
+    }
+    assert segment["name"] == (
+        f"{prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX} (${{{{ matrix.segment.label }}}})"
+    )
+    assert segment["permissions"] == {"contents": "read", "actions": "read"}
+    names = [s.get("name") for s in segment["steps"]]
+    # prod_queue reads these two steps of a segment to see that it holds the host.
+    assert names.index(prod_queue.OPS_CHECKS_CACHE_STEP_NAME) < names.index(
+        prod_queue.OPS_CHECKS_AUDIT_STEP_NAME
+    )
+    hook = segment["steps"][names.index(prod_queue.OPS_CHECKS_AUDIT_STEP_NAME)]
+    assert hook["env"]["WAIT_FOR_STAGING_READY"] == "1"
+    assert hook["env"]["AUDIT_SERVICE"] == "${{ matrix.segment.service }}"
+    assert hook["env"]["AUDIT_CHECKS"] == "${{ join(matrix.segment.checks, ' ') }}"
+    assert hook["env"]["AUDIT_VERSION_REF"] == "${{ matrix.segment.version_ref }}"
+    assert hook["env"]["AUDIT_SOURCE_SHA"] == "${{ matrix.segment.source_sha }}"
+    assert '--sync-service "${AUDIT_SERVICE}"' in hook["run"]
+    assert '--audit-check "${check}"' in hook["run"]
+    # Each segment tests the release that the plan read.
+    assert (
+        '--audit-version-ref "${AUDIT_VERSION_REF}" --audit-source-sha "${AUDIT_SOURCE_SHA}"'
+        in hook["run"]
+    )
+    # A value from an App manifest never reaches the shell text as an expression.
+    assert "${{" not in hook["run"]
+
+    assert (
+        report["name"] == "Report scheduled App runtime audits and Canary verification"
+    )
+    assert not report["name"].startswith(prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX)
+    assert report["needs"] == ["scheduled-app-audit-plan", "scheduled-app-audit"]
+    assert report["if"] == "${{ always() && (" + event_if + ") }}"
+    assert report["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "issues": "write",
+    }
+    steps = _steps(report)
+    assert steps["Download the segment results"]["with"] == {
+        "pattern": "scheduled-audit-segment-*",
+        "path": "scheduled-audit-segments",
+    }
+    # Without merge-multiple each record keeps its own directory: one file name for all.
+    assert steps["Download the segment stage records"]["with"] == {
+        "pattern": "stage-*",
+        "path": "stage-records",
+    }
+    # The merge knows the plan, so a lost segment fails and stays unevaluated.
+    merge = steps["Merge the segment reports"]
+    assert merge["env"] == {
+        "AUDIT_SEGMENTS": "${{ needs.scheduled-app-audit-plan.outputs.segments }}"
+    }
+    assert merge["run"].strip() == (
+        "python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments "
+        'stage-records "${AUDIT_SEGMENTS}"'
+    )
+    dry_run = "!(github.event_name == 'workflow_dispatch' && inputs.dry_run)"
+    alert_if = steps["Alert on confirmed failure"]["if"]
+    for part in (
+        "!cancelled()",
+        "failure()",
+        "needs.scheduled-app-audit-plan.result != 'success'",
+        "needs.scheduled-app-audit.result != 'success'",
+        dry_run,
+    ):
+        assert part in alert_if
+    resolve_if = steps["Resolve the paged failures"]["if"]
+    for part in (
+        "success()",
+        "needs.scheduled-app-audit-plan.result == 'success'",
+        "needs.scheduled-app-audit.result == 'success'",
+        dry_run,
+    ):
+        assert part in resolve_if
+
+
+def test_the_scheduled_audit_jobs_name_no_app() -> None:
+    """#2545: the App table and the hooks manifests give the segments, not the workflow."""
+    from common.deploy.instance_names import load_app_rows
+
+    text = yaml.safe_dump(_audit_jobs()).lower()
+    names = {
+        value.lower()
+        for row in load_app_rows(ROOT / "harness" / "apps.yaml")
+        for value in (row.id, row.repository, *row.companions)
+    }
+    assert names
+    assert [name for name in sorted(names) if name in text] == []
 
 
 def _ops_checks_scheduler_ping_step() -> tuple[dict, str]:

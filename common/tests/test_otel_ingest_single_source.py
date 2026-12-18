@@ -46,6 +46,8 @@ _LEGACY_CORS_ORIGINS = [
     "https://todo-v4-15.zitian.party",
     "https://todo-v4-16-staging.zitian.party",
     "https://todo-v4-16.zitian.party",
+    "https://todo-v4-17-staging.zitian.party",
+    "https://todo-v4-17.zitian.party",
     "http://localhost:3000",
 ]
 

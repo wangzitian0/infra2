@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1368,9 +1369,15 @@ def test_a_report_carries_the_current_detail_lines_so_a_worsening_is_visible() -
 # --- the real workflow steps, executed ---------------------------------------------------------
 
 
+#: The workflow job that pages for a dedup job, where the two names differ: the report
+#: job pages once for every segment of the scheduled App audit (#2545).
+PAGING_JOB = {"scheduled-app-audit": "scheduled-app-audit-report"}
+
+
 def _steps(job: str) -> dict[str, dict]:
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    return {step["name"]: step for step in jobs[job]["steps"] if "name" in step}
+    body = jobs[PAGING_JOB.get(job, job)]
+    return {step["name"]: step for step in body["steps"] if "name" in step}
 
 
 def _script(job: str, step: str) -> str:
@@ -1410,7 +1417,7 @@ DEDUPED_JOBS = {
 @pytest.mark.parametrize("job", DEDUPED_JOBS)
 def test_each_deduplicated_job_is_wired_through_page_dedup(job) -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    body = workflow["jobs"][job]
+    body = workflow["jobs"][PAGING_JOB.get(job, job)]
     alert, resolve = DEDUPED_JOBS[job]
     steps = _steps(job)
     names = [step.get("name") for step in body["steps"]]
@@ -1427,8 +1434,23 @@ def test_each_deduplicated_job_is_wired_through_page_dedup(job) -> None:
     assert steps[alert]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert steps[resolve]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     # a failed run pages through the dedup, a green run resolves; neither on a dry run
-    assert steps[alert]["if"] == f"failure() && {dry_run}"
-    assert steps[resolve]["if"] == f"success() && {dry_run}"
+    if job in PAGING_JOB:
+        # The paging job also reads the result of each job that it pages for.
+        needs = body["needs"]
+        assert needs
+        assert steps[alert]["if"] == (
+            "${{ !cancelled() && (failure() || "
+            + " || ".join(f"needs.{n}.result != 'success'" for n in needs)
+            + f") && {dry_run} }}}}"
+        )
+        assert steps[resolve]["if"] == (
+            "${{ success() && "
+            + " && ".join(f"needs.{n}.result == 'success'" for n in needs)
+            + f" && {dry_run} }}}}"
+        )
+    else:
+        assert steps[alert]["if"] == f"failure() && {dry_run}"
+        assert steps[resolve]["if"] == f"success() && {dry_run}"
     assert names.index(alert) < names.index(resolve)
     alert_run = steps[alert]["run"].strip()
     resolve_run = steps[resolve]["run"].strip()
@@ -1865,6 +1887,99 @@ def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -
         clean_step="resolve",
         resolved_header="✅ [已恢复] 应用运行态与 Canary 定时审计",
     )
+
+
+@pytest.mark.parametrize("night", ["lost", "moved"])
+def test_a_lost_or_moved_audit_segment_never_resolves_the_page_of_its_service(
+    step_env, tmp_path, night
+) -> None:
+    """#2545: segment `b/app 1` sends no report (lost), or its release moved before its turn
+    (moved). The other segment and the Canary check pass, yet the open `app-hook:b/app`
+    page stays open. A lost segment pages; a moved one pages nothing and resolves nothing."""
+    import common.deploy.deploy_guard_audit as dga
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+
+    api, ch, monkeypatch = step_env
+    alert, resolve = DEDUPED_JOBS["scheduled-app-audit"]
+    report = tmp_path / "deploy-guard-audit-report.json"
+    records = tmp_path / "stage-records"
+    monkeypatch.setenv(dga.REPORT_ENV, str(report))
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    name = "stage-staging.provider_regression-post-sha-abc"
+
+    def record(position: int, service: str, ok: bool) -> None:
+        folder = records / f"{name}-{position}-2"
+        folder.mkdir(parents=True, exist_ok=True)
+        rec = StageRecord(
+            env="staging.provider_regression",
+            phase="post",
+            subject="sha:abc",
+            ref="refs/heads/main",
+            event="schedule",
+            run_url="https://github.com/wangzitian0/infra2/actions/runs/9",
+            started_at="2026-11-01T00:00:00Z",
+            finished_at="2026-11-01T00:01:00Z",
+            checks=(CheckVerdict(f"{service}:x", ok, "[v1.0.0] x broke"),),
+        )
+        (folder / f"{name}.json").write_text(json.dumps(rec.to_dict()), "utf-8")
+
+    def canary_passes() -> None:
+        dga.record_check("guard:canary-verify-staging", "pass", "canary")
+
+    def recorded_keys() -> list[str]:
+        (issue,) = [i for i in api.issues.values() if i["state"] == "open"]
+        return list(pd.parse_marker(issue["body"], "scheduled-app-audit").keys)
+
+    # Day 1: `b/app` is red and pages.
+    record(1, "b/app", False)
+    record(0, "a/app", True)
+    report.write_text(json.dumps({"checks": {}}), encoding="utf-8")
+    canary_passes()
+    assert _execute("scheduled-app-audit", alert) == 0
+    assert "b/app [scheduled_audit @ v1.0.0]" in ch.pages[-1]
+    assert recorded_keys() == ["app-hook:b/app:scheduled_audit:staging"]
+    shutil.rmtree(records)
+
+    # Day 2, run attempt 2: `a/app` passes; the segment of `b/app` is lost or moved.
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    record(0, "a/app", True)
+    segments = tmp_path / "segments"
+    green = {"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}
+    for position in (0, 1) if night == "moved" else (0,):
+        folder = segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}{position}-2"
+        folder.mkdir(parents=True)
+        (folder / report.name).write_text(json.dumps(green), encoding="utf-8")
+    if night == "moved":
+        dga.record_unevaluated(
+            {"b/app": "release moved from v1.0.0 to v1.0.1 during the audit"},
+            env={
+                dga.REPORT_ENV: str(
+                    segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}1-2" / report.name
+                )
+            },
+        )
+    plan = json.dumps(
+        [
+            {"service": "a/app", "label": "a/app 1", "position": 0, "checks": ["x"]},
+            {"service": "b/app", "label": "b/app 1", "position": 1, "checks": ["x"]},
+        ]
+    )
+    merged = dga.cli(["--merge-reports", str(segments), str(records), plan])
+    canary_passes()
+    pages = len(ch.pages)
+    if night == "lost":
+        assert merged == 1
+        assert _execute("scheduled-app-audit", alert) == 0
+        assert "segment b/app 1: no readable report arrived" in ch.pages[-1]
+        assert "guard:scheduled-app-audit:b/app#1" in recorded_keys()
+    else:
+        # Every job passed, so only the resolve step runs: no page of a release red.
+        assert merged == 0
+        assert recorded_keys() == ["app-hook:b/app:scheduled_audit:staging"]
+    assert _execute("scheduled-app-audit", resolve) == 0
+    assert not any(page.startswith("✅ [已恢复]") for page in ch.pages)
+    assert len(ch.pages) == pages + (1 if night == "lost" else 0)
+    assert api.open_titles() != []
 
 
 def test_page_dedup_cli_alert_resolve_and_stage_bus(
