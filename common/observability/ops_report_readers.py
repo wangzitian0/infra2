@@ -66,10 +66,15 @@ def _split_version_prefix(detail: str) -> tuple[str, str]:
 
 
 def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
+    return _hook_items_from_checks(record.checks)
+
+
+def _hook_items_from_checks(checks: Sequence[Any]) -> list[dict[str, Any]]:
+    """One item per service from the checks of one or more scheduled-audit records."""
     grouped: dict[str, list[dict[str, Any]]] = {}
     versions: dict[str, str] = {}
     items: list[dict[str, Any]] = []
-    for chk in record.checks:
+    for chk in checks:
         if ":" not in chk.name:
             items.append(
                 {
@@ -141,6 +146,12 @@ def _load_hook_results(
     *,
     hook_result_path: Path | None = None,
 ) -> list[dict[str, Any]] | None:
+    """The hook items of every scheduled-audit post record under the record directory.
+
+    Each audit segment writes one record, and the report job downloads each into its own
+    directory (#2545), so the search is recursive. One unreadable record makes the whole
+    result unknown (None): a page of its service must not resolve on a partial view.
+    """
     current = os.environ if env is None else env
     base = (
         hook_result_path
@@ -148,22 +159,24 @@ def _load_hook_results(
         else Path(current.get("STAGE_RECORD_DIR") or RECORD_DIR)
     )
     if base.is_dir():
-        candidates = sorted(base.glob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
-        if not candidates:
+        targets = sorted(base.rglob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
+        if not targets:
             return None
-        target = candidates[-1]
     elif base.is_file():
-        target = base
+        targets = [base]
     else:
         return None
-    try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-        record = StageRecord.from_dict(raw)
-    except (OSError, ValueError):
-        return None
-    if record.env != SCHEDULED_AUDIT_ENV:
-        return None
-    return _hook_items_from_stage_record(record)
+    checks: list[Any] = []
+    for target in targets:
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            record = StageRecord.from_dict(raw)
+        except (OSError, ValueError):
+            return None
+        if record.env != SCHEDULED_AUDIT_ENV:
+            return None
+        checks.extend(record.checks)
+    return _hook_items_from_checks(checks)
 
 
 def app_hook_pair(item: Mapping[str, Any]) -> tuple[str, str]:
@@ -212,11 +225,17 @@ def deploy_guard_confirmed_finding_pairs(
         if item.get("status") == "pass":
             continue
         hook_pairs.append(app_hook_pair(item))
-    if hook_pairs:
-        pairs.extend(hook_pairs)
-    else:
-        sched_entry = checks.get(SCHEDULED_AUDIT_STEP_KEY)
-        if isinstance(sched_entry, Mapping) and sched_entry.get("status") == "fail":
+    pairs.extend(hook_pairs)
+    sched_entry = checks.get(SCHEDULED_AUDIT_STEP_KEY)
+    if isinstance(sched_entry, Mapping) and sched_entry.get("status") == "fail":
+        lost = sched_entry.get("findings")
+        if isinstance(lost, Mapping) and lost:
+            # Each lost audit segment is a finding, whatever the other segments found (#2545).
+            for name, text in lost.items():
+                finding = f"{SCHEDULED_AUDIT_STEP_KEY}:{name}"
+                line = (str(text or "").splitlines() or [finding])[0][:200]
+                pairs.append((finding, f"- {finding}: {line or finding}"))
+        elif not hook_pairs:
             summary = str(
                 sched_entry.get("summary") or SCHEDULED_AUDIT_STEP_KEY
             ).splitlines()[0][:200]
@@ -233,7 +252,11 @@ def deploy_guard_unevaluated_prefixes(
     keys: Sequence[str] = ALL_GUARD_KEYS,
     include_hooks: bool = True,
 ) -> list[str]:
-    """Return finding key prefixes that this audit run did not evaluate."""
+    """Return finding key prefixes that this audit run did not evaluate.
+
+    A merged report names its own in ``unevaluated``: the App hook key and the audit key of
+    each lost audit segment, or ``""`` for a failed plan (#2545).
+    """
     report = load_deploy_guard_report(env)
     checks = report.get("checks") if isinstance(report.get("checks"), Mapping) else {}
     hook_items = (
@@ -252,6 +275,9 @@ def deploy_guard_unevaluated_prefixes(
     ]
     if include_hooks and hook_items is None:
         prefixes.append(APP_HOOK_KEY_PREFIX)
+    named = report.get("unevaluated")
+    if include_hooks and isinstance(named, list):
+        prefixes.extend(str(p) for p in named if str(p) not in prefixes)
     return prefixes
 
 

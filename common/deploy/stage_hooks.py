@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -167,6 +167,16 @@ def _excluded_override(check: CheckRow, cell_id: str) -> Any:
     return None if isinstance(check.cells, tuple) else check.cells.remove.get(cell_id)
 
 
+def cell_checks(manifest: RuntimeHooksManifest, cell_id: str) -> list[CheckRow]:
+    """The checks of ``manifest`` that run in ``cell_id``, in manifest order."""
+    return [c for c in manifest.checks if cell_id in c.resolve_cells()]
+
+
+def cell_budget_seconds(cell_id: str) -> int:
+    """The most time that ``run_cell`` gives the checks of ``cell_id``."""
+    return int(CELL_POLICIES[cell_id].budget_seconds)
+
+
 def run_cell(
     manifest: RuntimeHooksManifest,
     stage_or_cell: str,
@@ -183,15 +193,26 @@ def run_cell(
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS,
     service_id: str = "",
     commit_sha: str = "",
+    only: Collection[str] = (),
 ) -> HookRunResult:
-    """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``."""
+    """Execute checks of ``manifest`` for ``(stage, phase)`` or ``scheduled_audit``.
+
+    ``only`` runs those checks of the cell and no other: one segment of the scheduled audit
+    (#2545). A name that is not a check of the cell raises ``ValueError``.
+    """
     cid = _resolve_cell_id(stage_or_cell, phase, environment=environment)
     p = CELL_POLICIES[cid]
     slot = p.check_list if isinstance(p.check_list, str) else cid
     if "running_service" in p.capabilities and (not app_url or not app_url.strip()):
         raise ValueError("app_url must be a non-empty string")
     url, start = app_url.strip(), time.monotonic()
-    active = [c for c in manifest.checks if cid in c.resolve_cells()]
+    active = cell_checks(manifest, cid)
+    if only:
+        if unknown := sorted(set(only) - {c.id for c in active}):
+            raise ValueError(
+                f"{unknown} are not checks of cell {cid} of {manifest.service}"
+            )
+        active = [c for c in active if c.id in only]
     req_env = tuple(
         dict.fromkeys(
             [*manifest.required_env, *(e for r in active for e in r.required_env)]
@@ -314,6 +335,8 @@ __all__ = [
     "STAGE_HOOK_PLANS",
     "StageHookPlan",
     "build_hook_env",
+    "cell_budget_seconds",
+    "cell_checks",
     "load",
     "load_hooks_manifest",
     "parse_hooks_manifest",
