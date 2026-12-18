@@ -25,7 +25,7 @@ PINS: dict[str, tuple[str, ...]] = {
         "**Production reservation:** the Root section of that name is the only definition of what the owner decides.",
         "This repository also names as production: L1 bootstrap self-update, a runner rebuild (the `bootstrap` job of `deploy.yml`, whatever its `type` input), and the observability apply.",
         "A production path of rule 6 stops the merge whatever the exit code.",
-        "These edits are production changes in this repository, whatever the exit code.",
+        "Three kinds of edit are production changes in this repository, whatever the exit code.",
         "First, an edit to the settings of the `production` environment.",
         "Second, an edit to the job `host-hygiene-schedule` of `ops-checks.yml`, or to `tools/host_hygiene_schedule.py`.",
         "Third, an edit to a workflow or to the release code when the verdict does not print `production lock verified`.",
