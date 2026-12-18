@@ -232,22 +232,34 @@ def _sdk_lock_section(
 ) -> list[str]:
     """Body lines for a train PR that also moves the SDK lock of this repository.
 
-    A reviewer reads the title and this section, not the diff: the SDK move makes the
-    merge gate ask for a review and selects services the App pins do not name.
+    A reviewer reads the title and this section, not the diff: the SDK move can make
+    the merge gate ask for a review and selects services the App pins do not name.
+    The train plan ignores every ``bootstrap/*`` service (``build_plan``), so the list
+    leaves them out: naming one would claim a redeploy that never happens.
     """
-    selected = explain_fanout(
-        changed_files,
-        manifest=load_dependency_manifest(Path(repo_root) / MANIFEST_PATH),
-        repo_root=Path(repo_root),
-    ).selected
+    selected = {
+        svc: why
+        for svc, why in explain_fanout(
+            changed_files,
+            manifest=load_dependency_manifest(Path(repo_root) / MANIFEST_PATH),
+            repo_root=Path(repo_root),
+        ).selected.items()
+        if not svc.startswith("bootstrap/")
+    }
     lines = [
         "### Also moves this repository's own SDK lock (`pyproject.toml`, `uv.lock`)",
         f"- `infra2-sdk`: `{old_sdk}` -> `{new_sdk}`",
-        "- Review: `pyproject.toml` is part of what decides merges. `tools.pr_merge_gate` "
-        "answers `review_required` (exit 3) until an independent review of the head SHA "
-        "is recorded on this pull request.",
-        "- Next train redeploys (`explain_fanout` of the files of this pull request):",
     ]
+    if "pyproject.toml" in changed_files:
+        lines.append(
+            "- Review: `pyproject.toml` is part of what decides merges. "
+            "`tools.pr_merge_gate` answers `review_required` (exit 3) until an "
+            "independent review of the head SHA is recorded on this pull request."
+        )
+    lines.append(
+        "- Next train redeploys (`explain_fanout` of the files of this pull request; "
+        "`bootstrap/*` is left out, the train ignores it):"
+    )
     lines.extend(f"  - `{svc}`: {why}" for svc, why in sorted(selected.items()))
     if not selected:
         lines.append("  - none")

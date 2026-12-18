@@ -697,7 +697,11 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     manifest_path = tmp_path / MANIFEST_PATH
     manifest_path.parent.mkdir(parents=True)
     manifest_path.write_text(
-        "services:\n  platform/alerting:\n    depends_on:\n      - uv.lock\n",
+        "services:\n"
+        "  platform/alerting:\n    depends_on:\n      - uv.lock\n"
+        "  bootstrap/iac-runner:\n    depends_on:\n      - uv.lock\n"
+        # Selected only through the App manifest copy of the commit.
+        "  platform/portal:\n    depends_on:\n      - todo_v4_99/**\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -798,16 +802,22 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert "### Also moves this repository's own SDK lock" in body
     assert f"- `infra2-sdk`: `{locked_ver}` -> `4.100.0`" in body
     assert "`review_required` (exit 3)" in body
-    # The services are those that explain_fanout selects for the committed files.
+    # The services are those that explain_fanout selects for the committed files
+    # (lock files, repos.yaml and the App manifest copy), minus bootstrap/*, which the
+    # train ignores. The list is exact: no missing and no made-up service.
     selected = explain_fanout(
         ["pyproject.toml", "uv.lock", "harness/repos.yaml", _CANARY_COPY],
         manifest=load_dependency_manifest(tmp_path / MANIFEST_PATH),
         repo_root=tmp_path,
     ).selected
-    assert selected, "the fixture manifest must select a service"
-    assert "platform/alerting" in selected
-    for svc, why in selected.items():
-        assert f"  - `{svc}`: {why}" in body
+    assert "bootstrap/iac-runner" in selected, (
+        "the fixture must select a bootstrap service"
+    )
+    listed = re.findall(r"^  - `([^`]+)`: (.+)$", body, flags=re.MULTILINE)
+    assert listed == sorted(
+        (svc, why) for svc, why in selected.items() if not svc.startswith("bootstrap/")
+    )
+    assert [svc for svc, _ in listed] == ["platform/alerting", "platform/portal"]
     assert new_wheel_suffix in pyproject.read_text(encoding="utf-8")
     assert "release_tag: v4.100.0" in repos_path.read_text(encoding="utf-8")
     expected_pkg = "infra2-sdk" + "==4.100.0"
@@ -823,6 +833,21 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
             "todo_v4_99/todo_v4_99/10.app/env.manifest.json",
         ]
     ]
+
+
+def test_sdk_lock_section_names_review_only_with_pyproject_and_none_when_empty(
+    tmp_path: Path,
+) -> None:
+    """The review line needs pyproject.toml in the commit; an empty selection says none."""
+    old, new = "4.99.0", "4.100.0"
+    both = pin_sync_bot._sdk_lock_section(
+        tmp_path, old, new, ["pyproject.toml", "uv.lock"]
+    )
+    assert f"- `infra2-sdk`: `{old}` -> `{new}`" in both
+    assert any("`review_required` (exit 3)" in line for line in both)
+    assert both[-1] == "  - none"
+    lock_only = pin_sync_bot._sdk_lock_section(tmp_path, old, new, ["uv.lock"])
+    assert not any("review_required" in line for line in lock_only)
 
 
 def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
