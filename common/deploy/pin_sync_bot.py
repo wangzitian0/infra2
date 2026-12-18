@@ -48,6 +48,10 @@ from common.deploy.stage_record_reader import open_url, read_preview_ancestor_re
 PREVIEW_STAGE_ENV = "preview.runtime"
 
 
+#: The subject of a revert commit (``tools/revert_red_app.py``). A hold on a reverted release
+#: reads each such commit, whatever its age.
+REVERT_COMMIT_PREFIX = "fix(train): revert "
+
 _TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_][\w-]*:", re.MULTILINE)
 
 
@@ -119,7 +123,11 @@ def _reverted_app_tags(
     max_commits: int = 20,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict[str, set[str]]:
-    """Return remote App tags that were already pinned and reverted in ``harness/repos.yaml``."""
+    """Return remote App tags that were already pinned and reverted in ``harness/repos.yaml``.
+
+    The newest ``max_commits`` commits of the file are read, and every revert commit
+    (``REVERT_COMMIT_PREFIX``) of any age: the pin of its parent is the release that it
+    moved back. The hold on a red release lasts until a newer App tag exists."""
     root_path = Path(repo_root)
     if not (root_path / ".git").exists():
         return {}
@@ -151,16 +159,70 @@ def _reverted_app_tags(
             hist_tags = load_app_release_tags(root_path, rev=rev, runner=runner)
         except Exception:  # noqa: BLE001
             continue
-        for service, hist_tag in hist_tags.items():
-            pinned = pinned_tags.get(service, "")
-            if (
-                pinned
-                and RELEASE_TAG_RE.fullmatch(pinned)
-                and RELEASE_TAG_RE.fullmatch(hist_tag)
-                and version_key(hist_tag) > version_key(pinned)
-            ):
-                reverted.setdefault(service, set()).add(hist_tag)
+        _collect_reverted(hist_tags, pinned_tags, reverted)
+    for before, _after in revert_pins(root_path, runner=runner):
+        _collect_reverted(before, pinned_tags, reverted)
     return reverted
+
+
+def revert_pins(
+    root_path: Path,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[tuple[dict[str, str], dict[str, str]]]:
+    """``(pins before, pins after)`` of each revert commit (``REVERT_COMMIT_PREFIX``) of
+    ``harness/repos.yaml``, whatever its age: the releases that a revert moved back."""
+    try:
+        marked = runner(
+            [
+                "git",
+                "log",
+                "--format=%H",
+                "--extended-regexp",
+                f"--grep=^{re.escape(REVERT_COMMIT_PREFIX)}",
+                "--",
+                HARNESS_REPOS_PATH,
+            ],
+            cwd=root_path,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if getattr(marked, "returncode", 1) != 0:
+        return []
+    found: list[tuple[dict[str, str], dict[str, str]]] = []
+    for sha in (marked.stdout or "").splitlines():
+        if not sha.strip():
+            continue
+        try:
+            found.append(
+                (
+                    load_app_release_tags(
+                        root_path, rev=f"{sha.strip()}^", runner=runner
+                    ),
+                    load_app_release_tags(root_path, rev=sha.strip(), runner=runner),
+                )
+            )
+        except Exception:  # noqa: BLE001
+            continue
+    return found
+
+
+def _collect_reverted(
+    hist_tags: Mapping[str, str],
+    pinned_tags: Mapping[str, str],
+    reverted: dict[str, set[str]],
+) -> None:
+    for service, hist_tag in hist_tags.items():
+        pinned = pinned_tags.get(service, "")
+        if (
+            pinned
+            and RELEASE_TAG_RE.fullmatch(pinned)
+            and RELEASE_TAG_RE.fullmatch(hist_tag)
+            and version_key(hist_tag) > version_key(pinned)
+        ):
+            reverted.setdefault(service, set()).add(hist_tag)
 
 
 def _query_remote_app_refs(

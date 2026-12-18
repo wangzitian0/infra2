@@ -192,6 +192,24 @@ jobs:
           # 3 is wait or hold: no tag is due now.
           [[ "$rc" -eq 0 || "$rc" -eq 3 ]]
 
+      # #2520 slice 3.4: an App unit that is red in the newest Staging `post` records gets one
+      # pull request that moves only its pin in harness/repos.yaml back to its last
+      # Staging-green release. It reads Staging records only, so a production run reverts
+      # nothing, and it never marks the red release green.
+      - name: Revert a red App release to its last Staging-green release
+        if: ${{ !inputs.promote_prod }}
+        env:
+          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          revert_args=()
+          if [[ "$INPUT_DRY_RUN" != "true" ]]; then
+            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to create revert PRs"; exit 1; }
+            revert_args+=(--create-pr)
+          fi
+          GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m tools.revert_red_app "${revert_args[@]}"
+
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01
     name: operation (deploy, smoke, marker)
