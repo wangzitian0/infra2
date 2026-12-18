@@ -8,18 +8,22 @@ release and is only reported), finds the newest verdict of that unit. A unit is 
 
 * its own ``<unit>:staging_gate`` check is red, or
 * its ``<unit>:post`` check is not evaluated because its own deploy failed (the ``operation``
-  record shows a failed deploy command that holds this unit alone, and its cause is not one
-  that the train classified as transient), or because one of its own ``<unit>:...`` checks of
-  ``operation`` is red.
+  record shows a failed deploy command that holds this unit alone), or because one of its own
+  ``<unit>:...`` checks of ``operation`` is red.
 
 It is not red, and nothing reverts, when:
 
 * a dependency, its prover, the platform or the train was red (not its own cause);
-* every unit of that record is red, or more than one unit is red for the same cause in that
-  record (an environment red: the host, Dokploy, GHCR, a provider);
-* a gate or an ``operation`` check was red in one record only: the same release must be red
-  in two records of two release tags (the next record decides). A failed own deploy of a
-  cause that is not transient needs one record.
+* that record has more than one red unit (any cause), or no green unit next to the red one:
+  an environment red, not attributable to one release. A revert needs exactly one red unit
+  in the record while at least one other unit of it is green. A release that breaks two Apps
+  at once is not reverted automatically;
+* the unit was red in one record only. EVERY red kind (own gate, own deploy, own operation
+  check) needs the same release red in the records of two release tags (the next record
+  decides). No text of a failure is read to guess its cause: the deploy of an App has a single
+  attempt and its check keeps only the tail of its stderr;
+* the owner re-pinned the red release after a revert of it, and the red records are older
+  than that re-pin.
 
 The red release is the pin of the unit at that tag; the plan applies only while ``main`` still
 pins that release. The last Staging-green release is the pin of the unit at the newest older
@@ -41,7 +45,6 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +55,7 @@ from common.deploy.app_manifest_sync import write_copies as write_manifest_copie
 from common.deploy.pin_sync_bot import (
     REVERT_COMMIT_PREFIX,
     _open_or_update_pr,
+    revert_pins,
     update_repos_yaml_release_tags,
 )
 from common.deploy.reconcile_iac_inputs import (
@@ -70,15 +74,13 @@ from common.deploy.stage_record_reader import (
     read_record,
     staging_gates_verdict,
 )
-from common.deploy.transient_failure import TRANSIENT, classify_failure
 
 STAGING_ENV = "staging.release_validation"
 #: Newest release tags whose ``post`` record is read for a red unit.
 RED_SCAN_TAGS = 3
 #: Older release tags read for the last Staging-green release of a red unit.
 GREEN_SCAN_TAGS = 12
-#: Records of two release tags in which the same release must be red (a deploy failure of a
-#: cause that is not transient needs one).
+#: Records of two release tags in which the same release must be red, whatever the kind.
 CONFIRMING_RECORDS = 2
 BRANCH_PREFIX = "chore/revert-red-app-"
 _NOT_EVALUATED = "not evaluated: "
@@ -96,13 +98,11 @@ class RecordUnread(RuntimeError):
 class Verdict:
     """The verdict of one unit in one ``post`` record: ``green``, ``red``, ``unknown`` or ``absent``.
 
-    A red verdict has a ``kind`` (``gate``, ``check`` or ``deploy``) and a ``cause`` key: its
-    reason without the unit name, versions and numbers, so equal causes compare equal."""
+    A red verdict has a ``kind``: ``gate``, ``check`` or ``deploy``."""
 
     state: str
     reason: str
     kind: str = ""
-    cause: str = ""
 
 
 @dataclass(frozen=True)
@@ -158,32 +158,10 @@ def green_in(record: Record, service: str, release: str) -> bool:
     return staging_gates_verdict([record], required)[0]
 
 
-def cause_key(service: str, text: str) -> str:
-    """``text`` without the unit name, versions and numbers: the same failure compares equal."""
-    out = text.replace(service, "")
-    out = re.sub(r"\[[^\]]*\]", "", out)
-    out = re.sub(r"\d+", "#", out)
-    return " ".join(out.split())
-
-
-_ATTEMPT_CAUSE = re.compile(r"attempt \d+: (\w+):")
-
-
-def transient_deploy(detail: str) -> bool:
-    """The train classified the failure as one that a second run can cure
-    (``common.deploy.transient_failure``): its attempts name a transient kind, or its text does."""
-    kinds = {kind for kind, _ in TRANSIENT}
-    return (
-        any(k in kinds for k in _ATTEMPT_CAUSE.findall(detail))
-        or classify_failure(detail)[0]
-    )
-
-
-def _own_deploy_failure(service: str, operation: Record | None) -> tuple[str, str]:
-    """``("", detail)`` when ``operation`` shows a failed deploy command that holds ``service``
-    alone; else ``(why not, "")``."""
+def _own_deploy_failure(service: str, operation: Record | None) -> str:
+    """``""`` when ``operation`` shows a failed deploy command that holds ``service`` alone."""
     if operation is None:
-        return "its deploy failed, and the operation record is unread", ""
+        return "its deploy failed, and the operation record is unread"
     for check in _checks(operation):
         name = str(check.get("name") or "")
         head, _, rest = name.partition(":")
@@ -192,13 +170,10 @@ def _own_deploy_failure(service: str, operation: Record | None) -> tuple[str, st
         units = [u.strip() for u in rest.split(",") if u.strip()]
         if service in units:
             if units == [service]:
-                return "", str(check.get("detail") or "")
+                return ""
             others = ", ".join(u for u in units if u != service)
-            return f"its deploy command also holds {others}", ""
-    return (
-        "its deploy failed, and no failed deploy command of the operation names it",
-        "",
-    )
+            return f"its deploy command also holds {others}"
+    return "its deploy failed, and no failed deploy command of the operation names it"
 
 
 def unit_verdict(
@@ -210,8 +185,8 @@ def unit_verdict(
     """The verdict of ``service`` at ``release`` in one Staging ``post`` record.
 
     Red: its own gate is red, or it was not evaluated for a cause of its own. Unknown: any other
-    reason that it was not evaluated (a dependency, its prover or the train), a deploy failure
-    of a transient cause, or a gate for another release. Absent: the record holds no check of
+    reason that it was not evaluated (a dependency, its prover or the train), or a gate for
+    another release. Absent: the record holds no check of
     it (the unit was not in that train).
     """
     if post.get("env") != STAGING_ENV:
@@ -223,25 +198,15 @@ def unit_verdict(
             if check.get("skipped"):
                 continue
             reason = f"{name} is red: {check.get('detail') or ''}"[:300]
-            return Verdict("red", reason, "gate", cause_key(service, reason))
+            return Verdict("red", reason, "gate")
     own = next((c for c in checks if c.get("name") == f"{service}:post"), None)
     if own is not None:
         why = str(own.get("detail") or "").removeprefix(_NOT_EVALUATED)
         if why.startswith("its deploy failed"):
-            problem, detail = _own_deploy_failure(service, operation())
+            problem = _own_deploy_failure(service, operation())
             if problem:
                 return Verdict("unknown", problem)
-            if transient_deploy(detail):
-                return Verdict(
-                    "unknown",
-                    f"its deploy failed for a transient cause, not a release defect: {detail[:120]}",
-                )
-            return Verdict(
-                "red",
-                "its own deploy failed",
-                "deploy",
-                cause_key(service, f"deploy failed {detail}"),
-            )
+            return Verdict("red", "its own deploy failed", "deploy")
         if why.startswith("red in operation: "):
             rest = why.removeprefix("red in operation: ")
             names = [n.strip() for n in rest.split(",")]
@@ -249,7 +214,7 @@ def unit_verdict(
                 n.startswith((f"{service}:", f"digest:{service}:")) for n in names
             ):
                 reason = f"its own check is red in operation: {rest}"
-                return Verdict("red", reason, "check", cause_key(service, reason))
+                return Verdict("red", reason, "check")
         return Verdict(
             "unknown", f"not evaluated for a cause that is not its own: {why}"
         )
@@ -279,26 +244,18 @@ def _unit_state(record: Record) -> tuple[set[str], set[str]]:
     return units, reds
 
 
-def _environment_wide(
-    tag: str, record: Record, verdicts: Mapping[str, Verdict]
-) -> dict[str, str]:
-    """For each red verdict that an environment fault can explain, why (an empty dict if none).
+def _not_attributable(tag: str, record: Record) -> str:
+    """Why a red of ``record`` cannot be put on one release, or ``""``.
 
-    Every unit of the record is red, or more than one unit is red for the same cause."""
+    A revert needs exactly one red unit in the record while at least one other unit of it is
+    green: with two red units, or with no green unit, a fault of the environment (the host,
+    Dokploy, GHCR, a provider) is as likely as a defect of a release. No text is read."""
     units, reds = _unit_state(record)
-    out: dict[str, str] = {}
-    if units and units <= reds:
-        why = f"every unit of {tag} is red: an environment red, not a release defect"
-        out = {s: why for s, v in verdicts.items() if v.state == "red"}
-    same = Counter(v.cause for v in verdicts.values() if v.state == "red")
-    for service, verdict in verdicts.items():
-        if verdict.state == "red" and same[verdict.cause] > 1:
-            out.setdefault(
-                service,
-                f"{same[verdict.cause]} units are red for the same cause at {tag}: "
-                "an environment red, not a release defect",
-            )
-    return out
+    if len(reds) > 1:
+        return f"two units red in one record ({tag}): not attributable to one release"
+    if reds and units <= reds:
+        return f"no green unit in one record ({tag}): not attributable to one release"
+    return ""
 
 
 def plan_reverts(
@@ -310,13 +267,15 @@ def plan_reverts(
     read_operation: Callable[[str], Record | None],
     marker: str,
     excluded: Collection[str] = (),
+    repinned: Callable[[str, str, str], str] = lambda *_: "",
     red_scan_tags: int = RED_SCAN_TAGS,
     green_scan_tags: int = GREEN_SCAN_TAGS,
 ) -> tuple[list[RevertPlan], list[Held]]:
     """One plan for each red App unit, and the units that were red or unknown with no plan.
 
     ``tags`` are the release tags. ``excluded`` are units that are reported and never reverted
-    (the Canary lines). An empty ``marker`` (the production marker is unread) plans nothing.
+    (the Canary lines). ``repinned(service, release, tag)`` says why the owner's re-pin of a
+    reverted release makes the red record of ``tag`` stale, or ``""``. An empty ``marker`` (the production marker is unread) plans nothing.
     A ``RecordUnread`` from a reader stops the call: nothing is planned from a read that did
     not answer.
     """
@@ -347,9 +306,7 @@ def plan_reverts(
             svc: unit_verdict(svc, pins[svc], post, lambda tag=tag: read_operation(tag))
             for svc in services
         }
-        shared = _environment_wide(
-            tag, post, {s: v for s, v in verdicts.items() if s not in excluded}
-        )
+        unattributable = _not_attributable(tag, post)
         for service in services:
             verdict = verdicts[service]
             release = pins[service]
@@ -363,8 +320,8 @@ def plan_reverts(
                 continue
             if service in greens or service in closed:
                 continue
-            if service in shared:
-                verdict = Verdict("unknown", shared[service])
+            if verdict.state == "red" and unattributable:
+                verdict = Verdict("unknown", unattributable)
             if release != current_pins[service]:
                 # A verdict about another release says nothing about the pin of main.
                 if verdict.state == "red":
@@ -392,13 +349,8 @@ def plan_reverts(
     for service, found_reds in sorted(reds.items()):
         red_tag, red_verdict, run_url = found_reds[0]
         red_release = current_pins[service]
-        needed = 1 if red_verdict.kind == "deploy" else CONFIRMING_RECORDS
-        confirming = [
-            t
-            for t, v, _ in found_reds
-            if (v.kind == "deploy") == (red_verdict.kind == "deploy")
-        ]
-        if len(confirming) < needed:
+        confirming = [t for t, _, _ in found_reds]
+        if len(confirming) < CONFIRMING_RECORDS:
             held.append(
                 Held(
                     service,
@@ -406,6 +358,10 @@ def plan_reverts(
                     "enough, the next record decides",
                 )
             )
+            continue
+        stale = repinned(service, red_release, red_tag)
+        if stale:
+            held.append(Held(service, stale))
             continue
         older = [
             t
@@ -492,6 +448,9 @@ def render_pr_body(plan: RevertPlan) -> str:
         "release tag.",
         "- No automatic retry. A closed revert pull request is not opened again for the "
         "same red release.",
+        "- A revert needs exactly one red unit in the record, with another unit green, and "
+        "the same release red in two records. A release that breaks two Apps at once is "
+        "not reverted automatically.",
     ]
     return "\n".join(lines)
 
@@ -630,6 +589,45 @@ def apply_all(
     return applied, failed
 
 
+def repin_guard(
+    root: Path, runner: Runner = subprocess.run
+) -> Callable[[str, str, str], str]:
+    """``repinned`` of ``plan_reverts``: the owner pinned again a release that a revert commit
+    moved back, and the release tag of the red record is an ancestor of that re-pin commit,
+    so the record is older than the re-pin and says nothing about it."""
+    reverted = revert_pins(root, runner=runner)
+
+    def guard(service: str, release: str, tag: str) -> str:
+        if not any(
+            before.get(service) == release and after.get(service) != release
+            for before, after in reverted
+        ):
+            return ""
+        log = _git(
+            root, runner, "log", "--format=%H", "-n", "60", "--", HARNESS_REPOS_PATH
+        )
+        repin = ""
+        for sha in (log.stdout or "").split():
+            if (
+                load_app_release_tags(root, rev=sha, runner=runner).get(service)
+                != release
+            ):
+                break
+            repin = sha  # the oldest commit of the run that pins ``release``
+        if (
+            repin
+            and _git(root, runner, "merge-base", "--is-ancestor", tag, repin).returncode
+            == 0
+        ):
+            return (
+                f"{release} was reverted and pinned again at {repin[:12]}, after the "
+                f"red record of {tag}: that record is stale, the next record decides"
+            )
+        return ""
+
+    return guard
+
+
 def _record_reader(repo: str, token: str, phase: str) -> Callable[[str], Record | None]:
     def read(tag: str) -> Record | None:
         reading = read_record(
@@ -700,6 +698,7 @@ def main(
             read_operation=read_operation,
             marker=marker,
             excluded=_canary_app_services(root),
+            repinned=repin_guard(root, runner),
         )
     except RecordUnread as exc:
         # An unread record plans nothing; the next run reads it again.

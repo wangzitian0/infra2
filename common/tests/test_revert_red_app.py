@@ -120,30 +120,46 @@ def test_one_red_gate_is_not_enough() -> None:
     assert plan(posts)[0] == []
 
 
-def test_two_apps_red_for_the_same_cause_in_one_record_revert_nothing() -> None:
+def test_two_apps_red_with_a_429_that_names_each_app_revert_nothing() -> None:
     posts = red_twice(
-        fr=gate(FR, "v0.3.5", ok=False, detail="502 from the host"),
-        ta=gate(TA, "v0.2.5", ok=False, detail="502 from the host"),
+        fr=gate(
+            FR, "v0.3.5", ok=False, detail="429 Too Many Requests for finance_report"
+        ),
+        ta=gate(TA, "v0.2.5", ok=False, detail="429 Too Many Requests for truealpha"),
     )
     plans, held = plan(posts)
     assert plans == []
     assert {h.service for h in held} == {FR, TA}
-    assert all("the same cause" in h.reason for h in held)
+    assert all("two units red in one record" in h.reason for h in held)
+    assert all("not attributable to one release" in h.reason for h in held)
 
 
-def test_two_apps_red_for_different_causes_each_confirmed_twice_give_two_plans() -> (
-    None
-):
+def test_two_apps_red_for_different_causes_are_not_attributable_either() -> None:
     posts = red_twice(
         fr=gate(FR, "v0.3.5", ok=False, detail="assertion failed in the upload test"),
         ta=gate(TA, "v0.2.5", ok=False, detail="KeyError in the parse journey"),
     )
-    plans, _ = plan(posts)
-    assert {(p.service, p.green_release) for p in plans} == {
-        (FR, "v0.3.3"),
-        (TA, "v0.2.3"),
-    }
-    assert len({p.branch for p in plans}) == 2
+    assert plan(posts)[0] == []
+
+
+def test_a_platform_unit_red_next_to_a_red_app_is_not_attributable() -> None:
+    posts = red_twice(fr=gate(FR, "v0.3.5", ok=False))
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag]["checks"].append(
+            not_evaluated("platform/postgres", "its deploy failed")
+        )
+    plans, held = plan(posts)
+    assert plans == []
+    assert "two units red in one record" in held[0].reason
+
+
+def test_a_record_with_one_unit_that_is_red_has_no_green_unit_to_compare() -> None:
+    posts = {t: green_post(t) for t in ("v1.0.3", "v1.0.2", "v1.0.1")}
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag] = post(tag, gate(FR, "v0.3.5", ok=False))
+    plans, held = plan(posts)
+    assert plans == []
+    assert "not attributable to one release" in held[0].reason
 
 
 def test_every_unit_red_is_an_environment_red_and_reverts_nothing() -> None:
@@ -157,7 +173,7 @@ def test_every_unit_red_is_an_environment_red_and_reverts_nothing() -> None:
         )
     plans, held = plan(posts)
     assert plans == []
-    assert any("every unit of v1.0.5 is red" in h.reason for h in held)
+    assert any("two units red in one record" in h.reason for h in held)
 
 
 def test_a_red_canary_line_reverts_nothing_and_leaves_the_app_gates_green() -> None:
@@ -199,48 +215,56 @@ def _op(detail: str, name: str = f"staging:{FR}") -> dict:
     return {"checks": [{"name": name, "ok": False, "detail": detail}]}
 
 
-def test_an_own_deploy_failure_with_a_cause_that_is_not_transient_reverts() -> None:
-    posts = red_twice(fr=not_evaluated(FR, "its deploy failed"))
-    operations = {"v1.0.5": _op("deploy_v2 failed: container is not healthy")}
-    plans, _ = plan(posts, operations=operations)
-    assert [(p.service, p.green_release) for p in plans] == [(FR, "v0.3.3")]
-
-
 @pytest.mark.parametrize(
     "detail",
     [
-        "attempt 1: registry_5xx: ghcr.io 502 bad gateway; attempt 2: dns: x",
-        "deploy_v2 failed: dial tcp: i/o timeout",
-        "deploy_v2 failed: tls handshake timeout",
+        "",
+        "Command timed out after 600s",
+        "502 Bad Gateway",
+        "429 Too Many Requests",
+        "deploy_v2 failed: container is not healthy",
     ],
 )
-def test_a_transient_deploy_failure_reverts_nothing(detail: str) -> None:
+def test_an_own_deploy_failure_needs_two_records_whatever_its_text(detail: str) -> None:
     posts = red_twice(fr=not_evaluated(FR, "its deploy failed"))
-    plans, held = plan(posts, operations={"v1.0.5": _op(detail)})
+    both = {"v1.0.5": _op(detail), "v1.0.4": _op(detail)}
+    once = {k: v for k, v in posts.items() if k != "v1.0.4"}
+    plans, held = plan(once, operations=both)
     assert plans == []
-    assert "transient" in held[0].reason
+    assert "red once, at v1.0.5" in held[0].reason
+    plans, _ = plan(posts, operations=both)
+    assert [(p.service, p.green_release) for p in plans] == [(FR, "v0.3.3")]
+    assert plans[0].confirmed_tags == ("v1.0.5", "v1.0.4")
 
 
-def test_two_deploy_failures_with_the_same_cause_are_an_environment_red() -> None:
+def test_two_deploy_failures_that_name_each_app_are_not_attributable() -> None:
     posts = red_twice(
         fr=not_evaluated(FR, "its deploy failed"),
         ta=not_evaluated(TA, "its deploy failed"),
     )
     op = {
         "checks": [
-            {"name": f"staging:{FR}", "ok": False, "detail": "boom 1"},
-            {"name": f"staging:{TA}", "ok": False, "detail": "boom 2"},
+            {"name": f"staging:{FR}", "ok": False, "detail": "429 for finance_report"},
+            {"name": f"staging:{TA}", "ok": False, "detail": "429 for truealpha"},
         ]
     }
     plans, held = plan(posts, operations={"v1.0.5": op, "v1.0.4": op})
     assert plans == []
-    assert all("the same cause" in h.reason for h in held)
+    assert all("not attributable to one release" in h.reason for h in held)
+
+
+def test_an_own_operation_check_red_needs_two_records() -> None:
+    red = not_evaluated(FR, f"red in operation: {FR}:smoke")
+    posts = red_twice(fr=red)
+    once = {k: v for k, v in posts.items() if k != "v1.0.4"}
+    assert plan(once)[0] == []
+    assert [p.service for p in plan(posts)[0]] == [FR]
 
 
 def test_an_own_deploy_failure_needs_a_command_that_holds_the_unit_alone() -> None:
     posts = red_twice(fr=not_evaluated(FR, "its deploy failed"))
     shared = _op("boom", name=f"staging:{FR},platform/x")
-    plans, held = plan(posts, operations={"v1.0.5": shared})
+    plans, held = plan(posts, operations={"v1.0.5": shared, "v1.0.4": shared})
     assert plans == [] and "also holds platform/x" in held[0].reason
     plans, held = plan(posts)
     assert plans == [] and "operation record is unread" in held[0].reason
@@ -459,6 +483,7 @@ def test_the_pr_moves_only_the_red_apps_pin_and_says_what_it_does_not_do(
     assert "one red record is not enough" in body and "`v1.0.5`, `v1.0.4`" in body
     assert "only when a newer App release tag exists" in body
     assert "needs the owner or a newer App release tag" in body
+    assert "breaks two Apps at once is not reverted automatically" in body
 
 
 def test_a_dry_run_writes_nothing(tmp_path: Path) -> None:
@@ -597,6 +622,38 @@ def test_the_hold_on_a_reverted_release_outlives_the_commit_window(
     assert pin_sync_bot._reverted_app_tags(marked, current) == {FR: {"v0.3.5"}}
     plain = history("chore: pin moved back by hand")
     assert pin_sync_bot._reverted_app_tags(plain, current) == {}
+
+
+def test_a_stale_red_record_after_the_owner_pinned_a_reverted_release_again(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path
+    (root / "harness").mkdir()
+    repos = root / "harness" / "repos.yaml"
+    _git(root, "init", "-q")
+
+    def commit(pin_fr: str, subject: str, extra: str = "") -> None:
+        repos.write_text(REPOS_YAML.replace("v0.3.5", pin_fr) + extra, encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", subject)
+
+    commit("v0.3.5", "chore(train): advance app release tags")
+    _git(root, "tag", "v1.0.4")  # the red record is of this tag
+    commit("v0.3.3", "fix(train): revert finance_report/app to v0.3.3 (v0.3.5 is red)")
+    commit("v0.3.5", "chore: the owner pins v0.3.5 again")
+    commit("v0.3.5", "chore: touch", "# x\n")
+    _git(root, "tag", "v1.0.6")  # a tag cut after the re-pin
+    guard = rra.repin_guard(root)
+    assert "again" in guard(FR, "v0.3.5", "v1.0.4")
+    assert guard(FR, "v0.3.5", "v1.0.6") == ""  # a record after the re-pin counts
+    assert guard(FR, "v0.3.3", "v1.0.4") == ""  # that release was never reverted
+    assert guard(TA, "v0.2.5", "v1.0.4") == ""
+    # In the plan: the stale red records give no plan.
+    posts = red_twice(fr=gate(FR, "v0.3.5", ok=False))
+    plans, held = plan(
+        posts, repinned=lambda s, r, t: "v0.3.5 was reverted and pinned again"
+    )
+    assert plans == [] and "pinned again" in held[0].reason
 
 
 def test_the_sync_job_runs_the_revert_after_the_tag_step_with_the_bot_token() -> None:

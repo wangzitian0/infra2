@@ -160,6 +160,18 @@ def _reverted_app_tags(
         except Exception:  # noqa: BLE001
             continue
         _collect_reverted(hist_tags, pinned_tags, reverted)
+    for before, _after in revert_pins(root_path, runner=runner):
+        _collect_reverted(before, pinned_tags, reverted)
+    return reverted
+
+
+def revert_pins(
+    root_path: Path,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[tuple[dict[str, str], dict[str, str]]]:
+    """``(pins before, pins after)`` of each revert commit (``REVERT_COMMIT_PREFIX``) of
+    ``harness/repos.yaml``, whatever its age: the releases that a revert moved back."""
     try:
         marked = runner(
             [
@@ -176,20 +188,25 @@ def _reverted_app_tags(
             text=True,
         )
     except (OSError, subprocess.SubprocessError):
-        return reverted
+        return []
     if getattr(marked, "returncode", 1) != 0:
-        return reverted
+        return []
+    found: list[tuple[dict[str, str], dict[str, str]]] = []
     for sha in (marked.stdout or "").splitlines():
         if not sha.strip():
             continue
         try:
-            hist_tags = load_app_release_tags(
-                root_path, rev=f"{sha.strip()}^", runner=runner
+            found.append(
+                (
+                    load_app_release_tags(
+                        root_path, rev=f"{sha.strip()}^", runner=runner
+                    ),
+                    load_app_release_tags(root_path, rev=sha.strip(), runner=runner),
+                )
             )
         except Exception:  # noqa: BLE001
             continue
-        _collect_reverted(hist_tags, pinned_tags, reverted)
-    return reverted
+    return found
 
 
 def _collect_reverted(
