@@ -62,6 +62,8 @@ def _base_facts(**kwargs) -> HeadFacts:
             ),
         ),
         body="## Summary\nClean change",
+        # A hand-built fact carries the queue read that `collect` makes (#2566).
+        production_runs=(),
     )
     defaults.update(kwargs)
     return HeadFacts(**defaults)

@@ -81,6 +81,8 @@ def _facts(**overrides) -> gate.HeadFacts:
         checks=tuple((name, "pass") for name in sorted(gate._required_checks()[0]))
         + (("Docs", "skipping"),),
         unresolved_threads=0,
+        # A hand-built fact carries the queue read that `collect` makes (#2566).
+        production_runs=(),
     )
     base.update(overrides)
     return gate.HeadFacts(**base)
@@ -3940,5 +3942,21 @@ def test_the_production_hold_is_a_wait_kind_reason():
         _facts(files=(WORKFLOW_EDIT,), production_queue_error="boom"), now=NOW
     )
     assert unread.exit_code == 4 and unread.unevaluable
-    # Not read at all (None) and read-but-empty hold nothing.
+    # Read-but-empty holds nothing.
     assert gate.evaluate(_facts(files=("docs/a.md",), production_runs=()), now=NOW).ready
+
+
+def test_a_workflow_or_release_code_fact_without_a_queue_read_is_exit_four():
+    """The gate never passes on a fact it did not read (#2566)."""
+    for files in ((WORKFLOW_EDIT,), ("tools/reconcile_iac_inputs.py",)):
+        unread = gate.evaluate(_facts(files=files, production_runs=None), now=NOW)
+        assert unread.exit_code == 4 and unread.unevaluable, files
+        assert any("production queue not read" in r for r in unread.reasons)
+    # A PR that touches neither, or another repository, is unaffected.
+    assert gate.evaluate(_facts(files=("docs/a.md",)), now=NOW).ready
+    assert not any(
+        "production queue" in r
+        for r in gate.evaluate(
+            _facts(repo="wangzitian0/truealpha", files=(WORKFLOW_EDIT,)), now=NOW
+        ).reasons
+    )

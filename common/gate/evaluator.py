@@ -464,8 +464,8 @@ def _check_production_run(facts: HeadFacts, reasons: Reasons) -> tuple[int, ...]
     """Hold a workflow or release-code edit while a production promotion runs (#2566).
 
     A merge of such an edit during a run can make GitHub refuse the release marker
-    push (#2294). Time alone clears it, so it is a wait; an unread queue is never a
-    pass. Returns the ids of the runs that hold the PR."""
+    push (#2294). Time alone clears it, so it is a wait; an unread queue (an error, or
+    no read at all) is never a pass. Returns the ids of the runs that hold the PR."""
     if facts.state != "OPEN" or not _is_local_root_repo(facts.repo):
         return ()
     touched = production_run_sensitive(facts.files)
@@ -479,7 +479,16 @@ def _check_production_run(facts: HeadFacts, reasons: Reasons) -> tuple[int, ...]
             UNEVALUABLE,
         )
         return ()
-    runs = facts.production_runs or ()
+    if facts.production_runs is None:
+        # Never pass on a fact that was not read: `collect` always reads it here.
+        reasons.append(
+            "production queue not read for a workflow or release-code PR "
+            f"({', '.join(touched[:3])}): the gate cannot tell whether a promotion "
+            "is in flight",
+            UNEVALUABLE,
+        )
+        return ()
+    runs = facts.production_runs
     if runs:
         listed = "; ".join(f"run {rid} PROD {tag} status={st}" for rid, tag, st in runs)
         reasons.append(
