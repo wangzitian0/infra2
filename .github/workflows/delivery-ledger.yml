@@ -79,7 +79,7 @@ jobs:
       # branch again and build the same entries. Exit 1 is an attempt that could not be read.
       # One harvest builds at most 100 attempts (`MAX_ATTEMPTS`); with no schedule, the rest
       # must not wait for the next event, so a harvest that reports attempts left runs again
-      # (a backlog of 170 attempts on 2026-12-18 took two rounds).
+      # (a backlog of 170 attempts, measured on 2026-12-18, needs two rounds).
       - name: Harvest the delivery ledger
         env:
           GITHUB_TOKEN: ${{ github.token }}
