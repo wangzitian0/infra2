@@ -80,8 +80,16 @@ class SchemaCheckSpec:
     metadata: str | None = None
     imports: tuple[str, ...] = ()
     alembic_config: str | None = None
-    sql_migrations_dir: str | None = None
     ignore_tables: tuple[str, ...] = ()
+
+    @property
+    def compares_live_schema(self) -> bool:
+        """Whether the check has code-side names to compare with the live database.
+
+        An App whose migrations are raw SQL files declares neither ``metadata`` nor
+        ``alembic_config``: its catalog comparison runs in its own CI (infra2-sdk#428).
+        """
+        return bool(self.metadata or self.alembic_config)
 
 
 # Legacy fallback spec retained solely for todo_v4_15/app until its retirement (#2464).
@@ -302,7 +310,6 @@ def schema_check_spec_from_hooks_manifest(
         metadata=parsed_spec.metadata,
         imports=tuple(parsed_spec.imports),
         alembic_config=parsed_spec.alembic_config,
-        sql_migrations_dir=parsed_spec.sql_migrations_dir,
         ignore_tables=tuple(parsed_spec.ignore_tables),
     )
 
@@ -388,19 +395,19 @@ def gate_applies(
     source_sha: str = "",
     manifest_fetcher: Callable[[str], bytes] | None = None,
 ) -> bool:
-    """Whether this service declares a ``SchemaCheckSpec`` via ``runtime-hooks.manifest.json``
-    or the legacy ``_SCHEMA_CHECK_SPECS`` fallback.
+    """Whether the pre-deploy check compares this service with its live database.
 
-    Every other service is not gated. A service with persistent enums needs a
-    ``schema_check`` block in ``runtime-hooks.manifest.json`` (or a legacy
-    ``_SCHEMA_CHECK_SPECS`` entry, ``docs/onboarding/07.new-service-sop.md``).
+    True when the service declares a ``SchemaCheckSpec`` via ``runtime-hooks.manifest.json``
+    (or the legacy ``_SCHEMA_CHECK_SPECS`` fallback) that names ``metadata`` or
+    ``alembic_config``. Every other service is not gated. A service with persistent enums
+    needs such a block (``docs/onboarding/07.new-service-sop.md``). A block with only
+    ``image_repository`` and ``sql_migrations_dir`` (raw SQL migrations) compares nothing at
+    deploy time: its catalog comparison runs in its own CI (infra2-sdk#428).
     """
-    return (
-        resolve_schema_check_spec(
-            service, source_sha=source_sha, manifest_fetcher=manifest_fetcher
-        )
-        is not None
+    spec = resolve_schema_check_spec(
+        service, source_sha=source_sha, manifest_fetcher=manifest_fetcher
     )
+    return spec is not None and spec.compares_live_schema
 
 
 _SCHEMA_CHECK_TIMEOUT_SECONDS = "30"
@@ -415,8 +422,6 @@ def schema_check_argv(service: str, spec: SchemaCheckSpec) -> list[str]:
         argv += ["--import", module]
     if spec.alembic_config:
         argv += ["--alembic-config", spec.alembic_config]
-    if spec.sql_migrations_dir:
-        argv += ["--sql-migrations-dir", spec.sql_migrations_dir]
     for table in spec.ignore_tables:
         argv += ["--ignore-table", table]
     return [*argv, "--label", service, "--timeout", _SCHEMA_CHECK_TIMEOUT_SECONDS]

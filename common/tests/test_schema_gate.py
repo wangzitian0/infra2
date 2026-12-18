@@ -1124,14 +1124,14 @@ def test_schema_check_argv_lists_each_import_in_order():
         "--timeout",
         "30",
     ]
-    spec_sql = sg.SchemaCheckSpec(
+    spec_ignore = sg.SchemaCheckSpec(
         image_repository="r",
-        sql_migrations_dir="db/migrations",
+        metadata="a:b",
         ignore_tables=("public.schema_migrations",),
     )
-    assert sg.schema_check_argv("s/app", spec_sql) == [
-        "--sql-migrations-dir",
-        "db/migrations",
+    assert sg.schema_check_argv("s/app", spec_ignore) == [
+        "--metadata",
+        "a:b",
         "--ignore-table",
         "public.schema_migrations",
         "--label",
@@ -1139,6 +1139,82 @@ def test_schema_check_argv_lists_each_import_in_order():
         "--timeout",
         "30",
     ]
+
+
+def test_a_raw_sql_app_has_no_deploy_time_comparison_and_the_old_option_is_never_passed(
+    monkeypatch, capsys
+):
+    """infra2-sdk#428: a ``schema_check`` with only ``sql_migrations_dir`` names nothing to
+    compare with the live database (the text scan gave class A for 25 of 25 commits of
+    truealpha ``db/migrations``, 2 of them break the previous release). The gate does not run
+    for it, and no image gets ``--sql-migrations-dir`` (SDK 4.18 refuses it with exit 2)."""
+    from common.deploy.steps import app_rollout
+
+    body = _hooks_manifest(
+        {
+            "image_repository": "ghcr.io/wangzitian0/truealpha-llm-service",
+            "sql_migrations_dir": "db/migrations",
+        }
+    )
+    spec = sg.resolve_schema_check_spec(
+        "truealpha/app", source_sha="a" * 40, manifest_fetcher=lambda _url: body
+    )
+    assert spec == sg.SchemaCheckSpec(
+        image_repository="ghcr.io/wangzitian0/truealpha-llm-service"
+    )
+    assert spec.compares_live_schema is False
+    assert "--sql-migrations-dir" not in sg.schema_check_argv("truealpha/app", spec)
+    assert (
+        sg.gate_applies(
+            "truealpha/app", source_sha="a" * 40, manifest_fetcher=lambda _url: body
+        )
+        is False
+    )
+    # The block is still read, so a release with a broken block is still found by file alone.
+    assert (
+        sg.declared_schema_check_problem(
+            "truealpha/app", "a" * 40, manifest_fetcher=lambda _url: body
+        )
+        == ""
+    )
+
+    def must_not_run(*_a, **_k):
+        raise AssertionError("the gate ran for an App with no live comparison")
+
+    monkeypatch.setattr(sg, "resolve_schema_check_spec", lambda *_a, **_k: spec)
+    monkeypatch.setattr(sg, "run_schema_gate", must_not_run)
+    assert (
+        app_rollout.evaluate_schema_gate(
+            "truealpha/app", object(), "v1.2.3", source_sha="a" * 40
+        )
+        is None
+    )
+    assert "raw SQL migrations" in capsys.readouterr().out
+
+    # An App with metadata or an Alembic config still runs the gate.
+    ran: list[str] = []
+    monkeypatch.setattr(
+        sg,
+        "resolve_schema_check_spec",
+        lambda *_a, **_k: sg.SchemaCheckSpec(
+            image_repository="r", alembic_config="a.ini"
+        ),
+    )
+    monkeypatch.setattr(
+        app_rollout._registry,
+        "service_attrs",
+        lambda: {"todo/app": SimpleNamespace(compose_path="c.yml")},
+    )
+    monkeypatch.setattr(
+        sg, "run_schema_gate", lambda service, **_k: ran.append(service) or "RAN"
+    )
+    assert (
+        app_rollout.evaluate_schema_gate(
+            "todo/app", SimpleNamespace(env_suffix=""), "v1.2.3"
+        )
+        == "RAN"
+    )
+    assert ran == ["todo/app"]
 
 
 def test_infra2_keeps_no_copy_of_the_schema_check():
