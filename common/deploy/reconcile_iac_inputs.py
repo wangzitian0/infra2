@@ -4321,7 +4321,10 @@ def run_canary_reality_gate(
     sleep_fn=time.sleep,
 ) -> tuple[bool, str]:
     """Run ``tools.canary_verify`` reality checks on the Canary of one line after its deploy."""
-    from common.observability.canary_verify import verify_canary
+    from common.observability.canary_verify import (
+        llm_call_awaiting_evidence,
+        verify_canary,
+    )
 
     env_name = _env_name(target_env)
 
@@ -4346,6 +4349,8 @@ def run_canary_reality_gate(
     red_llm_attempts = 0
     llm_passed = env_name != "staging"
     llm_summary = ""
+    # A passed LLM call whose spans or metrics were not in yet (run 50265268485).
+    llm_call: dict[str, object] | None = None
     for attempt in range(1, max_attempts + 1):
         try:
             verify_kwargs: dict[str, object] = {
@@ -4362,6 +4367,9 @@ def run_canary_reality_gate(
             }
             if expected_digest is not None:
                 verify_kwargs["expected_digest"] = expected_digest
+            if llm_call is not None:
+                # Read the evidence of that call again; make no new LLM call.
+                verify_kwargs["llm_call"] = llm_call
             report = verify_canary(**verify_kwargs)
         except Exception as exc:  # noqa: BLE001
             return (
@@ -4382,7 +4390,11 @@ def run_canary_reality_gate(
         # A provider error can pass: a red LLM result gets one more try, not each one.
         # Zero-token SSO pre-probe failures (`sso_ok=False`) did not spend an LLM call (#2428).
         sso_ok = bool(report.llm.details.get("sso_ok", True))
-        if not report.llm.ok and sso_ok:
+        # Run 50265268485: the call of attempt 2 passed, but its cost spans were not in
+        # ClickHouse yet, and that try ended the gate red. A passed call whose evidence
+        # is not in yet is not a red LLM try; the next try reads that evidence again.
+        llm_call = None if llm_passed else llm_call_awaiting_evidence(report.llm)
+        if not report.llm.ok and sso_ok and llm_call is None:
             red_llm_attempts += 1
         hard_fail = red_llm_attempts > 1 or not report.sdk.ok
         if hard_fail or attempt == max_attempts:

@@ -32,6 +32,9 @@ SAMPLES_TABLE = "signoz_metrics.distributed_samples_v4"
 
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9._-]+")
 
+# The ClickHouse query parameter of `gen_ai_spans_query(since_param=True)`.
+SINCE_PARAM = "since_unix"
+
 
 def _literal(value: str, what: str) -> str:
     """Return `value` as a quoted ClickHouse string literal.
@@ -210,12 +213,21 @@ def gen_ai_spans_query(
     call_site: str = "todo.summary",
     window_seconds: int = DEFAULT_WINDOW_SECONDS,
     version: str | None = None,
+    since_param: bool = False,
 ) -> str:
-    """Build GenAI span counts, aligned attrs, privacy leak, and cost checks."""
+    """Build GenAI span counts, aligned attrs, privacy leak, and cost checks.
+
+    With ``since_param``, only spans that start at or after the Unix second in the
+    ClickHouse query parameter ``SINCE_PARAM`` count: the caller passes
+    ``--param_since_unix=<seconds>``. All five counts then come from one set of spans.
+    """
     service = _literal(service_name, "service_name")
     env = _literal(environment, "environment")
     site = _literal(call_site, "call_site")
     seconds = _window(window_seconds)
+    since = (
+        f" AND timestamp >= toDateTime({{{SINCE_PARAM}:UInt32}})" if since_param else ""
+    )
     return (
         "SELECT "
         f"countIf(name = concat('invoke_agent ', {site})), "
@@ -235,7 +247,9 @@ def gen_ai_spans_query(
         f"FROM {TRACES_TABLE} "
         f"WHERE serviceName = {service} "
         f"AND resources_string['{ENVIRONMENT_ATTRIBUTE}'] = {env} "
-        f"AND timestamp >= now() - INTERVAL {seconds} SECOND" + _version(version)
+        f"AND timestamp >= now() - INTERVAL {seconds} SECOND"
+        + since
+        + _version(version)
     )
 
 
