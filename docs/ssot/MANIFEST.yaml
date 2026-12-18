@@ -148,11 +148,6 @@ entries:
     summary: Canary Todo 平台基建校验工具
     description: Canary Todo service for platform infrastructure acceptance and physical runtime verification.
     proofs:
-      - todo_v4_15/todo_v4_15/10.app/compose.yaml
-      - todo_v4_15/todo_v4_15/10.app/deploy.py
-      - todo_v4_15/todo_v4_15/10.app/env.manifest.json
-      - todo_v4_15/todo_v4_15/observability/dashboard.json
-      - todo_v4_15/todo_v4_15/observability/alert_rules.json
       - todo_v4_16/todo_v4_16/10.app/compose.yaml
       - todo_v4_16/todo_v4_16/10.app/deploy.py
       - todo_v4_16/todo_v4_16/10.app/env.manifest.json

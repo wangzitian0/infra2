@@ -265,7 +265,7 @@ def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
     monkeypatch.setattr(train, "has_record", lambda *a: pytest.fail("no read may run"))
     assert (
         train.check(
-            "todo_v4_15/app", "1" * 40, domain="example.org", repo="o/r", token="t"
+            "todo_v4_16/app", "1" * 40, domain="example.org", repo="o/r", token="t"
         )
         == 2
     )

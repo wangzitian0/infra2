@@ -1830,7 +1830,7 @@ def test_probe_runner_loop_survives_an_unreadable_env_file(
 
 
 def test_finance_report_health_route_is_probed_without_full_query() -> None:
-    """SDK v4.15.10+ /api/health always returns 200 without needing `?full=1`."""
+    """SDK 4.15.10+ /api/health always returns 200 without needing `?full=1`."""
     from common.observability.probe_specs import render_public_route_spec_text
 
     prod = render_public_route_spec_text("production", "zitian.party").splitlines()

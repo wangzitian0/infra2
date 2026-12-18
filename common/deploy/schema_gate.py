@@ -84,16 +84,6 @@ class SchemaCheckSpec:
     ignore_tables: tuple[str, ...] = ()
 
 
-# Legacy fallback spec retained solely for todo_v4_15/app until its retirement (#2464).
-_SCHEMA_CHECK_SPECS: dict[str, SchemaCheckSpec] = {
-    "todo_v4_15/app": SchemaCheckSpec(
-        image_repository="ghcr.io/wangzitian0/infra2-canary-todo",
-        metadata="canary_schema:METADATA",
-        imports=(),
-        alembic_config="alembic.ini",
-    ),
-}
-
 # Runs in the target image as ``python3 -c _LAUNCHER <spec options>``. It reads the
 # database URL from stdin and invokes ``python -m infra2_sdk.delivery check-schema``
 # with ``--db-url`` and ``--json``.
@@ -313,8 +303,8 @@ def resolve_schema_check_spec(
     source_sha: str = "",
     manifest_fetcher: Callable[[str], bytes] | None = None,
 ) -> SchemaCheckSpec | None:
-    """Resolve ``SchemaCheckSpec`` from ``runtime-hooks.manifest.json`` at ``source_sha``,
-    falling back to ``_SCHEMA_CHECK_SPECS`` when ``schema_check`` is absent."""
+    """Resolve ``SchemaCheckSpec`` from ``runtime-hooks.manifest.json`` at ``source_sha``;
+    ``None`` when the manifest declares no ``schema_check`` or cannot be read at a 404."""
     if source_sha and (service in APP_SOURCES or manifest_fetcher is not None):
         from common.deploy.app_contract import app_hooks_manifest_path
 
@@ -355,7 +345,7 @@ def resolve_schema_check_spec(
                 declared = schema_check_spec_from_hooks_manifest(raw, service=service)
                 if declared is not None:
                     return declared
-    return _SCHEMA_CHECK_SPECS.get(service)
+    return None
 
 
 def declared_schema_check_problem(
@@ -388,12 +378,11 @@ def gate_applies(
     source_sha: str = "",
     manifest_fetcher: Callable[[str], bytes] | None = None,
 ) -> bool:
-    """Whether this service declares a ``SchemaCheckSpec`` via ``runtime-hooks.manifest.json``
-    or the legacy ``_SCHEMA_CHECK_SPECS`` fallback.
+    """Whether this service declares a ``SchemaCheckSpec`` via ``runtime-hooks.manifest.json``.
 
     Every other service is not gated. A service with persistent enums needs a
-    ``schema_check`` block in ``runtime-hooks.manifest.json`` (or a legacy
-    ``_SCHEMA_CHECK_SPECS`` entry, ``docs/onboarding/07.new-service-sop.md``).
+    ``schema_check`` block in ``runtime-hooks.manifest.json``
+    (``docs/onboarding/07.new-service-sop.md``).
     """
     return (
         resolve_schema_check_spec(
@@ -789,7 +778,7 @@ def run_schema_gate(
         raise SchemaGateError(
             f"{service}: pre-deploy schema gate has no registered backend image "
             "repository to run the check inside "
-            "(runtime-hooks.manifest.json schema_check or common.deploy.schema_gate._SCHEMA_CHECK_SPECS)"
+            "(runtime-hooks.manifest.json schema_check)"
         )
     spec = resolved_spec
     resolved_host = host or _ssh_host()

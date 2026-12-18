@@ -24,10 +24,18 @@ import pytest
 import yaml
 
 from common.deploy.compose_compile import load_stack
+from common.deploy.instance_names import load_app_rows
 from common.tests.compose_env import missing_template_envs
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPOSE_ROOTS = ("bootstrap", "platform", "finance_report", "truealpha", "todo_v4_15")
+# Each Canary row of the App table is a compose root of its own (its id is its directory).
+COMPOSE_ROOTS = (
+    "bootstrap",
+    "platform",
+    "finance_report",
+    "truealpha",
+    *(row.id for row in load_app_rows() if row.release_line),
+)
 
 # Either the Deployer's hash or a service's own configuration digest recreates the agent.
 CACHE_BUST_VARIABLES = ("CONFIGURATION_SHA256",)
@@ -89,7 +97,8 @@ def test_every_vault_agent_is_discovered():
     assert len(VAULT_AGENT_COMPOSE_FILES) >= 14, VAULT_AGENT_COMPOSE_FILES
     assert set(PROMOTE_TIER_COMPOSE_FILES) <= set(VAULT_AGENT_COMPOSE_FILES)
     assert "bootstrap/06.iac_runner/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
-    assert "todo_v4_15/todo_v4_15/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
+    assert "todo_v4_16/todo_v4_16/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
+    assert "todo_v4_17/todo_v4_17/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
 
 
 @pytest.mark.parametrize("relative_path", VAULT_AGENT_COMPOSE_FILES)

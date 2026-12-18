@@ -49,6 +49,7 @@ from common.core.constants import (
     APP_REPO_ID_TO_SERVICE,
     APP_SDK_LOCKS,
     APP_SOURCES,
+    NO_CANARY_SERVICE,
     REPO_ROOT,
     load_app_sdk_locks,
     parse_repos_yaml_release_tags,
@@ -1687,7 +1688,7 @@ def hook_prover(service: str, *, target_env: str = "staging") -> str:
         return app
     env_name = _env_name(target_env)
     canary_svcs = sorted(_canary_app_services())
-    fallback = canary_svcs[0] if canary_svcs else "todo_v4_15/app"
+    fallback = canary_svcs[0] if canary_svcs else NO_CANARY_SERVICE
     try:
         lines = [
             line
@@ -4960,7 +4961,7 @@ def run_operation(
             ingress_detail, ingress_ok = str(exc), False
         ingress_seconds = round(time.monotonic() - ingress_began, 3)
         # As a hook result, the alert names it, and a green run clears its page key.
-        fallback_ingress = next(iter(sorted(canary_services)), "todo_v4_15/app")
+        fallback_ingress = next(iter(sorted(canary_services)), NO_CANARY_SERVICE)
         try:
             active_lines = [
                 line

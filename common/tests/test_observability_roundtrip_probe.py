@@ -434,14 +434,14 @@ def test_authentik_binding_probe_verifies_ready_ping_and_forward_auth(
     result = probe.run_authentik_binding_probe("http://authentik:9000")
 
     assert result.backend == "authentik"
-    assert result.nonce == "todo-v4-15-staging.zitian.party"
+    assert result.nonce == "todo-v4-16-staging.zitian.party"
     assert result.mode == "verified"
-    assert calls[2][1]["X-Forwarded-Host"] == "todo-v4-15-staging.zitian.party"
+    assert calls[2][1]["X-Forwarded-Host"] == "todo-v4-16-staging.zitian.party"
 
     monkeypatch.setenv("OBS_ROUNDTRIP_ENV", "production")
     prod_result = probe.run_authentik_binding_probe("http://authentik:9000")
-    assert prod_result.nonce == "todo-v4-15.zitian.party"
-    assert calls[5][1]["X-Forwarded-Host"] == "todo-v4-15.zitian.party"
+    assert prod_result.nonce == "todo-v4-16.zitian.party"
+    assert calls[5][1]["X-Forwarded-Host"] == "todo-v4-16.zitian.party"
 
     monkeypatch.setattr(
         probe,

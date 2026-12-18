@@ -19,7 +19,7 @@
 
 ## 4. 标准操作程序 (Playbooks)
 
-- **SOP-001 初始化 SSO 系统**: run `authentik.shared.create-root-token`, then `authentik.shared.setup-admin-group` (`invoke --help authentik.shared.create-root-token` gives the credentials and `--force`). The tasks `portal.sso-setup`, `todo-v4-15-app.sso-setup` and `todo-v4-16-app.sso-setup` run both tasks, then register their application.
+- **SOP-001 初始化 SSO 系统**: run `authentik.shared.create-root-token`, then `authentik.shared.setup-admin-group` (`invoke --help authentik.shared.create-root-token` gives the credentials and `--force`). The tasks `portal.sso-setup` and the `sso-setup` task of each Canary App (for example `todo-v4-16-app.sso-setup`) run both tasks, then register their application.
 - **SOP-002 新增 Forward Auth 应用（推荐）**:
     1. **deploy.py**: 设置 `subdomain = None`（禁用 Dokploy 域名配置）
     2. **compose.yaml**: Traefik labels for the router and the `forwardauth` middleware. Write the labels by hand (`platform/21.portal/compose.yaml`), or write an `x-routes` route with `sso` (`todo_v4_16/todo_v4_16/10.app/compose.yaml`) that `common/deploy/compose_rules.py` (`compile_compose`) turns into labels.
