@@ -305,6 +305,39 @@ def test_post_after_a_red_operation_gates_every_other_unit(
     assert "truealpha/app:post" in record.alert_text
 
 
+def test_post_after_a_red_operation_that_names_no_unit_is_not_green(
+    monkeypatch, tmp_path
+) -> None:
+    """Review of #2586: the operation job is red but its record names no red unit: the post
+    record must not read as a whole-green post."""
+    _staging(monkeypatch, tmp_path)
+    _fake_deploys(monkeypatch, set())
+    _fake_hooks(monkeypatch)
+    monkeypatch.setattr(
+        reconcile, "run_canary_reality_gate", lambda **_kw: (True, "ok")
+    )
+    train = _train(_cmd("finance_report/app"))
+    stage = _stage()
+    reconcile.run_operation(
+        _args(), ROOT, stage, train, promote_prod=False, target_env="staging"
+    )
+
+    outcome = reconcile.run_post(
+        _args(),
+        ROOT,
+        stage,
+        train,
+        promote_prod=False,
+        target_env="staging",
+        operation_failed=True,
+    )
+
+    assert outcome.ok is False
+    record = _record(stage, "post")
+    marker = next(c for c in record.checks if c.name == "operation:post")
+    assert marker.skipped and "no unit of it is red" in marker.detail
+
+
 def test_post_after_a_red_operation_with_no_record_gates_nothing(
     monkeypatch, tmp_path
 ) -> None:

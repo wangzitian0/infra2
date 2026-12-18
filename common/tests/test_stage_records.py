@@ -1293,6 +1293,29 @@ def test_a_red_check_of_one_line_does_not_touch_the_proof_of_another_line() -> N
     assert gh.run_reads == 1  # the red check decides: no older pass counts
 
 
+def test_a_post_record_that_follows_a_red_operation_does_not_hide_its_red_checks() -> (
+    None
+):
+    """#2520 slice 3.1: since a Staging `post` also follows a red `operation`, a `post` with a
+    not-evaluated check does not stop the scan from reading the `operation` record; the red
+    `canary_verify` check there revokes the older proof of the line."""
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {"platform/todo:post": False}, run=104), run=104)
+    gh.add(
+        _line_record("v1.0.4", {_V17: False, _V16: True}, phase="operation", run=104),
+        run=104,
+    )
+    gh.add(_line_record("v1.0.3", {_G17: True, _G16: True}, run=103), run=103)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is False and "canary_verify#4.17.5" in found["4.17.5"][1]
+    assert found["4.16.4"][0] is True and "v1.0.3" in found["4.16.4"][1], found
+    # A fully green `post` still decides alone: the operation record is not read.
+    gh = _CountingGitHub()
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
+    assert _proof(gh, ["4.17.5", "4.16.4"])["4.17.5"][0] is True
+    assert gh.run_reads == 1
+
+
 def test_an_operation_record_decides_only_when_it_is_red() -> None:
     """With no post record, a red operation check decides; a green one reads on (#2239)."""
     gh = _CountingGitHub()

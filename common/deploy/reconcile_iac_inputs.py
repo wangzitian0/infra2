@@ -5693,6 +5693,17 @@ def run_post(
         CheckVerdict(f"{svc}:post", False, f"not evaluated: {why}"[:300], skipped=True)
         for svc, why in sorted(red_units.items())
     ]
+    if operation_failed and not promote_prod and not not_evaluated:
+        # The operation job is red and no unit is named: nothing here judged the train, so the
+        # record must not read as a whole-green post (review of #2586).
+        not_evaluated.append(
+            CheckVerdict(
+                "operation:post",
+                False,
+                "not evaluated: the operation job failed and no unit of it is red",
+                skipped=True,
+            )
+        )
     post_ok = not not_evaluated and not any(
         item.get("status") != "pass" for item in hook_results
     )

@@ -411,8 +411,9 @@ def canary_proof_records(
     of all artifacts reached back 11 days in 20 pages on 2026-12-07). It reads at most
     ``MAX_PROOF_TAGS`` tags. An unread record stops the scan with ``RuntimeError``: an unread
     red record must not let an older pass count (#1644). The ``operation`` record of a tag is
-    read only when the tag has no ``post`` record: a ``post`` record exists only after a green
-    ``operation``.
+    read too unless the ``post`` record of the tag has every check green: a ``post`` record also
+    follows a red Staging ``operation`` since #2520, and that record holds the red
+    ``canary_verify`` and ``smoke`` checks of the line, which a newer red must not lose.
     """
     began, read = time.monotonic(), 0
     prefix = _env_prefix(_STAGING_ENV)
@@ -425,7 +426,12 @@ def canary_proof_records(
                 if record:
                     read += 1
                     yield record
-                    break
+                    # A fully green ``post`` record follows a green ``operation``.
+                    if phase == "post" and all(
+                        isinstance(c, dict) and c.get("ok") is True
+                        for c in record.get("checks") or ()
+                    ):
+                        break
     finally:
         print(
             f"stage_records: the Canary proof scan read {read} records in "
