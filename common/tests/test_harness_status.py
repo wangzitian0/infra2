@@ -694,7 +694,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
     # 20 hours ago for silent case
     twenty_hours_ago = str(now_ts - 20 * 3600)
     # 50 hours ago for >= 48h prompt case
-    fifty_hours_ago = str(now_ts - 50 * 3600)
+    thirty_hours_ago = str(now_ts - 30 * 3600)
 
     for rel in ("repos/finance_report", "repos/truealpha"):
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
@@ -744,7 +744,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
         == "train_gate: total_unpromoted_prs=6  oldest_unpromoted_age=20.0h  prod_gatekeeper=SILENT"
     )
 
-    # Case 2: oldest = 50.0h (>= PROD_PROMPT_AGE_HOURS) -> PROMPT_REQUIRED
+    # Case 2: oldest = 30.0h (>= PROD_PROMPT_AGE_HOURS) -> PROMPT_REQUIRED
     age_prompt_status = observe_online(
         _status(),
         tmp_path,
@@ -752,11 +752,11 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
         fetcher=FakeFetcher(BODIES),
         marker_status=_markers(BEHIND),
         now=lambda: now_dt,
-        runner=make_runner([fifty_hours_ago], []),
+        runner=make_runner([thirty_hours_ago], []),
     )
     assert age_prompt_status.train_gate is not None
     assert age_prompt_status.train_gate["total_unpromoted_prs"] == 3
-    assert age_prompt_status.train_gate["oldest_unpromoted_age_hours"] == 50.0
+    assert age_prompt_status.train_gate["oldest_unpromoted_age_hours"] == 30.0
     assert age_prompt_status.train_gate["prod_gatekeeper"] == "PROMPT_REQUIRED"
 
     # Case 3: total_unpromoted_prs = 2 + (PROD_PROMPT_PRS - 5) + 3 = PROD_PROMPT_PRS within 20h -> PROMPT_REQUIRED

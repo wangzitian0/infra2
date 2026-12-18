@@ -41,7 +41,7 @@ PUBLIC_PROBE_PAUSE_SECONDS = 3.0
 # The train asks it when this many merged PRs wait after the served production release, when the
 # oldest of them waits this long, or when this many Staging-verified release tags wait after it.
 PROD_PROMPT_PRS = 16
-PROD_PROMPT_AGE_HOURS = 48.0
+PROD_PROMPT_AGE_HOURS = 24.0
 PROD_PROMPT_VERIFIED_TAGS = 4
 
 # The Staging release tag, Standing decisions D3 (Workspace tier). `tools/release_tag.py` cuts it
