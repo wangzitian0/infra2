@@ -718,3 +718,57 @@ def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
     assert rc_ok == 0
     assert findings_ok == {}
     assert json.loads(findings_file.read_text(encoding="utf-8")) == {}
+
+
+def test_audit_tips_reads_with_no_redirect_opener_and_reports_an_unreadable_newest_record(
+    monkeypatch, tmp_path
+) -> None:
+    """A newest record that cannot be read is a finding; an older green record does not answer.
+
+    On 2026-12-18 the guard printed "all latest recorded App Preview tips are green" while the
+    newest record of the finance_report tip was red: the download followed GitHub's 302 with
+    the token, the storage host answered 401, and the reader fell back to an older record."""
+    import io
+    import zipfile
+
+    from common.deploy import stage_record_reader
+
+    monkeypatch.setenv("RECORDED_CHECK_FINDINGS", str(tmp_path / "findings.json"))
+    monkeypatch.setattr(train, "preview_apps", lambda: {"truealpha/app": "o/ta"})
+    artifacts = [
+        {
+            "name": train.record_name(sha * 40),
+            "expired": False,
+            "created_at": created,
+            "archive_download_url": f"https://example.invalid/{sha}.zip",
+        }
+        for sha, created in (
+            ("b", "2026-12-16T11:05:00Z"),
+            ("a", "2026-12-16T10:05:00Z"),
+        )
+    ]
+    monkeypatch.setattr(
+        train,
+        "get_json",
+        lambda path, *a: (
+            _commits(("b", "11:00"), ("a", "10:00"))
+            if "/repos/o/ta/" in path
+            else {"total_count": 2, "artifacts": artifacts}
+        ),
+    )
+    green = io.BytesIO()
+    with zipfile.ZipFile(green, "w") as zf:
+        zf.writestr("record.json", json.dumps({"checks": [{"name": "g", "ok": True}]}))
+    openers = []
+
+    def fake_download(url, token, opener):
+        openers.append(opener)
+        if url.endswith("/b.zip"):
+            raise OSError("HTTP Error 401: Server failed to authenticate the request")
+        return green.getvalue()
+
+    monkeypatch.setattr(stage_record_reader, "_download", fake_download)
+    rc, findings = train.audit_tips("o/infra2", "t")
+    assert rc == 1
+    assert "could not be read" in findings["preview-tip:truealpha/app"]
+    assert openers == [stage_record_reader.open_url]

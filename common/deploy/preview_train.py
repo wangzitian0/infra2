@@ -109,16 +109,20 @@ def has_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
 
 
 def _read_record_verdict(
-    artifact: Mapping[str, Any], token: str, opener: Opener
+    artifact: Mapping[str, Any], token: str
 ) -> tuple[bool | None, str]:
-    """Return ``(ok, detail)`` for one non-expired Preview artifact; ``ok is None`` if unreadable."""
-    from common.deploy.stage_record_reader import _download
+    """Return ``(ok, detail)`` for one non-expired Preview artifact; ``ok is None`` if unreadable.
+
+    The download uses ``open_url``, which does not follow redirects: GitHub answers the archive
+    URL with 302, and an opener that follows it sends the GitHub token to the storage host,
+    which answers 401. ``urllib.request.urlopen`` follows it, so every read failed (#2517)."""
+    from common.deploy.stage_record_reader import _download, open_url
 
     url = str(artifact.get("archive_download_url") or "")
     if not url or artifact.get("expired") is not False:
         return None, ""
     try:
-        archive = zipfile.ZipFile(io.BytesIO(_download(url, token, opener)))
+        archive = zipfile.ZipFile(io.BytesIO(_download(url, token, open_url)))
         files = [n for n in archive.namelist() if n.endswith(".json")]
         if not files:
             return None, ""
@@ -150,7 +154,7 @@ def has_passing_record(repo: str, sha: str, token: str, opener: Opener) -> bool:
     for artifact in data.get("artifacts") or []:
         if artifact.get("name") != expected or artifact.get("expired") is not False:
             continue
-        ok, _ = _read_record_verdict(artifact, token, opener)
+        ok, _ = _read_record_verdict(artifact, token)
         if ok is True:
             return True
     return False
@@ -624,10 +628,13 @@ def audit_tips(
             )
             if not matching:
                 continue
-            ok, detail = _read_record_verdict(matching[0], token, opener)
+            ok, detail = _read_record_verdict(matching[0], token)
             if ok is None:
-                continue
-            if ok is False:
+                # The newest record of this App is not evaluated: no older record answers for it.
+                findings[f"preview-tip:{service}"] = (
+                    f"{service} {sha[:7]} has a Preview record that could not be read"
+                )
+            elif ok is False:
                 findings[f"preview-tip:{service}"] = (
                     f"{service} {sha[:7]} failed preview.runtime ({detail})"
                 )
