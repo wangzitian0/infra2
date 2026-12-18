@@ -653,6 +653,7 @@ def test_app_patch_pin_passes_when_canary_proved_patch_and_uv_lock_stays_on_line
         root=tmp_path,
         on_main=lambda *_a, **_kw: None,
         preview_verified=lambda *_a, **_kw: None,
+        schema_problem=lambda *_a: "",
     )
     assert refusals == []
     assert unread == []

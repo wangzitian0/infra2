@@ -40,6 +40,7 @@ from common.deploy.release_markers import (
     newest_release_tag,
     version_key,
 )
+from common.deploy.schema_gate import declared_schema_check_problem
 from common.deploy.stage_record_reader import open_url, read_preview_ancestor_record
 
 PREVIEW_STAGE_ENV = "preview.runtime"
@@ -616,6 +617,29 @@ def check_app_preview_verified(
     return True, reading.detail
 
 
+def _schema_check_hold(
+    service: str,
+    target_tag: str,
+    target_sha: str,
+    problem_for: Callable[[str, str], str],
+) -> str:
+    """Why the sync holds ``target_tag`` for its ``schema_check`` file, or ``""``.
+
+    The file is a fact of the release: a pin that the schema gate of ``staging.operation``
+    would refuse is not opened as a pull request. An unreadable file holds the pin too, and the
+    next run reads it again."""
+    try:
+        problem = problem_for(service, target_sha)
+    except Exception as exc:  # noqa: BLE001 - fail closed by holding on an unread file
+        return (
+            f"{service}={target_tag} ({target_sha[:12]}) runtime-hooks.manifest.json is "
+            f"unreadable ({type(exc).__name__}: {exc}); holding"
+        )
+    if problem:
+        return f"{service}={target_tag} ({target_sha[:12]}) cannot pass the schema gate: {problem}; holding"
+    return ""
+
+
 def sync_app_releases(
     repo_root: Path = REPO_ROOT,
     *,
@@ -629,9 +653,13 @@ def sync_app_releases(
     sdk_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     preview_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
     canary_ci_verdicts_override: Mapping[str, tuple[bool, str]] | None = None,
+    schema_problem: Callable[[str, str], str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict[str, object]:
-    """Pull-based App version sync against remote App repositories (#1416, #1554)."""
+    """Pull-based App version sync against remote App repositories (#1416, #1554).
+
+    ``schema_problem(service, source_sha)`` returns why the schema gate cannot run for the
+    manifest of the release commit, or ``""``; the default reads the file (#2519)."""
     del domain
     pinned_tags = load_app_release_tags(repo_root, runner=runner)
     reverted_tags = _reverted_app_tags(repo_root, pinned_tags, runner=runner)
@@ -688,6 +716,7 @@ def sync_app_releases(
         reverted_held_reason = ""
         sdk_held_reason = ""
         preview_held_reason = ""
+        schema_held_reason = ""
         needs_sdk_lock_bump = False
         if drifted and target_tag in reverted_tags.get(service, set()):
             reverted_held_reason = (
@@ -696,6 +725,21 @@ def sync_app_releases(
             )
             sys.stderr.write(f"::warning::{reverted_held_reason}\n")
             drifted = False
+        if drifted and not dry_run and target_sha:
+            schema_held_reason = _schema_check_hold(
+                service,
+                target_tag,
+                target_sha,
+                schema_problem
+                or (
+                    lambda svc, sha: declared_schema_check_problem(
+                        svc, sha, manifest_fetcher=manifest_fetcher
+                    )
+                ),
+            )
+            if schema_held_reason:
+                sys.stderr.write(f"::warning::{schema_held_reason}\n")
+                drifted = False
         if drifted:
             if release_line:
                 lock_path = Path(repo_root) / "uv.lock"
@@ -817,6 +861,7 @@ def sync_app_releases(
             "sdk_held_reason": sdk_held_reason,
             "needs_sdk_lock_bump": needs_sdk_lock_bump,
             "preview_held_reason": preview_held_reason,
+            "schema_held_reason": schema_held_reason,
             "needs_update": drifted,
         }
 

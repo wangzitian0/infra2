@@ -1150,6 +1150,81 @@ def test_infra2_keeps_no_copy_of_the_schema_check():
     assert "pre_deploy_schema_check" not in gate_source
 
 
+def _hooks_manifest(schema_check: object = None, **extra: object) -> bytes:
+    body: dict[str, object] = {
+        "schema_version": 3,
+        "service": "newapp/app",
+        "checks": [],
+        **extra,
+    }
+    if schema_check is not None:
+        body["schema_check"] = schema_check
+    return json.dumps(body).encode("utf-8")
+
+
+def test_declared_schema_check_problem_finds_a_release_that_the_gate_cannot_run() -> (
+    None
+):
+    """Replay of v4.10.36: the manifest of the release commit had an empty
+    ``schema_check.image_repository``, and ``staging.operation`` was the first to read it.
+    The same read by file alone gives the reason, with no image and no database."""
+    sha = "a" * 40
+
+    def problem(body: bytes) -> str:
+        return sg.declared_schema_check_problem(
+            "newapp/app", sha, manifest_fetcher=lambda _url: body
+        )
+
+    empty = problem(
+        _hooks_manifest(
+            {"image_repository": "", "metadata": "app.db:Base.metadata"},
+        )
+    )
+    assert "image_repository" in empty
+    assert "image_repository" in problem(
+        _hooks_manifest({"metadata": "app.db:Base.metadata"})
+    )
+    assert "schema_check must be a JSON object" in problem(
+        _hooks_manifest(["image_repository"])
+    )
+    assert "is not valid JSON" in problem(b"{not json")
+    assert (
+        problem(
+            _hooks_manifest(
+                {
+                    "image_repository": "ghcr.io/wangzitian0/newapp-backend",
+                    "metadata": "app.db:Base.metadata",
+                }
+            )
+        )
+        == ""
+    )
+    # No block: the service declares no gate, which is no defect.
+    assert problem(_hooks_manifest()) == ""
+
+
+def test_declared_schema_check_problem_gives_no_verdict_on_an_unreadable_file() -> None:
+    def fetch_503(url: str) -> bytes:
+        raise SystemExit(f"fetching {url} failed: HTTP Error 503: Service Unavailable")
+
+    def fetch_404(url: str) -> bytes:
+        raise SystemExit(f"fetching {url} failed: HTTP Error 404: Not Found")
+
+    with pytest.raises(sg.SchemaManifestUnreadable, match="failed to fetch"):
+        sg.declared_schema_check_problem(
+            "newapp/app", "a" * 40, manifest_fetcher=fetch_503
+        )
+    # The error is also a SchemaGateError, so the gate of ``staging.operation`` still stops.
+    assert issubclass(sg.SchemaManifestUnreadable, sg.SchemaGateError)
+    # A missing file is not a defect of the schema block: no manifest, no declared gate.
+    assert (
+        sg.declared_schema_check_problem(
+            "newapp/app", "a" * 40, manifest_fetcher=fetch_404
+        )
+        == ""
+    )
+
+
 def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> None:
     """#2394: runtime-hooks.manifest.json schema_check overrides/enables schema gate with ignore_tables."""
     manifest_bytes = json.dumps(
