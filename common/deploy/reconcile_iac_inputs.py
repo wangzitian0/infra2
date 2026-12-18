@@ -5208,12 +5208,15 @@ def run_post(
             stage,
             started,
             hook_results,
+            # Only an App has a gate in post (hooks run for APP_SOURCES only). A skipped
+            # unit with no gate gets no check and stays in `uncovered`, as when deployed.
             skip_checks=hash_skip_checks(
                 {
                     svc: _service_post_version_ref(
                         svc, plan=train.plan, after=args.after
                     )
                     for svc in skipped_services
+                    if svc in APP_SOURCES
                 },
                 before=train.before,
                 env=stage.env,

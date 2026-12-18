@@ -1943,9 +1943,12 @@ def _hash_skip_train(
     *,
     earlier: stage_records.Reading | None,
     token: str = "t",
+    skipped: tuple[str, ...] = ("finance_report/app",),
+    changed: tuple[str, ...] = ("finance_report/finance_report/10.app/compose.yaml",),
 ) -> tuple[list, list, StageRecord, StageRecord]:
     """Run ``operation`` and ``post`` of a Staging train of v9.9.2 (before v9.9.1) in which
-    ``finance_report/app`` is hash-skipped. ``earlier`` is what ``read_record`` answers.
+    the deploy of each unit of ``skipped`` is hash-skipped. ``earlier`` is what
+    ``read_record`` answers.
 
     Returns the hook calls of ``post``, the ``read_record`` calls, and the two records.
     """
@@ -1986,7 +1989,7 @@ def _hash_skip_train(
                 "stdout": json.dumps(
                     {
                         "results": [
-                            {"service": "finance_report/app", "action": "skipped"},
+                            {"service": svc, "action": "skipped"} for svc in skipped
                         ]
                     }
                 ),
@@ -2028,8 +2031,7 @@ def _hash_skip_train(
         "v9.9.2",
         "--env",
         "staging",
-        "--changed-file",
-        "finance_report/finance_report/10.app/compose.yaml",
+        *(arg for path in changed for arg in ("--changed-file", path)),
     ]
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
@@ -2115,6 +2117,32 @@ def test_a_hash_skip_carries_a_hash_skip_only_when_that_one_names_a_record(
     check = {c.name: c for c in post_rec.checks}["finance_report/app:hash_skip"]
     assert check.ok is True
     assert check.detail.endswith(f"carried from tag:v9.9.1 {EARLIER_RUN_URL}")
+
+
+def test_a_hash_skipped_unit_with_no_gate_gets_no_check_and_stays_uncovered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2519: only an App unit has a gate in ``post``. A hash-skipped infra unit has none to
+    carry: it gets no ``hash_skip`` check and is listed in ``uncovered``, as a deployed
+    infra unit is, so it neither claims a gate nor blocks the record."""
+    *_, op_rec, post_rec = _hash_skip_train(
+        monkeypatch,
+        tmp_path,
+        earlier=_earlier_reading(GATE_OF_FR),
+        skipped=("finance_report/app", "platform/portal"),
+        changed=(
+            "finance_report/finance_report/10.app/compose.yaml",
+            "platform/21.portal/compose.yaml",
+        ),
+    )
+    assert op_rec.deploy_outcomes["platform/portal"] == "skipped"
+    carried = [c for c in post_rec.checks if c.name.endswith(":hash_skip")]
+    assert [(c.name, c.ok, c.skipped) for c in carried] == [
+        ("finance_report/app:hash_skip", True, False)
+    ]
+    assert not any(c.name.startswith("platform/portal:") for c in post_rec.checks)
+    assert "infra:platform/portal" in post_rec.uncovered
+    assert "app:finance_report/app" not in post_rec.uncovered
 
 
 @pytest.mark.parametrize(
