@@ -326,7 +326,7 @@ def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
 def test_another_repositorys_hooks_manifest_is_read_tolerantly(monkeypatch) -> None:
     """Each infra2 read of an App's hooks manifest passes `strict=False` (infra2-sdk#413).
 
-    The App writes the manifest against its own SDK version; from infra2-sdk 4.17 the
+    The App writes the manifest against its own SDK version; since S3 of that issue the
     SDK reads strictly by default.
     """
     from infra2_sdk.delivery import RuntimeHooksManifest
