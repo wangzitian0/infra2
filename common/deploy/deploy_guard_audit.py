@@ -415,6 +415,77 @@ def record_check(
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
 
 
+#: A merged check takes the first of these statuses that any segment gave it.
+_MERGE_PRECEDENCE = ("fail", "pass")
+
+
+def merge_reports(reports: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """One report from the reports of the audit segments, keyed by segment label (#2545).
+
+    A check fails when any segment failed it, else passes when any segment passed it, else
+    keeps the status of its first segment. Its summary joins the distinct summaries of the
+    segments with that status, its findings are the union, and ``segments`` keeps the entry
+    of each segment.
+    """
+    entries: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for label, report in reports.items():
+        checks = report.get("checks")
+        for key, entry in (checks if isinstance(checks, Mapping) else {}).items():
+            if isinstance(entry, Mapping):
+                entries.setdefault(str(key), {})[label] = entry
+    merged: dict[str, Any] = {}
+    for key, by_segment in entries.items():
+        statuses = [str(e.get("status") or "") for e in by_segment.values()]
+        status = next(
+            (s for s in _MERGE_PRECEDENCE if s in statuses), statuses[0] or "skipped"
+        )
+        same = [e for e in by_segment.values() if e.get("status") == status]
+        summaries = [str(e.get("summary") or "") for e in same]
+        findings: dict[str, str] = {}
+        for entry in same:
+            if isinstance(entry.get("findings"), Mapping):
+                findings.update({str(k): str(v) for k, v in entry["findings"].items()})
+        merged[key] = {
+            "status": status,
+            "summary": "; ".join(dict.fromkeys(s for s in summaries if s)),
+            "segments": {label: dict(e) for label, e in by_segment.items()},
+        }
+        if findings:
+            merged[key]["findings"] = findings
+    return {"checks": merged}
+
+
+def merge_report_files(directory: Path, *, env: Mapping[str, str] | None = None) -> int:
+    """Merge each segment report under ``directory`` into the report of this job.
+
+    The label of a segment is the directory of its report. No report, or an unreadable
+    one, is a failure: what a segment found did not arrive.
+    """
+    name = Path(DEFAULT_REPORT_PATH).name
+    reports: dict[str, Mapping[str, Any]] = {}
+    unreadable: list[str] = []
+    for path in sorted(Path(directory).rglob(name)):
+        label = path.parent.relative_to(directory).as_posix()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            reports[label] = data
+        else:
+            unreadable.append(label)
+    target = report_path(env)
+    target.write_text(
+        json.dumps(merge_reports(reports), indent=2, sort_keys=True), encoding="utf-8"
+    )
+    print(f"merged {len(reports)} segment report(s) into {target}")
+    if unreadable:
+        print(f"ERROR: unreadable segment report(s): {', '.join(unreadable)}")
+    if not reports and not unreadable:
+        print(f"ERROR: no {name} under {directory}; no segment report arrived.")
+    return 0 if reports and not unreadable else 1
+
+
 def _tee_run(
     argv: Sequence[str], *, env: Mapping[str, str] | None = None
 ) -> tuple[int, str, str]:
@@ -491,6 +562,8 @@ def run_recorded_check(
 
 def cli(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--merge-reports"] and len(args) == 2:
+        return merge_report_files(Path(args[1]))
     if args[:1] == ["--skip-check"] and len(args) >= 2:
         reason = args[2] if len(args) >= 3 else "skipped"
         record_check(args[1], "skipped", reason)

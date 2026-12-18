@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import io
 import json
 import re
@@ -8689,3 +8690,347 @@ def test_service_digests_selects_primary_health_image_repo_for_multi_image_servi
     assert reconcile._service_digests_from_stage_record(rec) == {
         "truealpha/app": llm_digest
     }
+
+
+# --- #2545 slice 6.3: the scheduled audit runs in segments ----------------------------
+
+
+def _audit_cell_manifest(
+    service: str, timeouts: dict[str, int]
+) -> reconcile.RuntimeHooksManifest:
+    """A schema 3 manifest whose checks run in the scheduled_audit cell only."""
+    return reconcile.RuntimeHooksManifest.from_dict(
+        {
+            "schema_version": 3,
+            "service": service,
+            "checks": [
+                {
+                    "id": check_id,
+                    "argv": ["sh", "-c", "echo ok"],
+                    "needs": ["running_service"],
+                    "timeout_seconds": seconds,
+                    "cells": ["scheduled_audit"],
+                }
+                for check_id, seconds in timeouts.items()
+            ],
+        }
+    )
+
+
+def test_pack_audit_checks_keeps_order_and_puts_a_long_check_alone() -> None:
+    pack = reconcile.pack_audit_checks
+    assert reconcile.AUDIT_SEGMENT_SECONDS == 600
+    assert pack([]) == []
+    assert pack([("a", 300), ("b", 300), ("c", 1)]) == [["a", "b"], ["c"]]
+    assert pack([("a", 300), ("b", 200), ("c", 200)]) == [["a", "b"], ["c"]]
+    # A check above the limit is one segment alone, also between two short ones.
+    assert pack([("a", 100), ("long", 1860), ("b", 50), ("c", 60)]) == [
+        ["a"],
+        ["long"],
+        ["b", "c"],
+    ]
+    assert pack([("long", 601)]) == [["long"]]
+    assert pack([("a", 1), ("b", 1)], limit=1) == [["a"], ["b"]]
+
+
+def _fake_audit_sources(
+    monkeypatch: pytest.MonkeyPatch, manifests: dict[str, object]
+) -> list[str]:
+    """Each App's manifest from ``manifests``; an exception there is an unreadable one."""
+    asked: list[str] = []
+
+    def coordinates(service, **_kwargs):
+        return "v1.0.0", SHA, f"https://{service.split('/')[0]}-staging.example.test"
+
+    def fetch(service, source_sha, **_kwargs):
+        asked.append(service)
+        found = manifests[service]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(reconcile, "resolve_app_hook_coordinates", coordinates)
+    monkeypatch.setattr(reconcile, "fetch_hooks_manifest", fetch)
+    return asked
+
+
+def test_plan_scheduled_audit_segments_packs_each_service_in_manifest_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: one segment per pack of checks; an unreadable manifest or an empty cell is one
+    segment with no check list, which runs the whole cell and reports the error."""
+    long_app, broken_app, empty_app = (
+        "truealpha/app",
+        "finance_report/app",
+        "todo_v4_15/app",
+    )
+    asked = _fake_audit_sources(
+        monkeypatch,
+        {
+            long_app: _audit_cell_manifest(
+                long_app,
+                {"a": 300, "b": 200, "c": 200, "slow": 1860, "d": 100, "e": 50},
+            ),
+            broken_app: ValueError("failed to fetch hooks manifest"),
+            # Its one check runs in another cell: the scheduled_audit cell is empty.
+            empty_app: reconcile.RuntimeHooksManifest.from_dict(
+                {
+                    "schema_version": 3,
+                    "service": empty_app,
+                    "checks": [
+                        {
+                            "id": "gate",
+                            "argv": ["sh", "-c", "echo ok"],
+                            "needs": ["running_service"],
+                            "cells": ["staging.post"],
+                        }
+                    ],
+                }
+            ),
+        },
+    )
+    segments = reconcile.plan_scheduled_audit_segments(
+        tmp_path, services=[long_app, broken_app, empty_app]
+    )
+    assert asked == [long_app, broken_app, empty_app]
+    assert segments == [
+        {
+            "service": long_app,
+            "label": f"{long_app} 1",
+            "checks": ["a", "b"],
+            "seconds": 500,
+        },
+        {
+            "service": long_app,
+            "label": f"{long_app} 2",
+            "checks": ["c"],
+            "seconds": 200,
+        },
+        {
+            "service": long_app,
+            "label": f"{long_app} 3",
+            "checks": ["slow"],
+            "seconds": 1860,
+        },
+        {
+            "service": long_app,
+            "label": f"{long_app} 4",
+            "checks": ["d", "e"],
+            "seconds": 150,
+        },
+        {"service": broken_app, "label": f"{broken_app} 1", "checks": [], "seconds": 0},
+        {"service": empty_app, "label": f"{empty_app} 1", "checks": [], "seconds": 0},
+    ]
+    # Every check of the cell is in exactly one segment.
+    planned = [c for s in segments if s["service"] == long_app for c in s["checks"]]
+    assert planned == ["a", "b", "c", "slow", "d", "e"]
+
+
+def test_plan_audit_segments_cli_writes_the_matrix_to_github_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+) -> None:
+    """#2545: `--plan-audit-segments` prints the JSON and writes `segments=<json>` on one
+    line; a plan with no segment fails, so the matrix never runs empty."""
+    service = "truealpha/app"
+    _fake_audit_sources(
+        monkeypatch, {service: _audit_cell_manifest(service, {"a": 30, "b": 30})}
+    )
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    argv = ["--repo-root", str(tmp_path), "--plan-audit-segments"]
+    assert main([*argv, "--sync-service", service]) == 0
+    expected = [
+        {
+            "service": service,
+            "label": f"{service} 1",
+            "checks": ["a", "b"],
+            "seconds": 60,
+        }
+    ]
+    printed = capsys.readouterr().out.strip().splitlines()[-1]
+    assert json.loads(printed) == expected
+    (line,) = output.read_text(encoding="utf-8").splitlines()
+    key, value = line.split("=", 1)
+    assert key == "segments" and json.loads(value) == expected
+
+    monkeypatch.setattr(
+        reconcile, "plan_scheduled_audit_segments", lambda *_a, **_k: []
+    )
+    assert main(argv) == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        ["--sync-service", "truealpha/app", "--sync-service", "finance_report/app"],
+    ],
+)
+def test_audit_check_needs_exactly_one_sync_service(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str]
+) -> None:
+    called: list[object] = []
+    monkeypatch.setattr(
+        reconcile, "run_scheduled_app_audits", lambda *a, **k: called.append(k) or []
+    )
+    with pytest.raises(SystemExit) as stop:
+        main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--run-scheduled-audit",
+                "--audit-check",
+                "a",
+                *extra,
+            ]
+        )
+    assert stop.value.code == 2
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--audit-check",
+                "a",
+                "--sync-service",
+                "x/app",
+            ]
+        )
+    assert called == []
+
+
+def test_audit_check_reaches_the_scheduled_audit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_audits(_root, **kwargs):
+        seen.update(kwargs)
+        return [{"service": "truealpha/app", "status": "pass", "ok": True}]
+
+    monkeypatch.setattr(reconcile, "run_scheduled_app_audits", fake_audits)
+    monkeypatch.setattr(
+        reconcile, "_emit_scheduled_audit_stage_record", lambda *_a, **_k: None
+    )
+    rc = main(
+        [
+            "--repo-root",
+            str(tmp_path),
+            "--run-scheduled-audit",
+            "--sync-service",
+            "truealpha/app",
+            "--audit-check",
+            "a",
+            "--audit-check",
+            "b",
+        ]
+    )
+    assert rc == 0
+    assert seen["services"] == ["truealpha/app"]
+    assert seen["checks"] == ["a", "b"]
+
+
+def test_a_segment_has_its_own_verdict_cache_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: a segment never reuses the cached pass of another segment or of the cell."""
+    from common.deploy.stage_hooks import HookRunResult
+
+    manifest = _audit_cell_manifest("truealpha/app", {"a": 30, "b": 30})
+    key = functools.partial(
+        reconcile.hook_verdict_key,
+        "truealpha/app",
+        SHA,
+        "scheduled_audit",
+        "staging",
+        manifest,
+    )
+    assert key(checks=("a", "b")) == key(checks=("b", "a"))
+    assert (
+        len({key(), key(checks=("a",)), key(checks=("b",)), key(checks=("a", "b"))})
+        == 4
+    )
+    # No check list keeps the key of the whole cell that a run before segments wrote.
+    assert key() == key(checks=())
+
+    runs: list[object] = []
+
+    def fake_exec(loaded, slot, *, app_url, environment, version_ref, **kwargs):
+        runs.append(kwargs.get("only"))
+        return HookRunResult(
+            service=loaded.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.01,
+        )
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", fake_exec)
+    cache = tmp_path / "verdict-cache.json"
+
+    def run(only):
+        return reconcile._run_hook_slot_with_dedup(
+            manifest,
+            "scheduled_audit",
+            service="truealpha/app",
+            app_url="https://truealpha-staging.example.test",
+            environment="staging",
+            version_ref="v1.0.0",
+            source_sha=SHA,
+            hook_cwd=tmp_path,
+            verdict_cache_path=cache,
+            force_replay=False,
+            heartbeat_seconds=60,
+            only=only,
+        )[1]
+
+    assert run(("a",)).get("skipped_cached") is None
+    assert run(("b",)).get("skipped_cached") is None
+    assert run(("a",))["skipped_cached"] is True
+    assert run(()).get("skipped_cached") is None
+    assert runs == [("a",), ("b",), None]
+
+
+def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: `checks` reaches the hook run of the one service; two services refuse."""
+    from common.deploy.stage_hooks import HookRunResult
+
+    service = "truealpha/app"
+    _fake_audit_sources(
+        monkeypatch, {service: _audit_cell_manifest(service, {"a": 30, "b": 30})}
+    )
+    monkeypatch.delenv("WAIT_FOR_STAGING_READY", raising=False)
+    monkeypatch.setattr(
+        reconcile, "resolve_app_hook_cwd", lambda *_a, **_kw: (tmp_path, None)
+    )
+    seen: list[object] = []
+
+    def fake_exec(loaded, slot, *, app_url, environment, version_ref, **kwargs):
+        seen.append((loaded.service, slot, kwargs.get("only")))
+        return HookRunResult(
+            service=loaded.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.01,
+        )
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", fake_exec)
+    results = reconcile.run_scheduled_app_audits(
+        tmp_path, services=[service], checks=("b",), force_replay=True
+    )
+    assert [r["status"] for r in results] == ["pass"]
+    assert seen == [(service, "scheduled_audit", ("b",))]
+
+    with pytest.raises(ValueError, match="exactly one service"):
+        reconcile.run_scheduled_app_audits(
+            tmp_path, services=[service, "finance_report/app"], checks=("b",)
+        )

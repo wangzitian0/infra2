@@ -121,7 +121,7 @@ def test_workflow_runs_daily_and_can_be_dispatched() -> None:
     ]
     assert ops_writers == [
         "audit",
-        "scheduled-app-audit",
+        "scheduled-app-audit-report",  # pages for every audit segment (#2545)
         "preview-leak-check",
         "host-hygiene-schedule",
         "facet-reconcile",

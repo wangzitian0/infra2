@@ -1368,9 +1368,15 @@ def test_a_report_carries_the_current_detail_lines_so_a_worsening_is_visible() -
 # --- the real workflow steps, executed ---------------------------------------------------------
 
 
+#: The workflow job that pages for a dedup job, where the two names differ: the report
+#: job pages once for every segment of the scheduled App audit (#2545).
+PAGING_JOB = {"scheduled-app-audit": "scheduled-app-audit-report"}
+
+
 def _steps(job: str) -> dict[str, dict]:
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    return {step["name"]: step for step in jobs[job]["steps"] if "name" in step}
+    body = jobs[PAGING_JOB.get(job, job)]
+    return {step["name"]: step for step in body["steps"] if "name" in step}
 
 
 def _script(job: str, step: str) -> str:
@@ -1410,7 +1416,7 @@ DEDUPED_JOBS = {
 @pytest.mark.parametrize("job", DEDUPED_JOBS)
 def test_each_deduplicated_job_is_wired_through_page_dedup(job) -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    body = workflow["jobs"][job]
+    body = workflow["jobs"][PAGING_JOB.get(job, job)]
     alert, resolve = DEDUPED_JOBS[job]
     steps = _steps(job)
     names = [step.get("name") for step in body["steps"]]
@@ -1427,8 +1433,23 @@ def test_each_deduplicated_job_is_wired_through_page_dedup(job) -> None:
     assert steps[alert]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert steps[resolve]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     # a failed run pages through the dedup, a green run resolves; neither on a dry run
-    assert steps[alert]["if"] == f"failure() && {dry_run}"
-    assert steps[resolve]["if"] == f"success() && {dry_run}"
+    if job in PAGING_JOB:
+        # The paging job also reads the result of each job that it pages for.
+        needs = body["needs"]
+        assert needs
+        assert steps[alert]["if"] == (
+            "${{ !cancelled() && (failure() || "
+            + " || ".join(f"needs.{n}.result != 'success'" for n in needs)
+            + f") && {dry_run} }}}}"
+        )
+        assert steps[resolve]["if"] == (
+            "${{ success() && "
+            + " && ".join(f"needs.{n}.result == 'success'" for n in needs)
+            + f" && {dry_run} }}}}"
+        )
+    else:
+        assert steps[alert]["if"] == f"failure() && {dry_run}"
+        assert steps[resolve]["if"] == f"success() && {dry_run}"
     assert names.index(alert) < names.index(resolve)
     alert_run = steps[alert]["run"].strip()
     resolve_run = steps[resolve]["run"].strip()

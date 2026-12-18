@@ -66,10 +66,15 @@ def _split_version_prefix(detail: str) -> tuple[str, str]:
 
 
 def _hook_items_from_stage_record(record: StageRecord) -> list[dict[str, Any]]:
+    return _hook_items_from_checks(record.checks)
+
+
+def _hook_items_from_checks(checks: Sequence[Any]) -> list[dict[str, Any]]:
+    """One item per service from the checks of one or more scheduled-audit records."""
     grouped: dict[str, list[dict[str, Any]]] = {}
     versions: dict[str, str] = {}
     items: list[dict[str, Any]] = []
-    for chk in record.checks:
+    for chk in checks:
         if ":" not in chk.name:
             items.append(
                 {
@@ -141,6 +146,12 @@ def _load_hook_results(
     *,
     hook_result_path: Path | None = None,
 ) -> list[dict[str, Any]] | None:
+    """The hook items of every scheduled-audit post record under the record directory.
+
+    Each audit segment writes one record, and the report job downloads each into its own
+    directory (#2545), so the search is recursive. One unreadable record makes the whole
+    result unknown (None): a page of its service must not resolve on a partial view.
+    """
     current = os.environ if env is None else env
     base = (
         hook_result_path
@@ -148,22 +159,24 @@ def _load_hook_results(
         else Path(current.get("STAGE_RECORD_DIR") or RECORD_DIR)
     )
     if base.is_dir():
-        candidates = sorted(base.glob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
-        if not candidates:
+        targets = sorted(base.rglob(f"stage-{SCHEDULED_AUDIT_ENV}-post-*.json"))
+        if not targets:
             return None
-        target = candidates[-1]
     elif base.is_file():
-        target = base
+        targets = [base]
     else:
         return None
-    try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-        record = StageRecord.from_dict(raw)
-    except (OSError, ValueError):
-        return None
-    if record.env != SCHEDULED_AUDIT_ENV:
-        return None
-    return _hook_items_from_stage_record(record)
+    checks: list[Any] = []
+    for target in targets:
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            record = StageRecord.from_dict(raw)
+        except (OSError, ValueError):
+            return None
+        if record.env != SCHEDULED_AUDIT_ENV:
+            return None
+        checks.extend(record.checks)
+    return _hook_items_from_checks(checks)
 
 
 def app_hook_pair(item: Mapping[str, Any]) -> tuple[str, str]:

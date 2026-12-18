@@ -121,6 +121,7 @@ from common.deploy.stage_hooks import (  # noqa: F401
     STAGE_HOOK_PLANS,
     HookRunResult,
     StageHookPlan,
+    cell_checks,
     stage_hook_plan,
 )
 from common.deploy.git_refs import (
@@ -1384,21 +1385,29 @@ def hook_verdict_key(
     slot: str,
     environment: str,
     manifest: RuntimeHooksManifest | Mapping[str, object],
+    *,
+    checks: Collection[str] = (),
 ) -> str:
-    """Return the deterministic SHA-256 verdict key for S4.1/S4.2 dedup (#1602)."""
+    """Return the deterministic SHA-256 verdict key for S4.1/S4.2 dedup (#1602).
+
+    ``checks`` names the subset of the cell that ran (one audit segment, #2545): a segment
+    never reuses the cached pass of another segment or of the whole cell.
+    """
     manifest_dict = (
         manifest.to_dict() if hasattr(manifest, "to_dict") else dict(manifest)
     )
     manifest_hash = hashlib.sha256(
         json.dumps(manifest_dict, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    payload = {
+    payload: dict[str, object] = {
         "service": service,
         "source_sha": source_sha,
         "slot": slot,
         "environment": environment,
         "manifest_hash": manifest_hash,
     }
+    if checks:
+        payload["checks"] = sorted(set(checks))
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -1582,12 +1591,14 @@ def _run_hook_slot_with_dedup(
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
     line: str = "",
+    only: Collection[str] = (),
     **kwargs: object,
 ) -> tuple[HookRunResult, dict[str, object]]:
     """Run one hook slot of ``service``, or reuse its cached pass.
 
     ``line`` is the SDK version of a Canary line (#2239): each line has its own cache key
-    and its own check name, and its rows get it as ``CANARY_LINE_VERSION``.
+    and its own check name, and its rows get it as ``CANARY_LINE_VERSION``. ``only`` runs
+    those checks of the cell (one audit segment, #2545) and joins the cache key.
     """
     if line:
         ambient = kwargs.get("ambient_env")
@@ -1595,12 +1606,15 @@ def _run_hook_slot_with_dedup(
             **(os.environ if ambient is None else ambient),  # type: ignore[dict-item]
             "CANARY_LINE_VERSION": line,
         }
+    if only:
+        kwargs["only"] = tuple(only)
     key = hook_verdict_key(
         f"{service}#{line}" if line else service,
         source_sha,
         slot,
         environment,
         manifest,
+        checks=only,
     )
     cache_path = _resolve_verdict_cache_path(verdict_cache_path)
     effective_force = _should_force_hook_replay(force_replay)
@@ -1948,6 +1962,147 @@ def _has_origin_main(
     return checked.returncode == 0
 
 
+def _scheduled_audit_services(
+    repo_root: Path, services: Sequence[str] | None
+) -> tuple[dict[str, str], list[str]]:
+    """``(local manifests, services)`` of the scheduled audit: ``services``, else each App and
+    each local service with a hooks manifest."""
+    local_manifests = _discover_local_service_hook_manifests(repo_root)
+    default_services = sorted(set(APP_SOURCES.keys()) | set(local_manifests.keys()))
+    target_services = (
+        [str(s) for s in services if str(s)] if services else default_services
+    )
+    return local_manifests, target_services
+
+
+def _scheduled_audit_manifest(
+    service: str,
+    *,
+    repo_root: Path,
+    local_manifests: Mapping[str, str],
+    pinned_tags: Mapping[str, str],
+    target_env: str,
+    domain: str,
+    manifest_fetcher: Callable[[str], bytes] | None,
+    runner: Callable[..., subprocess.CompletedProcess],
+) -> tuple[RuntimeHooksManifest, str, str, str, Path | None]:
+    """``(manifest, version_ref, source_sha, app_url, local_dir)`` of one audited service.
+
+    A local service reads its manifest from this checkout, and ``local_dir`` is its hook
+    cwd. An App reads it at its pinned release, and ``local_dir`` is None.
+    """
+    rel_local = local_manifests.get(service) or LOCAL_SERVICE_HOOK_MANIFESTS.get(
+        service
+    )
+    if service not in APP_SOURCES and rel_local:
+        local_path = Path(repo_root) / rel_local
+        if not local_path.is_file():
+            local_path = REPO_ROOT / rel_local
+        return (
+            load_hooks_manifest(local_path),
+            "main",
+            "local",
+            _local_service_app_url(service, target_env, domain),
+            local_path.parent,
+        )
+    if not APP_SOURCES.get(service):
+        raise ValueError(f"unknown app service {service!r}")
+    version_ref, source_sha, app_url = resolve_app_hook_coordinates(
+        service,
+        repo_root=repo_root,
+        after=pinned_tags.get(service, ""),
+        target_env=target_env,
+        domain=domain,
+        runner=runner,
+    )
+    manifest = fetch_hooks_manifest(
+        service,
+        source_sha,
+        manifest_fetcher=manifest_fetcher,
+    )
+    return manifest, version_ref, source_sha, app_url, None
+
+
+#: The most declared check time of one segment of the scheduled audit (#2545).
+AUDIT_SEGMENT_SECONDS = 600
+
+
+def pack_audit_checks(
+    rows: Sequence[tuple[str, int]], limit: int = AUDIT_SEGMENT_SECONDS
+) -> list[list[str]]:
+    """Pack ``(check id, timeout seconds)`` rows, in order, into segments whose timeouts sum
+    to at most ``limit``. A check above ``limit`` is one segment alone."""
+    segments: list[list[str]] = []
+    current: list[str] = []
+    total = 0
+    for check_id, seconds in rows:
+        if current and total + seconds > limit:
+            segments.append(current)
+            current, total = [], 0
+        current.append(check_id)
+        total += seconds
+        if total > limit:
+            segments.append(current)
+            current, total = [], 0
+    if current:
+        segments.append(current)
+    return segments
+
+
+def plan_scheduled_audit_segments(
+    repo_root: Path = REPO_ROOT,
+    *,
+    target_env: str = "staging",
+    domain: str = "zitian.party",
+    services: Sequence[str] | None = None,
+    manifest_fetcher: Callable[[str], bytes] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    limit: int = AUDIT_SEGMENT_SECONDS,
+) -> list[dict[str, object]]:
+    """The segments of the scheduled audit, one matrix job each (#2545).
+
+    Each service of ``run_scheduled_app_audits`` gives the checks of its ``scheduled_audit``
+    cell, in manifest order, packed by ``pack_audit_checks``. A service whose manifest
+    cannot be read, or whose cell is empty, is one segment with no check list: it runs the
+    whole cell and reports the error.
+    """
+    slot = "scheduled_audit"
+    local_manifests, target_services = _scheduled_audit_services(repo_root, services)
+    pinned_tags = load_app_release_tags(repo_root, runner=runner)
+    segments: list[dict[str, object]] = []
+    for service in target_services:
+        rows: list[tuple[str, int]] = []
+        try:
+            manifest = _scheduled_audit_manifest(
+                service,
+                repo_root=repo_root,
+                local_manifests=local_manifests,
+                pinned_tags=pinned_tags,
+                target_env=target_env,
+                domain=domain,
+                manifest_fetcher=manifest_fetcher,
+                runner=runner,
+            )[0]
+            rows = [(c.id, c.timeout_seconds) for c in cell_checks(manifest, slot)]
+        except Exception as exc:  # noqa: BLE001 - its whole-cell segment reports the error
+            print(
+                f"::warning::{service}: no check list ({type(exc).__name__}: {exc}); "
+                "one segment runs the whole cell",
+                file=sys.stderr,
+            )
+        seconds = dict(rows)
+        for index, checks in enumerate(pack_audit_checks(rows, limit) or [[]], 1):
+            segments.append(
+                {
+                    "service": service,
+                    "label": f"{service} {index}",
+                    "checks": checks,
+                    "seconds": sum(seconds[c] for c in checks),
+                }
+            )
+    return segments
+
+
 def run_scheduled_app_audits(
     repo_root: Path = REPO_ROOT,
     *,
@@ -1963,16 +2118,21 @@ def run_scheduled_app_audits(
     force_replay: bool | None = None,
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
     artifacts_dir: Path | None = None,
+    checks: Collection[str] = (),
 ) -> list[dict[str, object]]:
-    """Execute a scheduled runtime hook slot across registered Apps and local services (#1493, #1521)."""
+    """Execute a scheduled runtime hook slot across registered Apps and local services (#1493, #1521).
+
+    ``checks`` runs those checks of the one service in ``services``: one segment of
+    ``plan_scheduled_audit_segments`` (#2545).
+    """
     if slot not in HOOK_SLOTS:
         raise ValueError(f"unknown hook slot {slot!r}; allowed: {list(HOOK_SLOTS)}")
     effective_domain = base_domain.strip() or domain
-    local_manifests = _discover_local_service_hook_manifests(repo_root)
-    default_services = sorted(set(APP_SOURCES.keys()) | set(local_manifests.keys()))
-    target_services = (
-        [str(s) for s in services if str(s)] if services else default_services
-    )
+    local_manifests, target_services = _scheduled_audit_services(repo_root, services)
+    if checks and len(target_services) != 1:
+        raise ValueError(
+            f"checks {sorted(checks)} need exactly one service, got {target_services}"
+        )
     effective_ambient: dict[str, str] = dict(os.environ)
     if env_overrides:
         for k, v in env_overrides.items():
@@ -2038,39 +2198,22 @@ def run_scheduled_app_audits(
             )
             results.append(entry)
             continue
-        rel_local = local_manifests.get(service) or LOCAL_SERVICE_HOOK_MANIFESTS.get(
-            service
-        )
         tmp_checkout = None
         try:
-            if service not in APP_SOURCES and rel_local:
-                local_path = Path(repo_root) / rel_local
-                if not local_path.is_file():
-                    local_path = REPO_ROOT / rel_local
-                manifest = load_hooks_manifest(local_path)
-                # A slot is never skipped: an empty cell runs and fails (run_cell, #1849).
-                version_ref = "main"
-                source_sha = "local"
-                app_url = _local_service_app_url(service, target_env, effective_domain)
-                hook_cwd = local_path.parent
-            else:
-                repo_slug = APP_SOURCES.get(service)
-                if not repo_slug:
-                    raise ValueError(f"unknown app service {service!r}")
-                version_ref, source_sha, app_url = resolve_app_hook_coordinates(
+            # A slot is never skipped: an empty cell runs and fails (run_cell, #1849).
+            manifest, version_ref, source_sha, app_url, hook_cwd = (
+                _scheduled_audit_manifest(
                     service,
                     repo_root=repo_root,
-                    after=pinned_tags.get(service, ""),
+                    local_manifests=local_manifests,
+                    pinned_tags=pinned_tags,
                     target_env=target_env,
                     domain=effective_domain,
+                    manifest_fetcher=manifest_fetcher,
                     runner=runner,
                 )
-                manifest = fetch_hooks_manifest(
-                    service,
-                    source_sha,
-                    manifest_fetcher=manifest_fetcher,
-                )
-                # A slot is never skipped: an empty cell runs and fails (run_cell, #1849).
+            )
+            if hook_cwd is None:
                 hook_cwd, tmp_checkout = resolve_app_hook_cwd(
                     service,
                     source_sha,
@@ -2090,6 +2233,7 @@ def run_scheduled_app_audits(
                 verdict_cache_path=verdict_cache_path,
                 force_replay=force_replay,
                 heartbeat_seconds=heartbeat_seconds,
+                only=checks,
                 cwd=hook_cwd,
                 ambient_env=effective_ambient,
                 runner=runner,
@@ -5339,6 +5483,24 @@ def main(argv: list[str] | None = None) -> int:
         help="limit --run-scheduled-audit or --audit-app-hooks to specific App service(s) (repeatable)",
     )
     parser.add_argument(
+        "--audit-check",
+        action="append",
+        default=[],
+        metavar="CHECK_ID",
+        help=(
+            "with --run-scheduled-audit and one --sync-service, run only this check of the "
+            "scheduled_audit cell: one audit segment (repeatable, #2545)"
+        ),
+    )
+    parser.add_argument(
+        "--plan-audit-segments",
+        action="store_true",
+        help=(
+            "print the segments of the scheduled audit as JSON and write segments=<json> "
+            "to $GITHUB_OUTPUT (#2545)"
+        ),
+    )
+    parser.add_argument(
         "--audit-app-hooks",
         action="store_true",
         help="validate 5-slot schema v3 runtime-hooks.manifest.json contracts for registered Apps (#1608)",
@@ -5372,10 +5534,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.target_env == "preview" and not args.run_hook_slot:
         raise SystemExit("::error::--env preview requires --run-hook-slot")
+    if args.audit_check and (
+        not args.run_scheduled_audit or len(args.sync_service) != 1
+    ):
+        parser.error(
+            "--audit-check needs --run-scheduled-audit and exactly one --sync-service"
+        )
     promote_prod = bool(args.promote_prod or args.target_env in ("prod", "production"))
     target_env = "prod" if promote_prod else "staging"
 
     repo_root = Path(args.repo_root).resolve()
+    if args.plan_audit_segments:
+        segments = plan_scheduled_audit_segments(
+            repo_root,
+            target_env=target_env,
+            domain=args.domain,
+            services=args.sync_service or None,
+        )
+        text = json.dumps(segments, separators=(",", ":"))
+        print(text)
+        if github_output := os.environ.get("GITHUB_OUTPUT"):
+            with open(github_output, "a", encoding="utf-8") as handle:
+                handle.write(f"segments={text}\n")
+        if not segments:
+            print("::error::the scheduled audit has no service to run", file=sys.stderr)
+            return 1
+        return 0
     if args.run_scheduled_audit:
         started_at = utc_now()
         hook_results = run_scheduled_app_audits(
@@ -5385,6 +5569,7 @@ def main(argv: list[str] | None = None) -> int:
             base_domain=args.domain,
             services=args.sync_service or None,
             artifacts_dir=Path(args.artifacts_dir) if args.artifacts_dir else None,
+            checks=args.audit_check,
         )
         out_payload = {"scheduled_audit_results": hook_results}
         print(json.dumps(out_payload, sort_keys=True))

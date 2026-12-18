@@ -775,6 +775,11 @@ def test_every_ungated_job_declares_secret_limits() -> None:
         ("ops-checks.yml", "audit", "TA_PASSWORD"),
         ("ops-checks.yml", "audit", "INFRA2_WATCHDOG_SSH_PRIVATE_KEY"),
         ("ops-checks.yml", "scheduled-app-audit", "IAC_WEBHOOK_SECRET"),
+        # #2545: a segment reads the test-account secrets only; the report job pages.
+        ("ops-checks.yml", "scheduled-app-audit", "INFRA2_WATCHDOG_SSH_PRIVATE_KEY"),
+        ("ops-checks.yml", "scheduled-app-audit", "INFRA2_REPORTS_FEISHU_APP_SECRET"),
+        ("ops-checks.yml", "scheduled-app-audit-report", "TA_PASSWORD"),
+        ("ops-checks.yml", "scheduled-app-audit-report", "IAC_WEBHOOK_SECRET"),
         ("watchdog.yml", "watchdog", "SIGNOZ_API_KEY"),
         ("watchdog.yml", "digest", "DOKPLOY_API_KEY"),
         ("ops-checks.yml", "preview-leak-check", "INFRA2_WATCHDOG_SSH_PRIVATE_KEY"),

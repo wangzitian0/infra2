@@ -162,6 +162,11 @@ def _excluded_override(check: CheckRow, cell_id: str) -> Any:
     return None if isinstance(check.cells, tuple) else check.cells.remove.get(cell_id)
 
 
+def cell_checks(manifest: RuntimeHooksManifest, cell_id: str) -> list[CheckRow]:
+    """The checks of ``manifest`` that run in ``cell_id``, in manifest order."""
+    return [c for c in manifest.checks if cell_id in c.resolve_cells()]
+
+
 def run_cell(
     manifest: RuntimeHooksManifest,
     stage_or_cell: str,
@@ -191,7 +196,7 @@ def run_cell(
     if "running_service" in p.capabilities and (not app_url or not app_url.strip()):
         raise ValueError("app_url must be a non-empty string")
     url, start = app_url.strip(), time.monotonic()
-    active = [c for c in manifest.checks if cid in c.resolve_cells()]
+    active = cell_checks(manifest, cid)
     if only:
         if unknown := sorted(set(only) - {c.id for c in active}):
             raise ValueError(
@@ -320,6 +325,7 @@ __all__ = [
     "STAGE_HOOK_PLANS",
     "StageHookPlan",
     "build_hook_env",
+    "cell_checks",
     "load",
     "load_hooks_manifest",
     "parse_hooks_manifest",
