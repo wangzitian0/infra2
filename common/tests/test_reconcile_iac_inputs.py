@@ -9696,3 +9696,251 @@ def test_a_served_release_equal_to_the_pin_audits_as_before(
     assert seen["ran"] == ["v0.3.64"]
     assert seen["env_audit"] == [{service: "v0.3.64"}]
     assert seen["manifests"] == ["4" * 40, "4" * 40]
+
+
+def _provisioned_client(composes):
+    from common.tests.fakes import FakeDokployProjects
+
+    return FakeDokployProjects(composes)
+
+
+def _app_cmds(*services: str) -> list[reconcile.DeployCommand]:
+    return [reconcile.DeployCommand(s, "staging", ["deploy", s]) for s in services]
+
+
+def test_app_provisioned_stops_before_the_first_unit_for_an_app_with_no_compose(
+    monkeypatch,
+) -> None:
+    """2026-12-18, v4.10.46: `todo_v4_17/app` had no compose in Staging; the train deployed the
+    units before it and then stopped with `Dokploy has 0 composes`. Read before the first unit,
+    the stop names the command and keeps the tag."""
+    from common.deploy.steps import app_rollout
+
+    monkeypatch.setattr(
+        app_rollout, "assert_approle_creds_present", lambda *_a, **_k: None
+    )
+    client = _provisioned_client(
+        {("todo_v4_16", "staging"): [("app", "id-16")]}  # todo_v4_17 has no compose
+    )
+    cmds = _app_cmds("platform/signoz", "todo_v4_16/app", "todo_v4_17/app")
+    with pytest.raises(SystemExit) as raised:
+        reconcile.check_apps_provisioned("staging", cmds, client=client)
+    message = str(raised.value)
+    assert "environment not ready, not a fault of this release" in message
+    assert "todo_v4_17/app has no compose in staging" in message
+    assert (
+        "`DEPLOY_ENV=staging invoke vault.setup-approle --project=todo_v4_17 --service=app`"
+        in message
+    )
+    assert "todo_v4_16" not in message and "the tag is kept" in message
+
+
+def test_app_provisioned_stops_for_a_compose_with_no_approle_credentials(
+    monkeypatch,
+) -> None:
+    from common.deploy.steps import app_rollout
+
+    def missing(service, _client, compose_id):
+        raise ValueError(f"{service}: VAULT_ROLE_ID is missing ({compose_id})")
+
+    monkeypatch.setattr(app_rollout, "assert_approle_creds_present", missing)
+    client = _provisioned_client({("todo_v4_17", "staging"): [("app", "id-17")]})
+    with pytest.raises(SystemExit) as raised:
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("todo_v4_17/app"), client=client
+        )
+    assert "todo_v4_17/app has no Vault AppRole credentials in staging" in str(
+        raised.value
+    )
+
+
+def test_app_provisioned_names_what_it_read_and_skips_non_app_units(
+    monkeypatch,
+) -> None:
+    """A green record names the Apps it read (GREEN-WHILE-EMPTY); a deploy with no App unit says so."""
+    from common.deploy.steps import app_rollout
+
+    monkeypatch.setattr(
+        app_rollout, "assert_approle_creds_present", lambda *_a, **_k: None
+    )
+    client = _provisioned_client({("todo_v4_17", "staging"): [("app", "id-17")]})
+    assert (
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("platform/signoz", "todo_v4_17/app"), client=client
+        )
+        == "todo_v4_17/app: compose and AppRole credentials"
+    )
+    assert (
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("platform/signoz"), client=client
+        )
+        == "no App unit in this deploy"
+    )
+
+
+def test_app_provisioned_does_not_stop_on_a_failed_dokploy_read() -> None:
+    """A failed read is no proof of a missing compose: the record says so and the rollout decides."""
+
+    class Down:
+        def list_projects(self):
+            raise RuntimeError("Dokploy API request failed: 502")
+
+    detail = reconcile.check_apps_provisioned(
+        "staging", _app_cmds("todo_v4_17/app"), client=Down()
+    )
+    assert detail.startswith("not read: Dokploy lookup failed (RuntimeError)")
+
+
+def test_app_provisioned_is_an_environment_check_of_the_board() -> None:
+    from common.delivery.board import ENVIRONMENT_CHECKS
+
+    assert "app_provisioned" in ENVIRONMENT_CHECKS
+
+
+def test_app_provisioned_stops_run_operation_before_any_deploy_unit(
+    monkeypatch, tmp_path
+) -> None:
+    """The stop is in `operation`, before the first unit: no unit deploys and the record names the
+    red check, which the board counts as the environment (v4.10.46, 2026-12-18)."""
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_k: {"errors": []})
+    monkeypatch.setattr(
+        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_k: "4.16.8"
+    )
+    monkeypatch.setattr(
+        reconcile, "deployed_canary_lines", lambda *_a, **_k: canary_lines()
+    )
+
+    def no_compose(*_a, **_k):
+        raise SystemExit(
+            "::error::environment not ready, not a fault of this release: "
+            "todo_v4_17/app has no compose in staging"
+        )
+
+    monkeypatch.setattr(reconcile, "check_apps_provisioned", no_compose)
+    deployed: list[str] = []
+    monkeypatch.setattr(
+        reconcile,
+        "run_deploy_commands",
+        lambda cmds, **_kw: deployed.extend(c.service for c in cmds) or [],
+    )
+    cmd = reconcile.DeployCommand(
+        service="todo_v4_17/app", deploy_type="staging", argv=["true"]
+    )
+    train = reconcile.TrainPlan(
+        plan=build_plan([]),
+        commands=[cmd],
+        applied=[cmd],
+        slots="smoke",
+        before="v3.1.22",
+    )
+    stage = reconcile.StageRun(
+        env=reconcile.stage_hook_plan("staging").stage_id,
+        subject="tag:v3.1.23",
+        dry_run=False,
+        units=["app:todo_v4_17/app"],
+    )
+    args = argparse.Namespace(
+        after="v3.1.23", domain="zitian.party", dry_run=False, output_json=""
+    )
+    with pytest.raises(SystemExit):
+        reconcile.run_operation(
+            args, ROOT, stage, train, promote_prod=False, target_env="staging"
+        )
+    assert deployed == []
+    record = json.loads(next((tmp_path / "records").glob("*.json")).read_text())
+    reds = [c["name"] for c in record["checks"] if not c["ok"]]
+    assert reds == ["app_provisioned"]
+
+
+def test_app_provisioned_reads_the_credentials_of_the_compose_it_found(
+    monkeypatch,
+) -> None:
+    """The credential check gets the service and the compose id of the target environment, in
+    production as in staging; two composes of one name stop the run; a comma list is split."""
+    from common.deploy.steps import app_rollout
+
+    seen: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_rollout,
+        "assert_approle_creds_present",
+        lambda service, _client, compose_id: seen.append((service, compose_id)),
+    )
+    client = _provisioned_client(
+        {
+            ("todo_v4_16", "production"): [("app", "prod-16")],
+            ("todo_v4_16", "staging"): [("app", "stg-16")],
+            ("todo_v4_17", "staging"): [("app", "stg-17")],
+        }
+    )
+    cmds = [reconcile.DeployCommand("todo_v4_16/app, todo_v4_17/app", "prod", ["x"])]
+    # todo_v4_17 has no production compose: production stops on it, and the read names it.
+    with pytest.raises(SystemExit) as raised:
+        reconcile.check_apps_provisioned("prod", cmds, client=client)
+    assert "todo_v4_17/app has no compose in production" in str(raised.value)
+    assert "DEPLOY_ENV=production" in str(raised.value)
+    assert seen == [("todo_v4_16/app", "prod-16")]
+
+    seen.clear()
+    assert reconcile.check_apps_provisioned("staging", cmds, client=client) == (
+        "todo_v4_16/app: compose and AppRole credentials; "
+        "todo_v4_17/app: compose and AppRole credentials"
+    )
+    assert seen == [("todo_v4_16/app", "stg-16"), ("todo_v4_17/app", "stg-17")]
+
+    twice = _provisioned_client(
+        {("todo_v4_17", "staging"): [("app", "a"), ("app", "b")]}
+    )
+    with pytest.raises(SystemExit) as raised:
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("todo_v4_17/app"), client=twice
+        )
+    assert "2 composes" in str(raised.value) and "the tag is kept" in str(raised.value)
+
+
+def test_app_provisioned_does_not_stop_when_the_env_or_the_client_cannot_be_read(
+    monkeypatch,
+) -> None:
+    """A failed `get_compose_env`, or a missing Dokploy key, is no proof of a missing credential."""
+    from common.deploy import dokploy_client
+    from common.deploy.steps import app_rollout
+
+    def broken(*_a, **_k):
+        raise RuntimeError("Dokploy API request failed: 502")
+
+    monkeypatch.setattr(app_rollout, "assert_approle_creds_present", broken)
+    client = _provisioned_client({("todo_v4_17", "staging"): [("app", "id-17")]})
+    assert (
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("todo_v4_17/app"), client=client
+        )
+        == "todo_v4_17/app: credentials not read (RuntimeError)"
+    )
+
+    def no_key(*_a, **_k):
+        raise ValueError("DOKPLOY_API_KEY is not set")
+
+    monkeypatch.setattr(dokploy_client, "get_dokploy", no_key)
+    detail = reconcile.check_apps_provisioned("staging", _app_cmds("todo_v4_17/app"))
+    assert detail.startswith("not read: Dokploy lookup failed (ValueError)")
+
+
+def test_app_provisioned_does_not_blame_credentials_for_a_compose_that_fails_to_compile(
+    monkeypatch,
+) -> None:
+    """`ComposeSourceError` is a ValueError: it is a fault of the release's compose, not a missing key."""
+    from common.deploy.compose_compile import ComposeSourceError
+    from common.deploy.steps import app_rollout
+
+    def bad(*_a, **_k):
+        raise ComposeSourceError("cannot compile")
+
+    monkeypatch.setattr(app_rollout, "assert_approle_creds_present", bad)
+    client = _provisioned_client({("todo_v4_17", "staging"): [("app", "id-17")]})
+    assert (
+        reconcile.check_apps_provisioned(
+            "staging", _app_cmds("todo_v4_17/app"), client=client
+        )
+        == "todo_v4_17/app: credentials not read (ComposeSourceError)"
+    )

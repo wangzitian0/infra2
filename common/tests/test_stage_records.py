@@ -154,7 +154,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     # `hook_env` needs the secret values, which only the `operation` job holds (#1646)
     lines = canary_lines()
     tail = len(lines) + 1
-    assert [(c.name, c.seconds) for c in loaded["operation"].checks][3:-tail] == [
+    assert [(c.name, c.seconds) for c in loaded["operation"].checks][4:-tail] == [
         ("staging:platform/alerting", 12.5),
         # The fake deploy result names no digest for the image of platform/alerting:
         # its digest check is not evaluated, never absent (#2518).
@@ -162,7 +162,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
         ("platform/alerting:smoke", 3.0),
         ("todo_v4_16/app:smoke", 3.0),
     ]
-    digest = loaded["operation"].checks[4]
+    digest = loaded["operation"].checks[5]
     assert (digest.ok, digest.skipped) == (False, True)
     # Each Canary line gets its own canary_verify check (#2239).
     verify = loaded["operation"].checks[-tail:-1]
@@ -176,6 +176,8 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert loaded["operation"].checks[1].name == "runner_sdk"
     # the Canary lines of the release are read before the first deploy unit (#2239)
     assert loaded["operation"].checks[2].name == "canary_lines"
+    # each App of the deploy has its compose and AppRole credentials before the first unit (#2517)
+    assert loaded["operation"].checks[3].name == "app_provisioned"
     # the changed service and each Canary line run the gate (#2239)
     canaries = sorted(line.service for line in lines)
     assert "todo_v4_16/app" in canaries

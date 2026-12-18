@@ -4439,6 +4439,81 @@ def check_origin_reachable(
     return "; ".join(details)
 
 
+def check_apps_provisioned(target_env: str, commands, *, client=None) -> str:
+    """Raise when an App of ``commands`` has no compose, or no AppRole credentials, in the environment.
+
+    The rollout of an App only finds a compose that exists, and the runner has no right to make an
+    AppRole; a new App row therefore stops its first train per environment after the units before
+    it were deployed (2026-12-18, ``todo_v4_17``). Read before the first unit, the stop names the
+    command and keeps the tag. A Dokploy read that fails is no proof: the record says so, and the
+    rollout stops on the same fact if it holds. Returns what was read, for the record."""
+    from common.deploy.compose_compile import ComposeSourceError
+    from common.deploy.compose_id_drift import check_target
+    from common.deploy.env_config import app_compose_target
+    from common.deploy.steps.app_rollout import assert_approle_creds_present
+
+    env_name = _env_name(target_env)
+    targets = []
+    for service in sorted(
+        {s.strip() for cmd in commands for s in cmd.service.split(",") if s.strip()}
+    ):
+        try:
+            targets.append(app_compose_target(service, env_name))
+        except ValueError:
+            continue  # not the App service of a row
+    if not targets:
+        return "no App unit in this deploy"
+    try:
+        if client is None:
+            from common.deploy.dokploy_client import get_dokploy
+
+            client = get_dokploy()
+        projects = list(client.list_projects())
+    except Exception as exc:  # noqa: BLE001 — a failed read is not proof of a missing compose
+        return f"not read: Dokploy lookup failed ({type(exc).__name__}); the rollout decides"
+    stops, read = [], []
+    for target in targets:
+        row = check_target(client, target, projects)
+        command = (
+            f"`DEPLOY_ENV={env_name} invoke vault.setup-approle "
+            f"--project={target.project_name} --service=app`"
+        )
+        if row.verdict == "missing":
+            stops.append(
+                f"{target.service} has no compose in {env_name}: run {command}"
+            )
+        elif row.verdict == "DRIFT":
+            stops.append(f"{target.service}: {row.note}")
+        elif row.verdict == "ok":
+            try:
+                assert_approle_creds_present(
+                    target.service, client, row.live_compose_id or ""
+                )
+            except ComposeSourceError as exc:
+                read.append(
+                    f"{target.service}: credentials not read ({type(exc).__name__})"
+                )
+            except ValueError:
+                stops.append(
+                    f"{target.service} has no Vault AppRole credentials in {env_name}: run {command}"
+                )
+            except Exception as exc:  # noqa: BLE001 — an unread env is no proof of a missing key
+                read.append(
+                    f"{target.service}: credentials not read ({type(exc).__name__})"
+                )
+            else:
+                read.append(f"{target.service}: compose and AppRole credentials")
+        else:
+            read.append(f"{target.service}: not read ({row.note[:80]})")
+    if stops:
+        raise SystemExit(
+            "::error::environment not ready, not a fault of this release: "
+            + "; ".join(stops)
+            + ". Fix it, then re-run the failed jobs of this run: the tag is kept."
+        )
+    return "; ".join(read)
+
+
 def check_public_ingress(
     target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
 ) -> str:
@@ -5139,6 +5214,12 @@ def run_operation(
                     raise SystemExit(
                         f"::error::cannot read the Canary lines of {args.after}: {exc}"
                     ) from exc
+            # Before any deploy unit: each App of the deploy has its compose and its AppRole
+            # credentials. A new App row has neither until `invoke vault.setup-approle` ran once
+            # (#2517 G14); the stop names that command and keeps the tag.
+            if train.applied:
+                with timed_check(checks, "app_provisioned") as note:
+                    note["detail"] = check_apps_provisioned(target_env, train.applied)
         except BaseException:
             op_pre_payload = _alert_payload(
                 args, "operation", promote_prod=promote_prod, failed_checks=checks

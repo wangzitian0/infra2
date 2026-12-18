@@ -188,6 +188,12 @@ def _no_live_public_path_checks(request, monkeypatch):
             "check_origin_reachable",
             lambda *_a, **_k: "origin check stubbed in unit tests",
         )
+    if "app_provisioned" not in names:
+        monkeypatch.setattr(
+            reconcile,
+            "check_apps_provisioned",
+            lambda *_a, **_k: "app provisioning check stubbed in unit tests",
+        )
     if "public_ingress" not in names:
         monkeypatch.setattr(
             reconcile,

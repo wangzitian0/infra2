@@ -293,7 +293,7 @@ def test_the_failed_runs_with_no_record_are_counted_for_each_workflow() -> None:
     assert board.no_record_failed == {"deploy.yml": 2, "reconcile-iac-inputs.yml": 1}
     assert db.render(board)[1] == (
         "not counted: 1 cancelled, 0 runs of one phase, 0 stopped by the environment "
-        "(host_admission, origin_reachable), 4 with no stage record "
+        "(app_provisioned, host_admission, origin_reachable), 4 with no stage record "
         "(failed with none: deploy.yml 2, reconcile-iac-inputs.yml 1)"
     )
 
@@ -964,7 +964,7 @@ def test_an_attempt_stopped_by_the_environment_is_no_red_of_the_release() -> Non
     assert (stage.runs, stage.passed) == (1, 1)
     assert board.environment == 2
     assert (
-        "2 stopped by the environment (host_admission, origin_reachable)"
+        "2 stopped by the environment (app_provisioned, host_admission, origin_reachable)"
         in db.render(board)[1]
     )
 
