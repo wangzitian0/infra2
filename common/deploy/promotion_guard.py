@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from common.core._sdk_wire import sdk_version_from_lock_text
-from common.core.constants import APP_HEALTH_PATH, APP_HEALTHY_STATUS, APP_SOURCES
+from common.core.constants import APP_HEALTH_PATH, APP_SOURCES
 from common.deploy.canary_lines import (
     APP_SDK_RANGE,
+    canary_health_problem,
     canary_lines,
     in_app_sdk_range,
     read_sdk_pin_verdicts,
@@ -233,25 +234,10 @@ def _check_prod_canary_url(
         raise SystemExit(
             f"::error::upstream_post refused: live prod canary {url} returned invalid JSON ({exc})"
         ) from exc
-    # The body status is the verdict (infra2-sdk#413). A todo from before the SDK health
-    # route (the 4.15 and 4.16 lines) also reports `ok` and `canary.ok`: when a body has
-    # them, they must be true too. Drop this branch when the last such line leaves the
-    # App table.
-    canary = body.get("canary") if isinstance(body, dict) else None
-    legacy_unhealthy = isinstance(body, dict) and (
-        ("ok" in body and body.get("ok") is not True)
-        or (
-            "canary" in body
-            and (not isinstance(canary, dict) or canary.get("ok") is not True)
-        )
-    )
-    if (
-        not isinstance(body, dict)
-        or body.get("status") != APP_HEALTHY_STATUS
-        or legacy_unhealthy
-    ):
+    if problem := canary_health_problem(body):
         raise SystemExit(
-            f"::error::upstream_post refused: live prod canary {url} unhealthy ({body!r})"
+            f"::error::upstream_post refused: live prod canary {url} unhealthy: "
+            f"{problem} ({body!r})"
         )
 
 

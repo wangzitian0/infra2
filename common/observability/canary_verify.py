@@ -1332,11 +1332,9 @@ def verify_canary(
         with urllib.request.urlopen(req, timeout=5) as resp:
             if resp.status == 200:
                 health_data = json.loads(resp.read().decode())
-                body_status = health_data.get("status")
-                if health_data.get("ok") is not True:
-                    health_reason = f"ok={health_data.get('ok')!r}"
-                elif body_status != APP_HEALTHY_STATUS:
-                    health_reason = f"status={body_status!r}"
+                from common.deploy.canary_lines import canary_health_problem
+
+                health_reason = canary_health_problem(health_data)
                 health_ok = not health_reason
             else:
                 health_reason = f"HTTP {resp.status}"

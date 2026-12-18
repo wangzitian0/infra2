@@ -323,6 +323,41 @@ def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
     assert "0 active checks" in json.dumps(results[0])
 
 
+def test_another_repositorys_hooks_manifest_is_read_tolerantly(monkeypatch) -> None:
+    """Each infra2 read of an App's hooks manifest passes `strict=False` (infra2-sdk#413).
+
+    The App writes the manifest against its own SDK version; from infra2-sdk 4.17 the
+    SDK reads strictly by default.
+    """
+    from infra2_sdk.delivery import RuntimeHooksManifest
+
+    from common.deploy import schema_gate, stage_hooks
+
+    original = RuntimeHooksManifest.from_dict
+    seen: list[object] = []
+
+    def spy(cls, raw, **kwargs):
+        seen.append(kwargs.get("strict", "default"))
+        return original(raw, **kwargs)
+
+    monkeypatch.setattr(RuntimeHooksManifest, "from_dict", classmethod(spy))
+    base = {"service": "todo/app", "inherit": "sdk", "checks": []}
+    stage_hooks.parse_hooks_manifest({**base, "schema_version": 3})
+    stage_hooks.parse_hooks_manifest({**base, "schema_version": 4})
+    schema_gate.schema_check_spec_from_hooks_manifest(
+        {
+            **base,
+            "schema_version": 3,
+            "schema_check": {
+                "image_repository": "ghcr.io/example/app",
+                "sql_migrations_dir": "db/migrations",
+            },
+        },
+        service="todo/app",
+    )
+    assert seen == [False, False, False]
+
+
 def test_parse_hooks_manifest_ignores_retired_v4_15_cells_but_rejects_unknown() -> None:
     """v4.15 app manifests mention retired ci.post/local.post cells; active v4.16 runners ignore them."""
     from common.deploy.app_contract import parse_hooks_manifest

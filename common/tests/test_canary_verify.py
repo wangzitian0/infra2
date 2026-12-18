@@ -1973,6 +1973,17 @@ def test_fallback_order_when_no_version_is_observed(
         ),
         ({"ok": "yes"}, None, "ok='yes'"),
         ({"ok": True, "status": "degraded"}, None, "status='degraded'"),
+        # The SDK health body (a todo after infra2-sdk#413 S5) has no `ok`.
+        (
+            {"status": "degraded", "checks": {"redis": {"ok": False}}},
+            None,
+            "status='degraded'",
+        ),
+        (
+            {"status": "healthy", "checks": {"redis": {"ok": False}}},
+            None,
+            "checks not ok: redis",
+        ),
         (
             {"ok": True, "version": "v1.2.3", "git_sha": "oldsha99"},
             None,

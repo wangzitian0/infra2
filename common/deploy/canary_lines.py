@@ -30,12 +30,48 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from common.core.constants import APP_HEALTHY_STATUS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Lower bound: the oldest SDK an app runs in staging or production (4.9.0).
 # Upper bound: the next major after 4.x.
 APP_SDK_RANGE: tuple[str, str] = ("4.9.0", "5.0.0")
 _VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
+
+
+def canary_health_problem(body: object) -> str:
+    """Why a Canary's ``/api/health`` body is not healthy, or ``""`` when it is.
+
+    The body ``status`` is the verdict (infra2-sdk#413). A todo from before the SDK
+    health route (the 4.15 and 4.16 lines) also reports ``ok`` and ``canary.ok``: when
+    the body has them they must be true. A body with neither is the SDK health body,
+    whose ``checks`` must name at least one check and each must be ok. Drop the legacy
+    branch when the last such line leaves the App table.
+    """
+    if not isinstance(body, dict):
+        return "body is not a JSON object"
+    legacy = "ok" in body or "canary" in body
+    if "ok" in body and body.get("ok") is not True:
+        return f"ok={body.get('ok')!r}"
+    if "canary" in body:
+        canary = body.get("canary")
+        if not isinstance(canary, dict) or canary.get("ok") is not True:
+            return f"canary={canary!r}"
+    if body.get("status") != APP_HEALTHY_STATUS:
+        return f"status={body.get('status')!r}"
+    if not legacy:
+        checks = body.get("checks")
+        if not isinstance(checks, dict) or not checks:
+            return "no checks"
+        bad = sorted(
+            str(name)
+            for name, check in checks.items()
+            if not (isinstance(check, dict) and check.get("ok") is True)
+        )
+        if bad:
+            return f"checks not ok: {', '.join(bad)}"
+    return ""
 
 
 def version_key(version: str) -> tuple[int, int, int]:
