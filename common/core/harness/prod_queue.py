@@ -266,7 +266,11 @@ def _preview_check_holds_host(job: Mapping[str, Any]) -> bool:
     Its setup counts: a Preview check that the concurrency group of `deploy.yml` held starts
     the moment the one before ends, and a wait that saw the host free in its setup would run
     beside its deploy and gate (#2545)."""
-    if job.get("name") != PREVIEW_JOB_NAME or job.get("status") != "in_progress":
+    # A queued job of a running Preview check waits seconds for a runner, then deploys.
+    if job.get("name") != PREVIEW_JOB_NAME or job.get("status") not in (
+        "in_progress",
+        "queued",
+    ):
         return False
     work = [
         step
@@ -306,7 +310,7 @@ def _find_active_runs(
         )
         if completed.returncode != 0:
             detail = (completed.stderr or "").strip() or f"exit {completed.returncode}"
-            return [], f"gh api {workflow_file} in_progress failed: {detail}"
+            return [], f"gh api {workflow_file} runs failed: {detail}"
         workflow_runs = json.loads(completed.stdout).get("workflow_runs") or ()
     except (
         OSError,

@@ -801,6 +801,8 @@ def _host_runner(
         for workflow, runs in by_workflow.items():
             if f"workflows/{workflow}/runs" in url:
                 value = runs() if callable(runs) else runs
+                if "status=in_progress" in url:  # as GitHub filters the list
+                    value = [run for run in value if run.get("status") == "in_progress"]
                 return SimpleNamespace(
                     returncode=0, stdout=json.dumps({"workflow_runs": value}), stderr=""
                 )
@@ -849,6 +851,8 @@ PREVIEW_RUN = {
             ),
             False,
         ),
+        # A running check whose job still waits for a runner.
+        (_preview_job() | {"status": "queued"}, True),
     ],
 )
 def test_a_preview_check_holds_the_host_once_it_deploys_or_runs_its_gate(
