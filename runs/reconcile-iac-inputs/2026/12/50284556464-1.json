@@ -1,0 +1,257 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-18T11:22:29Z",
+ "head_branch": "v4.10.49",
+ "head_sha": "68d2f89b57f37f36148979d6e958cefc0e557caf",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 33.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 2.0,
+   "seconds": 36.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 29.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 7.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 4.605,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.736,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-17-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-16-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 2.208,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 9.348,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "observability_dry_run",
+      "ok": true,
+      "seconds": 0.054,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-18T11:20:45Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.49",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50284556464",
+    "schema": 1,
+    "started_at": "2026-12-18T11:20:22Z",
+    "subject": "tag:v4.10.49",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "infra:platform/signoz",
+     "app:todo_v4_16/app",
+     "app:todo_v4_17/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\udea8 IaC reconcile FAILED for v4.10.49 (staging soak): hook failed.\n- finance_report/app:post: not evaluated: the operation job failed and its record was not read\n- platform/alerting:post: not evaluated: the operation job failed and its record was not read\n- platform/portal:post: not evaluated: the operation job failed and its record was not read\n- todo_v4_16/app:post: not evaluated: the operation job failed and its record was not read\n- todo_v4_17/app:post: not evaluated: the operation job failed and its record was not read\n- truealpha/app:post: not evaluated: the operation job failed and its record was not read\n- truealpha/data_engine:post: not evaluated: the operation job failed and its record was not read\nRun: https://github.com/wangzitian0/infra2/actions/runs/50284556464",
+    "checks": [
+     {
+      "detail": "env_shared parity ok",
+      "failure_domain": "",
+      "name": "platform/signoz:env_shared_parity",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "finance_report/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "platform/alerting:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "platform/portal:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "truealpha/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the operation job failed and its record was not read",
+      "failure_domain": "",
+      "name": "truealpha/data_engine:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-18T11:21:55Z",
+    "phase": "post",
+    "ref": "refs/tags/v4.10.49",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50284556464",
+    "schema": 1,
+    "started_at": "2026-12-18T11:21:54Z",
+    "subject": "tag:v4.10.49",
+    "uncovered": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "app:todo_v4_16/app",
+     "app:todo_v4_17/app",
+     "app:truealpha/app"
+    ],
+    "units": [
+     "app:finance_report/app",
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "infra:platform/signoz",
+     "app:todo_v4_16/app",
+     "app:todo_v4_17/app",
+     "app:truealpha/app",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-18T11:20:12Z",
+ "run_id": 50284556464,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50284556464/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-18T11:20:12Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.49)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
