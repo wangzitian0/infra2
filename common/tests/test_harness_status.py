@@ -693,7 +693,7 @@ def test_observe_online_computes_train_gate_metrics_and_threshold(
     now_ts = int(now_dt.timestamp())
     # 20 hours ago for silent case
     twenty_hours_ago = str(now_ts - 20 * 3600)
-    # 50 hours ago for >= 48h prompt case
+    # Older than PROD_PROMPT_AGE_HOURS: the age prompt case
     thirty_hours_ago = str(now_ts - 30 * 3600)
 
     for rel in ("repos/finance_report", "repos/truealpha"):
