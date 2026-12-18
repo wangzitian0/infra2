@@ -42,6 +42,8 @@ OPS_CHECKS_AUDIT_STEP_NAME = "Run scheduled App runtime audits (#1493)"
 PREVIEW_WORKFLOW_FILE = "deploy.yml"
 PREVIEW_JOB_NAME = "deploy_v2 preview"
 PREVIEW_WORK_STEP_NAMES = ("Run deploy_v2", "Run the Preview check")
+# The `run-name` of `deploy.yml` for a Preview check: `Preview check <service> <version_ref>`.
+PREVIEW_RUN_TITLE = "Preview check "
 # The check that the operation phase of a Staging train records for the wait of
 # PEER_WAIT_STEP_NAME (`--github-env`). Red: the host stayed busy or the wait could not read
 # the runs, so the release was not judged (#2545).
@@ -283,11 +285,16 @@ def _find_active_runs(
     *,
     exclude_run_id: int | None,
     runner: Runner,
+    queued: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> tuple[list[int], str]:
-    """Active runs of `workflow_file` (not a train run) with a job that `holds` the host."""
-    endpoint = (
-        f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow_file}/runs"
-        "?status=in_progress&per_page=20"
+    """Active runs of `workflow_file` (not a train run) with a job that `holds` the host.
+
+    With ``queued``, a run that waits for its turn (``queued``, ``pending``, ``waiting``,
+    ``requested``) and that ``queued`` names holds the host too: it starts the moment the run
+    before it ends, so a wait must not see the gap between them as a free host.
+    """
+    endpoint = f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow_file}/runs" + (
+        "?per_page=30" if queued else "?status=in_progress&per_page=20"
     )
     try:
         completed = runner(
@@ -315,7 +322,15 @@ def _find_active_runs(
     for raw in workflow_runs:
         if not isinstance(raw, Mapping):
             continue
-        if raw.get("status") != "in_progress":
+        status = raw.get("status")
+        if status != "in_progress":
+            if (
+                queued is not None
+                and status in ("queued", "pending", "waiting", "requested")
+                and queued(raw)
+                and raw.get("id") != exclude_run_id
+            ):
+                active_ids.append(int(raw["id"]))
             continue
         title = str(raw.get("display_title") or "")
         if PROD_TITLE.search(title) or STAGING_ANY_TITLE.search(title):
@@ -379,13 +394,16 @@ def find_active_preview_checks(
     exclude_run_id: int | None = None,
     runner: Runner = subprocess.run,
 ) -> tuple[list[int], str]:
-    """Return active `deploy.yml` run IDs whose Preview check deploys or runs its gate (#2545)."""
+    """Return `deploy.yml` run IDs of a Preview check that runs or waits for its turn (#2545)."""
     return _find_active_runs(
         root,
         PREVIEW_WORKFLOW_FILE,
         _preview_check_holds_host,
         exclude_run_id=exclude_run_id,
         runner=runner,
+        queued=lambda run: str(run.get("display_title") or "").startswith(
+            PREVIEW_RUN_TITLE
+        ),
     )
 
 
@@ -802,6 +820,7 @@ __all__ = [
     "OPS_CHECKS_WORKFLOW_FILE",
     "PEER_WAIT_STEP_NAME",
     "PREVIEW_JOB_NAME",
+    "PREVIEW_RUN_TITLE",
     "PREVIEW_WORKFLOW_FILE",
     "PREVIEW_WORK_STEP_NAMES",
     "PROD_TITLE",

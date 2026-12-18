@@ -337,6 +337,10 @@ def test_wait_for_peer_train_operation_waits_clears_and_times_out(
 
     def runner(argv, **_kwargs):
         url = argv[2]
+        if f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url:
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
+            )
         if "runs?status=in_progress" in url:
             return SimpleNamespace(
                 returncode=0,
@@ -1033,3 +1037,40 @@ def test_the_preview_plan_yields_to_a_train_that_waits_for_the_host() -> None:
     ) == [960]
     # The audit does not count a waiting train: the train waits for the audit (#2428).
     assert not prod_queue._staging_train_active(waiting)
+
+
+def test_a_preview_check_that_waits_for_its_turn_holds_the_host(
+    tmp_path: Path, capsys
+) -> None:
+    """Second review of #2545 slice 6.2: check 2 waits in the `deploy-v2-preview` group while
+    check 1 runs, and starts when it ends; a 15 s poll between them saw a free host."""
+    queued = PREVIEW_RUN | {"id": 971, "status": "queued"}
+    deploy = PREVIEW_RUN | {
+        "id": 972,
+        "status": "queued",
+        "display_title": "Deploy (deploy_v2)",
+    }
+    done = PREVIEW_RUN | {"id": 973, "status": "completed"}
+    runner = _host_runner(previews=[queued, deploy, done])
+    ids, err = prod_queue.find_active_preview_checks(tmp_path, runner=runner)
+    assert (ids, err) == ([971], "")
+    # A queued run has no job to read yet: no jobs call is made for it.
+    assert not any("/jobs" in url for url in runner.calls)  # type: ignore[attr-defined]
+
+    gate = [_preview_job(("Run the Preview check", "in_progress", ""))]
+    polls = iter([[PREVIEW_RUN], [queued], []])
+    runner = _host_runner(previews=lambda: next(polls), jobs={970: gate})
+    clock = [0.0]
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        timeout_seconds=120,
+        poll_seconds=15,
+        runner=runner,
+        sleeper=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    out = capsys.readouterr().out
+    assert "waiting for Preview check run(s): 970" in out
+    assert "waiting for Preview check run(s): 971" in out
