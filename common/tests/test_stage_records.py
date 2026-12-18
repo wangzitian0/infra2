@@ -320,10 +320,38 @@ def test_infra_ci_main_push_writes_one_ci_post_record(tmp_path) -> None:
         "push",
     )
     assert loaded.verdict == "fail"
-    assert {c.name: c.ok for c in loaded.checks} == {
-        **{job: True for job in needs},
-        "lint-python": False,
+    assert {c.name: c.status for c in loaded.checks} == {
+        **{job: "pass" for job in needs},
+        "lint-python": "fail",
+        "validate-compose": "skipped",
     }
+
+
+def test_a_skipped_ci_job_is_not_evaluated_never_a_pass(tmp_path) -> None:
+    """#2519 (R2): a job that GitHub skipped is a check that is not evaluated, not a green one.
+
+    It is never red by itself, so the other green jobs still pass; a record in which no job
+    ran has no evaluated check and does not pass (``detect-changes`` failed or a docs-only push).
+    """
+    needs = {job: "success" for job in sorted(_blocking_infra_ci_jobs())}
+    needs["validate-compose"] = "skipped"
+    record = writer.ci_post_record(_ci_env(needs), tmp_path / "one")
+    by_name = {c.name: c for c in record.checks}
+    skipped = by_name["validate-compose"]
+    assert (skipped.ok, skipped.skipped, skipped.detail, skipped.seconds) == (
+        False,
+        True,
+        "skipped: not evaluated",
+        0.0,
+    )
+    assert all(c.ok and not c.skipped for n, c in by_name.items() if n != skipped.name)
+    assert record.verdict == "pass"
+
+    none_ran = writer.ci_post_record(
+        _ci_env({job: "skipped" for job in needs}), tmp_path / "none"
+    )
+    assert all(c.skipped and not c.ok for c in none_ran.checks)
+    assert none_ran.verdict == "fail"
 
 
 def test_a_cancelled_ci_run_writes_no_record(tmp_path) -> None:
