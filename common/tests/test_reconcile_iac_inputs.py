@@ -18,7 +18,7 @@ import pytest
 import yaml
 
 import common.deploy.reconcile_iac_inputs as reconcile
-from common.deploy.canary_lines import canary_lines
+from common.deploy.canary_lines import canary_lines, version_key
 from common.deploy import promotion_guard as guard
 from common.tests.test_canary_lines import canary_release_tags, two_line_repo
 from common.deploy.app_contract import HOOK_SLOTS
@@ -88,8 +88,15 @@ def _canary_services(*, production: bool = False) -> list[str]:
 
 
 def _canary_prover() -> str:
-    """The Canary App of the newest SDK line: the Staging prover of a platform service."""
-    return canary_lines(ROOT)[0].service
+    """The Canary App of the newest SDK line: the Staging prover of a platform service.
+
+    The newest line is found by its version, not by the order of ``canary_lines``.
+    """
+    return _newest(canary_lines(ROOT)).service
+
+
+def _newest(lines):
+    return max(lines, key=lambda line: version_key(line.version))
 
 
 #: The copy path that ``_record_manifest_writes`` reports as rewritten.
@@ -1351,6 +1358,7 @@ def test_env_flag_selects_staging_or_prod_commands(monkeypatch, capsys) -> None:
     """#940: --env prod|staging selects the target environment explicitly alongside --promote-prod."""
     commands = _alerting_commands()
     # Each environment gets its own commands: the platform batch and each Canary App.
+    assert "todo_v4_15/app" in _canary_services(production=True)
     for target_env, canaries in (
         ("staging", _canary_services()),
         ("prod", _canary_services(production=True)),
@@ -2823,6 +2831,7 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
     assert [(r["service"], r["ok"]) for r in results] == [
         (service, service != "finance_report/app") for service in apps
     ]
+    assert {type(r["ok"]) for r in results} == {bool}
     assert seen_calls == [
         ("scheduled_audit", url, tag, "ta@example.test") for url, tag in apps.values()
     ]
@@ -8004,7 +8013,7 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
     # environment runs.
     assert (
         reconcile.hook_prover("platform/redis", target_env="prod")
-        == prod_lines[0].service
+        == _newest(prod_lines).service
     )
     assert (
         reconcile.hook_prover("platform/redis", target_env="staging")

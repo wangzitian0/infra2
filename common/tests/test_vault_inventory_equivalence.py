@@ -27,6 +27,10 @@ from common.security.vault_audit import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+#: The allow-list of the services that a Deployer holds out of production
+#: (`not_yet_in_production`). A service that starts in Staging only is added here by
+#: hand, and removed at its promotion. A flag on another service fails the test below.
+STAGING_ONLY_SERVICES: frozenset[str] = frozenset()
 
 
 def test_absorbed_constants_equivalence() -> None:
@@ -65,6 +69,7 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
         if facet.service_id
     }
     assert excluded == flagged | surfaces
+    assert flagged == STAGING_ONLY_SERVICES
     # todo_v4_16 graduated to production alongside truealpha.
     assert "todo_v4_16/app" not in excluded
     assert "todo_v4_16/preview" not in excluded
