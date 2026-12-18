@@ -34,7 +34,7 @@ uv run python -m tools.harness status --fetch --online
 
 - Name the cause of a failed Preview or Staging train with its evidence (Standing decisions D2).
 - Then fix the cause through `init`, and the fix rides the next tag. Or revert the poison-pill PR on `main` and reopen its issue.
-- A train red at `origin_reachable` names the host, not the release: `operation` never ran and the tag is whole. Fix the host, then re-run the failed jobs of the same run (`gh run rerun <run> --failed`) and cut no new tag for it. A re-run of a production promotion is a production dispatch: it needs the owner's live reply that names the release (Root section `Production reservation`).
+- A train red at `origin_reachable` or `app_provisioned` names the environment, not the release: no unit deployed and the tag is whole (`app_provisioned`: a new App row has no compose or AppRole credentials in the environment yet; the message gives the `invoke vault.setup-approle` command). Fix it, then re-run the failed jobs of the same run (`gh run rerun <run> --failed`) and cut no new tag for it. A re-run of a production promotion is a production dispatch: it needs the owner's live reply that names the release (Root section `Production reservation`).
 
 ## 4. Preview lifecycle
 
