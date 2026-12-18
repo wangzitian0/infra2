@@ -553,6 +553,25 @@ def test_a_service_from_a_placeholder_and_by_hand_is_refused(tmp_path, monkeypat
         )
 
 
+def test_a_placeholder_takes_the_id_of_its_row_and_is_never_left(tmp_path, monkeypatch):
+    """`{canary}` in a glob is the id of the expanded row, wherever the key puts it."""
+    from common.deploy import dependencies as deps_mod
+
+    root = _root_with_app_table(
+        tmp_path, "todo_v9_99", release_lines={"todo_v9_99": "v9.99"}
+    )
+    monkeypatch.setattr(deps_mod, "_ROOT", root)
+    assert deps_mod.manifest_from_raw(
+        {"services": {"x/{canary}": {"depends_on": ["{canary}/f.txt"]}}}
+    ) == {"x/todo_v9_99": ["todo_v9_99/f.txt"]}
+    for services in (
+        {"platform/p": {"depends_on": ["{canary}/f.txt"]}},
+        {"{app}/app": {"depends_on": ["uv.lock"]}},
+    ):
+        with pytest.raises(ValueError, match="placeholder left"):
+            deps_mod.manifest_from_raw({"services": services})
+
+
 def test_a_changed_canary_entry_selects_each_canary_app(tmp_path, monkeypatch):
     """The diff of deploy-dependencies.yaml between two refs names service keys."""
     import subprocess

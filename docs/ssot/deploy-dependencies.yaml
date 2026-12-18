@@ -27,7 +27,8 @@
 #   - `{app}` in a glob: one glob for each App id ("{app}/{app}/*/deploy.py").
 #   - `{canary}` in a service key (and in its globs): one service for each Canary
 #     App (a row with `release_line`); "{canary}/app" gives `<id>/app` for each.
-# A new App row needs no edit here.
+# A new Canary line needs no edit here. An App with its own
+# observability/dashboard.json still names that file under platform/portal.
 #
 # Host templates (#1438): a compose bind mount `${DATA_PATH}/<name>` renders a host
 # file from `<name>` or `<name>.tmpl` in the service directory. The config hash reads

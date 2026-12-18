@@ -60,11 +60,11 @@ def _app_table() -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(r.id for r in rows), tuple(r.id for r in rows if r.release_line)
 
 
-def _expand_key(key: str, canaries: tuple[str, ...]) -> list[str]:
-    """The service keys of one manifest key: one per Canary App for a ``{canary}`` key."""
+def _expand_key(key: str, canaries: tuple[str, ...]) -> list[tuple[str, str | None]]:
+    """(service key, Canary id) for one manifest key: one per Canary App for a ``{canary}`` key."""
     if CANARY_TOKEN not in key:
-        return [key]
-    return [key.replace(CANARY_TOKEN, c) for c in canaries]
+        return [(key, None)]
+    return [(key.replace(CANARY_TOKEN, c), c) for c in canaries]
 
 
 def _expand_globs(
@@ -157,13 +157,18 @@ def manifest_from_raw(raw: dict | None) -> dict[str, list[str]]:
     apps, canaries = _app_table()
     result: dict[str, list[str]] = {}
     for key, deps in entries:
-        for service in _expand_key(key, canaries):
+        for service, canary in _expand_key(key, canaries):
             if service in result:
                 raise ValueError(
                     f"{MANIFEST_REL_PATH}: service {service!r} is declared twice"
                 )
-            canary = service.split("/", 1)[0] if CANARY_TOKEN in key else None
             result[service] = _expand_globs(deps, apps, canary)
+    for service, globs in result.items():
+        left = [s for s in (service, *globs) if APP_TOKEN in s or CANARY_TOKEN in s]
+        if left:
+            # `{app}` is for globs and `{canary}` for a key and its globs; any other use
+            # would stay a literal that matches nothing.
+            raise ValueError(f"{MANIFEST_REL_PATH}: placeholder left in {left!r}")
     return result
 
 
@@ -265,7 +270,7 @@ def diff_manifest_changed_services(
         return changed_raw, after_manifest
     # A changed ``{canary}`` entry changes the dependencies of each Canary App.
     _, canaries = _app_table()
-    changed_keys = [s for key in changed_raw for s in _expand_key(key, canaries)]
+    changed_keys = [s for key in changed_raw for s, _ in _expand_key(key, canaries)]
     return list(dict.fromkeys(changed_keys)), after_manifest
 
 
