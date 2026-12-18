@@ -121,6 +121,7 @@ from common.deploy.stage_hooks import (  # noqa: F401
     STAGE_HOOK_PLANS,
     HookRunResult,
     StageHookPlan,
+    cell_budget_seconds,
     cell_checks,
     stage_hook_plan,
 )
@@ -1900,12 +1901,16 @@ def _copy_hook_artifacts(
     return summaries
 
 
+#: The longest wait of the scheduled audit for its turn on the host (#2428).
+AUDIT_TURN_WAIT_SECONDS = 1800
+
+
 def _wait_for_active_staging_train(
     repo_root: Path,
     *,
     ambient_env: Mapping[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    timeout_seconds: int = 1800,
+    timeout_seconds: int = AUDIT_TURN_WAIT_SECONDS,
     poll_seconds: int = 15,
 ) -> bool:
     """Wait until no Staging train (`pre`, `operation`, `post`) and no Preview check runs
@@ -1985,11 +1990,13 @@ def _scheduled_audit_manifest(
     domain: str,
     manifest_fetcher: Callable[[str], bytes] | None,
     runner: Callable[..., subprocess.CompletedProcess],
+    pinned_sha: str = "",
 ) -> tuple[RuntimeHooksManifest, str, str, str, Path | None]:
     """``(manifest, version_ref, source_sha, app_url, local_dir)`` of one audited service.
 
     A local service reads its manifest from this checkout, and ``local_dir`` is its hook
-    cwd. An App reads it at its pinned release, and ``local_dir`` is None.
+    cwd. An App reads it at its pinned release, and ``local_dir`` is None. ``pinned_sha``
+    is the commit of that release that the plan resolved (#2545): no resolve again.
     """
     rel_local = local_manifests.get(service) or LOCAL_SERVICE_HOOK_MANIFESTS.get(
         service
@@ -2007,14 +2014,21 @@ def _scheduled_audit_manifest(
         )
     if not APP_SOURCES.get(service):
         raise ValueError(f"unknown app service {service!r}")
-    version_ref, source_sha, app_url = resolve_app_hook_coordinates(
-        service,
-        repo_root=repo_root,
-        after=pinned_tags.get(service, ""),
-        target_env=target_env,
-        domain=domain,
-        runner=runner,
-    )
+    if pinned_sha:
+        if not re.fullmatch(r"[0-9a-f]{40}", pinned_sha):
+            raise ValueError(f"pinned sha {pinned_sha!r} of {service} is not 40-hex")
+        version_ref = pinned_tags.get(service) or "main"
+        source_sha = pinned_sha
+        app_url = _app_url_for(service, target_env, domain)
+    else:
+        version_ref, source_sha, app_url = resolve_app_hook_coordinates(
+            service,
+            repo_root=repo_root,
+            after=pinned_tags.get(service, ""),
+            target_env=target_env,
+            domain=domain,
+            runner=runner,
+        )
     manifest = fetch_hooks_manifest(
         service,
         source_sha,
@@ -2025,6 +2039,16 @@ def _scheduled_audit_manifest(
 
 #: The most declared check time of one segment of the scheduled audit (#2545).
 AUDIT_SEGMENT_SECONDS = 600
+#: The time of a segment job outside its turn wait and its checks: setup, checkout of the
+#: App, bootstrap, upload.
+AUDIT_SEGMENT_SETUP_SECONDS = 600
+
+
+def audit_segment_timeout_minutes(check_seconds: int) -> int:
+    """The ``timeout-minutes`` of a segment job: its turn wait, its setup and the declared
+    time of its checks. The job timeout never cuts a check or the wait short."""
+    total = check_seconds + AUDIT_TURN_WAIT_SECONDS + AUDIT_SEGMENT_SETUP_SECONDS
+    return -(-total // 60)
 
 
 def pack_audit_checks(
@@ -2065,6 +2089,10 @@ def plan_scheduled_audit_segments(
     cell, in manifest order, packed by ``pack_audit_checks``. A service whose manifest
     cannot be read, or whose cell is empty, is one segment with no check list: it runs the
     whole cell and reports the error.
+
+    Each segment carries the release (``version_ref``, ``source_sha``) that the plan read,
+    so all segments of a service test one release even when a pin moves during the run;
+    ``position`` names its artifacts, and ``timeout_minutes`` is the timeout of its job.
     """
     slot = "scheduled_audit"
     local_manifests, target_services = _scheduled_audit_services(repo_root, services)
@@ -2072,8 +2100,9 @@ def plan_scheduled_audit_segments(
     segments: list[dict[str, object]] = []
     for service in target_services:
         rows: list[tuple[str, int]] = []
+        version_ref = source_sha = ""
         try:
-            manifest = _scheduled_audit_manifest(
+            manifest, version_ref, source_sha, _url, _dir = _scheduled_audit_manifest(
                 service,
                 repo_root=repo_root,
                 local_manifests=local_manifests,
@@ -2082,7 +2111,7 @@ def plan_scheduled_audit_segments(
                 domain=domain,
                 manifest_fetcher=manifest_fetcher,
                 runner=runner,
-            )[0]
+            )
             rows = [(c.id, c.timeout_seconds) for c in cell_checks(manifest, slot)]
         except Exception as exc:  # noqa: BLE001 - its whole-cell segment reports the error
             print(
@@ -2092,12 +2121,20 @@ def plan_scheduled_audit_segments(
             )
         seconds = dict(rows)
         for index, checks in enumerate(pack_audit_checks(rows, limit) or [[]], 1):
+            declared = sum(seconds[c] for c in checks)
             segments.append(
                 {
                     "service": service,
                     "label": f"{service} {index}",
+                    "position": len(segments),
                     "checks": checks,
-                    "seconds": sum(seconds[c] for c in checks),
+                    "seconds": declared,
+                    # A whole-cell segment may run as long as the cell budget.
+                    "timeout_minutes": audit_segment_timeout_minutes(
+                        declared if checks else cell_budget_seconds(slot)
+                    ),
+                    "version_ref": version_ref,
+                    "source_sha": source_sha,
                 }
             )
     return segments
@@ -2119,20 +2156,23 @@ def run_scheduled_app_audits(
     heartbeat_seconds: float = _HOOK_HEARTBEAT_SECONDS,
     artifacts_dir: Path | None = None,
     checks: Collection[str] = (),
+    pinned_ref: str = "",
+    pinned_sha: str = "",
 ) -> list[dict[str, object]]:
     """Execute a scheduled runtime hook slot across registered Apps and local services (#1493, #1521).
 
     ``checks`` runs those checks of the one service in ``services``: one segment of
-    ``plan_scheduled_audit_segments`` (#2545).
+    ``plan_scheduled_audit_segments`` (#2545). ``pinned_ref`` and ``pinned_sha`` are the
+    release of that service that the plan read: the run tests it and reads no pin again.
     """
     if slot not in HOOK_SLOTS:
         raise ValueError(f"unknown hook slot {slot!r}; allowed: {list(HOOK_SLOTS)}")
     effective_domain = base_domain.strip() or domain
     local_manifests, target_services = _scheduled_audit_services(repo_root, services)
-    if checks and len(target_services) != 1:
-        raise ValueError(
-            f"checks {sorted(checks)} need exactly one service, got {target_services}"
-        )
+    if (checks or pinned_sha) and len(target_services) != 1:
+        raise ValueError(f"a segment needs exactly one service, got {target_services}")
+    if bool(pinned_ref) != bool(pinned_sha):
+        raise ValueError("a pinned release needs both its version_ref and source_sha")
     effective_ambient: dict[str, str] = dict(os.environ)
     if env_overrides:
         for k, v in env_overrides.items():
@@ -2140,7 +2180,11 @@ def run_scheduled_app_audits(
                 effective_ambient[str(k)] = str(v)
     hook_env_name = "production" if target_env in ("prod", "production") else "staging"
 
-    pinned_tags = load_app_release_tags(repo_root, runner=runner)
+    pinned_tags = (
+        {target_services[0]: pinned_ref}
+        if pinned_sha
+        else load_app_release_tags(repo_root, runner=runner)
+    )
     if (
         effective_ambient.get("WAIT_FOR_STAGING_READY") == "1"
         and hook_env_name == "staging"
@@ -2150,7 +2194,8 @@ def run_scheduled_app_audits(
             ambient_env=effective_ambient,
             runner=runner,
         )
-        if waited:
+        # A segment keeps the release of its plan: the pins are not read again.
+        if waited and not pinned_sha:
             _fetch_origin_main_tags(repo_root, runner=runner)
             # Re-read pinned_tags from origin/main after waiting so a finished Staging train's new pins are used (#2428).
             pinned_tags = load_app_release_tags(
@@ -2211,6 +2256,7 @@ def run_scheduled_app_audits(
                     domain=effective_domain,
                     manifest_fetcher=manifest_fetcher,
                     runner=runner,
+                    pinned_sha=pinned_sha,
                 )
             )
             if hook_cwd is None:
@@ -5493,6 +5539,19 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--audit-version-ref",
+        default="",
+        help=(
+            "with --audit-source-sha: the release tag of the one --sync-service that the "
+            "plan read; the audit reads no pin again (#2545)"
+        ),
+    )
+    parser.add_argument(
+        "--audit-source-sha",
+        default="",
+        help="the 40-hex commit of --audit-version-ref (#2545)",
+    )
+    parser.add_argument(
         "--plan-audit-segments",
         action="store_true",
         help=(
@@ -5534,12 +5593,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.target_env == "preview" and not args.run_hook_slot:
         raise SystemExit("::error::--env preview requires --run-hook-slot")
-    if args.audit_check and (
+    if (args.audit_check or args.audit_source_sha or args.audit_version_ref) and (
         not args.run_scheduled_audit or len(args.sync_service) != 1
     ):
         parser.error(
-            "--audit-check needs --run-scheduled-audit and exactly one --sync-service"
+            "--audit-check, --audit-version-ref and --audit-source-sha need "
+            "--run-scheduled-audit and exactly one --sync-service"
         )
+    if bool(args.audit_version_ref) != bool(args.audit_source_sha):
+        parser.error("--audit-version-ref and --audit-source-sha go together")
     promote_prod = bool(args.promote_prod or args.target_env in ("prod", "production"))
     target_env = "prod" if promote_prod else "staging"
 
@@ -5570,6 +5632,8 @@ def main(argv: list[str] | None = None) -> int:
             services=args.sync_service or None,
             artifacts_dir=Path(args.artifacts_dir) if args.artifacts_dir else None,
             checks=args.audit_check,
+            pinned_ref=args.audit_version_ref,
+            pinned_sha=args.audit_source_sha,
         )
         out_payload = {"scheduled_audit_results": hook_results}
         print(json.dumps(out_payload, sort_keys=True))

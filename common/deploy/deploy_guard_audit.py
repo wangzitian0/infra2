@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.core._sdk_wire import APP_HOOK_KEY_PREFIX  # noqa: E402
 from common.deploy.config_hash import (  # noqa: E402
     _compose_artifact_files,
     _compose_has_build,
@@ -455,35 +456,92 @@ def merge_reports(reports: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     return {"checks": merged}
 
 
-def merge_report_files(directory: Path, *, env: Mapping[str, str] | None = None) -> int:
-    """Merge each segment report under ``directory`` into the report of this job.
+#: The report artifact of the segment at ``position`` of the plan is
+#: ``<prefix><position>``, and its stage record artifact ends in ``-<position>``
+#: (`ops-checks.yml`, #2545).
+SEGMENT_ARTIFACT_PREFIX = "scheduled-audit-segment-"
 
-    The label of a segment is the directory of its report. No report, or an unreadable
-    one, is a failure: what a segment found did not arrive.
+
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _planned_segments(plan_text: str) -> list[dict[str, Any]]:
+    """The segments of the plan output, or [] for a failed, empty or unreadable plan."""
+    try:
+        plan = json.loads(plan_text)
+    except ValueError:
+        return []
+    if not isinstance(plan, list) or not all(isinstance(s, dict) for s in plan):
+        return []
+    return plan
+
+
+def merge_report_files(
+    reports_dir: Path,
+    records_dir: Path,
+    plan_text: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Merge the report of each planned segment into the report of this job (#2545).
+
+    A planned segment whose report or stage record did not arrive, or does not read, is
+    lost: ``guard:scheduled-app-audit`` fails with a finding that names it, and the App
+    hook key of its service and that check are unevaluated, so no page resolves on half
+    the data. A failed or empty plan leaves everything unevaluated.
     """
     name = Path(DEFAULT_REPORT_PATH).name
+    plan = _planned_segments(plan_text)
+    records = {
+        path.parent.name.rsplit("-", 1)[-1]
+        for path in Path(records_dir).rglob("stage-*-post-*.json")
+    }
     reports: dict[str, Mapping[str, Any]] = {}
-    unreadable: list[str] = []
-    for path in sorted(Path(directory).rglob(name)):
-        label = path.parent.relative_to(directory).as_posix()
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = None
-        if isinstance(data, dict):
-            reports[label] = data
-        else:
-            unreadable.append(label)
+    lost: dict[str, str] = {}
+    unevaluated: set[str] = set()
+    if not plan:
+        lost["plan"] = "the plan of the audit segments failed or is empty"
+        unevaluated.add("")
+    for index, segment in enumerate(plan):
+        position = str(segment.get("position", index))
+        label = str(segment.get("label") or position)
+        report = _read_json(
+            Path(reports_dir) / f"{SEGMENT_ARTIFACT_PREFIX}{position}" / name
+        )
+        if isinstance(report, dict) and position in records:
+            reports[label] = report
+            continue
+        missing = "report" if not isinstance(report, dict) else "stage record"
+        lost[label.replace(" ", "#")] = (
+            f"segment {label}: no readable {missing} arrived"
+        )
+        unevaluated.update(
+            {
+                f"{APP_HOOK_KEY_PREFIX}{segment.get('service')}:",
+                SCHEDULED_AUDIT_STEP_KEY,
+            }
+        )
+    merged = merge_reports(reports)
+    if lost:
+        entry = merged["checks"].setdefault(SCHEDULED_AUDIT_STEP_KEY, {})
+        entry["status"] = "fail"
+        entry["findings"] = {**entry.get("findings", {}), **lost}
+        entry["summary"] = "; ".join(
+            s for s in (f"{len(lost)} segment(s) lost", entry.get("summary")) if s
+        )
+        merged["unevaluated"] = sorted(unevaluated)
     target = report_path(env)
-    target.write_text(
-        json.dumps(merge_reports(reports), indent=2, sort_keys=True), encoding="utf-8"
+    target.write_text(json.dumps(merged, indent=2, sort_keys=True), encoding="utf-8")
+    print(
+        f"merged {len(reports)} of {len(plan)} planned segment report(s) into {target}"
     )
-    print(f"merged {len(reports)} segment report(s) into {target}")
-    if unreadable:
-        print(f"ERROR: unreadable segment report(s): {', '.join(unreadable)}")
-    if not reports and not unreadable:
-        print(f"ERROR: no {name} under {directory}; no segment report arrived.")
-    return 0 if reports and not unreadable else 1
+    for finding, text in lost.items():
+        print(f"ERROR: {finding}: {text}")
+    return 1 if lost else 0
 
 
 def _tee_run(
@@ -562,8 +620,13 @@ def run_recorded_check(
 
 def cli(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args[:1] == ["--merge-reports"] and len(args) == 2:
-        return merge_report_files(Path(args[1]))
+    if args[:1] == ["--merge-reports"]:
+        if len(args) != 4:
+            raise SystemExit(
+                "usage: deploy_guard_audit.py --merge-reports <reports dir> "
+                "<stage records dir> <plan json>"
+            )
+        return merge_report_files(Path(args[1]), Path(args[2]), args[3])
     if args[:1] == ["--skip-check"] and len(args) >= 2:
         reason = args[2] if len(args) >= 3 else "skipped"
         record_check(args[1], "skipped", reason)

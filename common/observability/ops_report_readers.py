@@ -225,11 +225,17 @@ def deploy_guard_confirmed_finding_pairs(
         if item.get("status") == "pass":
             continue
         hook_pairs.append(app_hook_pair(item))
-    if hook_pairs:
-        pairs.extend(hook_pairs)
-    else:
-        sched_entry = checks.get(SCHEDULED_AUDIT_STEP_KEY)
-        if isinstance(sched_entry, Mapping) and sched_entry.get("status") == "fail":
+    pairs.extend(hook_pairs)
+    sched_entry = checks.get(SCHEDULED_AUDIT_STEP_KEY)
+    if isinstance(sched_entry, Mapping) and sched_entry.get("status") == "fail":
+        lost = sched_entry.get("findings")
+        if isinstance(lost, Mapping) and lost:
+            # Each lost audit segment is a finding, whatever the other segments found (#2545).
+            for name, text in lost.items():
+                finding = f"{SCHEDULED_AUDIT_STEP_KEY}:{name}"
+                line = (str(text or "").splitlines() or [finding])[0][:200]
+                pairs.append((finding, f"- {finding}: {line or finding}"))
+        elif not hook_pairs:
             summary = str(
                 sched_entry.get("summary") or SCHEDULED_AUDIT_STEP_KEY
             ).splitlines()[0][:200]
@@ -246,7 +252,11 @@ def deploy_guard_unevaluated_prefixes(
     keys: Sequence[str] = ALL_GUARD_KEYS,
     include_hooks: bool = True,
 ) -> list[str]:
-    """Return finding key prefixes that this audit run did not evaluate."""
+    """Return finding key prefixes that this audit run did not evaluate.
+
+    A merged report names its own in ``unevaluated``: the App hook key and the audit key of
+    each lost audit segment, or ``""`` for a failed plan (#2545).
+    """
     report = load_deploy_guard_report(env)
     checks = report.get("checks") if isinstance(report.get("checks"), Mapping) else {}
     hook_items = (
@@ -265,6 +275,9 @@ def deploy_guard_unevaluated_prefixes(
     ]
     if include_hooks and hook_items is None:
         prefixes.append(APP_HOOK_KEY_PREFIX)
+    named = report.get("unevaluated")
+    if include_hooks and isinstance(named, list):
+        prefixes.extend(str(p) for p in named if str(p) not in prefixes)
     return prefixes
 
 

@@ -8754,6 +8754,42 @@ def _fake_audit_sources(
     return asked
 
 
+def _segment(
+    service: str,
+    index: int,
+    position: int,
+    checks: list[str],
+    seconds: int,
+    minutes: int,
+    version_ref: str,
+    source_sha: str,
+) -> dict[str, object]:
+    return {
+        "service": service,
+        "label": f"{service} {index}",
+        "position": position,
+        "checks": checks,
+        "seconds": seconds,
+        "timeout_minutes": minutes,
+        "version_ref": version_ref,
+        "source_sha": source_sha,
+    }
+
+
+def test_a_segment_job_outlasts_its_turn_wait_its_setup_and_its_checks() -> None:
+    """#2545: the job timeout never cuts the 1800 s turn wait or a check short."""
+    minutes = reconcile.audit_segment_timeout_minutes
+    assert reconcile.AUDIT_TURN_WAIT_SECONDS == 1800
+    assert reconcile.AUDIT_SEGMENT_SETUP_SECONDS == 600
+    assert minutes(0) == 40
+    assert minutes(1) == 41
+    assert minutes(600) == 50
+    assert minutes(1860) == 71  # the longest single check today, about 31 min
+    assert minutes(3600) == 100  # the budget of the scheduled_audit cell
+    for seconds in (0, 1, 59, 60, 61, 600, 1860, 3600):
+        assert minutes(seconds) * 60 >= seconds + 1800 + 600
+
+
 def test_plan_scheduled_audit_segments_packs_each_service_in_manifest_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -8793,33 +8829,17 @@ def test_plan_scheduled_audit_segments_packs_each_service_in_manifest_order(
         tmp_path, services=[long_app, broken_app, empty_app]
     )
     assert asked == [long_app, broken_app, empty_app]
+    release = ("v1.0.0", SHA)
+    # Minutes: the 1800 s turn wait, 600 s of setup and the declared seconds, rounded up.
+    # A whole-cell segment may run the cell budget of 3600 s.
     assert segments == [
-        {
-            "service": long_app,
-            "label": f"{long_app} 1",
-            "checks": ["a", "b"],
-            "seconds": 500,
-        },
-        {
-            "service": long_app,
-            "label": f"{long_app} 2",
-            "checks": ["c"],
-            "seconds": 200,
-        },
-        {
-            "service": long_app,
-            "label": f"{long_app} 3",
-            "checks": ["slow"],
-            "seconds": 1860,
-        },
-        {
-            "service": long_app,
-            "label": f"{long_app} 4",
-            "checks": ["d", "e"],
-            "seconds": 150,
-        },
-        {"service": broken_app, "label": f"{broken_app} 1", "checks": [], "seconds": 0},
-        {"service": empty_app, "label": f"{empty_app} 1", "checks": [], "seconds": 0},
+        _segment(long_app, 1, 0, ["a", "b"], 500, 49, *release),
+        _segment(long_app, 2, 1, ["c"], 200, 44, *release),
+        _segment(long_app, 3, 2, ["slow"], 1860, 71, *release),
+        _segment(long_app, 4, 3, ["d", "e"], 150, 43, *release),
+        # The manifest did not read, so the plan names no release: the segment reads it.
+        _segment(broken_app, 1, 4, [], 0, 100, "", ""),
+        _segment(empty_app, 1, 5, [], 0, 100, *release),
     ]
     # Every check of the cell is in exactly one segment.
     planned = [c for s in segments if s["service"] == long_app for c in s["checks"]]
@@ -8839,14 +8859,7 @@ def test_plan_audit_segments_cli_writes_the_matrix_to_github_output(
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     argv = ["--repo-root", str(tmp_path), "--plan-audit-segments"]
     assert main([*argv, "--sync-service", service]) == 0
-    expected = [
-        {
-            "service": service,
-            "label": f"{service} 1",
-            "checks": ["a", "b"],
-            "seconds": 60,
-        }
-    ]
+    expected = [_segment(service, 1, 0, ["a", "b"], 60, 41, "v1.0.0", SHA)]
     printed = capsys.readouterr().out.strip().splitlines()[-1]
     assert json.loads(printed) == expected
     (line,) = output.read_text(encoding="utf-8").splitlines()
@@ -8923,11 +8936,30 @@ def test_audit_check_reaches_the_scheduled_audit(
             "a",
             "--audit-check",
             "b",
+            "--audit-version-ref",
+            "v2.0.0",
+            "--audit-source-sha",
+            "b" * 40,
         ]
     )
     assert rc == 0
     assert seen["services"] == ["truealpha/app"]
     assert seen["checks"] == ["a", "b"]
+    assert (seen["pinned_ref"], seen["pinned_sha"]) == ("v2.0.0", "b" * 40)
+    # A release is its tag and its commit together.
+    with pytest.raises(SystemExit) as stop:
+        main(
+            [
+                "--repo-root",
+                str(tmp_path),
+                "--run-scheduled-audit",
+                "--sync-service",
+                "truealpha/app",
+                "--audit-version-ref",
+                "v2.0.0",
+            ]
+        )
+    assert stop.value.code == 2
 
 
 def test_a_segment_has_its_own_verdict_cache_key(
@@ -9008,6 +9040,9 @@ def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
     monkeypatch.setattr(
         reconcile, "resolve_app_hook_cwd", lambda *_a, **_kw: (tmp_path, None)
     )
+    monkeypatch.setattr(
+        reconcile, "audit_app_hooks", lambda *_a, **_kw: {"services": {}}
+    )
     seen: list[object] = []
 
     def fake_exec(loaded, slot, *, app_url, environment, version_ref, **kwargs):
@@ -9034,3 +9069,81 @@ def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
         reconcile.run_scheduled_app_audits(
             tmp_path, services=[service, "finance_report/app"], checks=("b",)
         )
+
+
+def test_a_segment_tests_the_release_of_its_plan_and_reads_no_pin_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2545: a pin that moves during the run never splits one service's segments over two
+    releases: a segment still waits for its turn, then tests the release of its plan."""
+    from common.deploy.stage_hooks import HookRunResult
+
+    service, pinned_sha = "truealpha/app", "b" * 40
+
+    def no_pin_read(*_a, **_k):
+        raise AssertionError("a segment with a pinned release reads no pin")
+
+    fetched: list[str] = []
+    waits: list[str] = []
+    audited: list[object] = []
+    ran: list[tuple[str, str]] = []
+
+    def fetch(svc, sha, **_k):
+        fetched.append(sha)
+        return _audit_cell_manifest(svc, {"a": 30})
+
+    def fake_exec(loaded, slot, *, app_url, environment, version_ref, **kwargs):
+        ran.append((loaded.service, version_ref))
+        return HookRunResult(
+            service=loaded.service,
+            slot=slot,
+            environment=environment,
+            app_url=app_url,
+            version_ref=version_ref,
+            status="pass",
+            exit_code=0,
+            duration_seconds=0.01,
+        )
+
+    for name in (
+        "load_app_release_tags",
+        "_fetch_origin_main_tags",
+        "_has_origin_main",
+        "resolve_app_hook_coordinates",
+    ):
+        monkeypatch.setattr(reconcile, name, no_pin_read)
+    monkeypatch.setattr(reconcile, "fetch_hooks_manifest", fetch)
+    monkeypatch.setattr(
+        reconcile,
+        "_wait_for_active_staging_train",
+        lambda *_a, **_k: waits.append("waited") or True,
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "audit_app_hooks",
+        lambda *_a, **k: audited.append(dict(k["pinned_tags"])) or {"services": {}},
+    )
+    monkeypatch.setattr(
+        reconcile, "resolve_app_hook_cwd", lambda *_a, **_kw: (tmp_path, None)
+    )
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", fake_exec)
+    monkeypatch.setenv("WAIT_FOR_STAGING_READY", "1")
+
+    def audit(**pins):
+        return reconcile.run_scheduled_app_audits(
+            tmp_path, services=[service], checks=("a",), force_replay=True, **pins
+        )
+
+    (result,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+    assert result["status"] == "pass" and result["source_sha"] == pinned_sha
+    assert waits == ["waited"]
+    assert audited == [{service: "v2.0.0"}]
+    assert fetched == [pinned_sha]
+    assert ran == [(service, "v2.0.0")]
+
+    # A commit that is not 40-hex fails the segment; nothing runs.
+    (bad,) = audit(pinned_ref="v2.0.0", pinned_sha="main")
+    assert bad["status"] == "fail" and "is not 40-hex" in str(bad["summary"])
+    assert ran == [(service, "v2.0.0")]
+    with pytest.raises(ValueError, match="both"):
+        audit(pinned_ref="v2.0.0")

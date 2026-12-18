@@ -242,8 +242,8 @@ jobs:
       fail-fast: false
     # Pinned to 24.04: ubuntu-latest is 26.04, where Playwright 1.57.0 has no chromium build (#1543).
     runs-on: ubuntu-24.04
-    # A segment declares at most 600 s of checks, or holds one longer check (about 31 min).
-    timeout-minutes: 40
+    # The plan sets it from the turn wait, the setup and the declared time of the checks.
+    timeout-minutes: ${{ matrix.segment.timeout_minutes }}
     permissions:
       contents: read
       actions: read
@@ -281,8 +281,9 @@ jobs:
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
         uses: ./.github/actions/app-caches
 
-      # Each segment waits for its turn on the host (WAIT_FOR_STAGING_READY). The service and
-      # the check ids come from App manifests, so they reach the shell as env values only.
+      # Each segment waits for its turn on the host (WAIT_FOR_STAGING_READY) and tests the
+      # release that the plan read. The service, the check ids and the release come from the
+      # App table and App manifests, so they reach the shell as env values only.
       - name: Run scheduled App runtime audits (#1493)
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
         env:
@@ -294,19 +295,24 @@ jobs:
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AUDIT_SERVICE: ${{ matrix.segment.service }}
           AUDIT_CHECKS: ${{ join(matrix.segment.checks, ' ') }}
+          AUDIT_VERSION_REF: ${{ matrix.segment.version_ref }}
+          AUDIT_SOURCE_SHA: ${{ matrix.segment.source_sha }}
         run: |
           read -ra checks <<< "${AUDIT_CHECKS}"
           args=(--run-scheduled-audit --artifacts-dir scheduled-audit-artifacts --sync-service "${AUDIT_SERVICE}")
           for check in "${checks[@]}"; do
             args+=(--audit-check "${check}")
           done
+          if [[ -n "${AUDIT_SOURCE_SHA}" ]]; then
+            args+=(--audit-version-ref "${AUDIT_VERSION_REF}" --audit-source-sha "${AUDIT_SOURCE_SHA}")
+          fi
           python tools/deploy_guard_audit.py --record-check guard:scheduled-app-audit "scheduled App runtime audits" -- python -m tools.reconcile_iac_inputs "${args[@]}"
 
       - name: Upload scheduled audit artifacts
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@v7
         with:
-          name: scheduled-audit-segment-${{ strategy.job-index }}
+          name: scheduled-audit-segment-${{ matrix.segment.position }}
           path: |
             scheduled-audit-artifacts
             deploy-guard-audit-report.json
@@ -314,13 +320,13 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      # Each segment writes one record of the same name; the index keeps each artifact.
+      # Each segment writes one record of the same name; its plan position keeps each artifact.
       - name: Upload scheduled audit stage record
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.STAGE_RECORD_POST != '' }}
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: ${{ env.STAGE_RECORD_POST }}-${{ strategy.job-index }}
+          name: ${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}
           path: stage-records/${{ env.STAGE_RECORD_POST }}.json
           if-no-files-found: ignore
           overwrite: true
@@ -392,9 +398,13 @@ jobs:
           pattern: stage-*
           path: stage-records
 
+      # A planned segment whose report or record did not arrive fails and stays unevaluated;
+      # a failed plan leaves everything unevaluated.
       - name: Merge the segment reports
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
-        run: python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments
+        env:
+          AUDIT_SEGMENTS: ${{ needs.scheduled-app-audit-plan.outputs.segments }}
+        run: python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments stage-records "${AUDIT_SEGMENTS}"
 
       - name: Configure SSH key for Canary reality verification
         if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY != '' }}

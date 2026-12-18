@@ -830,18 +830,12 @@ def test_merge_reports_fails_a_check_that_any_segment_failed(tmp_path: Path) -> 
     passing = deploy_guard_audit.merge_reports({"s0": first, "s1": first})
     assert passing["checks"]["guard:scheduled-app-audit"]["status"] == "pass"
 
-    # The CLI writes the merged report where the page steps read it.
-    segments = tmp_path / "segments"
-    for label, report in (("seg-0", first), ("seg-1", second)):
-        (segments / label).mkdir(parents=True)
-        (segments / label / "deploy-guard-audit-report.json").write_text(
-            json.dumps(report), encoding="utf-8"
-        )
-    target = tmp_path / "deploy-guard-audit-report.json"
-    env = {deploy_guard_audit.REPORT_ENV: str(target)}
-    assert deploy_guard_audit.merge_report_files(segments, env=env) == 0
-    saved = json.loads(target.read_text(encoding="utf-8"))
+    # The merge step writes the merged report where the page steps read it.
+    env, plan = _planned_run(tmp_path, {0: first, 1: second}, records={0, 1})
+    assert deploy_guard_audit.merge_report_files(*_dirs(tmp_path), plan, env=env) == 0
+    saved = json.loads(Path(env[deploy_guard_audit.REPORT_ENV]).read_text("utf-8"))
     assert saved["checks"]["guard:scheduled-app-audit"]["status"] == "fail"
+    assert "unevaluated" not in saved
     assert deploy_guard_audit.confirmed_finding_pairs(
         env, keys=("guard:scheduled-app-audit",), include_hooks=False
     ) == [
@@ -851,9 +845,116 @@ def test_merge_reports_fails_a_check_that_any_segment_failed(tmp_path: Path) -> 
         )
     ]
 
-    # No segment report, or an unreadable one, fails the merge step.
-    assert deploy_guard_audit.merge_report_files(tmp_path / "none", env=env) == 1
-    (segments / "seg-1" / "deploy-guard-audit-report.json").write_text(
-        "{corrupt", encoding="utf-8"
+
+def _dirs(root: Path) -> tuple[Path, Path]:
+    return root / "segments", root / "stage-records"
+
+
+def _planned_run(
+    root: Path, reports: dict, *, records: set[int]
+) -> tuple[dict[str, str], str]:
+    """Two planned segments, of `a/app` and `b/app`; ``reports`` and ``records`` say what
+    arrived of each, by plan position, as the report job downloads it."""
+    import json
+
+    segments_dir, records_dir = _dirs(root)
+    plan = [
+        {"service": "a/app", "label": "a/app 1", "position": 0, "checks": ["x"]},
+        {"service": "b/app", "label": "b/app 1", "position": 1, "checks": ["y"]},
+    ]
+    for position, report in reports.items():
+        folder = (
+            segments_dir / f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}{position}"
+        )
+        folder.mkdir(parents=True)
+        (folder / "deploy-guard-audit-report.json").write_text(
+            report if isinstance(report, str) else json.dumps(report), encoding="utf-8"
+        )
+    from common.core._sdk_wire import CheckVerdict
+
+    name = "stage-staging.provider_regression-post-sha-abc"
+    for position in records:
+        folder = records_dir / f"{name}-{position}"
+        folder.mkdir(parents=True)
+        service = plan[position % 2]["service"]
+        record = _segment_record(CheckVerdict(f"{service}:x", True, "[v1.0.0] ok"))
+        (folder / f"{name}.json").write_text(
+            json.dumps(record.to_dict()), encoding="utf-8"
+        )
+    target = root / "deploy-guard-audit-report.json"
+    env = {
+        deploy_guard_audit.REPORT_ENV: str(target),
+        "STAGE_RECORD_DIR": str(records_dir),
+    }
+    return env, json.dumps(plan)
+
+
+@pytest.mark.parametrize(
+    ("arrived", "records", "lost", "missing"),
+    [
+        ({0: "ok"}, {0, 1}, "b/app#1", "report"),  # no report: timeout, lost runner
+        ({0: "ok", 1: "{corrupt"}, {0, 1}, "b/app#1", "report"),
+        ({0: "ok", 1: "ok"}, {0}, "b/app#1", "stage record"),
+        ({0: "ok", 1: "ok"}, {1, 11}, "a/app#1", "stage record"),  # 11 is not 1
+    ],
+)
+def test_a_planned_segment_that_sent_nothing_fails_and_stays_unevaluated(
+    tmp_path: Path, arrived: dict, records: set[int], lost: str, missing: str
+) -> None:
+    """#2545: the report of a lost segment never reads as a pass. The audit check fails
+    with a finding that names the segment, and its App hook key stays unevaluated, so a
+    page of that service cannot resolve on the other segments alone."""
+    import json
+
+    green = {
+        "checks": {"guard:scheduled-app-audit": {"status": "pass", "summary": "ok"}}
+    }
+    reports = {k: (green if v == "ok" else v) for k, v in arrived.items()}
+    env, plan = _planned_run(tmp_path, reports, records=records)
+    assert deploy_guard_audit.merge_report_files(*_dirs(tmp_path), plan, env=env) == 1
+    saved = json.loads(Path(env[deploy_guard_audit.REPORT_ENV]).read_text("utf-8"))
+    entry = saved["checks"]["guard:scheduled-app-audit"]
+    assert entry["status"] == "fail"
+    # The Canary step of the report job then records its own check.
+    deploy_guard_audit.record_check("guard:canary-verify-staging", "pass", env=env)
+    service = lost.split("#")[0]
+    assert entry["findings"] == {
+        lost: f"segment {service} 1: no readable {missing} arrived"
+    }
+    assert saved["unevaluated"] == sorted(
+        [f"app-hook:{service}:", "guard:scheduled-app-audit"]
     )
-    assert deploy_guard_audit.merge_report_files(segments, env=env) == 1
+    keys = deploy_guard_audit.RUNTIME_GUARD_KEYS
+    # Only the lost segment is unknown: the arrived records still count.
+    assert deploy_guard_audit.unevaluated_prefixes(env, keys=keys) == [
+        "app-hook:" + service + ":",
+        "guard:scheduled-app-audit",
+    ]
+    assert ("guard:scheduled-app-audit:" + lost) in dict(
+        deploy_guard_audit.confirmed_finding_pairs(env, keys=keys)
+    )
+    assert deploy_guard_audit.observed_all_clean(env, keys=keys) is False
+
+
+@pytest.mark.parametrize("plan", ["", "[]", "{corrupt"])
+def test_a_failed_or_empty_plan_leaves_everything_unevaluated(
+    tmp_path: Path, plan: str
+) -> None:
+    import json
+
+    env, _plan = _planned_run(tmp_path, {}, records=set())
+    assert deploy_guard_audit.merge_report_files(*_dirs(tmp_path), plan, env=env) == 1
+    saved = json.loads(Path(env[deploy_guard_audit.REPORT_ENV]).read_text("utf-8"))
+    assert saved["unevaluated"] == [""]
+    assert saved["checks"]["guard:scheduled-app-audit"]["status"] == "fail"
+    assert "" in deploy_guard_audit.unevaluated_prefixes(
+        env, keys=deploy_guard_audit.RUNTIME_GUARD_KEYS
+    )
+    assert deploy_guard_audit.confirmed_finding_pairs(
+        env, keys=deploy_guard_audit.RUNTIME_GUARD_KEYS
+    ) == [
+        (
+            "guard:scheduled-app-audit:plan",
+            "- guard:scheduled-app-audit:plan: the plan of the audit segments failed or is empty",
+        )
+    ]

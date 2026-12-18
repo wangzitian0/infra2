@@ -167,6 +167,11 @@ def cell_checks(manifest: RuntimeHooksManifest, cell_id: str) -> list[CheckRow]:
     return [c for c in manifest.checks if cell_id in c.resolve_cells()]
 
 
+def cell_budget_seconds(cell_id: str) -> int:
+    """The most time that ``run_cell`` gives the checks of ``cell_id``."""
+    return int(CELL_POLICIES[cell_id].budget_seconds)
+
+
 def run_cell(
     manifest: RuntimeHooksManifest,
     stage_or_cell: str,
@@ -325,6 +330,7 @@ __all__ = [
     "STAGE_HOOK_PLANS",
     "StageHookPlan",
     "build_hook_env",
+    "cell_budget_seconds",
     "cell_checks",
     "load",
     "load_hooks_manifest",

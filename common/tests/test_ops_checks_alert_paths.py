@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from common.deploy import deploy_guard_audit
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ops-checks.yml"
 WATCHDOG_WORKFLOW = ROOT / ".github" / "workflows" / "watchdog.yml"
@@ -207,12 +209,13 @@ def test_ops_checks_audit_and_scheduled_app_audit_route_findings_through_page_de
 
 
 def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
-    """audit runs in 10m; a segment runs in 40m and uploads its artifacts and stage record
-    under unique names; the report job uploads the merged results (#2545)."""
+    """audit runs in 10m; a segment runs in the minutes that its plan sets and uploads its
+    artifacts and stage record under its plan position; the report job uploads the merged
+    results (#2545)."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     assert jobs["audit"]["timeout-minutes"] == 10
     app_audit_job = jobs["scheduled-app-audit"]
-    assert app_audit_job["timeout-minutes"] == 40
+    assert app_audit_job["timeout-minutes"] == "${{ matrix.segment.timeout_minutes }}"
     steps = _steps(app_audit_job)
     hook_step = steps["Run scheduled App runtime audits (#1493)"]
     assert "--artifacts-dir scheduled-audit-artifacts" in hook_step["run"]
@@ -220,9 +223,9 @@ def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
 
     results_step = steps["Upload scheduled audit artifacts"]
     assert results_step["if"] == dry_run_if
-    assert (
-        results_step["with"]["name"]
-        == "scheduled-audit-segment-${{ strategy.job-index }}"
+    # The report job finds the report of each planned segment by this name.
+    assert results_step["with"]["name"] == (
+        f"{deploy_guard_audit.SEGMENT_ARTIFACT_PREFIX}${{{{ matrix.segment.position }}}}"
     )
     assert results_step["with"]["path"].split() == [
         "scheduled-audit-artifacts",
@@ -239,7 +242,7 @@ def test_ops_checks_audit_job_timeouts_and_artifact_uploads() -> None:
     # The ledger harvest takes each artifact whose name starts with `stage-`.
     assert (
         record_step["with"]["name"]
-        == "${{ env.STAGE_RECORD_POST }}-${{ strategy.job-index }}"
+        == "${{ env.STAGE_RECORD_POST }}-${{ matrix.segment.position }}"
     )
 
     report_steps = _steps(jobs["scheduled-app-audit-report"])
@@ -304,8 +307,15 @@ def test_the_scheduled_audit_runs_one_matrix_job_per_planned_segment() -> None:
     assert hook["env"]["WAIT_FOR_STAGING_READY"] == "1"
     assert hook["env"]["AUDIT_SERVICE"] == "${{ matrix.segment.service }}"
     assert hook["env"]["AUDIT_CHECKS"] == "${{ join(matrix.segment.checks, ' ') }}"
+    assert hook["env"]["AUDIT_VERSION_REF"] == "${{ matrix.segment.version_ref }}"
+    assert hook["env"]["AUDIT_SOURCE_SHA"] == "${{ matrix.segment.source_sha }}"
     assert '--sync-service "${AUDIT_SERVICE}"' in hook["run"]
     assert '--audit-check "${check}"' in hook["run"]
+    # Each segment tests the release that the plan read.
+    assert (
+        '--audit-version-ref "${AUDIT_VERSION_REF}" --audit-source-sha "${AUDIT_SOURCE_SHA}"'
+        in hook["run"]
+    )
     # A value from an App manifest never reaches the shell text as an expression.
     assert "${{" not in hook["run"]
 
@@ -330,8 +340,14 @@ def test_the_scheduled_audit_runs_one_matrix_job_per_planned_segment() -> None:
         "pattern": "stage-*",
         "path": "stage-records",
     }
-    assert steps["Merge the segment reports"]["run"].strip() == (
-        "python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments"
+    # The merge knows the plan, so a lost segment fails and stays unevaluated.
+    merge = steps["Merge the segment reports"]
+    assert merge["env"] == {
+        "AUDIT_SEGMENTS": "${{ needs.scheduled-app-audit-plan.outputs.segments }}"
+    }
+    assert merge["run"].strip() == (
+        "python tools/deploy_guard_audit.py --merge-reports scheduled-audit-segments "
+        'stage-records "${AUDIT_SEGMENTS}"'
     )
     dry_run = "!(github.event_name == 'workflow_dispatch' && inputs.dry_run)"
     alert_if = steps["Alert on confirmed failure"]["if"]

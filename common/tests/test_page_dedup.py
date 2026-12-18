@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1886,6 +1887,80 @@ def test_scheduled_app_audit_steps_page_report_and_resolve(step_env, tmp_path) -
         clean_step="resolve",
         resolved_header="✅ [已恢复] 应用运行态与 Canary 定时审计",
     )
+
+
+def test_a_lost_audit_segment_never_resolves_the_page_of_its_service(
+    step_env, tmp_path
+) -> None:
+    """#2545: segment `b/app 1` sends no report. The other segment and the Canary check
+    pass, yet the open `app-hook:b/app` page stays open: the run pages the lost segment, and
+    the resolve step cannot prove the page gone."""
+    import common.deploy.deploy_guard_audit as dga
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+
+    api, ch, monkeypatch = step_env
+    alert, resolve = DEDUPED_JOBS["scheduled-app-audit"]
+    report = tmp_path / "deploy-guard-audit-report.json"
+    records = tmp_path / "stage-records"
+    monkeypatch.setenv(dga.REPORT_ENV, str(report))
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
+    name = "stage-staging.provider_regression-post-sha-abc"
+
+    def record(position: int, service: str, ok: bool) -> None:
+        folder = records / f"{name}-{position}"
+        folder.mkdir(parents=True, exist_ok=True)
+        rec = StageRecord(
+            env="staging.provider_regression",
+            phase="post",
+            subject="sha:abc",
+            ref="refs/heads/main",
+            event="schedule",
+            run_url="https://github.com/wangzitian0/infra2/actions/runs/9",
+            started_at="2026-11-01T00:00:00Z",
+            finished_at="2026-11-01T00:01:00Z",
+            checks=(CheckVerdict(f"{service}:x", ok, "[v1.0.0] x broke"),),
+        )
+        (folder / f"{name}.json").write_text(json.dumps(rec.to_dict()), "utf-8")
+
+    def canary_passes() -> None:
+        dga.record_check("guard:canary-verify-staging", "pass", "canary")
+
+    def recorded_keys() -> list[str]:
+        (issue,) = [i for i in api.issues.values() if i["state"] == "open"]
+        return list(pd.parse_marker(issue["body"], "scheduled-app-audit").keys)
+
+    # Day 1: `b/app` is red and pages.
+    record(1, "b/app", False)
+    record(0, "a/app", True)
+    report.write_text(json.dumps({"checks": {}}), encoding="utf-8")
+    canary_passes()
+    assert _execute("scheduled-app-audit", alert) == 0
+    assert "b/app [scheduled_audit @ v1.0.0]" in ch.pages[-1]
+    assert recorded_keys() == ["app-hook:b/app:scheduled_audit:staging"]
+    shutil.rmtree(records)
+
+    # Day 2: the segment of `b/app` sends nothing; `a/app` passes.
+    record(0, "a/app", True)
+    segments = tmp_path / "segments"
+    (segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}0").mkdir(parents=True)
+    (segments / f"{dga.SEGMENT_ARTIFACT_PREFIX}0" / report.name).write_text(
+        json.dumps({"checks": {"guard:scheduled-app-audit": {"status": "pass"}}}),
+        encoding="utf-8",
+    )
+    plan = json.dumps(
+        [
+            {"service": "a/app", "label": "a/app 1", "position": 0, "checks": ["x"]},
+            {"service": "b/app", "label": "b/app 1", "position": 1, "checks": ["x"]},
+        ]
+    )
+    assert dga.cli(["--merge-reports", str(segments), str(records), plan]) == 1
+    canary_passes()
+    assert _execute("scheduled-app-audit", alert) == 0
+    assert "segment b/app 1: no readable report arrived" in ch.pages[-1]
+    assert "guard:scheduled-app-audit:b/app#1" in recorded_keys()
+    assert _execute("scheduled-app-audit", resolve) == 0
+    assert not any(page.startswith("✅ [已恢复]") for page in ch.pages)
+    assert api.open_titles() != []
 
 
 def test_page_dedup_cli_alert_resolve_and_stage_bus(
