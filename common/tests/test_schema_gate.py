@@ -1163,7 +1163,46 @@ def test_a_raw_sql_app_has_no_deploy_time_comparison_and_the_old_option_is_never
         image_repository="ghcr.io/wangzitian0/truealpha-llm-service"
     )
     assert spec.compares_live_schema is False
-    assert "--sql-migrations-dir" not in sg.schema_check_argv("truealpha/app", spec)
+    # No comparison flag at all: an image of SDK 4.18 refuses the removed option with exit 2.
+    assert sg.schema_check_argv("truealpha/app", spec) == [
+        "--label",
+        "truealpha/app",
+        "--timeout",
+        "30",
+    ]
+    # `imports` and `ignore_tables` alone compare nothing either; `metadata` next to the
+    # old field still gates, with no trace of the field in the command.
+    only_names = _hooks_manifest(
+        {
+            "image_repository": "ghcr.io/wangzitian0/truealpha-llm-service",
+            "sql_migrations_dir": "db/migrations",
+            "imports": ["app.models"],
+            "ignore_tables": ["public.legacy"],
+        }
+    )
+    named = sg.resolve_schema_check_spec(
+        "truealpha/app", source_sha="a" * 40, manifest_fetcher=lambda _url: only_names
+    )
+    assert named is not None and named.compares_live_schema is False
+    mixed_body = _hooks_manifest(
+        {
+            "image_repository": "ghcr.io/wangzitian0/truealpha-llm-service",
+            "sql_migrations_dir": "db/migrations",
+            "metadata": "app.db:METADATA",
+        }
+    )
+    mixed = sg.resolve_schema_check_spec(
+        "truealpha/app", source_sha="a" * 40, manifest_fetcher=lambda _url: mixed_body
+    )
+    assert mixed is not None and mixed.compares_live_schema is True
+    assert sg.schema_check_argv("truealpha/app", mixed) == [
+        "--metadata",
+        "app.db:METADATA",
+        "--label",
+        "truealpha/app",
+        "--timeout",
+        "30",
+    ]
     assert (
         sg.gate_applies(
             "truealpha/app", source_sha="a" * 40, manifest_fetcher=lambda _url: body
