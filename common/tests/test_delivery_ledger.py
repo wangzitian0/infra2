@@ -12,7 +12,7 @@ import json
 import subprocess
 import urllib.error
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -507,6 +507,89 @@ def test_read_entries_fetches_nothing_when_it_may_not(checkout: Path) -> None:
     with pytest.raises(ValueError, match="not a file of this clone"):
         list(dl.read_entries(partial, one, lazy=False))
     assert list(dl.read_entries(partial, one)) == [entries[p] for p in sorted(entries)]
+
+
+def test_read_window_fetches_once_and_keeps_the_runs_since_a_time(
+    checkout: Path,
+) -> None:
+    entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
+    since = NOW - timedelta(days=14)
+    empty = dl.read_window(checkout, since)
+    assert (empty.tip, empty.entries, empty.newest) == ("", (), "")
+    # The remote has no such branch: the fetch fails, and the note says so.
+    assert empty.git_reads == 1 and "the ledger was not fetched" in empty.notes[0]
+
+    tip = dl.publish(checkout, entries, tip=None)
+    _git(checkout, "update-ref", "-d", dl.TRACKING)
+    assert dl.read_window(checkout, since, fetch=False).tip == ""
+    window = dl.read_window(checkout, since)
+    assert (window.tip, window.notes, window.git_reads) == (tip, (), 1)
+    assert list(window.entries) == [entries[p] for p in sorted(entries)]
+    assert window.newest == max(e["finished_at"] for e in entries.values())
+    local = dl.read_window(checkout, since, fetch=False)
+    assert (local.tip, len(local.entries), local.git_reads) == (tip, 2, 0)
+    # A run that was created before the time is left out, in the same month too.
+    later = dl.read_window(checkout, NOW + timedelta(hours=1), fetch=False)
+    assert later.entries == ()
+
+
+def test_read_window_leaves_out_the_run_of_a_branch_that_is_no_delivery(
+    checkout: Path,
+) -> None:
+    """A dispatch on a feature branch tries the code of that branch: no reader counts it."""
+    held = next(iter(_harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)).values()))
+
+    def on(run_id: int, branch: str) -> tuple[str, dict]:
+        entry = {**held, "run_id": run_id, "run_attempt": 1, "head_branch": branch}
+        path = dl.entry_path(entry["workflow"], entry["run_created_at"], run_id, 1)
+        return path, entry
+
+    # The promotion of a release that was dispatched on its tag is a delivery.
+    entries = dict([on(1, "fix/try-a-gate"), on(2, "v4.10.17"), on(3, "main")])
+    dl.publish(checkout, entries, tip=None)
+    window = dl.read_window(checkout, NOW - timedelta(days=14))
+    assert sorted(entry["head_branch"] for entry in window.entries) == [
+        "main",
+        "v4.10.17",
+    ]
+    assert not dl.on_delivery_ref({"head_branch": "v4.10.17-rc1"})
+    assert not dl.on_delivery_ref({})
+
+
+def test_an_entry_that_cannot_be_read_is_a_note_and_not_an_error(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dl.publish(checkout, _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)), tip=None)
+
+    def broken(*_args, **_options):
+        raise ValueError("runs/x.json: not a file of this clone")
+
+    monkeypatch.setattr(dl, "read_entries", broken)
+    window = dl.read_window(checkout, NOW - timedelta(days=14))
+    assert window.entries == () and window.tip
+    assert window.notes == (
+        "the ledger entries were not read (ValueError: runs/x.json: not a file of this clone)",
+    )
+
+
+def test_run_records_are_the_records_after_the_newest_attempt_of_each_run() -> None:
+    entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
+    first, second = (entries[p] for p in sorted(entries))
+    assert [e["run_attempt"] for e in dl.newest_attempts([second, first])] == [2]
+    records = dl.run_records([first, second])
+    # The second attempt carries ``pre`` and wrote ``operation`` and ``post`` again.
+    assert [(r["phase"], r["verdict"]) for r in records] == [
+        ("pre", "pass"),
+        ("operation", "pass"),
+        ("post", "pass"),
+    ]
+    # A record names its run, not its attempt: a reader groups the records of a run by it.
+    assert {r["run_url"] for r in records} == {
+        f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
+    }
+    # A record is a copy: a reader that changes it does not change the entry.
+    records[0]["verdict"] = "changed"
+    assert second["records"][0]["record"]["verdict"] == "pass"
 
 
 def test_publish_refuses_a_tip_that_moved(checkout: Path) -> None:

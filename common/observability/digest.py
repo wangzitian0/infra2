@@ -919,10 +919,16 @@ def _resolve_stability_lines(
 
 
 def _delivery_lines(summary: Mapping[str, Any]) -> list[str]:
-    """The Delivery lines of the digest. A failed read of the records shows as one line."""
+    """The Delivery lines of the digest. A failed read of the records shows as one line.
+
+    The last line names the newest record that was read: the records come from the
+    delivery ledger, and a ledger that stopped would give old numbers as new ones.
+    """
     if summary.get("delivery_error"):
         return [f"stage records unavailable ({summary['delivery_error']})"]
-    return delivery_lines(summary.get("delivery") or {})
+    lines = delivery_lines(summary.get("delivery") or {})
+    newest = summary.get("delivery_newest")
+    return [*lines, f"newest record: {newest}"] if lines and newest else lines
 
 
 def _digest_cadence(summary: Mapping[str, Any]) -> tuple[str, int]:
@@ -1399,10 +1405,11 @@ def run_digest_cli(
         current_env, "WATCHDOG_DIGEST_DELIVERY"
     ):
         try:
-            summary["delivery"] = summarize_delivery(
-                delivery_fetcher(
-                    repository, token, since=now - timedelta(days=window_days)
-                )
+            records = list(delivery_fetcher(now - timedelta(days=window_days)))
+            summary["delivery"] = summarize_delivery(records)
+            summary["delivery_newest"] = max(
+                (str(record.get("finished_at") or "") for record in records),
+                default="",
             )
         except Exception as exc:  # noqa: BLE001 - the digest still goes out without the section
             summary["delivery_error"] = type(exc).__name__

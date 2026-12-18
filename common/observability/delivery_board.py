@@ -5,7 +5,7 @@
 The board reports. It gates nothing. Each number has one source:
 
 1. Staging pass rate: the conclusions of the newest ``LAST_TRAINS`` finished tag-push runs
-   of the train workflow (GitHub Actions run list).
+   of the train workflow (the delivery ledger, ``common.delivery.ledger``).
 2. Merge to production: the time from the merge of a PR to the end of the first production
    promotion that contains it, as p50 and p90 over the promotions of the window; and the
    PRs that wait now. A promotion is a green ``PROD`` run of the train workflow whose tag
@@ -15,9 +15,10 @@ The board reports. It gates nothing. Each number has one source:
 4. Version-only PRs: the share of the merged PRs whose every changed path is a pin file.
 5. Test lines divided by code lines of the tracked Python files.
 
-The board reads no stage record: one record is one artifact download, and a daily read of
-three weeks does not fit a 10-minute job. A run makes about 40 API calls (37 measured on
-2026-11-27): the run list, the markers, one commit for each promoted tag, and the PR pages.
+The train runs come from the delivery ledger with one git fetch: the newest attempt of each
+run of the last ``LOOKBACK_DAYS`` days. The board lists no run and downloads no artifact. A
+board with no ledger entry is not computed. The API calls that stay are the markers, one
+commit for each promoted tag, and the PR pages.
 The board holds the goal, direction, and window of each metric directly;
 ``_BoardMetric.meets`` compares a value with its goal.
 ``docs/ssot/ops.pipeline.md`` section 2.0 names the board; ``tools/delivery_board.py`` is
@@ -39,6 +40,7 @@ from typing import Any
 
 from common.alerting import build_feishu_report_card
 from common.core.service_identity import ServiceIdentity
+from common.delivery.ledger import Window, newest_attempts, read_window
 from common.deploy.github_api import API, get_json, github_headers, with_retry
 from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX, RELEASE_TAG_RE
 from common.deploy.stage_record_reader import open_url
@@ -80,8 +82,6 @@ _METRICS: dict[str, _BoardMetric] = {
 #: A promotion can contain a PR that is older than the window. The longest measured wait
 #: is 5 days (2026-11); a PR that waits longer than the lookback is in no number.
 LOOKBACK_DAYS = 14
-#: Pages of 100 runs for one event.
-MAX_PAGES = 20
 #: Pages of 100 PRs: 3,000 PRs updated in the lookback (about 450 measured on 2026-11-27).
 _PR_PAGE_SIZE = 100
 MAX_PR_PAGES = 30
@@ -126,6 +126,8 @@ class Board:
     test_lines: int
     code_lines: int
     new_app_hours: float | None = NEW_APP_HOURS
+    #: ``finished_at`` of the newest ledger entry that the board read, or ``""``.
+    ledger_newest: str = ""
 
     def numbers(self) -> dict[str, int | float | None]:
         """The flat numbers of the SigNoz record. A rate with no runs is ``None``."""
@@ -278,33 +280,20 @@ def _post_json(
     return with_retry(call)
 
 
-def fetch_train_runs(
-    repo: str,
-    token: str,
-    *,
-    event: str,
-    since: datetime | None = None,
-    opener: Callable = open_url,
-) -> list[dict]:
-    """The runs of the train workflow for one event, newest first.
-
-    Without ``since`` it reads one page of 100 runs. With ``since`` it reads each page.
-    """
-    query = f"event={event}&per_page=100"
-    if since:
-        query += f"&created=%3E%3D{since:%Y-%m-%d}"
-    runs: list[dict] = []
-    for page in range(1, MAX_PAGES + 1):
-        reply = get_json(
-            f"/repos/{repo}/actions/workflows/{TRAIN_WORKFLOW}/runs?{query}&page={page}",
-            token,
-            opener,
-            AGENT,
-        )
-        runs += reply["workflow_runs"]
-        if not since or len(reply["workflow_runs"]) < 100:
-            break
-    return runs
+def train_runs(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The newest attempt of each train run of the ledger, with the fields of a run list."""
+    return [
+        {
+            "event": entry["event"],
+            "head_branch": entry["head_branch"],
+            "conclusion": entry["conclusion"],
+            "created_at": entry["run_created_at"],
+            "updated_at": entry["finished_at"],
+            "display_title": entry["title"],
+        }
+        for entry in newest_attempts(entries)
+        if entry["workflow"] == TRAIN_WORKFLOW
+    ]
 
 
 def fetch_merged_prs(
@@ -363,100 +352,61 @@ def collect_board(
     now: datetime | None = None,
     root: Path = ROOT,
     opener: Callable = open_url,
+    window: Window | None = None,
 ) -> Board:
-    """Read the train runs, the markers, the merged PRs and the tree; compute the board."""
+    """Read the ledger, the markers, the merged PRs and the tree; compute the board.
+
+    ``window`` is the ledger read of the lookback; without it the board fetches the branch.
+    A read with no entry raises: a board of no run would print rates of nothing. The lead
+    times cover the PRs that were merged since the oldest run of the read: a promotion
+    before that run is not in the ledger, and its PRs would count for a later promotion.
+    """
     now = now or datetime.now(timezone.utc)
     lookback = now - timedelta(days=LOOKBACK_DAYS)
-    parallel = opener is open_url
-    if parallel:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            push_fut = pool.submit(
-                fetch_train_runs, repo, token, event="push", opener=opener
-            )
-            markers_fut = pool.submit(
-                get_json,
-                f"/repos/{repo}/git/matching-refs/tags/{PRODUCTION_MARKER_PREFIX}",
-                token,
-                opener,
-                AGENT,
-            )
-            dispatch_fut = pool.submit(
-                fetch_train_runs,
-                repo,
-                token,
-                event="workflow_dispatch",
-                since=lookback,
-                opener=opener,
-            )
-            prs_fut = pool.submit(
-                fetch_merged_prs, repo, token, since=lookback, opener=opener
-            )
-            lines_fut = pool.submit(python_lines, root)
+    window = window or read_window(root, lookback)
+    if not window.entries:
+        why = "; ".join(window.notes) or "the branch holds no run of the lookback"
+        raise RuntimeError(f"no delivery ledger entry: {why}")
+    runs = train_runs(window.entries)
+    covered = min(_time(entry["run_created_at"]) for entry in window.entries)
 
-            markers = markers_fut.result()
-            dispatch_runs = dispatch_fut.result()
-            promoted = promotions(
-                dispatch_runs,
-                [ref["ref"].removeprefix("refs/tags/") for ref in markers],
-            )
-            tag_futs = [
-                pool.submit(
-                    lambda item=item: (
-                        _time(
-                            get_json(
-                                f"/repos/{repo}/commits/{item[0]}", token, opener, AGENT
-                            )["commit"]["committer"]["date"]
-                        ),
-                        item[1],
-                    )
-                )
-                for item in promoted.items()
-            ]
-            push_runs = push_fut.result()
-            prs = prs_fut.result()
-            test, code = lines_fut.result()
-            released = [f.result() for f in tag_futs]
-    else:
-        push_runs = fetch_train_runs(repo, token, event="push", opener=opener)
-        markers = get_json(
+    def marker_tags() -> list[str]:
+        refs = get_json(
             f"/repos/{repo}/git/matching-refs/tags/{PRODUCTION_MARKER_PREFIX}",
             token,
             opener,
             AGENT,
         )
-        dispatch_runs = fetch_train_runs(
-            repo, token, event="workflow_dispatch", since=lookback, opener=opener
-        )
-        prs = fetch_merged_prs(repo, token, since=lookback, opener=opener)
-        test, code = python_lines(root)
-        promoted = promotions(
-            dispatch_runs,
-            [ref["ref"].removeprefix("refs/tags/") for ref in markers],
-        )
-        released = [
-            (
-                _time(
-                    get_json(f"/repos/{repo}/commits/{tag}", token, opener, AGENT)[
-                        "commit"
-                    ]["committer"]["date"]
-                ),
-                at,
-            )
-            for tag, at in promoted.items()
-        ]
+        return [ref["ref"].removeprefix("refs/tags/") for ref in refs]
 
-    passed, finished = staging_trains(push_runs)
+    def released_at(tag: str, done: datetime) -> tuple[datetime, datetime]:
+        commit = get_json(f"/repos/{repo}/commits/{tag}", token, opener, AGENT)
+        return _time(commit["commit"]["committer"]["date"]), done
 
-    window = [paths for at, paths in prs if at >= now - timedelta(days=WINDOW_DAYS)]
+    # A test opener answers in the order of the calls; the real one can serve 8 at a time.
+    with ThreadPoolExecutor(max_workers=8 if opener is open_url else 1) as pool:
+        prs_fut = pool.submit(
+            fetch_merged_prs, repo, token, since=lookback, opener=opener
+        )
+        lines_fut = pool.submit(python_lines, root)
+        promoted = promotions(runs, pool.submit(marker_tags).result())
+        released = list(pool.map(lambda item: released_at(*item), promoted.items()))
+        prs = prs_fut.result()
+        test, code = lines_fut.result()
+
+    passed, finished = staging_trains(runs)
+
+    window_prs = [paths for at, paths in prs if at >= now - timedelta(days=WINDOW_DAYS)]
     return Board(
         at=now,
         staging_passed=passed,
         staging_runs=finished,
-        merged_prs=len(window),
-        version_only_prs=sum(map(is_version_only, window)),
+        merged_prs=len(window_prs),
+        version_only_prs=sum(map(is_version_only, window_prs)),
         test_lines=test,
         code_lines=code,
-        **lead_times([at for at, _ in prs], released, now=now),
+        ledger_newest=window.newest,
+        **lead_times([at for at, _ in prs if at >= covered], released, now=now),
     )
 
 
@@ -503,6 +453,11 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
         if share is not None
         else "没有合并的 PR"
     )
+    newest = (
+        f"{_time(board.ledger_newest).astimezone(UTC8):%m-%d %H:%M} UTC+8"
+        if board.ledger_newest
+        else "未读取"
+    )
     return [
         (
             f"Staging 通过率（近 {LAST_TRAINS} 趟）",
@@ -529,6 +484,8 @@ def board_rows(board: Board) -> list[tuple[str, str]]:
                 f"（{board.test_lines}/{board.code_lines}）",
             ),
         ),
+        # The train numbers are as new as the ledger: the reader sees how new that is.
+        ("交付台账最新一条", newest),
     ]
 
 
