@@ -541,7 +541,7 @@ def test_skipped_peer_wait_hook_slot_does_not_hold_host(tmp_path: Path) -> None:
 def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
     tmp_path: Path,
 ) -> None:
-    """#2428: active_host_train_runs_via_api & wait_for_staging_train_idle cover pre/operation/post."""
+    """#2428: active_host_runs_via_api & wait_for_audit_turn cover pre/operation/post."""
     pre_run = STAGING | {"id": 910}
     post_run = STAGING | {"id": 911}
     hook_run = STAGING | {
@@ -574,7 +574,7 @@ def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
                 return {"jobs": jobs}
         raise AssertionError(f"unexpected path: {path}")
 
-    assert prod_queue.active_host_train_runs_via_api(
+    assert prod_queue.active_host_runs_via_api(
         "o/infra2", "tok", None, get_json_fn=fake_get_json, user_agent="ua"
     ) == [910, 911]
 
@@ -584,6 +584,10 @@ def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
 
     def runner(argv, **_kwargs):
         url = argv[2]
+        if f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url:
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
+            )
         if "runs?status=in_progress" in url:
             return SimpleNamespace(
                 returncode=0,
@@ -613,7 +617,7 @@ def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
     )
     assert err == "" and op_ids == []
 
-    rc = prod_queue.wait_for_staging_train_idle(
+    rc = prod_queue.wait_for_audit_turn(
         tmp_path,
         timeout_seconds=120,
         poll_seconds=10,
@@ -724,6 +728,10 @@ def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
 
     def _polling_runner(argv, **_kwargs):
         url = argv[2]
+        if f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url:
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
+            )
         if f"workflows/{prod_queue.WORKFLOW_FILE}/runs" in url:
             return SimpleNamespace(
                 returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
@@ -755,3 +763,272 @@ def test_wait_for_peer_train_operation_waits_for_ops_checks_audit_past_setup(
     out = capsys.readouterr().out
     assert "waiting for scheduled-app-audit run(s): 950" in out
     assert "clear (no active production operation)" in out
+
+
+def _preview_job(*steps: tuple[str, str, str], name: str = "deploy_v2 preview") -> dict:
+    return {
+        "name": name,
+        "status": "in_progress",
+        "steps": [
+            {"name": step, "status": status, "conclusion": conclusion}
+            for step, status, conclusion in steps
+        ],
+    }
+
+
+def _host_runner(
+    *,
+    trains: list | None = None,
+    audits: list | None = None,
+    previews: list | None = None,
+    jobs: dict | None = None,
+):
+    """A `gh api` fake: the in-progress runs of each workflow, and the jobs of each run."""
+    by_workflow = {
+        prod_queue.WORKFLOW_FILE: trains or [],
+        prod_queue.OPS_CHECKS_WORKFLOW_FILE: audits or [],
+        prod_queue.PREVIEW_WORKFLOW_FILE: previews or [],
+    }
+    calls: list[str] = []
+
+    def _run(argv, **_kwargs):
+        url = argv[2]
+        calls.append(url)
+        for workflow, runs in by_workflow.items():
+            if f"workflows/{workflow}/runs" in url:
+                value = runs() if callable(runs) else runs
+                return SimpleNamespace(
+                    returncode=0, stdout=json.dumps({"workflow_runs": value}), stderr=""
+                )
+        for run_id, run_jobs in (jobs or {}).items():
+            if f"runs/{run_id}/jobs" in url:
+                value = run_jobs() if callable(run_jobs) else run_jobs
+                return SimpleNamespace(
+                    returncode=0, stdout=json.dumps({"jobs": value}), stderr=""
+                )
+        raise AssertionError(f"unexpected call: {argv}")
+
+    _run.calls = calls  # type: ignore[attr-defined]
+    return _run
+
+
+PREVIEW_RUN = {
+    "id": 970,
+    "display_title": "Preview check finance_report/app 6b8b2459",
+    "path": ".github/workflows/deploy.yml",
+    "status": "in_progress",
+}
+
+
+@pytest.mark.parametrize(
+    ("job", "holds"),
+    [
+        (_preview_job(("Set up the train", "in_progress", "")), False),
+        (_preview_job(("Run deploy_v2", "in_progress", "")), True),
+        (
+            _preview_job(
+                ("Run deploy_v2", "completed", "success"),
+                ("Run the Preview check", "in_progress", ""),
+            ),
+            True,
+        ),
+        (
+            _preview_job(
+                ("Run deploy_v2", "completed", "skipped"),
+                ("Run the Preview check", "completed", "skipped"),
+            ),
+            False,
+        ),
+        (
+            _preview_job(
+                ("Run deploy_v2", "in_progress", ""), name="deploy_v2 staging"
+            ),
+            False,
+        ),
+    ],
+)
+def test_a_preview_check_holds_the_host_once_it_deploys_or_runs_its_gate(
+    tmp_path: Path, job: dict, holds: bool
+) -> None:
+    """#2545: setup holds nothing; the deploy of the Preview environment and its gate do."""
+    runner = _host_runner(previews=[PREVIEW_RUN], jobs={970: [job]})
+    ids, err = prod_queue.find_active_preview_checks(tmp_path, runner=runner)
+    assert err == ""
+    assert ids == ([970] if holds else [])
+
+
+def test_a_staging_operation_waits_for_a_running_preview_check(
+    tmp_path: Path, capsys
+) -> None:
+    """#2545: a train started 71 s after a Preview check ran its gate beside it (run 50222593735)."""
+    gate = [_preview_job(("Run the Preview check", "in_progress", ""))]
+    polls = iter([[PREVIEW_RUN], []])
+    runner = _host_runner(previews=lambda: next(polls), jobs={970: gate})
+    sleeps: list[float] = []
+    clock = [0.0]
+    note: dict[str, str] = {}
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        current_run_id=999,
+        timeout_seconds=60,
+        poll_seconds=10,
+        runner=runner,
+        sleeper=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s)),
+        monotonic=lambda: clock[0],
+        note=note,
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    assert sleeps == [10]
+    assert "waiting for Preview check run(s): 970" in capsys.readouterr().out
+    assert note["detail"] == "clear (no active production operation)"
+
+
+def test_a_wait_that_runs_out_names_the_runs_that_held_the_host(tmp_path: Path) -> None:
+    gate = [_preview_job(("Run the Preview check", "in_progress", ""))]
+    runner = _host_runner(previews=[PREVIEW_RUN], jobs={970: gate})
+    clock = [0.0]
+    note: dict[str, str] = {}
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        timeout_seconds=20,
+        poll_seconds=10,
+        runner=runner,
+        sleeper=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+        note=note,
+    )
+    assert rc == prod_queue.EXIT_OCCUPIED
+    assert note["detail"] == "TIMED OUT waiting for Preview check run(s): 970"
+
+
+def test_a_production_operation_waits_for_the_staging_operation_only(
+    tmp_path: Path,
+) -> None:
+    """#2545 changes no production wait: no audit and no Preview check is read."""
+    runner = _host_runner(previews=[PREVIEW_RUN], audits=[PREVIEW_RUN])
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path, current_env="production", timeout_seconds=0, runner=runner
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    assert all(prod_queue.WORKFLOW_FILE in url for url in runner.calls)  # type: ignore[attr-defined]
+
+
+def test_the_audit_waits_for_a_running_preview_check(tmp_path: Path, capsys) -> None:
+    gate = [_preview_job(("Run deploy_v2", "in_progress", ""))]
+    polls = iter([[PREVIEW_RUN], []])
+    runner = _host_runner(previews=lambda: next(polls), jobs={970: gate})
+    sleeps: list[float] = []
+    clock = [0.0]
+    rc = prod_queue.wait_for_audit_turn(
+        tmp_path,
+        timeout_seconds=60,
+        poll_seconds=15,
+        runner=runner,
+        sleeper=lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s)),
+        monotonic=lambda: clock[0],
+    )
+    assert rc == prod_queue.EXIT_EMPTY
+    assert sleeps == [15]
+    assert "waiting for active Preview check run(s): 970" in capsys.readouterr().err
+
+
+def test_the_preview_plan_yields_to_an_audit_past_its_setup() -> None:
+    audit = {"id": 950, "display_title": "Ops Checks"}
+    holding = [
+        {
+            "name": prod_queue.OPS_CHECKS_AUDIT_JOB_NAME,
+            "status": "in_progress",
+            "steps": [
+                {
+                    "name": prod_queue.OPS_CHECKS_CACHE_STEP_NAME,
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": prod_queue.OPS_CHECKS_AUDIT_STEP_NAME,
+                    "status": "in_progress",
+                },
+            ],
+        }
+    ]
+
+    def fake_get_json(path, _token, _opener, _ua):
+        if f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in path:
+            return {"workflow_runs": [audit]}
+        if f"workflows/{prod_queue.WORKFLOW_FILE}/runs" in path:
+            return {"workflow_runs": []}
+        if "runs/950/jobs" in path:
+            return {"jobs": holding}
+        raise AssertionError(f"unexpected path: {path}")
+
+    assert prod_queue.active_host_runs_via_api(
+        "o/infra2", "tok", None, get_json_fn=fake_get_json, user_agent="ua"
+    ) == [950]
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "outcome"),
+    [
+        (prod_queue.EXIT_EMPTY, "clear (no active production operation)", "clear"),
+        (
+            prod_queue.EXIT_OCCUPIED,
+            "TIMED OUT waiting for Preview check run(s): 970",
+            "timed_out",
+        ),
+        (
+            prod_queue.EXIT_UNREADABLE,
+            "UNREADABLE (gh api failed:\nHTTP 502)",
+            "unreadable",
+        ),
+    ],
+)
+def test_the_wait_writes_its_outcome_to_the_job_env_and_exits_zero(
+    monkeypatch, tmp_path: Path, code: int, detail: str, outcome: str
+) -> None:
+    def fake_wait(_root, **kwargs):
+        kwargs["note"]["detail"] = detail
+        return code
+
+    monkeypatch.setattr(prod_queue, "wait_for_peer_train_operation", fake_wait)
+    job_env = tmp_path / "github_env"
+    job_env.write_text("EARLIER=1\n", encoding="utf-8")
+    argv = ["--wait-peer", "--env", "staging", "--run-id", "7"]
+
+    assert prod_queue.main([*argv, "--github-env", str(job_env)]) == 0
+    lines = job_env.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "EARLIER=1"
+    assert lines[1] == f"HOST_ADMISSION={outcome}"
+    assert re.fullmatch(r"HOST_ADMISSION_SECONDS=\d+", lines[2])
+    assert lines[3].startswith("HOST_ADMISSION_DETAIL=waited ")
+    assert lines[3].endswith(" ".join(detail.split()))
+    assert len(lines) == 4
+
+    # Without the job env (a production promotion) the exit code is the verdict.
+    assert prod_queue.main(argv) == code
+
+
+def test_the_preview_plan_yields_to_a_train_that_waits_for_the_host() -> None:
+    """Else a Preview check every 15 minutes could keep a train waiting until its wait runs out."""
+    waiting = {
+        "name": "operation (deploy, smoke, marker)",
+        "status": "in_progress",
+        "steps": [{"name": prod_queue.PEER_WAIT_STEP_NAME, "status": "in_progress"}],
+    }
+    run = STAGING | {"id": 960}
+
+    def fake_get_json(path, _token, _opener, _ua):
+        if f"workflows/{prod_queue.WORKFLOW_FILE}/runs" in path:
+            return {"workflow_runs": [run]}
+        if f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in path:
+            return {"workflow_runs": []}
+        if "runs/960/jobs" in path:
+            return {"jobs": [waiting]}
+        raise AssertionError(f"unexpected path: {path}")
+
+    assert prod_queue.active_host_runs_via_api(
+        "o/infra2", "tok", None, get_json_fn=fake_get_json, user_agent="ua"
+    ) == [960]
+    # The audit does not count a waiting train: the train waits for the audit (#2428).
+    assert not prod_queue._staging_train_active(waiting)

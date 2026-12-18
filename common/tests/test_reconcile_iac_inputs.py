@@ -5698,6 +5698,10 @@ def test_run_scheduled_app_audits_waits_for_staging_train_and_rereads_pinned_tag
     def _fake_runner(argv, **_kwargs):
         if argv[:2] == ["gh", "api"]:
             url = argv[2]
+            if f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url:
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({"workflow_runs": []}), ""
+                )
             if "runs?status=in_progress" in url:
                 runs = next(polls)
                 if not runs:

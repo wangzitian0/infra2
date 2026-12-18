@@ -292,7 +292,8 @@ def test_the_failed_runs_with_no_record_are_counted_for_each_workflow() -> None:
     assert (board.cancelled, board.no_record) == (1, 4)
     assert board.no_record_failed == {"deploy.yml": 2, "reconcile-iac-inputs.yml": 1}
     assert db.render(board)[1] == (
-        "not counted: 1 cancelled, 0 runs of one phase, 4 with no stage record "
+        "not counted: 1 cancelled, 0 runs of one phase, 0 stopped by the environment "
+        "(host_admission, origin_reachable), 4 with no stage record "
         "(failed with none: deploy.yml 2, reconcile-iac-inputs.yml 1)"
     )
 
@@ -927,3 +928,58 @@ def test_release_commits_names_an_app_with_no_source_and_one_it_cannot_read(
     found, reads, failed = db.release_commits(tmp_path / "root", entries)
     # ``orphan`` has no repository row, so nothing is read for it.
     assert (found, reads, failed) == ({}, 1, ["orphan", "truealpha"])
+
+
+def _busy_train(run_id: int, tag: str, *, also_red: str = "", **entry) -> dict:
+    """A train whose operation stopped at ``host_admission`` (#2545), maybe with another red."""
+    subject = f"tag:{tag}"
+    checks = [_check("host_admission", False, 2700.0, "timed_out: waited 2700 s")]
+    if also_red:
+        checks.append(_check(also_red, False))
+    records = [
+        _record(STAGING, "pre", subject, [_check("contract")]),
+        _record(STAGING, "operation", subject, checks),
+    ]
+    return _entry(run_id, records, **entry)
+
+
+def test_an_attempt_stopped_by_the_environment_is_no_red_of_the_release() -> None:
+    """#2545: a host that stayed busy, or an edge that cannot reach the host (#2541), judged
+    no release; a rerun is its remedy. The header counts it."""
+    unreachable = _entry(
+        3,
+        [
+            _record(
+                STAGING,
+                "pre",
+                "tag:v3",
+                [_check("contract"), _check("origin_reachable", False)],
+            )
+        ],
+    )
+    board = db.build(
+        [_train(1, "v1"), _busy_train(2, "v2"), unreachable], now=NOW, min_runs=1
+    )
+    stage = {(r.stage, r.unit, r.check): r for r in board.rows}[STAGING, "*", "*"]
+    assert (stage.runs, stage.passed) == (1, 1)
+    assert board.environment == 2
+    assert (
+        "2 stopped by the environment (host_admission, origin_reachable)"
+        in db.render(board)[1]
+    )
+
+
+def test_an_attempt_with_another_red_beside_the_environment_is_red() -> None:
+    board = db.build([_busy_train(2, "v2", also_red="hook_env")], now=NOW, min_runs=1)
+    stage = {(r.stage, r.unit, r.check): r for r in board.rows}[STAGING, "*", "*"]
+    assert (stage.runs, stage.passed, board.environment) == (1, 0, 0)
+
+
+def test_the_wait_for_a_free_host_is_queue_seconds() -> None:
+    train = _train(1, "v1", queue=4.0, job_queues=(4.0,))
+    operation = train["records"][1]["record"]
+    operation["checks"].insert(
+        0, _check("host_admission", True, 412.0, "clear: waited 412 s")
+    )
+    stage = _rows([train])[STAGING, "*", "*"]
+    assert stage.queue_p50 == 416.0

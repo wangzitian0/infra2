@@ -257,11 +257,11 @@ def ci_ready(
     return bool(runs) or now - committed_at >= NO_CI_GRACE
 
 
-def active_host_train_runs(repo: str, token: str, opener: Opener) -> list[int]:
-    """Active Staging/Prod train operation run IDs holding the shared VPS host."""
-    from common.core.harness.prod_queue import active_host_train_runs_via_api
+def active_host_runs(repo: str, token: str, opener: Opener) -> list[int]:
+    """Active runs that hold the shared VPS host: a train or the scheduled App audit (#2545)."""
+    from common.core.harness.prod_queue import active_host_runs_via_api
 
-    return active_host_train_runs_via_api(
+    return active_host_runs_via_api(
         repo,
         token,
         opener,
@@ -309,10 +309,10 @@ def plan(
 ) -> tuple[Candidate | None, str]:
     """The commit to check now, or ``None`` and the reason."""
     now = now or datetime.now(timezone.utc)
-    busy_runs = active_host_train_runs(repo, token, opener)
+    busy_runs = active_host_runs(repo, token, opener)
     if busy_runs:
         joined = ", ".join(str(run_id) for run_id in busy_runs)
-        return None, f"yielding to active host train operation run(s): {joined}"
+        return None, f"yielding to the run(s) that hold the host: {joined}"
     commits = {
         service: (
             repository,

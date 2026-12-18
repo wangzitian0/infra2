@@ -443,7 +443,7 @@ def test_plan_yields_to_active_host_train_and_ignores_skipped_hook_slot(monkeypa
     monkeypatch.setattr(train, "get_json", busy_get_json)
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert picked is None
-    assert "yielding to active host train operation" in reason
+    assert "yielding to the run(s) that hold the host" in reason
     assert "700" in reason
 
     # A non-deploy run_hook_slot (`conclusion="skipped"` on peer-wait) does NOT block Preview.
@@ -477,7 +477,7 @@ def test_plan_yields_to_active_host_train_and_ignores_skipped_hook_slot(monkeypa
         raise AssertionError(f"unexpected path: {path}")
 
     monkeypatch.setattr(train, "get_json", hook_only_get_json)
-    assert train.active_host_train_runs("o/infra2", "t", lambda *_: None) == []
+    assert train.active_host_runs("o/infra2", "t", lambda *_: None) == []
 
 
 def test_candidates_prioritize_unrecorded_release_tag_over_tip() -> None:
