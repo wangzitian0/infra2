@@ -547,12 +547,35 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
         )
         # The production host of each line of the served release (#2239).
         assert probed == [f"https://{host}/api/health" for host in hosts], ref
+    # The SDK health body of a todo after infra2-sdk#413 S5 has no `ok` or `canary`.
+    sdk_healthy = {
+        "status": "healthy",
+        "checks": {"redis": {"ok": True, "detail": "", "duration_ms": 1.0}},
+    }
+    guard.check_prod_canary_health(
+        served_ref="v1.0.0",
+        repo_root=served,
+        http_get=lambda _u, _t: (200, json.dumps(sdk_healthy)),
+    )
     for bad in (
         (503, json.dumps({"ok": False, "canary": {"ok": False}})),
         (200, json.dumps({**healthy, "canary": {"ok": False}})),
+        (200, json.dumps({**healthy, "ok": False})),
+        (200, json.dumps({**healthy, "ok": None})),
+        (200, json.dumps({**healthy, "canary": "ok"})),
+        (200, json.dumps({**healthy, "canary": {}})),
+        (200, json.dumps({"status": "healthy"})),
+        (200, json.dumps({"status": "healthy", "checks": {}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": {"ok": False}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": {"detail": ""}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": {"ok": None}}})),
+        (200, json.dumps({**sdk_healthy, "checks": {"redis": "ok"}})),
+        (200, json.dumps([sdk_healthy])),
         # HTTP 200 says only that the process answers: the body status is the verdict.
         (200, json.dumps({**healthy, "status": "degraded"})),
+        (200, json.dumps({**sdk_healthy, "status": "degraded"})),
         (200, json.dumps({"ok": True, "canary": {"ok": True}})),
+        (200, json.dumps({"checks": {}})),
         (200, "not-json"),
     ):
         with pytest.raises(SystemExit, match="live prod canary"):

@@ -283,7 +283,8 @@ def schema_check_spec_from_hooks_manifest(
         if not probe_raw.get("checks") and not probe_raw.get("inherit"):
             probe_raw["inherit"] = "sdk"
         try:
-            manifest = RuntimeHooksManifest.from_dict(probe_raw)
+            # Another repository's manifest, written against its own SDK version.
+            manifest = RuntimeHooksManifest.from_dict(probe_raw, strict=False)
         except ValueError as exc:
             raise SchemaGateError(
                 f"{service}: runtime-hooks.manifest.json schema_check invalid: {exc}"
