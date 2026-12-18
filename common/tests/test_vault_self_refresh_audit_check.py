@@ -6,6 +6,7 @@ Dokploy/SSH access, matching the style of common/tests/test_app_compose_id_drift
 
 from __future__ import annotations
 
+from common.security.vault_audit import load_inventory
 from tools import vault_self_refresh_audit_check as check
 
 
@@ -121,8 +122,11 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     check.run(env="production")
 
     excluded = check.inventory_ids_not_in_production()
+    # The run checks each inventory service that is in production, and no other. A new
+    # Canary line is in `excluded` until its Deployer drops the flag.
+    assert captured["ids"] == {s.id for s in load_inventory()} - excluded
     # todo_v4_16/app graduated to production (#2464).
-    assert excluded == frozenset()
+    assert "todo_v4_16/app" not in excluded
     assert "todo_v4_16/app" in captured["ids"]
     assert "finance_report/app" in captured["ids"]  # real prod services untouched
     assert "truealpha/app" in captured["ids"]  # in prod since 2026-07-19 -> now swept
