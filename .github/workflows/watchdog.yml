@@ -260,8 +260,9 @@ jobs:
         run: python tools/watchdog_weekly_digest.py ${{ github.event.schedule == '0 2 1 * *' && '--monthly' || '' }}
 
       # The delivery board: five numbers, one Lark card and one SigNoz log record (#1644 Q1).
-      # It reads the run list, the merged PRs and the tree, and dispatches nothing. It runs
-      # first: it needs about 40 API calls, and the two steps below read stage records.
+      # It reads the train runs from the branch `delivery-ledger` with one git fetch, and
+      # the production markers, the merged PRs and the tree. It lists no run and
+      # dispatches nothing.
       # A failed or timed-out board shows on the step and does not fail the job
       # (`continue-on-error`), so the reminder and the probe still run.
       - name: Send the delivery board

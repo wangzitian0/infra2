@@ -26,8 +26,8 @@ Numbers of a row:
   next stage, the share whose first attempt there was red for that App. Staging and
   production name the release of a unit in the detail of a check (``[v1.2.3] ...``); the
   pins of a subject do not change, so one attempt that names it serves each attempt of the
-  subject. A Preview run names a commit, so it needs the commit of each release tag
-  (``release_commits``).
+  subject, at each stage. A Preview run names a commit, so it needs the commit of each
+  release tag (``release_commits``).
 - ``s-p50``, ``s-p90``: the seconds of the work that the attempt did itself: for a stage the
   time that its records cover (the wait between two jobs is in ``queue``), for a check its
   ``seconds``, for a unit the sum of its checks. A deploy of several units in one step
@@ -63,7 +63,7 @@ from typing import Any
 from infra2_sdk.delivery import STAGE_METADATA
 
 from common.core.harness.manifest import load_manifest
-from common.delivery.ledger import BRANCH, LEDGER_ENVS, WINDOW_DAYS, read_entries
+from common.delivery.ledger import LEDGER_ENVS, TRACKING, WINDOW_DAYS, read_window
 from common.deploy.instance_names import load_app_rows
 from common.deploy.train_queue import parse_iso_timestamp
 from common.observability.delivery_section import percentile, run_passes
@@ -89,7 +89,6 @@ _UNIT_CHECK = re.compile(r"^(?P<unit>[a-z0-9_]+/[a-z0-9_]+):(?P<check>[^#]+)(#.*
 _RELEASE = re.compile(r"^\[([^\]\s]+)\]")
 _PREVIEW_APP = re.compile(r"^app:(?P<app>[^@]+)@(?P<sha>[0-9a-f]{7,40})$")
 _DIGEST = "digest:"
-_TRACKING = f"refs/remotes/origin/{BRANCH}"
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -389,8 +388,9 @@ def build(
     seen: dict[tuple[str, str, str], list[Seen]] = defaultdict(list)
     #: Stage to one ``(time, subject, unit, ok)`` for each unit of each attempt.
     verdicts: dict[str, list[tuple[str, str, str, bool]]] = defaultdict(list)
-    #: ``(stage, subject, unit)`` to the releases that an attempt of the subject names.
-    named: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    #: ``(subject, unit)`` to the releases that an attempt of the subject names, at any
+    #: stage: a subject has the same pins at each stage.
+    named: dict[tuple[str, str], set[str]] = defaultdict(set)
     attempts = cancelled = partial = no_record = 0
     no_record_failed: dict[str, int] = defaultdict(int)
     newest = oldest = ""
@@ -465,19 +465,19 @@ def build(
                 )
                 # A prover that gives no result names the release of the train, not of the App.
                 own = subject.removeprefix(_TAG_SUBJECT)
-                named[stage, subject, unit] |= {
+                named[subject, unit] |= {
                     cell[3] for cell in cells if cell[3] and cell[3] != own
                 }
-                named[stage, subject, unit] |= set(
+                named[subject, unit] |= set(
                     commits.get(unit, {}).get(shas.get(unit, ""), ())
                 )
                 verdicts[stage].append((at, subject, unit, green))
 
     releases = {
         stage: [
-            (at, unit, frozenset(named[stage, subject, unit]), green)
+            (at, unit, frozenset(named[subject, unit]), green)
             for at, subject, unit, green in found
-            if named[stage, subject, unit]
+            if named[subject, unit]
         ]
         for stage, found in verdicts.items()
     }
@@ -693,37 +693,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage", help="print the rows of this stage only")
     parser.add_argument("--json", action="store_true", dest="json_output")
     args = parser.parse_args(argv)
-    root, now, reads = args.root.resolve(), _now(), 0
-    notes: list[str] = []
-    if not args.offline:
-        reads += 1
-        try:
-            _git(
-                root, "fetch", "--quiet", "--no-tags", "origin",
-                f"+refs/heads/{BRANCH}:{_TRACKING}",
-            )  # fmt: skip
-        except (OSError, subprocess.SubprocessError) as exc:
-            notes.append(
-                f"the ledger was not fetched ({type(exc).__name__}): local copy"
-            )
-    try:
-        tip = _git(root, "rev-parse", "--verify", "--quiet", _TRACKING)
-    except (OSError, subprocess.SubprocessError):
-        tip = ""
-    since = now - timedelta(days=args.window_days)
-    entries: list[dict[str, Any]] = []
-    try:
-        if tip:
-            entries = [
-                entry
-                for entry in read_entries(root, tip, since=since, lazy=not args.offline)
-                if parse_iso_timestamp(str(entry["run_created_at"])) >= since
-            ]
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        notes.append(f"the ledger entries were not read ({type(exc).__name__}: {exc})")
+    root, now = args.root.resolve(), _now()
+    window = read_window(
+        root,
+        now - timedelta(days=args.window_days),
+        fetch=not args.offline,
+        lazy=not args.offline,
+    )
+    entries, notes, reads = window.entries, list(window.notes), window.git_reads
     if not entries:
         print(
-            f"no delivery ledger entry of the last {args.window_days} days at {_TRACKING}",
+            f"no delivery ledger entry of the last {args.window_days} days at {TRACKING}",
             *(f"note: {note}" for note in notes),
             sep="\n",
             file=sys.stderr,
@@ -744,7 +724,7 @@ def main(argv: list[str] | None = None) -> int:
     board = build(
         entries,
         now=now,
-        tip=tip,
+        tip=window.tip,
         window_days=args.window_days,
         min_runs=args.min_runs,
         release_commits=commits,

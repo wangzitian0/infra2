@@ -2,12 +2,12 @@
 """Daily delivery board: one Lark card and one SigNoz log record (#1644 Q1).
 # alerts-as: monthly-ops-summary
 
-The logic is in ``common.observability.delivery_board``. This tool reads the train run list,
-the production markers, the merged PRs and the tree. It writes the record to SigNoz and sends
-the card to the reports chat. It dispatches nothing. A board that cannot be computed sends a
-card that names the reason, and the tool returns 1: the step shows the failure. The step has
-`continue-on-error`, so the steps after it still run. A failed write shows on the card. A
-failed send prints a warning.
+The logic is in ``common.observability.delivery_board``. This tool reads the train runs from
+the delivery ledger, and the production markers, the merged PRs and the tree. It writes the
+record to SigNoz and sends the card to the reports chat. It dispatches nothing. A board that
+cannot be computed, or a ledger with no entry, sends a card that names the reason, and the
+tool returns 1: the step shows the failure. The step has `continue-on-error`, so the steps
+after it still run. A failed write shows on the card. A failed send prints a warning.
 """
 
 from __future__ import annotations

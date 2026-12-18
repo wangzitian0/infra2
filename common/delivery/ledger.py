@@ -15,6 +15,10 @@ keeps each attempt: a reader fetches one branch and makes no API call.
   a temporary index, so the checkout keeps its branch, index and files. The job
   ``sync-inputs`` of ``reconcile-iac-inputs.yml`` runs it; ``tools/delivery_ledger.py`` is the entry
   point.
+- ``read_window`` is the one way in for a reader: one git fetch of the branch, then the
+  entries of the runs created since a time, on ``main`` or on a release tag
+  (``on_delivery_ref``). ``run_records`` gives the stage records as they stand after the
+  newest attempt of each run.
 
 The ledger reports. No gate reads it.
 """
@@ -31,13 +35,14 @@ import tempfile
 import time
 import urllib.error
 import zipfile
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from common.deploy.github_api import get_json
+from common.deploy.release_markers import RELEASE_TAG_RE
 from common.deploy.stage_record_reader import (
     PHASES,
     PREFIX,
@@ -50,6 +55,10 @@ from common.deploy.train_queue import parse_iso_timestamp
 AGENT = "infra2-delivery-ledger/1.0"
 SCHEMA = 1
 BRANCH = "delivery-ledger"
+#: The local copy of the branch that a reader fetches and reads.
+TRACKING = f"refs/remotes/origin/{BRANCH}"
+#: A git call of a reader asks no question: a prompt would hold a job with no terminal.
+_QUIET = {"GIT_TERMINAL_PROMPT": "0"}
 #: The stages of ``docs/ssot/ops.pipeline.md`` section 2.0 that run after a merge.
 LEDGER_ENVS = (
     "preview.runtime",
@@ -389,19 +398,26 @@ def read_entries(
         paths = [p for p in paths if "/".join(p.split("/")[2:4]) >= f"{since:%Y/%m}"]
     if not paths:
         return
-    done = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=checkout,
-        input="".join(f"{tip}:{path}\n" for path in paths).encode(),
-        env={
-            **os.environ,
-            "GIT_TERMINAL_PROMPT": "0",
-            **({} if lazy else {"GIT_NO_LAZY_FETCH": "1"}),
-        },
-        check=True,
-        capture_output=True,
-        timeout=300,
-    )
+    try:
+        done = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=checkout,
+            input="".join(f"{tip}:{path}\n" for path in paths).encode(),
+            env={
+                **os.environ,
+                **_QUIET,
+                **({} if lazy else {"GIT_NO_LAZY_FETCH": "1"}),
+            },
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+    except subprocess.CalledProcessError as exc:
+        if lazy:
+            raise
+        # git before 2.45 ends here for an entry that it may not fetch; a newer git
+        # answers ``<name> missing``, which the header check below reads.
+        raise ValueError(f"{tip}: an entry is not a file of this clone") from exc
     data, at = done.stdout, 0
     for path in paths:
         end = data.index(b"\n", at)
@@ -412,6 +428,97 @@ def read_entries(
         size = int(header[2])
         yield json.loads(data[end + 1 : end + 1 + size])
         at = end + size + 2
+
+
+@dataclass(frozen=True)
+class Window:
+    """What one reader got: the entries of the runs created since a time."""
+
+    #: The commit that was read, or ``""`` when the checkout holds no ledger.
+    tip: str
+    entries: tuple[dict[str, Any], ...]
+    #: What was not read, and why.
+    notes: tuple[str, ...]
+    git_reads: int
+
+    @property
+    def newest(self) -> str:
+        """``finished_at`` of the newest entry, or ``""``."""
+        return max((str(entry["finished_at"]) for entry in self.entries), default="")
+
+
+def on_delivery_ref(entry: Mapping[str, Any]) -> bool:
+    """True for a run of ``main`` or of a release tag.
+
+    A run of another branch tries the workflow code of that branch: it delivers nothing,
+    and no reader counts it. A production promotion that was dispatched on its release tag
+    is a delivery.
+    """
+    branch = str(entry.get("head_branch") or "")
+    return branch == "main" or bool(RELEASE_TAG_RE.match(branch))
+
+
+def read_window(
+    checkout: Path, since: datetime, *, fetch: bool = True, lazy: bool = True
+) -> Window:
+    """Fetch the branch with one git fetch, then read the entries of the runs since ``since``.
+
+    Nothing raises: a fetch that fails leaves the local copy, and each thing that was not
+    read is a note. ``fetch`` false reads the local copy. ``lazy`` is that of
+    ``read_entries``. A run that is not ``on_delivery_ref`` is left out.
+    """
+    notes: list[str] = []
+    if fetch:
+        try:
+            _git(
+                checkout, "fetch", "--quiet", "--no-tags", "origin",
+                f"+refs/heads/{BRANCH}:{TRACKING}", env=_QUIET,
+            )  # fmt: skip
+        except (OSError, subprocess.SubprocessError) as exc:
+            notes.append(
+                f"the ledger was not fetched ({type(exc).__name__}): local copy"
+            )
+    try:
+        tip = _git(checkout, "rev-parse", "--verify", "--quiet", TRACKING, env=_QUIET)
+    except (OSError, subprocess.SubprocessError):
+        tip = ""
+    entries: list[dict[str, Any]] = []
+    try:
+        if tip:
+            entries = [
+                entry
+                for entry in read_entries(checkout, tip, since=since, lazy=lazy)
+                if parse_iso_timestamp(str(entry["run_created_at"])) >= since
+                and on_delivery_ref(entry)
+            ]
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        notes.append(f"the ledger entries were not read ({type(exc).__name__}: {exc})")
+    return Window(tip, tuple(entries), tuple(notes), int(fetch))
+
+
+def newest_attempts(entries: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The newest attempt of each workflow run that ``entries`` hold."""
+    found: dict[tuple[str, int], Mapping[str, Any]] = {}
+    for entry in entries:
+        key = (str(entry["workflow"]), int(entry["run_id"]))
+        held = found.get(key)
+        if held is None or int(entry["run_attempt"]) > int(held["run_attempt"]):
+            found[key] = entry
+    return list(found.values())
+
+
+def run_records(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The stage records as they stand after the newest attempt of each run.
+
+    That is what the artifacts of a run hold, so it is what a list of the stage record
+    artifacts gives, with no download: the newest attempt carries each record that it did
+    not write again.
+    """
+    return [
+        dict(item["record"])
+        for entry in newest_attempts(entries)
+        for item in entry.get("records") or ()
+    ]
 
 
 def publish(
