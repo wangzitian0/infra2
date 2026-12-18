@@ -237,6 +237,7 @@ entries:
       - common/tests/test_delivery_board.py
       - common/tests/test_delivery_ledger.py
       - common/tests/test_delivery_stage_board.py
+      - common/tests/test_delivery_reality.py
       - common/tests/test_app_pin_check.py
       - common/tests/test_release_tag.py
       - common/tests/test_compose_compile.py

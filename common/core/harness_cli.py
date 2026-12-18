@@ -108,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
         from common.delivery.board import main as board_main
 
         return board_main(argv[1:])
+    if argv[:1] == ["reality"]:
+        from common.delivery.reality import main as reality_main
+
+        return reality_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser(
@@ -120,6 +124,12 @@ def main(argv: list[str] | None = None) -> int:
         "board",
         help="delivery numbers of each stage, unit and check, read from the delivery "
         "ledger (see `board --help`)",
+        add_help=False,
+    )
+    subparsers.add_parser(
+        "reality",
+        help="what each environment serves for each App, next to its newest deploy in "
+        "the delivery ledger (see `reality --help`)",
         add_help=False,
     )
     check = subparsers.add_parser("check", help="validate the workspace inventory")
