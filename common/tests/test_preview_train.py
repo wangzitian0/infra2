@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -495,6 +496,172 @@ def test_candidates_prioritize_unrecorded_release_tag_over_tip() -> None:
     assert len(picked) == 1
     assert picked[0].sha == "c" * 40
     assert picked[0].waiting_since.hour == 10
+
+
+def test_candidates_take_the_newest_release_commit_behind_a_checked_commit() -> None:
+    """A release commit with no record of its own is checked even when a newer commit has one.
+
+    Before, the release b rode the check of c and never got a record: its pin was then
+    judged by the record of c."""
+    commits = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    releases = {"finance_report/app": {"b" * 40, "a" * 40}}
+
+    picked = train.candidates(commits, {"c" * 40}.__contains__, release_shas=releases)
+
+    # b is the newest release; the older release a is superseded and stays unchecked.
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("b", 10)]
+    # With its own record (pass or fail) the release is not taken again.
+    assert (
+        train.candidates(
+            commits, {"c" * 40, "b" * 40}.__contains__, release_shas=releases
+        )
+        == []
+    )
+    # The newest release is the checked commit itself: nothing older is taken.
+    assert (
+        train.candidates(
+            commits,
+            {"c" * 40}.__contains__,
+            release_shas={"finance_report/app": {"c" * 40, "a" * 40}},
+        )
+        == []
+    )
+    # The release goes before a newer unchecked tip d, as a release among the unchecked
+    # commits does; it waits since its own commit. The tip is taken once b has a record.
+    newer = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    picked = train.candidates(newer, {"c" * 40}.__contains__, release_shas=releases)
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("b", 10)]
+    picked = train.candidates(
+        newer, {"c" * 40, "b" * 40}.__contains__, release_shas=releases
+    )
+    assert [(c.sha[0], c.waiting_since.hour) for c in picked] == [("d", 12)]
+
+
+def test_candidates_leave_a_release_that_was_attempted_once() -> None:
+    """``attempted`` answers exactly for the release behind a checked commit: a record or a
+    start marker anywhere in the listing. A check that wrote no record is not dispatched again
+    before a newer commit, so it cannot hold the tip of its App."""
+    commits = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    releases = {"finance_report/app": {"b" * 40}}
+    done = {"c" * 40}
+
+    def pick(attempted):
+        return [
+            c.sha[0]
+            for c in train.candidates(
+                commits, done.__contains__, release_shas=releases, attempted=attempted
+            )
+        ]
+
+    assert pick(lambda sha: False) == ["b"]
+    assert pick(lambda sha: sha == "b" * 40) == ["d"]
+
+
+def _plan_world(
+    monkeypatch, *, release_record: bool, release_marker: bool, new_tip: bool = False
+):
+    """The state of the review: the tip ``c`` of truealpha has a record on page 1 of the artifact
+    listing, which stops there because it covers the tip; the release ``b`` behind it has none on
+    that page. ``release_record`` and ``release_marker`` say what the lookup by name finds for
+    ``b`` (it lies on a later page). ``new_tip`` adds an unchecked commit ``d`` after ``c``."""
+    rows = [("c", "11:00"), ("b", "10:00")]
+    commits = {
+        "truealpha/app": (
+            "o/ta",
+            _commits(*([("d", "12:00")] if new_tip else []), *rows),
+        )
+    }
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
+    )
+    calls: list[str] = []
+    stamp = (NOW - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    by_name = {
+        train.record_name("b" * 40): release_record,
+        f"{train.START_PREFIX}{'b' * 40}": release_marker,
+    }
+
+    def get_json(path, *a):
+        calls.append(path)
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
+        if path.endswith("/tags?per_page=30"):
+            return [{"name": "v1.2.3", "commit": {"sha": "b" * 40}}]
+        if "/actions/artifacts?name=" in path:
+            name = urllib.parse.unquote(path.split("name=")[1].split("&")[0])
+            found = by_name.get(name, False)
+            return {
+                "total_count": int(found),
+                "artifacts": [{"name": name, "created_at": stamp}] if found else [],
+            }
+        if "/actions/artifacts" in path:
+            return {
+                "total_count": 250,
+                "artifacts": [
+                    {"name": train.record_name("c" * 40), "created_at": stamp}
+                ],
+            }
+        if "/check-runs" in path:
+            return {"check_runs": [{"status": "completed"}]}
+        return commits["truealpha/app"][1]
+
+    monkeypatch.setattr(train, "get_json", get_json)
+    return calls
+
+
+def test_plan_does_not_take_a_release_again_that_has_a_record_on_a_later_page(
+    monkeypatch,
+) -> None:
+    """Review of the first push: the listing stops at the page that holds the tip record, so the
+    release record on a later page read as "no record" and the release was dispatched at each
+    tick, with no record written and the tip never checked. The exact reads by name fix it."""
+    _plan_world(monkeypatch, release_record=True, release_marker=False)
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None and reason == "no new App main commit"
+    # A new commit after the tip is still checked: the release does not take its place.
+    _plan_world(monkeypatch, release_record=True, release_marker=False, new_tip=True)
+    picked, _ = train.plan("o/infra2", "t", now=NOW)
+    assert picked is not None and picked.sha[0] == "d"
+
+
+def test_plan_takes_a_release_behind_a_checked_commit_that_no_check_attempted(
+    monkeypatch,
+) -> None:
+    calls = _plan_world(monkeypatch, release_record=False, release_marker=False)
+    picked, _ = train.plan("o/infra2", "t", now=NOW)
+    assert picked is not None and picked.sha[0] == "b"
+    # It asked for a record by name, then for a start marker by name.
+    names = [
+        urllib.parse.quote(train.record_name("b" * 40)),
+        f"{train.START_PREFIX}{'b' * 40}",
+    ]
+    assert [any(n in c for c in calls) for n in names] == [True, True]
+
+
+def test_plan_leaves_a_release_whose_check_started_and_wrote_no_record(
+    monkeypatch,
+) -> None:
+    _plan_world(monkeypatch, release_record=False, release_marker=True)
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None and reason == "no new App main commit"
+    _plan_world(monkeypatch, release_record=False, release_marker=True, new_tip=True)
+    picked, _ = train.plan("o/infra2", "t", now=NOW)
+    assert picked is not None and picked.sha[0] == "d"
 
 
 def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from common.core.registry import service_attrs
 from common.deploy import env_config as ec
 from common.deploy.instance_names import load_app_rows
 
@@ -97,7 +98,13 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
         ),
     )
     # Each row of the App table, in its order: the project is the App id, the compose is
-    # `app`, and each App has a staging and a production compose.
+    # `app`, and each App has a staging compose. An App has a production compose unless
+    # its Deployer sets `not_yet_in_production` (a new Canary line, until it is promoted).
+    staging_only = {
+        service
+        for service, meta in service_attrs().items()
+        if meta.not_yet_in_production
+    }
     assert targets == tuple(
         ec.ComposeTarget(
             service=f"{row.id}/app",
@@ -108,6 +115,7 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
         )
         for row in load_app_rows()
         for env, dokploy_env in (("staging", "staging"), ("prod", "production"))
+        if env == "staging" or f"{row.id}/app" not in staging_only
     )
 
 

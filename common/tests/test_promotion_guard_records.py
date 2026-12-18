@@ -23,12 +23,15 @@ from common.deploy.canary_lines import canary_lines
 import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
-from common.tests.test_canary_lines import two_line_repo
+from common.tests.test_canary_lines import canary_release_tags, two_line_repo
 from common.tests.test_stage_records import FakeGitHub, _record
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ".github/workflows/infra-ci.yml"
 TAG = "v3.1.23"
+#: The Canary tags that the tests below name. The `repo` fixture copies the App table,
+#: so each other Canary row gets a tag from `canary_release_tags`.
+CANARY_PINS = {"todo_v4_15/app": "v4.15.13", "todo_v4_16/app": "v4.16.1"}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -58,7 +61,11 @@ def repo(tmp_path) -> Path:
         "schema_version: 1\nrepositories:\n"
         "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.61\n"
         "  - id: sdk-repo\n    role: cross-repository-contract\n    release_identity: sdk-semver\n"
-        "    app_releases:\n      todo_v4_15/app:\n        release_tag: v4.15.13\n      todo_v4_16/app:\n        release_tag: v4.16.1\n",
+        "    app_releases:\n"
+        + "".join(
+            f"      {service}:\n        release_tag: {tag}\n"
+            for service, tag in canary_release_tags(CANARY_PINS).items()
+        ),
         encoding="utf-8",
     )
     _git(root, "init", "-q", "-b", "main")
@@ -330,18 +337,16 @@ def _app_post(tag: str, version: str, *, ok: bool = True, run: int = 1) -> dict:
             "detail": f"[{version}] journey",
             "seconds": 1.0,
         },
-        {
-            "name": "todo_v4_15/app:staging_gate#4.15.13",
-            "ok": True,
-            "detail": "[v4.15.13] canary ok",
-            "seconds": 1.0,
-        },
-        {
-            "name": "todo_v4_16/app:staging_gate#4.16.1",
-            "ok": True,
-            "detail": "[v4.16.1] canary ok",
-            "seconds": 1.0,
-        },
+        # A green gate of each Canary line of the `repo` fixture.
+        *(
+            {
+                "name": f"{service}:staging_gate#{canary.removeprefix('v')}",
+                "ok": True,
+                "detail": f"[{canary}] canary ok",
+                "seconds": 1.0,
+            }
+            for service, canary in canary_release_tags(CANARY_PINS).items()
+        ),
     ]
     return record
 
@@ -1233,10 +1238,12 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     # Full require_upstream_post path fails closed when staging.operation digest mismatches candidate prod.
     _green(world)
     op = _record(subject=f"tag:{TAG}", phase="operation", run=1)
+    # One Staging digest of each Canary line of the release: each runs the same image.
     op["checks"] = [
-        {"name": f"digest:todo_v4_15/app:{repo_img}", "ok": True, "detail": digest_a},
-        {"name": f"digest:todo_v4_16/app:{repo_img}", "ok": True, "detail": digest_a},
+        {"name": f"digest:{line.service}:{repo_img}", "ok": True, "detail": digest_a}
+        for line in canary_lines(world.repo)
     ]
+    assert op["checks"]
     world.add(op, run=1)
     monkeypatch.setattr(
         "common.deploy.preflight.resolve_image_component_digest",

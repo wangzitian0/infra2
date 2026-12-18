@@ -14,12 +14,17 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 
 The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
 tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
-commit and the tip ride the check of the tip. Of the Apps, it takes the App that waits
+commit and the tip ride the check of the tip. A release commit rides no other check: ``plan``
+takes the newest ``vX.Y.Z`` commit first when no check of it left a record or a live start
+marker (a marker lives one day), also when a newer commit has a record, because a release pin is
+judged by the record of its own commit. An older release, or one outside the window of ``WINDOW`` commits or the 30 listed tags,
+gets no check from ``plan``: dispatch ``deploy.yml`` with ``check`` for it. Of the Apps, it takes the App that waits
 longest: since its oldest commit after its newest checked commit. It skips a commit while its
 App CI runs, because its image can be missing. Each check uploads a start marker before its
 checkout. A
 commit with a marker younger than ``STARTED_HOLD`` and no record is running, or its run ended
-with no record; ``plan`` skips it, so a failing run starts again at most once each hold.
+with no record; ``plan`` skips it, so a failing run starts again at most once each hold. A
+release behind a checked commit is the exception: it is judged by its marker for a day.
 ``check`` skips a commit only when it already has a passing record (or when ``--force``
 is omitted after a pass). Automated ``plan`` skips any recorded commit (pass or fail)
 so a broken commit does not loop forever while newer descendant ``main`` commits heal
@@ -70,7 +75,8 @@ class Candidate:
     repository: str
     sha: str
     committed_at: datetime
-    #: The commit time of the oldest commit after the newest checked commit of the App.
+    #: The commit time of the oldest commit after the newest checked commit of the App; of the
+    #: release commit itself when ``plan`` takes a release behind a checked commit.
     waiting_since: datetime
 
 
@@ -183,24 +189,42 @@ def candidates(
     recorded: Callable[[str], bool],
     *,
     release_shas: Mapping[str, Collection[str]] | None = None,
+    attempted: Callable[[str], bool] | None = None,
 ) -> list[Candidate]:
     """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
     ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
-    asked from the newest commit down and stops at the first ``True``."""
+    asked from the newest commit down and stops at the first ``True``. The newest release
+    commit is asked too when it is older than that commit: a release is judged by its own
+    record (``stage_record_reader.read_preview_ancestor_record``), so it rides no other check.
+    ``attempted`` answers for that release only, and exactly: ``True`` when a check of the
+    commit left a record or a start marker, wherever it lies in the artifact listing. A release
+    that was attempted is not taken again before a newer commit while its start marker lives
+    (``retention-days`` of ``deploy.yml``, one day), so a check that writes no record holds the
+    tip of its App for that day at most, and is tried once a day after it. Without
+    ``attempted``, ``recorded`` answers."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
             (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
         )
         pending = rows[:last] if last is not None else rows
-        if pending:
-            tagged = release_shas.get(service) if release_shas else None
-            picked_row = next(
-                (row for row in pending if tagged and str(row["sha"]) in tagged),
-                pending[0],
+        tagged = (release_shas.get(service) if release_shas else None) or ()
+        picked_row = next((row for row in pending if str(row["sha"]) in tagged), None)
+        oldest = pending[-1] if pending else None
+        if picked_row is None and last is not None:
+            release = next(
+                (row for row in rows[last:] if str(row["sha"]) in tagged), None
             )
-            oldest = pending[-1]
+            if (
+                release is not None
+                and release is not rows[last]
+                and not (attempted or recorded)(str(release["sha"]))
+            ):
+                picked_row = oldest = release
+        if picked_row is None and pending:
+            picked_row = pending[0]
+        if picked_row is not None and oldest is not None:
             found.append(
                 Candidate(
                     service,
@@ -330,8 +354,20 @@ def plan(
         service: _release_tag_shas(repository, token, opener)
         for service, (repository, _) in commits.items()
     }
+
+    def _attempted(sha: str) -> bool:
+        """Exact reads by name: the listing above stops at the first pages that cover the tips."""
+        return bool(
+            _recorded(sha)
+            or (not truncated and has_record(repo, sha, token, opener))
+            or f"{START_PREFIX}{sha}" in by_name
+            or started_at(repo, sha, token, opener) is not None
+        )
+
     reasons = []
-    for candidate in candidates(commits, _recorded, release_shas=release_shas):
+    for candidate in candidates(
+        commits, _recorded, release_shas=release_shas, attempted=_attempted
+    ):
         start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
         started = (
             _when(str(start_rows[0]["created_at"]))

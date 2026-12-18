@@ -567,9 +567,20 @@ def test_vps_public_route_signals_registered_with_minute_tier_and_debounce() -> 
         and s.get("layer") == "vps"
         and str(s.get("signal", "")).endswith("-public-route")
     ]
-    assert len(vps_route_signals) == 19
-
     audit = _load_audit()
+    # Each route that a PublicRouteFacet renders has one owner in the inventory: the VPS
+    # probe runner, the Worker, or a documented exclusion. So the filter selects each
+    # rendered route that no other owner holds; a new App route needs no edit here.
+    other_owners = {
+        (s["environment"], s["signal"])
+        for s in inventory["signals"]
+        if s.get("primary_owner") in ("cloudflare", "excluded")
+    }
+    assert vps_route_signals
+    assert {(s["environment"], s["signal"]) for s in vps_route_signals} == (
+        set(audit._vps_public_routes()) - other_owners
+    )
+
     for entry in vps_route_signals:
         signal_id = entry["signal_id"]
         assert entry["tier"] == "minute"

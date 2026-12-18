@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from common.core.registry import service_attrs
+from common.deploy.canary_lines import canary_lines, version_key
 from common.observability import local_ledger, signoz_queries
 from common.observability.canary_verify import (
     CanaryRealityReport,
@@ -439,7 +441,17 @@ def test_remote_queries_filter_on_environment_and_window(environment: str) -> No
 
     assert predicate in traces_sql
     assert predicate in logs_sql
-    expected_service = "todo-v4-16-app"
+    # With no slot, the queries name the Canary of the newest SDK line that the
+    # environment runs (`harness/apps.yaml` and `harness/repos.yaml`). A line that its
+    # Deployer keeps out of production does not run there.
+    attrs = service_attrs()
+    lines = [
+        line
+        for line in canary_lines()
+        if environment != "production" or not attrs[line.service].not_yet_in_production
+    ]
+    newest = max(lines, key=lambda line: version_key(line.version))
+    expected_service = f"{newest.instance.replace('_', '-')}-app"
     assert f"'{expected_service}'" in traces_sql
     assert f"'{expected_service}'" in logs_sql
     assert "INTERVAL 3600 SECOND" in traces_sql
