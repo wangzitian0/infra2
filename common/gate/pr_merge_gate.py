@@ -109,6 +109,8 @@ from common.gate import (
     is_self_governing,
     lock_line,
     lock_status,
+    production_run_sensitive,
+    release_code_files,
     render,
     request_copilot_review,
     self_governing_files,
@@ -178,6 +180,8 @@ __all__ = [
     "lock_line",
     "lock_status",
     "main",
+    "production_run_sensitive",
+    "release_code_files",
     "render",
     "request_copilot_review",
     "self_governing_files",
@@ -362,6 +366,8 @@ def main(
         )
         if args.wait and verdict.exit_code == EXIT_WAIT:
             delay = max(1, min(verdict.quiet_remaining_seconds or 30, 60))
+            if verdict.production_run_ids:
+                delay = 60  # a promotion lasts minutes; each read costs five calls
             if not args.json:
                 warning(f"#{facts.number}: waiting {delay}s before re-evaluating...")
             sleep(delay)
@@ -380,6 +386,7 @@ def main(
                     "exit_code": verdict.exit_code,
                     "reasons": verdict.reasons,
                     "quiet_remaining_seconds": verdict.quiet_remaining_seconds,
+                    "production_run_ids": list(verdict.production_run_ids),
                     "policy": args.policy,
                     # Informational (#1138): the lock never changes the exit code alone.
                     "lock_state": lock_state(facts),

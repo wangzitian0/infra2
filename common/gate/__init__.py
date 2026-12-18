@@ -42,6 +42,8 @@ from common.gate.self_governance import (
     _repo_deps,
     _working_tree_rule_drift,
     is_self_governing,
+    production_run_sensitive,
+    release_code_files,
     self_governing_files,
 )
 from common.gate.types import (
@@ -136,6 +138,8 @@ __all__ = [
     "LOCK_STATES",
     "lock_line",
     "lock_status",
+    "production_run_sensitive",
+    "release_code_files",
     "render",
     "request_copilot_review",
     "self_governing_files",

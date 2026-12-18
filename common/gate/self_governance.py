@@ -161,6 +161,43 @@ def _repo_deps(rel: str) -> set[str]:
     return found
 
 
+def _import_closure(seeds: set[str]) -> set[str]:
+    """`seeds` and every file that they import or read, to a fixed point."""
+    closure = set(seeds)
+    frontier = set(seeds)
+    while frontier:
+        nxt: set[str] = set()
+        for member in frontier:
+            if member.endswith(".py"):
+                nxt |= _repo_deps(member)
+        nxt -= closure
+        closure |= nxt
+        frontier = nxt
+    return closure
+
+
+@functools.lru_cache(maxsize=1)
+def release_code_files() -> frozenset[str]:
+    """The release entrypoints and the Python modules that they import (#2566).
+
+    What the merge gate holds while a production run is in flight. Data and Markdown
+    that the code reads are not in it: a train chore or a doc edit changes no code."""
+    closure = _import_closure(set(RELEASE_CODE_FILES))
+    return frozenset(f for f in closure if f.endswith(".py"))
+
+
+def production_run_sensitive(files: Sequence[str]) -> list[str]:
+    """The files of a PR that a production run must not overlap: workflows and
+    release code (#2566). The names compare in one form (`_normalized_path`)."""
+    release = _folded(release_code_files())
+    return sorted(
+        f
+        for f in files
+        if _normalized_path(f).startswith(WORKFLOW_PREFIX)
+        or _normalized_path(f) in release
+    )
+
+
 @functools.lru_cache(maxsize=1)
 def self_governing_files() -> frozenset[str]:
     """Everything a change to which would let this gate judge its own rewrite."""
@@ -174,16 +211,7 @@ def self_governing_files() -> frozenset[str]:
             if (root / f).is_file()
         ),
     }
-    closure = set(seeds)
-    frontier = set(seeds)
-    while frontier:
-        nxt: set[str] = set()
-        for member in frontier:
-            if member.endswith(".py"):
-                nxt |= _repo_deps(member)
-        nxt -= closure
-        closure |= nxt
-        frontier = nxt
+    closure = _import_closure(seeds)
     closure |= {f for f in SCHEDULED_AUTOMATION_FILES if (root / f).is_file()}
     for member in list(closure):
         if member.endswith(".py"):

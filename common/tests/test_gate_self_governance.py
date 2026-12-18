@@ -298,3 +298,35 @@ def test_every_repository_module_the_gate_runs_is_in_the_closure() -> None:
     closure = set(gate.self_governing_files())
     outside = [p for p in loaded if p not in closure]
     assert not outside, f"the gate runs these files outside its closure: {outside}"
+
+
+# --- #2566: the files that a production run holds ---------------------------------------
+
+
+def test_release_code_is_the_entrypoints_and_the_python_they_import():
+    from common.gate.self_governance import RELEASE_CODE_FILES, release_code_files
+
+    release = release_code_files()
+    assert set(RELEASE_CODE_FILES) <= release
+    assert "common/deploy/rollout.py" in release  # imported by the entrypoints
+    # Not release code: the gate, data and prose that the code reads, and tests.
+    assert not {f for f in release if f.startswith("common/gate/")}
+    assert all(f.endswith(".py") for f in release)
+    assert not {f for f in release if f.startswith("common/tests/")}
+    # The hold grows the review set by nothing: release code is in it already.
+    assert release <= gate.self_governing_files()
+
+
+def test_production_run_sensitive_picks_workflows_and_release_code_only():
+    from common.gate.self_governance import production_run_sensitive
+
+    files = [
+        ".github/workflows/ops-checks.yml",
+        "./Tools/Reconcile_IaC_Inputs.py",
+        "common/deploy/rollout.py",
+        "docs/ssot/ops.pipeline.md",
+        "harness/apps.yaml",
+        "common/gate/evaluator.py",
+    ]
+    assert production_run_sensitive(files) == sorted(files[:3])
+    assert production_run_sensitive(()) == []

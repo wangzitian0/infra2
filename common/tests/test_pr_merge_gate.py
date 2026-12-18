@@ -409,11 +409,29 @@ class _Gh:
             return json.dumps({"files": list(getattr(self, "base_changed", ()))})
         if argv[:2] == ["pr", "merge"]:
             return ""
+        if argv[:1] == ["api"] and "/actions/workflows/" in argv[1]:
+            return self._queue_answer(argv[1])
         if argv[:1] == ["api"] and (
             "/environments/" in argv[-1] or "/contents/" in argv[-1]
         ):
             return self._lock_answer(argv[-1])
         raise AssertionError(argv)
+
+    # The runs of reconcile-iac-inputs.yml (#2566). A case sets `prod_runs` to raw
+    # GitHub run objects, or `queue = "unreadable"`; `queue_reads` counts the calls.
+    prod_runs: tuple = ()
+    queue = "readable"
+    queue_reads = 0
+
+    def _queue_answer(self, endpoint: str) -> str:
+        assert "/reconcile-iac-inputs.yml/runs?status=" in endpoint, endpoint
+        self.queue_reads += 1
+        if self.queue == "unreadable":
+            raise RuntimeError(f"gh api {endpoint}: HTTP 502")
+        status = endpoint.split("status=")[1].split("&")[0]
+        return json.dumps(
+            {"workflow_runs": [r for r in self.prod_runs if r["status"] == status]}
+        )
 
     def _lock_answer(self, path: str) -> str:
         """The production lock as GitHub showed it on 2026-10-08, and the head's
@@ -2680,6 +2698,9 @@ def test_the_json_verdict_carries_the_lock(capsys):
 # the changed files in the closure that have a direction proof (a base and a head read
 # each). --request-review adds up to 2 and --merge adds 1. Inside `_gh`, each call can
 # try up to 3 times. Nothing else may grow with the tree or the PR (#1138).
+# A PR that edits a workflow or release code adds the 5 reads of the production queue
+# (one per active run status, #2566).
+PRODUCTION_QUEUE_READS = 5
 WORKFLOW_COUNT = len(list((ROOT / ".github" / "workflows").glob("*.y*ml")))
 
 
@@ -2717,7 +2738,9 @@ def _lock_reads(calls) -> int:
 def test_the_gh_calls_of_one_run_are_bounded():
     calls = _counted_run(["704"], _Gh(files=RELEASE_CODE))
     assert _lock_reads(calls) == 3 + WORKFLOW_COUNT
-    assert len(calls) <= 9 + WORKFLOW_COUNT, [c[:2] for c in calls]
+    assert len(calls) <= 9 + WORKFLOW_COUNT + PRODUCTION_QUEUE_READS, [
+        c[:2] for c in calls
+    ]
 
 
 def test_each_proven_file_adds_two_reads_to_the_bound():
@@ -2726,7 +2749,8 @@ def test_each_proven_file_adds_two_reads_to_the_bound():
     proof_reads = [c for c in calls if c[-1].endswith("?ref=main")]
     k = len(files)
     assert len(proof_reads) == k  # the base reads; the head reads use the head SHA
-    assert len(calls) <= 9 + WORKFLOW_COUNT + 2 * k + 1, [c[:2] for c in calls]
+    bound = 9 + WORKFLOW_COUNT + 2 * k + 1 + PRODUCTION_QUEUE_READS
+    assert len(calls) <= bound, [c[:2] for c in calls]
 
 
 def test_the_lock_line_names_each_state():
@@ -3776,3 +3800,145 @@ def test_unreadable_closing_issue_labels_fails_closed_as_unevaluable():
         verdict_bad = gate.evaluate(facts_bad, now=READY_AT)
         assert verdict_bad.exit_code == 4
         assert verdict_bad.outcome == "unevaluable"
+
+
+# --- #2566: a workflow or release-code edit waits while a production run is in flight ---
+
+WORKFLOW_EDIT = f"{gate.WORKFLOW_PREFIX}ops-checks.yml"
+PROD_RUN = {
+    "id": 50237683822,
+    "display_title": "Reconcile IaC Inputs (PROD v4.10.44)",
+    "status": "waiting",
+    "created_at": "2026-12-18T06:10:00Z",
+    "html_url": "https://github.com/wangzitian0/infra2/actions/runs/50237683822",
+}
+STAGING_RUN = {
+    **PROD_RUN,
+    "id": 50237683999,
+    "display_title": "Reconcile IaC Inputs (staging v4.10.45)",
+    "status": "in_progress",
+}
+
+
+def _gate_json(files, capsys, *, runs=(), queue="readable") -> tuple[int, dict, _Gh]:
+    gh = _Gh(files=files)
+    gh.prod_runs, gh.queue = tuple(runs), queue
+    rc = gate.main(["704", "--json"], gh=gh, now=lambda: READY_AT)
+    return rc, _json_verdict(capsys), gh
+
+
+@pytest.mark.parametrize(
+    "files",
+    (
+        (WORKFLOW_EDIT,),
+        ("tools/reconcile_iac_inputs.py",),
+        # A module that release code imports is release code (AGENTS.md rule 4).
+        ("common/deploy/rollout.py",),
+        ("docs/ssot/ops.pipeline.md", WORKFLOW_EDIT),
+    ),
+)
+def test_a_workflow_or_release_code_edit_waits_for_an_active_production_run(
+    files, capsys
+):
+    rc, doc, _ = _gate_json(files, capsys, runs=(PROD_RUN,))
+    assert rc == 1 and doc["outcome"] == "wait" and not doc["ready"], doc
+    assert doc["production_run_ids"] == [50237683822]
+    held = [r for r in doc["reasons"] if "production" in r]
+    assert len(held) == 1 and "50237683822" in held[0] and "v4.10.44" in held[0], held
+
+
+def test_the_wait_is_in_the_text_verdict_with_the_run_id(capsys):
+    gh = _Gh(files=(WORKFLOW_EDIT,))
+    gh.prod_runs = (PROD_RUN,)
+    assert gate.main(["704"], gh=gh, now=lambda: READY_AT) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "not yet" in out and "run 50237683822" in out and "waiting" in out, out
+
+
+@pytest.mark.parametrize(
+    "files",
+    (
+        ("docs/ssot/ops.pipeline.md",),
+        ("common/probe_specs.py",),
+        # The gate itself is not release code: its own review set stays as it was.
+        ("common/gate/evaluator.py",),
+        # Data that release code reads is not code: a train chore must not stall.
+        ("harness/apps.yaml",),
+    ),
+)
+def test_a_pr_without_workflow_or_release_code_is_not_held(files, capsys):
+    rc, doc, gh = _gate_json(files, capsys, runs=(PROD_RUN,))
+    assert rc == 0 and doc["ready"] and doc["production_run_ids"] == [], doc
+    assert gh.queue_reads == 0  # the queue is read only for a PR that could be held
+
+
+def test_a_release_code_edit_with_no_production_run_is_as_before(capsys):
+    rc, doc, gh = _gate_json((WORKFLOW_EDIT,), capsys)
+    assert rc == 0 and doc["ready"] and doc["production_run_ids"] == []
+    assert gh.queue_reads == 5  # one read per active status
+
+
+def test_a_staging_train_does_not_hold_a_pr(capsys):
+    rc, doc, _ = _gate_json((WORKFLOW_EDIT,), capsys, runs=(STAGING_RUN,))
+    assert rc == 0 and doc["ready"], doc
+
+
+def test_an_unreadable_production_queue_is_exit_four_for_a_workflow_edit(capsys):
+    rc, doc, _ = _gate_json((WORKFLOW_EDIT,), capsys, queue="unreadable")
+    assert rc == 4 and doc["outcome"] == "unevaluable", doc
+    assert any("production queue" in r and "HTTP 502" in r for r in doc["reasons"])
+
+
+def test_an_unreadable_production_queue_does_not_touch_a_doc_only_pr(capsys):
+    rc, doc, gh = _gate_json(("docs/ssot/ops.pipeline.md",), capsys, queue="unreadable")
+    assert rc == 0 and doc["ready"], doc
+    assert gh.queue_reads == 0
+
+
+def test_the_hold_never_applies_to_another_repository():
+    gh = _Gh(files=(WORKFLOW_EDIT,))
+    gh.prod_runs = (PROD_RUN,)
+    assert gate.collect(704, repo="wangzitian0/truealpha", gh=gh).production_runs is None
+    assert gh.queue_reads == 0
+
+
+def test_wait_re_evaluates_until_the_production_run_ends(monkeypatch, capsys):
+    """--wait: the held PR is read again, not failed, and merges once the run is gone."""
+    monkeypatch.setenv("INFRA2_GATE_CAFFEINATED", "1")
+
+    class _RunEnds(_Gh):
+        def _queue_answer(self, endpoint: str) -> str:
+            # The run is there for the first full read (5 calls), gone for the next.
+            self.prod_runs = (PROD_RUN,) if self.queue_reads < 5 else ()
+            return super()._queue_answer(endpoint)
+
+    gh = _RunEnds(files=(WORKFLOW_EDIT,))
+    sleeps: list[int] = []
+    rc = gate.main(
+        ["704", "--wait", "--merge"],
+        gh=gh,
+        now=lambda: READY_AT,
+        sleep=lambda s: sleeps.append(s),
+    )
+    assert rc == 0 and gh.queue_reads == 10
+    assert sleeps == [60]  # a promotion lasts minutes: poll once a minute
+    assert ["pr", "merge"] == gh.calls[-1][:2]
+
+
+def test_the_production_hold_is_a_wait_kind_reason():
+    facts = _facts(
+        repo="wangzitian0/infra2",
+        files=(WORKFLOW_EDIT,),
+        proven_tighter=(WORKFLOW_EDIT,),
+        lock_failures=(),
+        production_runs=((50237683822, "v4.10.44", "waiting"),),
+    )
+    verdict = gate.evaluate(facts, now=NOW)
+    assert verdict.exit_code == 1 and not verdict.owner_required
+    assert verdict.production_run_ids == (50237683822,)
+    unread = gate.evaluate(
+        _facts(files=(WORKFLOW_EDIT,), production_queue_error="boom"), now=NOW
+    )
+    assert unread.exit_code == 4 and unread.unevaluable
+    # Not read at all (None) and read-but-empty hold nothing.
+    assert gate.evaluate(_facts(files=("docs/a.md",), production_runs=()), now=NOW).ready

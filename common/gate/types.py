@@ -182,6 +182,10 @@ class HeadFacts:
     # Closing-issue labels and read error (#1545): fail closed when labels are unread.
     closing_issue_labels: tuple[tuple[int, tuple[str, ...]], ...] = ()
     closing_issue_read_error: str = ""
+    # Active production promotion runs (#2566): (run id, tag, status). Read only for an
+    # open PR of this repository that edits a workflow or release code. None: not read.
+    production_runs: tuple[tuple[int, str, str], ...] | None = None
+    production_queue_error: str = ""
 
     def reviews_on_head(self) -> tuple[tuple[str, str, float], ...]:
         return tuple(r for r in self.reviews if r[1] == self.head_sha)
@@ -238,6 +242,8 @@ class Verdict:
     action_required: bool = False
     unevaluable: bool = False
     review_required: bool = False
+    # Runs that hold this PR (#2566); `--wait` polls them less often than a check.
+    production_run_ids: tuple[int, ...] = ()
 
     @property
     def exit_code(self) -> int:

@@ -9,6 +9,7 @@ import time
 from collections.abc import Sequence
 from urllib.parse import quote
 
+from common.core.harness.prod_queue import read_production_queue
 from common.gate.production_contract import workflow_contract_failures
 from common.gate.production_lock import lock_failures, read_lock_facts
 from common.gate.review import thread_weight
@@ -23,6 +24,7 @@ from common.gate.types import (
     HeadFacts,
     Runner,
     _epoch,
+    _get_root,
     _get_subprocess,
     _is_local_root_repo,
     _repo_slug,
@@ -390,15 +392,37 @@ def _issue_labels(
     return tuple(sorted(names)), ""
 
 
+def _production_runs(
+    repo: str, *, gh: Runner
+) -> tuple[tuple[tuple[int, str, str], ...] | None, str]:
+    """Active production promotion runs as `(run id, tag, status)`, and a read error.
+
+    The one reader of the promotion step (`prod_queue`), through this gate's `gh`. An
+    unreadable queue is an error, never an empty list (#2566)."""
+
+    def runner(argv, **_kwargs):
+        endpoint = argv[2].replace("{owner}/{repo}", _repo_slug(repo))
+        try:
+            return subprocess.CompletedProcess(argv, 0, gh(["api", endpoint]), "")
+        except RuntimeError as exc:
+            return subprocess.CompletedProcess(argv, 1, "", str(exc))
+
+    queue = read_production_queue(_get_root(), runner=runner)
+    if queue.error:
+        return None, queue.error
+    return tuple((run.run_id, run.tag, run.status) for run in queue.runs), ""
+
+
 def collect(
     number: int, *, repo: str = DEFAULT_REPO, gh: Runner | None = None
 ) -> HeadFacts:
     """Read the head's facts through `gh`; nothing here decides.
 
-    One run of the gate makes at most 9 + N + 2k calls: N workflow files for the lock
-    check, and two reads for each of k changed gate files with a direction proof
-    (#1138). `--request-review` adds up to 2 and `--merge` adds 1. `_gh` tries each call
-    up to 3 times.
+    One run of the gate makes at most 9 + N + 2k calls (+5 for a PR that edits a
+    workflow or release code, #2566): N workflow files for the lock check, and two
+    reads for each of k changed gate files with a direction proof (#1138).
+    `--request-review` adds up to 2 and `--merge` adds 1. `_gh` tries each call up to
+    3 times.
     """
     if gh is None:
         gh = _gh
@@ -407,6 +431,7 @@ def collect(
         _cited_approved_shas,
         _proven_tighter,
         _working_tree_rule_drift,
+        production_run_sensitive,
     )
 
     view = json.loads(
@@ -492,6 +517,16 @@ def collect(
         if (str(view.get("state") or "") == "OPEN" and _is_local_root_repo(repo))
         else None
     )
+    # A production run is read only for a PR that a run could hold (#2566): five calls.
+    production_runs, production_queue_error = (
+        _production_runs(repo, gh=gh)
+        if (
+            str(view.get("state") or "") == "OPEN"
+            and _is_local_root_repo(repo)
+            and production_run_sensitive(changed)
+        )
+        else (None, "")
+    )
     comments = _pr_comments(pull.get("comments"))
     body_text = str(view.get("body") or "")
     closing_map, closing_err = _closing_issues_from_graphql(
@@ -549,6 +584,8 @@ def collect(
             approved_tree_shas=approved_tree_shas,
             closing_issue_labels=closing_issue_labels,
             closing_issue_read_error=closing_issue_read_error,
+            production_runs=production_runs,
+            production_queue_error=production_queue_error,
             number=int(view["number"]),
             state=str(view.get("state") or ""),
             draft=bool(view.get("isDraft")),
