@@ -204,6 +204,15 @@ SERVICES: tuple[Service, ...] = (
         preview_source_env="staging",
         preview_exclude_envs=("DATABASE_URL", "REDIS_URL"),
     ),
+    Service(
+        "todo_v4_17/todo_v4_17/10.app",
+        "todo_v4_17",
+        "app",
+        ("todo_v4_17/todo_v4_17/10.app/env.manifest.json",),
+        store_only_keys=("S3_BUCKET",),
+        preview_source_env="staging",
+        preview_exclude_envs=("DATABASE_URL", "REDIS_URL"),
+    ),
 )
 
 
