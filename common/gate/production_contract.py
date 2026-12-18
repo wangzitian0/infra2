@@ -74,7 +74,7 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
     (
         "delivery-ledger.yml",
         "harvest",
-    ): "adds finished run attempts to the branch delivery-ledger and writes nothing else; it checks out main and reads the run that ended through the API only (#2518)",
+    ): "adds finished run attempts to the branch delivery-ledger; it runs on main only, checks out the default branch and reads the run that ended through the API only. The contract limits the secret name, not what the code pushes, as for sync-inputs (#2518)",
 }
 
 # An ungated job that appears here may read only the secrets named for it. Every job in

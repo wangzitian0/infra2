@@ -9,12 +9,16 @@ run-name: Delivery ledger (${{ github.event_name }})
 # leaves the ledger behind and changes nothing else.
 #
 # A workflow_run job runs the code of `main`, never the code of the run that ended: it checks
-# out `main` and reads that run only through the API.
+# out the default branch and reads that run only through the API. The job runs on `main`
+# only, so a manual dispatch from another ref never pushes with the bot token.
 
 "on":
   workflow_run:
     workflows: ["Deploy (deploy_v2)"]
     types: [completed]
+    # An event of a run on another branch (a gate-only rerun) creates no run here: a run that
+    # the job `if` skips later would still take the concurrency slot of a pending harvest.
+    branches: [main]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -31,24 +35,21 @@ concurrency:
 jobs:
   harvest:
     name: harvest (finished run attempts)
-    # An event of a run on another branch (a gate-only rerun) adds nothing the hourly run
-    # does not add.
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          filter: blob:none
           # The push of the ledger branch uses the credentials of the checkout.
           token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
 
-      - name: Set up the train
-        uses: ./.github/actions/train-setup
+      # The harvest imports the standard library only: no dependency install, no SDK wheel.
+      - name: Set up Python
+        uses: actions/setup-python@v6
         with:
-          fetch_main: "false"
+          python-version-file: .python-version
 
       # A push that another harvest won is refused (the push is never forced): read the
       # branch again and build the same entries. Exit 1 is an attempt that could not be read.
@@ -63,6 +64,6 @@ jobs:
             python -m tools.delivery_ledger || rc=$?
             [[ "$rc" -eq 0 ]] && exit 0
             echo "::warning::delivery ledger: attempt $attempt of 3 ended with exit $rc"
-            sleep 10
+            [[ "$attempt" -lt 3 ]] && sleep 10
           done
           exit "$rc"
