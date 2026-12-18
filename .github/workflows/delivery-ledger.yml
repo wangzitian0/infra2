@@ -42,6 +42,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # Depth 1 and no file contents: the harvest fetches the ledger branch itself and
+          # reads the blobs that it needs. A full fetch would grow with the ledger.
+          filter: blob:none
           # The push of the ledger branch uses the credentials of the checkout.
           token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
 

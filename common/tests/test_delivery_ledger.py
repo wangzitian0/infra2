@@ -724,13 +724,18 @@ def test_the_ledger_workflow_follows_the_preview_check_and_runs_main_only() -> N
     checkout, *steps = job["steps"]
     # The default branch, the bot token and nothing taken from the run that ended.
     assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"] == {"token": "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"}
+    assert checkout["with"] == {
+        "filter": "blob:none",
+        "token": "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}",
+    }
     for step in job["steps"]:
         assert "workflow_run" not in json.dumps(step), step
         assert "head_ref" not in json.dumps(step), step
     # The harvest imports the standard library only: no action that installs dependencies.
     assert all(
-        step.get("uses", "").split("@")[0] in {"actions/setup-python"} for step in steps if "uses" in step
+        step.get("uses", "").split("@")[0] in {"actions/setup-python"}
+        for step in steps
+        if "uses" in step
     )
     runs = [step["run"] for step in steps if "run" in step]
     assert len(runs) == 1 and "python -m tools.delivery_ledger" in runs[0]

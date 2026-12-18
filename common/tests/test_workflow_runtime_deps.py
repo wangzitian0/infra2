@@ -421,6 +421,16 @@ def test_a_job_can_import_what_it_runs(workflow, job_id, module, declared) -> No
     )
 
 
+def test_the_ledger_harvest_imports_the_standard_library_only() -> None:
+    """`delivery-ledger.yml` installs no dependency before `python -m tools.delivery_ledger`.
+
+    No job in that file has a `pip install` line, so `test_a_job_can_import_what_it_runs`
+    has no case for it. A third-party or `infra2_sdk` import in the closure of the harvest
+    would fail each hourly run at import (the #2165 failure) with no test red.
+    """
+    assert _missing_import(set(), "tools.delivery_ledger") is None
+
+
 def test_ops_checks_jobs_do_not_hand_maintain_pip_install_lists() -> None:
     """#800: `ops-checks.yml` jobs must install from `pyproject.toml` (`pip install -e .`
     or `uv sync --locked`), never a hand-maintained `pip install <pkg1> <pkg2>` list."""
