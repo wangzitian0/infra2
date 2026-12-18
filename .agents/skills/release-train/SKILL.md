@@ -34,6 +34,7 @@ uv run python -m tools.harness status --fetch --online
 
 - Name the cause of a failed Preview or Staging train with its evidence (Standing decisions D2).
 - Then fix the cause through `init`, and the fix rides the next tag. Or revert the poison-pill PR on `main` and reopen its issue.
+- A train red at `origin_reachable` names the host, not the release: no deploy ran and the tag is whole. Fix the host, then re-run the failed jobs of the same run (`gh run rerun <run> --failed`); do not cut a new tag.
 
 ## 4. Preview lifecycle
 

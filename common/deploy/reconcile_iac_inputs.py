@@ -3527,6 +3527,10 @@ def run_pre(
             # deploy is not stopped; the result is checked after the deploy (#2194).
             with timed_check(checks, "public_edge"):
                 check_public_edge(target_env, repo_root, after=args.after)
+            # A host that the edge cannot reach is no fault of this release: stop before
+            # the deploy spends the tag, and re-run this run when the host is back (#2517).
+            with timed_check(checks, "origin_reachable"):
+                check_origin_reachable(target_env, repo_root, after=args.after)
         train = plan_train(
             args,
             repo_root,
@@ -3819,6 +3823,29 @@ def check_public_edge(
         ok, detail = probe_public_edge(line.host(env_name))
         if not ok:
             raise SystemExit(f"::error::public edge check failed: {detail}")
+        details.append(detail)
+    return "; ".join(details)
+
+
+def check_origin_reachable(
+    target_env: str, repo_root: Path = REPO_ROOT, *, after: str = ""
+) -> str:
+    """Raise when the edge cannot reach the host of a Canary line of ``after`` (521, 522, 523).
+
+    The message names the host, not the release: re-run the run when the host answers."""
+    from common.deploy.origin_ready import probe_origin
+
+    env_name = _env_name(target_env)
+    details = []
+    for line in deployed_canary_lines(after, repo_root):
+        if env_name == "production" and not _canary_line_in_production(line):
+            continue
+        ok, detail = probe_origin(line.host(env_name))
+        if not ok:
+            raise SystemExit(
+                f"::error::environment not ready, not a fault of this release: {detail}. "
+                "Fix the host, then re-run the failed jobs of this run: the tag is kept."
+            )
         details.append(detail)
     return "; ".join(details)
 
