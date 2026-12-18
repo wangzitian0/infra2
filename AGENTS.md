@@ -65,6 +65,8 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 | Open a PR, decide merge readiness, or merge | [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.md) |
 | Read layer boundaries, Facet/watcher extension rules, or doc-generator contracts | [`docs/ssot/core.md`](docs/ssot/core.md) |
 | Find technical truth, architecture, or SOPs | [`docs/ssot/README.md`](docs/ssot/README.md), generated from `MANIFEST.yaml` |
+| Read what each stage accepts, checks and mints, the rules R1 to R7, or the gaps between the model and the code | [`docs/ssot/ops.pipeline.md`](docs/ssot/ops.pipeline.md) section 2.0 |
+| Read the pass rate, the false-red rate or the queue time of a stage | `python -m tools.harness board` |
 | Batch the Staging train, or read open production decisions | [`release-train`](.agents/skills/release-train/SKILL.md) |
 | Find the current task | The GitHub issues of this repository |
 | Integrate an App or onboard | [`docs/onboarding/README.md`](docs/onboarding/README.md) |
