@@ -396,7 +396,15 @@ _WARNING_MARKERS = (
     "FutureWarning:",
     "warnings.warn(",
 )
-_DIAG_PREFIXES = ("FAILED ", "ERROR ", "E   ", "AssertionError", "RuntimeError")
+# `FAIL ` starts a failed item of a smoke walk or a failed file of jest; `FAILED ` a test of pytest.
+_DIAG_PREFIXES = (
+    "FAILED ",
+    "FAIL ",
+    "ERROR ",
+    "E   ",
+    "AssertionError",
+    "RuntimeError",
+)
 _ERR_RE = re.compile(r"^(?:E {3,}\S|[✗×] |(?:error|fatal)(?:\[\w+\])?:\s*\S)")
 _EXC_RE = re.compile(r"^[\w.]*(?:Error|Exception)(?:\s*\[[^\]]*\])?:\s*\S")
 _LOC_RE = re.compile(
