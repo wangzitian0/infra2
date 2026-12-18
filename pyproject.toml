@@ -49,6 +49,12 @@ e2e = [
     "asyncpg>=0.29.0",
 ]
 
+[tool.uv]
+# The uv of the runner image (bootstrap/06.iac_runner/Dockerfile), which syncs each deploy
+# task from uv.lock. astral-sh/setup-uv installs this version, so CI and the sync bot write
+# and read the lock with it, and uv refuses to run at another version (#2551).
+required-version = "==0.9.18"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 addopts = "--durations=25 --durations-min=1.0"

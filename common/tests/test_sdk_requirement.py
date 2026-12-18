@@ -651,7 +651,20 @@ def test_the_expected_files_call_the_script() -> None:
 
 
 def test_every_uv_sync_or_run_step_locks_the_lockfile() -> None:
-    """Every `uv sync` or `uv run` command in GitHub workflows/actions must pass `--locked`."""
+    """Every `uv sync` or `uv run` command in GitHub workflows/actions must pass `--locked`,
+    with the uv of the runner image: astral-sh/setup-uv installs the `required-version` of
+    pyproject.toml, and the runner reads the same lock with its Dockerfile pin (#2551)."""
+    runner_uv = re.search(
+        r'"uv==([^"]+)"',
+        (ROOT / "bootstrap/06.iac_runner/Dockerfile").read_text(encoding="utf-8"),
+    )
+    required = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "tool"
+    ]["uv"]["required-version"]
+    assert runner_uv and required == f"=={runner_uv[1]}", (
+        f"pyproject.toml [tool.uv] required-version {required!r} must be "
+        "== the uv pin of bootstrap/06.iac_runner/Dockerfile"
+    )
     uv_steps = 0
     ops_syncs = 0
     watchdog_syncs = 0
