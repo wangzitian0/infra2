@@ -13,11 +13,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from common.deploy.canary_lines import canary_lines, version_key
 from common.observability import local_ledger, signoz_queries
 from common.observability.canary_verify import (
     CanaryRealityReport,
     PillarResult,
     _evaluate_freshness,
+    _lines_for_environment,
     _probe_public_summary_sso as REAL_SSO_PROBE,
     _resolve_locked_sdk_version,
     _resolve_ssh_credentials,
@@ -439,7 +441,11 @@ def test_remote_queries_filter_on_environment_and_window(environment: str) -> No
 
     assert predicate in traces_sql
     assert predicate in logs_sql
-    expected_service = "todo-v4-16-app"
+    # With no slot, the queries name the Canary of the newest SDK line that the
+    # environment runs (`harness/apps.yaml` and `harness/repos.yaml`).
+    lines = _lines_for_environment(canary_lines(), environment)
+    newest = max(lines, key=lambda line: version_key(line.version))
+    expected_service = f"{newest.instance.replace('_', '-')}-app"
     assert f"'{expected_service}'" in traces_sql
     assert f"'{expected_service}'" in logs_sql
     assert "INTERVAL 3600 SECOND" in traces_sql

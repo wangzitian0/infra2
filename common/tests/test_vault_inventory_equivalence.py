@@ -54,8 +54,18 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     frozen snapshot — a snapshot here goes stale the moment rollout state moves
     (exactly what broke the previous version of this test)."""
     excluded = inventory_ids_not_in_production()
-    # todo_v4_16 graduated to production alongside truealpha, so this derived set is empty.
-    assert excluded == frozenset()
+    # The set holds each service whose Deployer sets `not_yet_in_production` (a new
+    # Canary line, until it is promoted) and each secrets surface of such a service.
+    metas = {**reg.bootstrap_facet_attrs(), **reg.service_attrs()}
+    flagged = {sid for sid, meta in metas.items() if meta.not_yet_in_production}
+    surfaces = {
+        facet.service_id
+        for sid in flagged
+        for facet in metas[sid].secrets
+        if facet.service_id
+    }
+    assert excluded == flagged | surfaces
+    # todo_v4_16 graduated to production alongside truealpha.
     assert "todo_v4_16/app" not in excluded
     assert "todo_v4_16/preview" not in excluded
     # flip property 1: an app without the Deployer flag is not in the set, and its

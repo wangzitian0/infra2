@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from common.deploy.canary_lines import (
     sdk_pin_verdicts,
     version_key,
 )
-from common.deploy.instance_names import AppRow
+from common.deploy.instance_names import AppRow, load_app_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NEW = CanaryLine("4.15", "4.15.5", "platform/todo", "v4-15", "c-v4-15", "s", "t", "d")
@@ -127,6 +128,27 @@ def _repos_yaml(*releases: tuple[str, str]) -> str:
         "    app_releases:\n"
         f"{entries}"
     )
+
+
+def canary_release_tags(
+    pinned: Mapping[str, str] | None = None,
+    apps_yaml: Path = REPO_ROOT / "harness" / "apps.yaml",
+) -> dict[str, str]:
+    """``<id>/app -> release tag`` for each Canary row of the App table, in its order.
+
+    A fixture that copies ``harness/apps.yaml`` needs a release tag for each Canary row.
+    ``pinned`` gives the tag of each row that a test asserts on; each other row gets
+    the first release of its line. So a new Canary row needs no edit of the fixture.
+    """
+    pinned = pinned or {}
+    tags: dict[str, str] = {}
+    for row in load_app_rows(apps_yaml):
+        if row.release_line is None:
+            continue
+        zeros = ".0" if "." in row.release_line else ".0.0"
+        service = f"{row.id}/app"
+        tags[service] = pinned.get(service, f"{row.release_line}{zeros}")
+    return tags
 
 
 def two_line_repo(tmp_path: Path) -> Path:
