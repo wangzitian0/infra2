@@ -471,7 +471,8 @@ def record_unevaluated(
     reasons: Mapping[str, str], *, env: Mapping[str, str] | None = None
 ) -> None:
     """Mark each service of ``reasons`` unevaluated in the report of this segment: its
-    release moved during the audit, so its checks did not run (#2545). Not red, not green."""
+    release moved during the audit, or Staging served none, so its checks did not run
+    (#2545). Not red, not green."""
     path = report_path(env)
     report = load_report(env)
     named = report.get("unevaluated")
