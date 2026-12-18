@@ -2879,6 +2879,7 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
         pin_sync_bot.sync_app_releases(
             tmp_path,
             apply_repos_yaml=True,
+            schema_problem=lambda *_a: "",
         )
 
     # 2. main() non-dry-run deploy fails closed before running deploy_v2

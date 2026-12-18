@@ -175,7 +175,9 @@ def test_the_default_schema_check_reads_the_file_at_the_commit_of_the_tag(
     assert seen == [
         ("truealpha/app", "ta-2|https://github.com/wangzitian0/truealpha.git")
     ]
-    assert app_pin_check.schema_check_problem("no-such/app", "ta-2") == ""
+    # No registered repository: the gate raises for it too, so the door does not pass it.
+    with pytest.raises(ValueError, match="no source repository is registered"):
+        app_pin_check.schema_check_problem("no-such/app", "ta-2")
 
 
 def test_a_tag_that_is_off_the_app_main_fails(checkout, train, capsys) -> None:

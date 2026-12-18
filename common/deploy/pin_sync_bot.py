@@ -725,21 +725,6 @@ def sync_app_releases(
             )
             sys.stderr.write(f"::warning::{reverted_held_reason}\n")
             drifted = False
-        if drifted and not dry_run and target_sha:
-            schema_held_reason = _schema_check_hold(
-                service,
-                target_tag,
-                target_sha,
-                schema_problem
-                or (
-                    lambda svc, sha: declared_schema_check_problem(
-                        svc, sha, manifest_fetcher=manifest_fetcher
-                    )
-                ),
-            )
-            if schema_held_reason:
-                sys.stderr.write(f"::warning::{schema_held_reason}\n")
-                drifted = False
         if drifted:
             if release_line:
                 lock_path = Path(repo_root) / "uv.lock"
@@ -757,6 +742,23 @@ def sync_app_releases(
                     service=service,
                     repo=repo_url,
                 )
+            # An off-main tag raised above; a tag on main is held here for a manifest that
+            # the schema gate of ``staging.operation`` cannot run (#2519).
+            if drifted and not dry_run and target_sha:
+                schema_held_reason = _schema_check_hold(
+                    service,
+                    target_tag,
+                    target_sha,
+                    schema_problem
+                    or (
+                        lambda svc, sha: declared_schema_check_problem(
+                            svc, sha, manifest_fetcher=manifest_fetcher
+                        )
+                    ),
+                )
+                if schema_held_reason:
+                    sys.stderr.write(f"::warning::{schema_held_reason}\n")
+                    drifted = False
             if drifted and not dry_run and release_line:
                 canary_ok, canary_reason = check_canary_sdk_ci_verified(
                     service,

@@ -620,6 +620,18 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
     )
     assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
 
+    # A Canary row is held for a manifest that the schema gate cannot run, as an App row is.
+    held = pin_sync_bot.sync_app_releases(
+        repo_root=tmp_path,
+        services=("todo_v4_15/app",),
+        canary_ci_verdicts_override={"todo_v4_15/app": (True, "ci+ghcr ok")},
+        schema_problem=lambda svc, sha: f"{svc}: manifest of {sha} is empty",
+    )
+    assert held["updates"] == {}
+    assert "manifest of sha-41510 is empty" in str(
+        held["apps"]["todo_v4_15/app"]["schema_held_reason"]
+    )
+
 
 def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     tmp_path: Path,
@@ -1208,6 +1220,65 @@ def test_sync_holds_a_pin_whose_schema_check_the_staging_gate_would_refuse(
     )
     assert ok["updates"] == {"finance_report/app": "v0.2.47"}
     assert ok["apps"]["finance_report/app"]["schema_held_reason"] == ""
+
+
+def test_sync_reads_the_manifest_of_the_release_commit_through_the_fetcher(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The default read is ``declared_schema_check_problem`` of the gate, on the file at the
+    commit of the release tag, through ``manifest_fetcher``."""
+    from common.deploy import schema_gate
+
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "declared_schema_check_problem",
+        schema_gate.declared_schema_check_problem,
+    )
+    repos_yaml = tmp_path / "harness" / "repos.yaml"
+    repos_yaml.parent.mkdir(parents=True, exist_ok=True)
+    repos_yaml.write_text(
+        "schema_version: 1\n"
+        "repositories:\n"
+        "  - id: finance-report\n"
+        "    role: external-application\n"
+        "    release_tag: v0.2.46\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        pin_sync_bot,
+        "_query_remote_app_refs",
+        lambda *_a, **_kw: (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA}),
+    )
+    monkeypatch.setattr(pin_sync_bot, "newest_release_tag", lambda **_kw: "v3.1.22")
+    urls: list[str] = []
+    schema_check: dict[str, object] = {"image_repository": "", "metadata": "a:B"}
+
+    def fetch(url: str) -> bytes:
+        urls.append(url)
+        return json.dumps(
+            {
+                "schema_version": 3,
+                "service": "finance_report/app",
+                "checks": [],
+                "schema_check": schema_check,
+            }
+        ).encode()
+
+    held = pin_sync_bot.sync_app_releases(
+        tmp_path, services=("finance_report/app",), manifest_fetcher=fetch
+    )
+    assert held["updates"] == {}
+    assert urls and urls[0].endswith(f"/{SHA}/runtime-hooks.manifest.json")
+    assert "image_repository" in str(
+        held["apps"]["finance_report/app"]["schema_held_reason"]
+    )
+
+    schema_check["image_repository"] = "ghcr.io/example/finance_report-backend"
+    passed = pin_sync_bot.sync_app_releases(
+        tmp_path, services=("finance_report/app",), manifest_fetcher=fetch
+    )
+    assert passed["updates"] == {"finance_report/app": "v0.2.47"}
+    assert passed["apps"]["finance_report/app"]["schema_held_reason"] == ""
 
 
 def test_check_canary_sdk_ci_verified_checks_runs_and_ghcr_digest(

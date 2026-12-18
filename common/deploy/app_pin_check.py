@@ -3,12 +3,10 @@
 The ``pre`` phase of a Staging train refuses a release tag in two cases: an App release tag is
 not on the ``main`` of its App, or it locks an infra2-sdk version that the Canary did not pass
 in Staging. Both facts exist when a pull request moves the pin in ``harness/repos.yaml``. This
-check calls the same two functions at that time, so the refusal comes before the merge.
-
-The Preview record of the release commit is read the same way. The check also reads the
-``schema_check`` block of the ``runtime-hooks.manifest.json`` of the release commit, which
-``staging.operation`` reads first: a file fact, found here by file alone and not on the first
-deploy of the release.
+check calls the same two functions at that time, so the refusal comes before the merge. It also
+calls the Preview record check of the train, and it reads the ``schema_check`` block of the
+``runtime-hooks.manifest.json`` of the release commit, which ``staging.operation`` reads first:
+a file fact, found here by file alone and not on the first deploy of the release.
 
 Exit code 1: a check refuses a pin, ``harness/repos.yaml`` is not readable, a moved pin
 needs the proof scan and the checkout holds no release tag (#2276), or a remote source
@@ -66,7 +64,7 @@ def schema_check_problem(service: str, tag: str) -> str:
 
     repository = APP_SOURCES.get(service)
     if not repository:
-        return ""
+        raise ValueError(f"no source repository is registered for {service!r}")
     sha = resolve_to_sha(tag, repo=git_url(repository))
     return declared_schema_check_problem(service, sha)
 
