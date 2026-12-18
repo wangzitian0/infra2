@@ -1,0 +1,84 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-18T05:55:10Z",
+ "head_branch": "main",
+ "head_sha": "30e40af45e78ef91428f00161edad0f28715e6cc",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 326.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image fe77eda",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 67.4,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://report-branch-main.zitian.party",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 226.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-18T05:55:06Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50235171864",
+    "schema": 1,
+    "started_at": "2026-12-18T05:50:01Z",
+    "subject": "sha:fe77edad1f1bcb06a821727127f63441e903f721",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@fe77edad1f1bcb06a821727127f63441e903f721",
+     "sdk:4.16.10"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-18T05:49:40Z",
+ "run_id": 50235171864,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50235171864/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-18T05:49:40Z",
+ "title": "Preview check finance_report/app fe77edad1f1bcb06a821727127f63441e903f721",
+ "workflow": "deploy.yml"
+}

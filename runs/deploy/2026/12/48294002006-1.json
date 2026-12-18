@@ -1,0 +1,75 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-09T11:44:15Z",
+ "head_branch": "main",
+ "head_sha": "e18735f67bb06e2301f99c074bf398ca5765df1a",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 143.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image 5123921",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 89.3,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "fail at https://truealpha-branch-main.truealpha.club",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": false,
+      "seconds": 8.1,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-09T11:44:12Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48294002006",
+    "schema": 1,
+    "started_at": "2026-12-09T11:42:00Z",
+    "subject": "sha:5123921b5afc4335452da4bef3508ab9c6125c8b",
+    "uncovered": [],
+    "units": [
+     "app:truealpha@5123921b5afc4335452da4bef3508ab9c6125c8b",
+     "sdk:4.15.11"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T11:41:49Z",
+ "run_id": 48294002006,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48294002006/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T11:41:49Z",
+ "title": "Preview check truealpha/app 5123921b5afc4335452da4bef3508ab9c6125c8b",
+ "workflow": "deploy.yml"
+}

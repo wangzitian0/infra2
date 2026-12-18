@@ -1,0 +1,319 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-09T06:53:19Z",
+ "head_branch": "main",
+ "head_sha": "f587e726f073d3b657de7d7e141faf85de940ae6",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 35.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 98.0,
+   "seconds": 734.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.002,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.125,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.609,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": true,
+      "seconds": 6.554,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-09T06:39:00Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48245340181",
+    "schema": 1,
+    "started_at": "2026-12-09T06:38:48Z",
+    "subject": "tag:v3.2.128",
+    "uncovered": [],
+    "units": [
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 0.486,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v3.2.128 uv.lock (infra2-sdk 4.15.5)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.265,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.005,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "prod:finance_report/postgres,finance_report/redis,platform/alerting,platform/authentik,platform/clickhouse,platform/free,platform/openpanel,platform/portal,platform/postgres,platform/prefect,platform/redis,platform/s3,platform/signoz,platform/todo,truealpha/postgres",
+      "ok": true,
+      "seconds": 294.643,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "prod:truealpha/app",
+      "ok": true,
+      "seconds": 87.311,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "prod:truealpha/data_engine",
+      "ok": true,
+      "seconds": 116.594,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v3.2.128] smoke passed",
+      "failure_domain": "",
+      "name": "platform/todo:smoke#4.14.4",
+      "ok": true,
+      "seconds": 1.269,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v3.2.128] prod_gate passed",
+      "failure_domain": "",
+      "name": "platform/todo:prod_gate#4.14.4",
+      "ok": true,
+      "seconds": 0.403,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.51] smoke passed",
+      "failure_domain": "",
+      "name": "truealpha/app:smoke",
+      "ok": true,
+      "seconds": 2.255,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.51] prod_gate passed",
+      "failure_domain": "",
+      "name": "truealpha/app:prod_gate",
+      "ok": true,
+      "seconds": 4.127,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (production, line 4.14, sdk=4.14.4, attempt 1 of 4); LLM summary not sampled",
+      "failure_domain": "",
+      "name": "platform/todo:canary_verify#4.14.4",
+      "ok": true,
+      "seconds": 22.878,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "public ingress skipped: SSO Canary not yet in production",
+      "failure_domain": "",
+      "name": "public_ingress",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "production/v3.2.128",
+      "failure_domain": "",
+      "name": "production_marker",
+      "ok": true,
+      "seconds": 1.372,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "finance_report/postgres": "deployed",
+     "finance_report/redis": "deployed",
+     "platform/alerting": "deployed",
+     "platform/authentik": "deployed",
+     "platform/clickhouse": "deployed",
+     "platform/free": "deployed",
+     "platform/openpanel": "deployed",
+     "platform/portal": "deployed",
+     "platform/postgres": "deployed",
+     "platform/prefect": "deployed",
+     "platform/redis": "deployed",
+     "platform/s3": "deployed",
+     "platform/signoz": "deployed",
+     "platform/todo": "deployed",
+     "truealpha/app": "deployed",
+     "truealpha/data_engine": "deployed",
+     "truealpha/postgres": "deployed"
+    },
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-09T06:52:52Z",
+    "phase": "operation",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48245340181",
+    "schema": 1,
+    "started_at": "2026-12-09T06:42:34Z",
+    "subject": "tag:v3.2.128",
+    "uncovered": [],
+    "units": [
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T06:38:27Z",
+ "run_id": 48245340181,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48245340181/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T06:38:27Z",
+ "title": "Reconcile IaC Inputs (PROD v3.2.128)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

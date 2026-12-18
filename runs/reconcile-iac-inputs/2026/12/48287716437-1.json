@@ -1,0 +1,260 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-09T11:19:28Z",
+ "head_branch": "v3.2.133",
+ "head_sha": "75d6518fa78efdb2179b8241ffb09f391d7f72a5",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 3.0,
+   "seconds": 48.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 2.0,
+   "seconds": 788.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 27.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 4.755,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.178,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 6.884,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-09T11:05:43Z",
+    "phase": "pre",
+    "ref": "refs/tags/v3.2.133",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48287716437",
+    "schema": 1,
+    "started_at": "2026-12-09T11:05:25Z",
+    "subject": "tag:v3.2.133",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\udea8 IaC reconcile FAILED for v3.2.133 (staging soak): deploy failed.\n- staging truealpha/app: deploy_v2 failed: app deploy of truealpha/app to staging ended 'failed': {'status': 'failed', 'deployment_id': '1dd89a782d047735', 'env': 'staging', 'ref': '75d6518fa78efdb2179b8241ffb09f391d7f72a5', \nRun: https://github.com/wangzitian0/infra2/actions/runs/48287716437",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 2.344,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v3.2.133 uv.lock (infra2-sdk 4.15.11)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.116,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.007,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/postgres,finance_report/redis,platform/alerting,platform/authentik,platform/portal,platform/postgres,platform/prefect,platform/redis,platform/s3,platform/todo,truealpha/postgres",
+      "ok": true,
+      "seconds": 116.854,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/app",
+      "ok": true,
+      "seconds": 512.306,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:todo_v4_15/app",
+      "ok": true,
+      "seconds": 262.619,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "2 within 15m (the running container is an older image)', 'next_action': 'Inspect this service stderr tail and the corresponding container/Dokploy logs.'}}]}, 'version_ref': 'v0.3.52', 'action': 'up'}\n",
+      "failure_domain": "",
+      "name": "staging:truealpha/app",
+      "ok": false,
+      "seconds": 635.115,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:truealpha/data_engine",
+      "ok": true,
+      "seconds": 209.523,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "finance_report/app": "deployed",
+     "finance_report/postgres": "deployed",
+     "finance_report/redis": "deployed",
+     "platform/alerting": "deployed",
+     "platform/authentik": "deployed",
+     "platform/portal": "deployed",
+     "platform/postgres": "deployed",
+     "platform/prefect": "deployed",
+     "platform/redis": "deployed",
+     "platform/s3": "deployed",
+     "platform/todo": "deployed",
+     "todo_v4_15/app": "deployed",
+     "truealpha/app": "failed",
+     "truealpha/data_engine": "deployed",
+     "truealpha/postgres": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-09T11:18:55Z",
+    "phase": "operation",
+    "ref": "refs/tags/v3.2.133",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48287716437",
+    "schema": 1,
+    "started_at": "2026-12-09T11:06:19Z",
+    "subject": "tag:v3.2.133",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T11:04:58Z",
+ "run_id": 48287716437,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48287716437/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T11:04:58Z",
+ "title": "Reconcile IaC Inputs (staging v3.2.133)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

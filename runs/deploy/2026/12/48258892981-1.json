@@ -1,0 +1,34 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-09T08:19:38Z",
+ "head_branch": "main",
+ "head_sha": "4a19ac18e842a689b877e4e509fb7c14483ef07a",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 335.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 16.0,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T08:13:47Z",
+ "run_id": 48258892981,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48258892981/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T08:13:47Z",
+ "title": "Deploy (deploy_v2)",
+ "workflow": "deploy.yml"
+}

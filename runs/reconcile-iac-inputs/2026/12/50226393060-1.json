@@ -1,0 +1,137 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-18T04:41:05Z",
+ "head_branch": "main",
+ "head_sha": "52dd12f18b043f4311a13fdd5d1fe3710e76546c",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 19.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.849,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.105,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-16-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-15-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 2.676,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.706,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "observability_dry_run",
+      "ok": true,
+      "seconds": 0.038,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "dispatch",
+    "finished_at": "2026-12-18T04:40:41Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50226393060",
+    "schema": 1,
+    "started_at": "2026-12-18T04:40:36Z",
+    "subject": "tag:v4.10.43",
+    "uncovered": [],
+    "units": [
+     "infra:platform/alerting",
+     "infra:platform/portal",
+     "app:todo_v4_15/app",
+     "app:todo_v4_16/app",
+     "harness:common",
+     "harness:harness",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-18T04:40:19Z",
+ "run_id": 50226393060,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50226393060/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-18T04:40:19Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.43)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

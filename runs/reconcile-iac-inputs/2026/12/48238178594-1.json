@@ -1,0 +1,143 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-09T05:44:22Z",
+ "head_branch": "main",
+ "head_sha": "48203e7427ae3cacd6627e1722683e568c982b0b",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 35.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 14.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\uded1 IaC reconcile REFUSED for v3.2.127 (PRODUCTION promotion): refused; nothing was deployed.\n- upstream_post: ::error::upstream_post refused: staging soak: staging.release_validation tag:v3.2.127 post: no record that counts (the run event is 'workflow_dispatch', not 'push')\nRun: https://github.com/wangzitian0/infra2/actions/runs/48238178594",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.002,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.114,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.516,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::upstream_post refused: staging soak: staging.release_validation tag:v3.2.127 post: no record that counts (the run event is 'workflow_dispatch', not 'push')",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": false,
+      "seconds": 8.27,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-09T05:44:01Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48238178594",
+    "schema": 1,
+    "started_at": "2026-12-09T05:43:47Z",
+    "subject": "tag:v3.2.127",
+    "uncovered": [],
+    "units": [
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T05:43:27Z",
+ "run_id": 48238178594,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48238178594/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T05:43:27Z",
+ "title": "Reconcile IaC Inputs (PROD v3.2.127)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

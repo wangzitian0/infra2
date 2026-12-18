@@ -1,0 +1,144 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-09T09:29:42Z",
+ "head_branch": "main",
+ "head_sha": "66840fda5e381e54cbc748107033c4972630789f",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 200.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 1.0,
+   "seconds": 22.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\u26a0\ufe0f Post-deploy hook FAILED for v3.2.131 (staging soak; container deploys succeeded): hook failed.\n- finance_report/app [staging_gate @ v0.3.25]: failed=[staging_core_e2e]; E   AssertionError: Locator expected to be visible\nRun: https://github.com/wangzitian0/infra2/actions/runs/48270643540",
+    "checks": [
+     {
+      "detail": "[v0.3.25] failed=[staging_core_e2e]; E   AssertionError: Locator expected to be visible",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_gate",
+      "ok": false,
+      "seconds": 161.171,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v3.2.131] staging_gate passed",
+      "failure_domain": "",
+      "name": "platform/todo:staging_gate#4.14.4",
+      "ok": true,
+      "seconds": 1.018,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.11] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:staging_gate#4.15.11",
+      "ok": true,
+      "seconds": 3.253,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.51] staging_gate passed",
+      "failure_domain": "",
+      "name": "truealpha/app:staging_gate",
+      "ok": true,
+      "seconds": 168.701,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "dispatch",
+    "finished_at": "2026-12-09T09:29:14Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48270643540",
+    "schema": 1,
+    "started_at": "2026-12-09T09:26:23Z",
+    "subject": "tag:v3.2.131",
+    "uncovered": [
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres"
+    ],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-09T09:25:54Z",
+ "run_id": 48270643540,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48270643540/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-09T09:25:54Z",
+ "title": "Reconcile IaC Inputs (staging v3.2.131)",
+ "workflow": "reconcile-iac-inputs.yml"
+}

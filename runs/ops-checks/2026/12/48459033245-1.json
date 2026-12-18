@@ -1,0 +1,204 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-10T03:29:04Z",
+ "head_branch": "main",
+ "head_sha": "42ee679b3163ac0a220d0b34423cddcd932d0c88",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2618.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": 2.0,
+   "seconds": 23.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Hook duration against budget",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.26] E   AssertionError: Locator expected to be visible",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_core_e2e",
+      "ok": false,
+      "seconds": 121.44858893400001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 12.953893720999986,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 95.60688608999999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26] E   assert (True and not ['**Dining expenses in March 2019: SGD 0.00**'])",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 575.155580681,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26] E   AssertionError: assert Decimal('0.00') == Decimal('35000.00')",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 331.035796658,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 8.956987232000074,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26]",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": true,
+      "seconds": 1181.8711043970002,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 90.00249649200032,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[main] RuntimeError: https://todo-staging.zitian.party/api/health: did not become healthy after 3 attempts (last status: HTTP 404)",
+      "failure_domain": "",
+      "name": "platform/todo:scheduled_audit",
+      "ok": false,
+      "seconds": 6.986333179000212,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.11]",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.7054190700000618,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.54] nightly verdict check failed: staging datahub_confidence_report@topt: newest verdict is from 2026-12-08T02:45:00+00:00 (48.7 h ago, limit 48 h) \u2014 job datahub_confidence_report stopped ticking or stopped reaching its verdict; check the Dagster daemon and the job's recent runs",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 1.436164627999915,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-10T03:27:55Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48459033245",
+    "schema": 1,
+    "started_at": "2026-12-10T02:45:46Z",
+    "subject": "sha:42ee679b3163ac0a220d0b34423cddcd932d0c88",
+    "uncovered": [],
+    "units": [
+     "sdk:4.15.11"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-10T02:45:23Z",
+ "run_id": 48459033245,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48459033245/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-10T02:45:23Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

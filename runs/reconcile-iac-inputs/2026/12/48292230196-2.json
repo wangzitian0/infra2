@@ -1,0 +1,314 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-09T12:22:20Z",
+ "head_branch": "v3.2.134",
+ "head_sha": "e684cc9fd606c930682553fd639d8d2f62aa2b49",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 551.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": false,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": null,
+   "seconds": 29.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": false,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 24.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 6.0,
+ "records": [
+  {
+   "fresh": false,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 4.7,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.4,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 5.182,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-09T11:31:51Z",
+    "phase": "pre",
+    "ref": "refs/tags/v3.2.134",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48292230196",
+    "schema": 1,
+    "started_at": "2026-12-09T11:31:35Z",
+    "subject": "tag:v3.2.134",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\u26a0\ufe0f Post-deploy hook FAILED for v3.2.134 (staging soak; container deploys succeeded): hook failed.\n- platform/todo [canary_verify @ v3.2.134]: canary_verify failed (staging, line 4.14): monitoring: Ledger ok=606 fail=8: a run failed within the last 3600s (last fail 1572s ago, last ok 81s ago), publ\nRun: https://github.com/wangzitian0/infra2/actions/runs/48292230196",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 1.886,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v3.2.134 uv.lock (infra2-sdk 4.15.11)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.666,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.007,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/postgres,finance_report/redis,platform/alerting,platform/authentik,platform/portal,platform/postgres,platform/prefect,platform/redis,platform/s3,platform/todo,truealpha/postgres",
+      "ok": true,
+      "seconds": 106.151,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/app",
+      "ok": true,
+      "seconds": 185.772,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:todo_v4_15/app",
+      "ok": true,
+      "seconds": 96.44,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:truealpha/app",
+      "ok": true,
+      "seconds": 108.509,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:truealpha/data_engine",
+      "ok": true,
+      "seconds": 38.739,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.26] smoke passed",
+      "failure_domain": "",
+      "name": "finance_report/app:smoke",
+      "ok": true,
+      "seconds": 23.129,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v3.2.134] smoke passed",
+      "failure_domain": "",
+      "name": "platform/todo:smoke#4.14.4",
+      "ok": true,
+      "seconds": 3.259,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.15.11] smoke passed",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:smoke#4.15.11",
+      "ok": true,
+      "seconds": 10.943,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.52] smoke passed",
+      "failure_domain": "",
+      "name": "truealpha/app:smoke",
+      "ok": true,
+      "seconds": 4.528,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.15, sdk=4.15.11, attempt 2 of 4); LLM summary passed (stream ok, spans=10, cost_spans=10, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_15/app:canary_verify#4.15.11",
+      "ok": true,
+      "seconds": 71.685,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify failed (staging, line 4.14): monitoring: Ledger ok=606 fail=8: a run failed within the last 3600s (last fail 1572s ago, last ok 81s ago), public_health=pass, internal_status=pass, metrics=pass",
+      "failure_domain": "",
+      "name": "platform/todo:canary_verify#4.14.4",
+      "ok": false,
+      "seconds": 99.665,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "finance_report/app": "deployed",
+     "finance_report/postgres": "deployed",
+     "finance_report/redis": "deployed",
+     "platform/alerting": "deployed",
+     "platform/authentik": "deployed",
+     "platform/portal": "deployed",
+     "platform/postgres": "deployed",
+     "platform/prefect": "deployed",
+     "platform/redis": "deployed",
+     "platform/s3": "deployed",
+     "platform/todo": "deployed",
+     "todo_v4_15/app": "deployed",
+     "truealpha/app": "deployed",
+     "truealpha/data_engine": "deployed",
+     "truealpha/postgres": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-09T12:21:47Z",
+    "phase": "operation",
+    "ref": "refs/tags/v3.2.134",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48292230196",
+    "schema": 1,
+    "started_at": "2026-12-09T12:13:14Z",
+    "subject": "tag:v3.2.134",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "infra:platform/todo",
+     "app:todo_v4_15/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 2,
+ "run_created_at": "2026-12-09T11:31:24Z",
+ "run_id": 48292230196,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48292230196/attempts/2",
+ "schema": 1,
+ "started_at": "2026-12-09T12:12:36Z",
+ "title": "Reconcile IaC Inputs (staging v3.2.134)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
