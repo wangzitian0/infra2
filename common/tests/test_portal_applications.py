@@ -35,7 +35,6 @@ EXISTING_LINKS = {
     "Vault": "https://vault.zitian.party",
     "Authentik SSO": "https://sso{S}.zitian.party",
     "1Password Connect": "https://op.zitian.party/health",
-    "Canary Todo": "https://todo-v4-15{S}.zitian.party",
     "SigNoz": "https://signoz{S}.zitian.party",
     "SigNoz Dashboards": "https://signoz{S}.zitian.party/dashboard",
     "OpenPanel": "https://openpanel{S}.zitian.party",
@@ -222,6 +221,78 @@ def test_env_shared_application_has_no_staging_link() -> None:
     assert "Finance Report" in names("-staging")
 
 
+def _canary_rows() -> list:
+    from common.deploy.instance_names import load_app_rows
+
+    return [row for row in load_app_rows() if row.release_line is not None]
+
+
+@pytest.mark.parametrize("environment", sorted(ENVIRONMENTS))
+def test_each_canary_row_has_a_link_to_the_host_that_its_probe_reads(
+    environment: str,
+) -> None:
+    """The App table decides the Canary links: the template names no Canary host."""
+    from common.core.registry import service_attrs
+
+    rows = _canary_rows()
+    assert rows, "the App table holds no Canary row"
+    links = [
+        item
+        for item in _groups(_config(environment))["Platform Services"]
+        if item["tag"] == "canary"
+    ]
+    assert [item["name"] for item in links] == [
+        f"Canary Todo {row.release_line}" for row in rows
+    ]
+    attrs = service_attrs()
+    for row, item in zip(rows, links, strict=True):
+        probe = attrs[f"{row.id}/app"].public_routes[0].name
+        probed = urlparse(_probe_target(environment, probe))
+        assert item["url"] == f"https://{probed.hostname}"
+
+
+def test_a_new_canary_row_gets_a_link_and_a_missing_fact_fails_closed() -> None:
+    import dataclasses
+
+    from common.core.registry import service_attrs
+    from common.deploy.instance_names import load_app_rows
+    from common.observability.portal_apps import canary_items
+
+    canary = _canary_rows()[0]
+    business = next(row for row in load_app_rows() if row.release_line is None)
+    new_row = dataclasses.replace(canary, id="todo_v9_99", release_line="v9.99")
+    known = service_attrs()[f"{canary.id}/app"]
+    new_meta = dataclasses.replace(
+        known,
+        service_id="todo_v9_99/app",
+        public_routes=(
+            dataclasses.replace(known.public_routes[0], subdomain="todo-v9-99"),
+        ),
+    )
+
+    def items(attrs: dict, suffix: str = "-staging") -> list[tuple[str, str, str]]:
+        return [
+            (item["name"], item["tag"], item["url"])
+            for item in canary_items(
+                internal_domain=DOMAIN,
+                domain_suffix=suffix,
+                attrs=attrs,
+                rows=[business, new_row],
+            )
+        ]
+
+    assert items({"todo_v9_99/app": new_meta}) == [
+        ("Canary Todo v9.99", "canary", "https://todo-v9-99-staging.zitian.party")
+    ]
+    assert items({"todo_v9_99/app": new_meta}, suffix="") == [
+        ("Canary Todo v9.99", "canary", "https://todo-v9-99.zitian.party")
+    ]
+    with pytest.raises(ValueError, match="todo_v9_99/app is not registered"):
+        items({})
+    with pytest.raises(ValueError, match="todo_v9_99/app declares no public route"):
+        items({"todo_v9_99/app": dataclasses.replace(new_meta, public_routes=())})
+
+
 def test_application_items_fail_closed_without_a_registered_app() -> None:
     from common.observability.portal_apps import application_items
 
@@ -229,30 +300,32 @@ def test_application_items_fail_closed_without_a_registered_app() -> None:
         application_items(internal_domain=DOMAIN, domain_suffix="", attrs={})
 
 
+@pytest.mark.parametrize("source", ["application_items", "canary_items"])
 def test_render_returns_none_when_the_applications_cannot_be_derived(
-    monkeypatch,
+    monkeypatch, source: str
 ) -> None:
     module = _portal_module()
 
     def broken(**_kwargs):
         raise ValueError("no application is registered")
 
-    monkeypatch.setattr(module, "application_items", broken)
+    monkeypatch.setattr(module, source, broken)
     assert module.PortalDeployer._render_config(ENVIRONMENTS["production"]) is None
 
 
+@pytest.mark.parametrize("placeholder", ["{{APPLICATION_ITEMS}}", "{{CANARY_ITEMS}}"])
 def test_render_returns_none_when_the_template_lost_its_placeholder(
-    tmp_path: Path,
+    tmp_path: Path, placeholder: str
 ) -> None:
-    """A template without the placeholder must not render an Applications group with no items."""
+    """A template without a placeholder must not render a group that lost its derived items."""
     import shutil
 
     copy = tmp_path / "21.portal"
     shutil.copytree(ROOT / "platform/21.portal", copy)
     template = copy / "config.yml.tmpl"
     text = template.read_text(encoding="utf-8")
-    assert "{{APPLICATION_ITEMS}}" in text
-    template.write_text(text.replace("{{APPLICATION_ITEMS}}", ""), encoding="utf-8")
+    assert placeholder in text
+    template.write_text(text.replace(placeholder, ""), encoding="utf-8")
     spec = importlib.util.spec_from_file_location(
         "portal_without_placeholder_test", copy / "deploy.py"
     )
@@ -306,4 +379,13 @@ def test_portal_hash_reads_every_file_that_shapes_the_applications() -> None:
         "platform/11.signoz/deploy.py",
         "finance_report/finance_report/observability/dashboard.json",
         "truealpha/truealpha/observability/dashboard.json",
+        "harness/apps.yaml",
     } <= hashed
+    # The link of a Canary row comes from its Deployer: a row that the hash does not
+    # read keeps an old link on the host.
+    from common.deploy.instance_names import app_layers
+
+    layers = app_layers()
+    for row in _canary_rows():
+        deployer = layers[row.id] / "10.app" / "deploy.py"
+        assert deployer.relative_to(ROOT).as_posix() in hashed, row.id

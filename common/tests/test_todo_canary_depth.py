@@ -9,7 +9,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-import yaml
 
 from common.core import registry as reg
 from common.observability.probe_specs import render_probe_spec_text
@@ -88,20 +87,6 @@ def test_public_router_does_not_name_the_canary_status() -> None:
     ]
     assert len(public_rules) == 1
     assert "canary" not in public_rules[0]
-
-
-def test_portal_config_template_contains_canary_todo() -> None:
-    portal_config = ROOT / "platform/21.portal/config.yml.tmpl"
-    parsed = yaml.safe_load(portal_config.read_text(encoding="utf-8"))
-    platform_services = next(
-        s for s in parsed["services"] if s["name"] == "Platform Services"
-    )
-    items = {item["name"]: item for item in platform_services["items"]}
-    assert "Canary Todo" in items
-    assert items["Canary Todo"]["url"] == (
-        "https://todo-v4-15{{ENV_DOMAIN_SUFFIX}}.{{INTERNAL_DOMAIN}}"
-    )
-    assert items["Canary Todo"]["tag"] == "canary"
 
 
 # ------------------------------------------------------- deploy side of the app contract

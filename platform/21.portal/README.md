@@ -16,7 +16,7 @@ Static homepage for platform services, powered by Homer. Protected by Authentik 
 
 - `platform/21.portal/compose.yaml` - service definition + SSO labels
 - `platform/21.portal/config.yml.tmpl` - Homer links and layout
-- `common/observability/portal_apps.py` - items of the `Applications` group, derived from the registry
+- `common/observability/portal_apps.py` - items of the `Applications` group and the Canary links, derived from the registry and the App table
 - `${DATA_PATH}/config.yml` - rendered config on VPS
 
 ## Deployment
@@ -31,7 +31,7 @@ invoke portal.sync --force
 
 `pre_compose` will:
 - create `${DATA_PATH}`
-- render `config.yml.tmpl` with `INTERNAL_DOMAIN` + `ENV_DOMAIN_SUFFIX` and the registry-derived `Applications` items
+- render `config.yml.tmpl` with `INTERNAL_DOMAIN` + `ENV_DOMAIN_SUFFIX` and the derived `Applications` items and Canary links
 - upload `${DATA_PATH}/config.yml`
 
 ## SSO Protection
@@ -133,6 +133,10 @@ The `Applications` group is not hand-written. `deploy.py::_render_config` fills 
 - One dashboard link for an application only when `<layer>/observability/dashboard.json`
   exists. It opens the SigNoz dashboard list, filtered by the title of that file. SigNoz is
   `env_shared`, so both portals use the `signoz` host.
+- One Canary link in `Platform Services` for each row of the App table (`harness/apps.yaml`)
+  that has a `release_line`. `deploy.py::_render_config` fills the `# {{CANARY_ITEMS}}`
+  placeholder line. The host is the one of the public route of the row's Deployer, the host
+  that its public-route probe reads. A new Canary row needs no edit of the template.
 - A missing registry fact makes `_render_config` return none. The deploy then stops before
   it uploads a partial file.
 

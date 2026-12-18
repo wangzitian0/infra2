@@ -12,11 +12,16 @@ from common.deploy.config_hash import prepare_delivered_mounts
 from common.deploy.deployer import Deployer, make_tasks
 from common.console import env_vars, error, run_with_status, success, header
 from common.core.facets import BackupFacet, Exemption
-from common.observability.portal_apps import application_items, render_items_yaml
+from common.observability.portal_apps import (
+    application_items,
+    canary_items,
+    render_items_yaml,
+)
 
 # A YAML comment in the template, so the raw template stays valid YAML. The line is
 # replaced by the registry-derived list items of the Applications group (#1467).
 APPLICATIONS_PLACEHOLDER = "      # {{APPLICATION_ITEMS}}"
+CANARY_PLACEHOLDER = "      # {{CANARY_ITEMS}}"
 
 
 class PortalDeployer(Deployer):
@@ -66,22 +71,31 @@ class PortalDeployer(Deployer):
             error("Missing config template", str(template_path))
             return None
 
-        # The Applications group derives from the service registry (#1467).
+        # The Applications group derives from the service registry (#1467), and the
+        # Canary links from the App table.
         try:
-            applications = render_items_yaml(
-                application_items(
-                    internal_domain=internal_domain, domain_suffix=domain_suffix
-                )
-            )
+            derived = {
+                APPLICATIONS_PLACEHOLDER: render_items_yaml(
+                    application_items(
+                        internal_domain=internal_domain, domain_suffix=domain_suffix
+                    )
+                ),
+                CANARY_PLACEHOLDER: render_items_yaml(
+                    canary_items(
+                        internal_domain=internal_domain, domain_suffix=domain_suffix
+                    )
+                ),
+            }
         except ValueError as exc:
-            error("Cannot derive the Applications group", str(exc))
+            error("Cannot derive the application links", str(exc))
             return None
 
         config_content = template_path.read_text()
-        if APPLICATIONS_PLACEHOLDER not in config_content:
-            error("Missing placeholder in config template", APPLICATIONS_PLACEHOLDER)
-            return None
-        config_content = config_content.replace(APPLICATIONS_PLACEHOLDER, applications)
+        for placeholder, items in derived.items():
+            if placeholder not in config_content:
+                error("Missing placeholder in config template", placeholder)
+                return None
+            config_content = config_content.replace(placeholder, items)
         config_content = config_content.replace("{{INTERNAL_DOMAIN}}", internal_domain)
         return config_content.replace("{{ENV_DOMAIN_SUFFIX}}", domain_suffix)
 
