@@ -9220,26 +9220,27 @@ def test_a_segment_runs_its_planned_release_only_while_staging_serves_it(
     assert fetched == [pinned_sha]
     assert ran == [(service, "v2.0.0")]
 
-    # The served release moved, or cannot be read: nothing runs; it proves nothing.
-    for now, shown in (
-        ("v3.0.0", "v3.0.0"),
-        ("", "an unreadable release (route down)"),
-    ):
-        current[service] = now
-        (moved,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
-        assert moved["status"] == reconcile.AUDIT_UNEVALUATED
-        assert moved["summary"] == (
-            f"release moved from v2.0.0 to {shown} during the audit"
-        )
-        assert moved["checks"] == [] and moved["version_ref"] == "v2.0.0"
+    # The served release moved: nothing runs; it proves nothing.
+    current[service] = "v3.0.0"
+    (moved,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+    assert moved["status"] == reconcile.AUDIT_UNEVALUATED
+    assert moved["summary"] == "release moved from v2.0.0 to v3.0.0 during the audit"
+    assert moved["checks"] == [] and moved["version_ref"] == "v2.0.0"
     assert fetched == [pinned_sha] and ran == [(service, "v2.0.0")]
     assert len(audited) == 1
+
+    # The route cannot be read (Staging down): the planned release is tested, so the
+    # outage stays red instead of silent (review of #2582).
+    current[service] = ""
+    (unread,) = audit(pinned_ref="v2.0.0", pinned_sha=pinned_sha)
+    assert unread["status"] != reconcile.AUDIT_UNEVALUATED
+    assert ran == [(service, "v2.0.0"), (service, "v2.0.0")]
 
     # A commit that is not 40-hex fails the segment; nothing runs.
     current[service] = "v2.0.0"
     (bad,) = audit(pinned_ref="v2.0.0", pinned_sha="main")
     assert bad["status"] == "fail" and "is not 40-hex" in str(bad["summary"])
-    assert ran == [(service, "v2.0.0")]
+    assert ran == [(service, "v2.0.0"), (service, "v2.0.0")]
     with pytest.raises(ValueError, match="both"):
         audit(pinned_ref="v2.0.0")
 
@@ -9452,15 +9453,38 @@ def test_the_audit_tests_the_served_release_when_the_pin_is_ahead_of_it(
         ("0.3.63", "version '0.3.63' is not a release tag"),
     ],
 )
-def test_an_app_without_a_served_release_is_not_evaluated(
+def test_an_app_whose_served_release_does_not_read_tests_the_pin_on_main(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, served: object, why: str
 ) -> None:
-    """#2545: a route that does not read, a body with no version, or a version that is not
-    a release tag: the App is not evaluated. Its one planned segment names no release;
-    the segment reads the route again and runs nothing: no resolve, no check, no record."""
+    """Review of #2582: a route that does not read, a body with no version, or a version
+    that is not a release tag is no reason to test nothing. The App's segments test the pin
+    on main, so an outage of Staging stays red instead of silent."""
     service = "finance_report/app"
+    pin = reconcile.load_app_release_tags(ROOT)[service]
     _serve_staging(monkeypatch, {service: served})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
+
+    segments = reconcile.plan_scheduled_audit_segments(
+        ROOT, services=[service], runner=_quiet_runner
+    )
+    assert {s["version_ref"] for s in segments} == {pin}
+
+    (result,) = reconcile.run_scheduled_app_audits(
+        ROOT, services=[service], runner=_quiet_runner, force_replay=True
+    )
+    assert result["status"] != reconcile.AUDIT_UNEVALUATED
+    assert seen["ran"] == [pin]
+
+
+def test_an_app_with_no_served_release_and_no_pin_is_not_evaluated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With neither a served release nor a pin there is no release to test: one segment
+    with no release, which runs nothing."""
+    service = "finance_report/app"
+    _serve_staging(monkeypatch, {service: None})
+    seen = _audit_release_fakes(monkeypatch, tmp_path)
+    monkeypatch.setattr(reconcile, "load_app_release_tags", lambda *_a, **_k: {})
 
     (segment,) = reconcile.plan_scheduled_audit_segments(
         ROOT, services=[service], runner=_quiet_runner
@@ -9470,14 +9494,12 @@ def test_an_app_without_a_served_release_is_not_evaluated(
         "",
         "",
     )
-
     (result,) = reconcile.run_scheduled_app_audits(
         ROOT, services=[service], runner=_quiet_runner, force_replay=True
     )
     assert result["status"] == reconcile.AUDIT_UNEVALUATED
-    assert result["checks"] == [] and result["ok"] is False
     route = "https://report-staging.zitian.party/api/health"
-    assert result["summary"] == f"no served release ({route}: {why})"
+    assert result["summary"] == f"no served release ({route}: no version) and no pin"
     assert seen == {"resolved": [], "manifests": [], "env_audit": [], "ran": []}
 
 
@@ -9524,16 +9546,12 @@ def test_a_segment_is_not_evaluated_when_the_served_release_moves_during_its_wai
     assert reads == [service, "wait", service]
     assert seen["ran"] == [] and seen["env_audit"] == []
 
-    # A route that stops reading during the wait proves nothing either.
+    # A route that stops reading during the wait: the planned release is tested, so an
+    # outage of Staging stays red instead of silent (review of #2582).
     deployed[0] = urllib.error.URLError("refused")
     (unread,) = audit()
-    assert unread["status"] == reconcile.AUDIT_UNEVALUATED
-    assert unread["summary"] == (
-        "release moved from v0.3.63 to an unreadable release "
-        "(https://report-staging.zitian.party/api/health: unreachable (URLError)) "
-        "during the audit"
-    )
-    assert seen["ran"] == []
+    assert unread["status"] != reconcile.AUDIT_UNEVALUATED
+    assert seen["ran"] == ["v0.3.63"]
 
 
 def test_a_served_release_equal_to_the_pin_audits_as_before(

@@ -7,6 +7,7 @@ delivery board. ``status`` and ``common.delivery.reality`` import from here.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -82,7 +83,7 @@ def read_health(url: str, fetcher: Fetcher) -> tuple[Mapping[str, Any] | None, s
             body = json.loads(exc.read() or b"null")
         except (ValueError, OSError):
             return None, f"HTTP {exc.code}"
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         return None, f"unreachable ({type(exc).__name__})"
     if not isinstance(body, Mapping):
         return None, "no JSON object"

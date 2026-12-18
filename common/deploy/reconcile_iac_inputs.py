@@ -2117,9 +2117,9 @@ def plan_scheduled_audit_segments(
     Each segment of an App carries the release (``version_ref``, ``source_sha``) that
     Staging serves (``served_release_tags``), not the pin on main: a sync commit moves the
     pin before a train deploys it. A segment whose served release moved by its turn runs
-    nothing (``run_scheduled_app_audits``). An App with no served release is one segment
-    with no release and no check list: it reads the served release after its turn wait,
-    and is unevaluated while there is none. A local service has no release, and both are
+    nothing (``run_scheduled_app_audits``). An App whose route does not read is planned with
+    the pin on main, so an outage of Staging stays red; with no pin either it is one segment
+    with no release that reads the route again at its turn. A local service has no release, and both are
     empty. ``position`` names its artifacts, and ``timeout_minutes`` is the timeout of
     its job.
     """
@@ -2131,18 +2131,23 @@ def plan_scheduled_audit_segments(
         environment="production" if target_env in ("prod", "production") else "staging",
     )
     segments: list[dict[str, object]] = []
+    pins: dict[str, str] | None = None
     for service in target_services:
         rows: list[tuple[str, int]] = []
         version_ref = source_sha = ""
         release, problem = served.get(service, ("", ""))
         if service in APP_SOURCES and not release:
-            # No resolve and no manifest read here; the segment reads the route again.
+            # A route that does not read is no reason to test nothing: the checks run
+            # against the pin on main, so an outage of Staging stays red (review of #2582).
+            if pins is None:
+                pins = load_app_release_tags(repo_root, runner=runner)
+            release = pins.get(service, "")
             print(
-                f"::warning::{service}: no served release ({problem}); its one segment "
-                "is unevaluated unless Staging serves a release by its turn",
+                f"::warning::{service}: no served release ({problem}); its segments test "
+                f"the pin on main ({release or 'none'})",
                 file=sys.stderr,
             )
-        else:
+        if service not in APP_SOURCES or release:
             try:
                 manifest, ref, sha, _url, local_dir = _scheduled_audit_manifest(
                     service,
@@ -2253,11 +2258,24 @@ def run_scheduled_app_audits(
         [svc for svc in target_services if svc in APP_SOURCES],
         environment=hook_env_name,
     ).items():
-        if pinned_sha and release != pinned_ref:
-            now = release or f"an unreadable release ({problem})"
-            reason = f"release moved from {pinned_ref} to {now} during the audit"
-        elif not release:
-            reason = f"no served release ({problem})"
+        if not release:
+            # A route that does not read is no reason to test nothing: the checks run
+            # against the planned release, else the pin on main, so an outage of Staging
+            # stays red (review of #2582).
+            fallback = pinned_ref or load_app_release_tags(
+                repo_root, runner=runner
+            ).get(service, "")
+            if fallback:
+                print(
+                    f"::warning::{service}: no served release ({problem}); it tests "
+                    f"{fallback}",
+                    file=sys.stderr,
+                )
+                pinned_tags[service] = fallback
+                continue
+            reason = f"no served release ({problem}) and no pin"
+        elif pinned_sha and release != pinned_ref:
+            reason = f"release moved from {pinned_ref} to {release} during the audit"
         else:
             pinned_tags[service] = release
             continue
