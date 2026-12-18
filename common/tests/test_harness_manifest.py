@@ -470,3 +470,78 @@ def test_external_application_registry_and_health_route_binding(monkeypatch) -> 
     )
     res_unreg = validate_manifest(ROOT, unreg)
     assert [e.code for e in res_unreg.errors] == ["app-registry"]
+
+
+def _sdk_repository(app_releases: dict) -> dict:
+    """One repository that holds two App rows, as infra2-sdk holds the Canary todo lines."""
+    return {
+        "id": "sdk",
+        "checkout": "remote",
+        "role": "sdk",
+        "governance": "autonomous",
+        "source": "https://example.test/sdk",
+        "release_identity": "tag",
+        "authority": ["AGENTS.md"],
+        "app_releases": app_releases,
+    }
+
+
+def _app_table(tmp_path: Path) -> None:
+    (tmp_path / "harness").mkdir(exist_ok=True)
+    (tmp_path / "harness" / "apps.yaml").write_text(
+        "apps:\n"
+        "  - {id: todo_a, repository: sdk, path: canary/todo, stores: {}, images: [t]}\n"
+        "  - {id: todo_b, repository: sdk, path: canary/todo, stores: {}, images: [t]}\n"
+        "  - {id: shop, repository: app, path: ., stores: {}, images: [s]}\n",
+        encoding="utf-8",
+    )
+
+
+def _release(health: dict | None = None) -> dict:
+    return {"release_tag": "v1.2.3", **({"health": health} if health else {})}
+
+
+def test_release_rows_and_their_health_routes_follow_the_app_table(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """#2518 slice 1.6: the `app_releases` keys and their `health` URLs were checked for form
+    only; a hand copy could drift from `harness/apps.yaml`."""
+    monkeypatch.setenv("INTERNAL_DOMAIN", "example.party")
+    manifest = _workspace(tmp_path)
+    _app_table(tmp_path)
+    good = {
+        "todo_a/app": _release(
+            {
+                "staging": "https://todo-a-staging.example.party/api/health",
+                "production": "https://todo-a.example.party/api/health",
+            }
+        ),
+        "todo_b/app": _release(),
+    }
+    manifest["repositories"].append(_sdk_repository(good))
+    codes = {f.code for f in validate_manifest(tmp_path, manifest).findings}
+    assert not codes & {"app-table-drift", "health-app-table-drift"}
+
+    drifted = {
+        "todo_a/app": _release({"staging": "https://todo-a.example.party/api/health"}),
+        "shop/app": _release(),
+    }
+    manifest["repositories"][-1] = _sdk_repository(drifted)
+    found = [
+        f.message
+        for f in validate_manifest(tmp_path, manifest).findings
+        if f.code in {"app-table-drift", "health-app-table-drift"}
+    ]
+    assert found == [
+        "sdk app_releases lacks ['todo_b/app']: harness/apps.yaml names them for this repository",
+        "sdk app_releases has ['shop/app']: no row of harness/apps.yaml names this repository for them",
+        "sdk app_releases.todo_a/app.health.staging 'https://todo-a.example.party/api/health' "
+        "is not 'https://todo-a-staging.example.party/api/health', the route of the App table",
+    ]
+
+
+def test_the_committed_release_rows_follow_the_app_table() -> None:
+    manifest = load_manifest(ROOT / "harness" / "repos.yaml")
+    codes = [f.code for f in validate_manifest(ROOT, manifest).findings]
+    assert "app-table-drift" not in codes
+    assert "health-app-table-drift" not in codes
