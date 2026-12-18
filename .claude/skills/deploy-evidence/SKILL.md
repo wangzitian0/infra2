@@ -71,4 +71,4 @@ python -m tools.canary_verify --env production
 - [REJECT] Claiming Staging or Production deployment from a `main` merge without matching release tag/promote proof: **REJECT DEPLOYMENT EVIDENCE**.
 - [REJECT] GitHub Action green but VPS container digest unchanged: **REJECT EVIDENCE (GREEN-WHILE-STALE)**.
 - [REJECT] Ledger JSON missing or not cycling: **REJECT EVIDENCE**.
-- [REJECT] Watchdog reporting an outage that is open now, or that began after the deploy of this release: **REJECT EVIDENCE**. Report an outage that ended before the deploy; it does not judge this release (`docs/ssot/ops.pipeline.md` section 2.0, P4).
+- [REJECT] Watchdog reporting an outage that is open now, or that began after the deploy of this release: **REJECT EVIDENCE**. Report an outage that ended before the deploy; it does not judge this release (`docs/ssot/ops.pipeline.md` section 2.0, rule R1).

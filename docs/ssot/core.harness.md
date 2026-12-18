@@ -54,7 +54,7 @@ A checkout keeps no hand copy of a Root or Workspace rule. How `dev_env` renders
 
 ### 5.2 Delivery lifecycle
 
-- Stages, phases and budgets: the SDK stage grid; infra2 mapping: [`ops.pipeline.md` §2.0](./ops.pipeline.md#20-delivery-model-five-flows-five-stages-three-phases).
+- Stages, phases and budgets: the SDK stage grid; infra2 mapping: [`ops.pipeline.md` §2.0](./ops.pipeline.md#20-delivery-model).
 - When a task is done: Standing decisions D4 (Workspace tier). Staging and production are states of the release train, not the done condition of a task.
 
 ### 5.3 Code layers
