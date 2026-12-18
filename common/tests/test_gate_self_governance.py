@@ -71,6 +71,10 @@ MUST_BE_GOVERNED = (
     # release dispatch & deploy entrypoints (#2064)
     "tools/deploy_v2.py",
     "tools/reconcile_iac_inputs.py",
+    # the writers of the delivery ledger, which an App reads to cut its release tag (#423)
+    "tools/delivery_ledger.py",
+    "common/delivery/ledger.py",
+    "common/tests/test_delivery_ledger.py",
     # rule texts: no code opens them, so the closure lists them
     *gate.RULE_TEXT_FILES,
 )
