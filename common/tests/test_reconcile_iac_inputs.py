@@ -3542,7 +3542,16 @@ def test_train_fails_before_any_deploy_when_a_pinned_hook_env_value_is_missing(
     assert [
         (phase, [n for n in names if n != "contract"]) for phase, names in emitted
     ] == [
-        ("pre", ["provenance", "public_edge", "app_pins", "observability_dry_run"]),
+        (
+            "pre",
+            [
+                "provenance",
+                "public_edge",
+                "origin_reachable",
+                "app_pins",
+                "observability_dry_run",
+            ],
+        ),
         ("operation", ["hook_env"]),
     ]
 
@@ -7656,6 +7665,84 @@ def test_public_edge_is_a_pre_check_and_public_ingress_raises_when_red(
     assert reconcile.check_public_ingress("staging") == "; ".join(sso)
     # The place of `public_edge` in `pre` and of `public_ingress` after the deploy is
     # pinned by the stage record tests.
+
+
+def test_origin_reachable_stops_pre_for_a_host_that_the_edge_cannot_reach(
+    monkeypatch,
+) -> None:
+    """2026-12-16: the edge check passed while Docker was down, and the deploy spent two tags.
+
+    ``pre`` now names the host and keeps the tag; an answer of the application passes."""
+    from common.deploy import origin_ready
+
+    lines = canary_lines()
+    seen: list[str] = []
+
+    def down(host, **_k):
+        seen.append(host)
+        return (
+            False,
+            f"{host}: the edge cannot reach the host (GET /api/health answered 521)",
+        )
+
+    monkeypatch.setattr(origin_ready, "probe_origin", down)
+    with pytest.raises(SystemExit) as raised:
+        reconcile.check_origin_reachable("staging")
+    message = str(raised.value)
+    assert "environment not ready, not a fault of this release" in message
+    assert "answered 521" in message and "the tag is kept" in message
+    assert seen == [lines[0].host("staging")]
+
+    # A production run probes the hosts of the lines that production serves.
+    seen.clear()
+    prod_hosts = [
+        line.host("production")
+        for line in lines
+        if reconcile._canary_line_in_production(line)
+    ]
+    with pytest.raises(SystemExit):
+        reconcile.check_origin_reachable("prod")
+    assert seen == [prod_hosts[0]]
+
+    monkeypatch.setattr(origin_ready, "probe_origin", lambda host, **_k: (True, host))
+    assert reconcile.check_origin_reachable("staging") == "; ".join(
+        line.host("staging") for line in lines
+    )
+
+
+def test_origin_reachable_names_the_hosts_it_read_in_the_green_record(
+    monkeypatch,
+) -> None:
+    """A green record that names no host cannot tell a probe that read a host from one that read
+    none (GREEN-WHILE-EMPTY): the verdict carries the answers, or the reason that none was read."""
+    from common.deploy import origin_ready
+
+    monkeypatch.setattr(
+        origin_ready,
+        "probe_origin",
+        lambda host, **_k: (True, f"{host}: GET /api/health answered 200"),
+    )
+    checks: list = []
+    with reconcile.timed_check(checks, "origin_reachable") as note:
+        note["detail"] = reconcile.check_origin_reachable("staging")
+    (verdict,) = checks
+    assert verdict.ok
+    assert all(
+        f"{line.host('staging')}: GET /api/health answered 200" in verdict.detail
+        for line in canary_lines()
+    )
+
+    monkeypatch.setattr(reconcile, "_canary_line_in_production", lambda _line: False)
+    assert (
+        reconcile.check_origin_reachable("prod")
+        == "no host probed: no Canary line is in production yet"
+    )
+
+    # A check that sets no note keeps its record as before.
+    plain: list = []
+    with reconcile.timed_check(plain, "other"):
+        pass
+    assert plain[0].ok and plain[0].detail == ""
 
 
 def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
