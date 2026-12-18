@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+import sys
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from email.message import Message
@@ -1771,6 +1772,154 @@ def test_the_span_wait_equals_the_metric_wait() -> None:
     for name in ("gen_ai_spans_out", "gen_ai_metrics_out"):
         assert f"for _i in {tries}; do set -- ${name};" in commands[0]
         assert f"break; sleep 5; {name}=" in commands[0]
+
+
+# A fake `docker` for the LLM block of the remote script. The summary probes pass. The
+# span table holds the two error spans of an earlier call (second 100) and the spans of
+# this call (second 201), which reach ClickHouse at the third read. A query parameter
+# bound by `timestamp >= toDateTime({<name>:UInt32})` filters on the start second.
+_FAKE_DOCKER = """
+import os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if args[:2] != ["exec", "platform-clickhouse"]:
+    print('{"status": "pass", "input_tokens": 120, "output_tokens": 35}')
+    raise SystemExit(0)
+query = args[args.index("--query") + 1]
+if "gen_ai.client" in query:
+    print("2\\t2")
+    raise SystemExit(0)
+state = Path(os.environ["FAKE_SPAN_READS"])
+reads = len(state.read_text().splitlines()) + 1 if state.exists() else 1
+since = 0
+for arg in args:
+    if arg.startswith("--param_"):
+        name, value = arg[len("--param_"):].split("=", 1)
+        if "timestamp >= toDateTime({" + name + ":UInt32})" in query:
+            since = int(value)
+with state.open("a") as fh:
+    fh.write(f"{since}\\n")
+# (start second, invoke, chat, aligned, cost, first read that sees the span)
+spans = [
+    (100, 1, 0, 1, 0, 1),
+    (100, 0, 1, 0, 0, 1),
+    (201, 1, 0, 1, 0, 3),
+    (201, 0, 1, 0, 1, 3),
+]
+seen = [s for s in spans if s[0] >= since and s[5] <= reads]
+invoke, chat, aligned, cost = (sum(s[i] for s in seen) for i in (1, 2, 3, 4))
+print(f"{invoke}\\t{chat}\\t{aligned}\\t0\\t{cost}")
+"""
+
+
+def _run_llm_block(command: str, tmp_path: Path) -> tuple[dict[str, str], list[str]]:
+    """Run the LLM block of a remote script with fake `docker`, `date` and `sleep`.
+
+    Return the printed sections and the `since` bound of each span read.
+    """
+    block = command[
+        command.index('echo "=== LLM_') : command.index('echo "=== OPENPANEL ===')
+    ]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(f"#!{sys.executable}\n{_FAKE_DOCKER}")
+    (bin_dir / "date").write_text("#!/bin/sh\necho 200\n")
+    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    for tool in bin_dir.iterdir():
+        tool.chmod(0o755)
+    reads = tmp_path / "span-reads"
+    run = subprocess.run(
+        ["sh", "-c", block + "true"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "FAKE_SPAN_READS": str(reads)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    sections: dict[str, str] = {}
+    current = ""
+    for line in run.stdout.splitlines():
+        if line.startswith("=== ") and line.endswith(" ==="):
+            current = line.strip("= ")
+            sections[current] = ""
+        elif current:
+            sections[current] = (sections[current] + "\n" + line).strip()
+    return sections, reads.read_text().splitlines() if reads.exists() else []
+
+
+def test_the_span_poll_waits_for_the_spans_of_this_call(tmp_path) -> None:
+    """Run 50265268485 (v4.10.46 replay): the LLM call of attempt 1 met a provider 429
+    and left two error GenAI spans with no cost. The call of attempt 2 passed, but its
+    cost spans were not in ClickHouse yet. The poll stopped at the first read, because
+    the error spans already held invoke and chat, and the pillar was red: cost_spans=0.
+
+    The span counts and the cost count come from one set: the spans that start at or
+    after the host second before this call. The poll waits until that set holds
+    invoke, chat and cost spans.
+    """
+    _, commands = _verify_with_canned_ssh(
+        "staging",
+        _canned_stdout(
+            traces=f"500\t{_relative_ts(30, now=FIXED_NOW)}",
+            logs=f"100\t{_relative_ts(30, now=FIXED_NOW)}",
+            environment="staging",
+        ),
+        require_llm=True,
+    )
+    sections, span_reads = _run_llm_block(commands[0], tmp_path)
+    assert sections["GEN_AI_SPANS"] == "1\t1\t1\t0\t1"
+    assert span_reads == ["200", "200", "200"]
+    assert sections["LLM_SINCE"] == "200"
+
+
+def test_a_reread_judges_the_earlier_call_and_makes_no_new_call(tmp_path) -> None:
+    """Run 50265268485: a try after a passed call whose evidence was not in yet reads the
+    spans and metrics of that call again. It makes no LLM call; the earlier answers of
+    the call are judged with the evidence that this read finds."""
+    from common.observability.canary_verify import llm_call_awaiting_evidence
+
+    call = {
+        "since": 200,
+        "non_stream": {"status": "pass", "input_tokens": 120, "output_tokens": 35},
+        "stream": {
+            "status": "pass",
+            "format": "sse",
+            "input_tokens": 120,
+            "output_tokens": 35,
+        },
+    }
+    base = _canned_stdout(
+        traces=f"500\t{_relative_ts(30, now=FIXED_NOW)}",
+        logs=f"100\t{_relative_ts(30, now=FIXED_NOW)}",
+        environment="staging",
+    ).split("=== LLM_SUMMARY ===")[0]
+
+    def reread(spans_row: str) -> tuple[CanaryRealityReport, list[str]]:
+        stdout = (
+            f"{base}=== LLM_SINCE ===\n200\n=== GEN_AI_SPANS ===\n{spans_row}\n"
+            "=== GEN_AI_METRICS ===\n2\t2\n"
+        )
+        return _verify_with_canned_ssh(
+            "staging", stdout, require_llm=True, llm_call=call
+        )
+
+    green, commands = reread("1\t1\t1\t0\t1")
+    assert green.llm.ok is True, green.llm.summary
+    assert green.all_ok is True
+    assert "=== LLM_SUMMARY" not in commands[0]
+    assert "llm_since=200 " in commands[0]
+    assert llm_call_awaiting_evidence(green.llm) is None
+
+    late, _ = reread("1\t1\t1\t0\t0")
+    assert late.llm.ok is False
+    assert llm_call_awaiting_evidence(late.llm) == call
+
+    # Run as a shell script, the re-read polls the spans of the earlier call.
+    sections, span_reads = _run_llm_block(commands[0], tmp_path)
+    assert sections["GEN_AI_SPANS"] == "1\t1\t1\t0\t1"
+    assert span_reads == ["200", "200", "200"]
 
 
 def _synthetic_two_lines():

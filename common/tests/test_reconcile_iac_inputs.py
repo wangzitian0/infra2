@@ -6974,6 +6974,104 @@ def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     assert sso_queue == []
 
 
+def test_canary_gate_rereads_the_evidence_of_a_passed_llm_call(monkeypatch) -> None:
+    """Run 50265268485 (v4.10.46 replay): the LLM call of attempt 1 met a provider
+    429 and left two error GenAI spans with no cost. The call of attempt 2 passed, but
+    its cost spans were not in ClickHouse yet; the gate counted a second red LLM try
+    and ended red. A passed call whose evidence is not in yet is not a red call: the
+    next try reads the evidence of that call again and makes no new call.
+    """
+    import common.observability.canary_verify as cv
+
+    stream = (
+        'event: meta\ndata: {"model": "glm-5.3-flash"}\n'
+        'event: delta\ndata: {"text": "Summary ok"}\n'
+        'event: done\ndata: {"input_tokens": 120, "output_tokens": 35}'
+    )
+    rate_limited = {"status": "error", "http_status": 429, "detail": "rate limited"}
+    passed = {"status": "pass", "input_tokens": 120, "output_tokens": 35}
+    error_spans = "1\t1\t1\t0\t0"  # invoke_agent and chat of a failed call: no cost
+
+    def report(since: int, summary: dict, spans: str) -> cv.CanaryRealityReport:
+        llm = cv._evaluate_llm_pillar(
+            sections={
+                "LLM_SINCE": str(since),
+                "LLM_SUMMARY": json.dumps(summary),
+                "LLM_SUMMARY_STREAM": stream,
+                "GEN_AI_SPANS": spans,
+                "GEN_AI_METRICS": "2\t2",
+            },
+            domain="todo.example",
+            require_llm=True,
+            sso_probe=(True, 302),
+        )
+        ok = cv.PillarResult(True, "ok")
+        return cv.CanaryRealityReport(
+            environment="staging",
+            all_ok=llm.ok,
+            tracking=ok,
+            logs=ok,
+            monitoring=ok,
+            installed_sdk="4.16.1",
+            sdk=ok,
+            llm=llm,
+        )
+
+    green = report(200, passed, "1\t1\t1\t0\t1")
+    calls: list[dict] = []
+
+    def gate(*reports: cv.CanaryRealityReport) -> tuple[bool, str, int]:
+        queue = list(reports)
+        calls.clear()
+
+        def fake_verify(**kwargs):
+            calls.append(kwargs)
+            return queue.pop(0)
+
+        monkeypatch.setattr(cv, "verify_canary", fake_verify)
+        ok, detail = reconcile.run_canary_reality_gate(
+            target_env="staging",
+            after="HEAD",
+            repo_root=ROOT,
+            line=canary_lines()[0],
+            sleep_fn=lambda _s: None,
+        )
+        return ok, detail, len(reports) - len(queue)
+
+    # (a) 429, then a passed call whose cost spans come in at the third read.
+    ok, detail, used = gate(
+        report(100, rate_limited, error_spans),
+        report(200, passed, error_spans),
+        green,
+    )
+    assert (ok, used) == (True, 3), detail
+    assert "LLM summary passed" in detail
+    # Attempts 1 and 2 call the LLM; attempt 3 re-reads the evidence of the call of
+    # attempt 2 (since second 200) and makes no new call.
+    assert [kw["require_llm"] for kw in calls] == [True, True, True]
+    assert [(kw.get("llm_call") or {}).get("since") for kw in calls] == [
+        None,
+        None,
+        200,
+    ]
+
+    # (b) Two calls that fail: red after the second, as before.
+    ok, detail, used = gate(
+        report(100, rate_limited, error_spans),
+        report(200, rate_limited, error_spans),
+        green,
+    )
+    assert (ok, used) == (False, 2)
+    assert "LLM summary failed" in detail
+    assert [kw.get("llm_call") for kw in calls] == [None, None]
+
+    # A passed call with a privacy leak is a red call, not evidence that is late.
+    leak = report(200, passed, "1\t1\t1\t1\t1")
+    ok, detail, used = gate(leak, leak, green)
+    assert (ok, used) == (False, 2)
+    assert "privacy leak" in detail
+
+
 def test_canary_gate_names_the_red_pillars_of_each_try(monkeypatch, capsys) -> None:
     """#2194: Staging v3.2.98 spent 113.4 s in canary_verify, and one pass takes about
     30 s. Each retried try names its red pillars, and the pass names its attempt.

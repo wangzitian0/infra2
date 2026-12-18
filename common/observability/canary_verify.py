@@ -52,6 +52,7 @@ from common.deploy.vps_ssh import ssh_cmd as _ssh_cmd
 from common.deploy.yaml_text import safe_load_text
 from common.observability.signoz_queries import (
     DEFAULT_WINDOW_SECONDS,
+    SINCE_PARAM,
     canary_metrics_query,
     gen_ai_metrics_query,
     gen_ai_spans_query,
@@ -374,14 +375,20 @@ def _evaluate_llm_pillar(
     domain: str,
     require_llm: bool,
     sso_probe: tuple[bool, int | str] | None = None,
+    llm_call: dict[str, Any] | None = None,
 ) -> PillarResult:
+    """Judge the LLM call and its GenAI spans and metrics.
+
+    ``llm_call`` is an earlier passed call (`llm_call_awaiting_evidence`): its answers
+    are judged with the spans and metrics that this run read again.
+    """
     if sso_probe is not None and not sso_probe[0]:
         return PillarResult(
             ok=False,
             summary=f"Public /api/todos/summary unprotected (status={sso_probe[1]})",
             details={"sso_ok": False, "sso_status": sso_probe[1]},
         )
-    if "LLM_SUMMARY" not in sections:
+    if "LLM_SUMMARY" not in sections and llm_call is None:
         if require_llm:
             return PillarResult(
                 ok=False,
@@ -405,8 +412,13 @@ def _evaluate_llm_pillar(
             else {"raw": raw, "error": "non-object JSON"}
         )
 
-    non_stream = _load_json("LLM_SUMMARY")
-    stream_data = _parse_stream_summary(sections.get("LLM_SUMMARY_STREAM", ""))
+    if llm_call is None:
+        non_stream = _load_json("LLM_SUMMARY")
+        stream_data = _parse_stream_summary(sections.get("LLM_SUMMARY_STREAM", ""))
+    else:
+        non_stream = dict(llm_call["non_stream"])
+        stream_data = dict(llm_call["stream"])
+    since_text = sections.get("LLM_SINCE", "").strip()
     invoke_cnt, chat_cnt, aligned_cnt, leak_cnt, cost_cnt = _parse_int_tuple(
         sections.get("GEN_AI_SPANS", ""), 5
     )
@@ -414,6 +426,8 @@ def _evaluate_llm_pillar(
     details: dict[str, Any] = {
         "sso_ok": sso_ok,
         "sso_status": sso_detail,
+        # The host second before the call: the spans counted start at or after it.
+        "since": int(since_text) if since_text.isdigit() else None,
         "non_stream": non_stream,
         "stream": stream_data,
         "spans": {
@@ -456,29 +470,42 @@ def _evaluate_llm_pillar(
             details=details,
         )
 
-    problems: list[str] = []
+    # (problem, True when it is evidence of the passed call that is not in yet)
+    problems: list[tuple[str, bool]] = []
     if stream_data.get("status") != "pass":
-        problems.append(f"stream status={stream_data.get('status')!r}")
+        problems.append((f"stream status={stream_data.get('status')!r}", False))
     if (
         int(stream_data.get("input_tokens", 0) or 0) <= 0
         or int(stream_data.get("output_tokens", 0) or 0) <= 0
     ):
-        problems.append("stream usage tokens missing/zero")
+        problems.append(("stream usage tokens missing/zero", False))
     if invoke_cnt < 1 or chat_cnt < 1:
-        problems.append(f"GenAI spans missing (invoke={invoke_cnt}, chat={chat_cnt})")
+        problems.append(
+            (f"GenAI spans missing (invoke={invoke_cnt}, chat={chat_cnt})", True)
+        )
     if aligned_cnt < 1:
-        problems.append("GenAI aligned dotted attributes missing")
+        problems.append(("GenAI aligned dotted attributes missing", True))
     if leak_cnt > 0:
-        problems.append(f"GenAI span privacy leak detected (leaks={leak_cnt})")
+        problems.append((f"GenAI span privacy leak detected (leaks={leak_cnt})", False))
     if cost_cnt < 1:
-        problems.append("operation.cost missing on GenAI spans")
+        problems.append(("operation.cost missing on GenAI spans", True))
     if tok_series < 1 or dur_series < 1:
         problems.append(
-            f"GenAI metrics missing in SigNoz (token={tok_series}, duration={dur_series})"
+            (
+                f"GenAI metrics missing in SigNoz (token={tok_series}, duration={dur_series})",
+                True,
+            )
         )
 
     if problems:
-        return PillarResult(ok=False, summary="; ".join(problems), details=details)
+        # Run 50265268485: the call of attempt 2 passed, but its cost spans were not
+        # in ClickHouse yet. Only missing evidence of a passed call can still come in.
+        details["evidence_pending"] = all(late for _, late in problems)
+        return PillarResult(
+            ok=False,
+            summary="; ".join(text for text, _ in problems),
+            details=details,
+        )
     return PillarResult(
         ok=True,
         summary=(
@@ -487,6 +514,41 @@ def _evaluate_llm_pillar(
         ),
         details=details,
     )
+
+
+def llm_call_awaiting_evidence(pillar: PillarResult) -> dict[str, Any] | None:
+    """The passed LLM call of a red LLM pillar whose spans or metrics are not in yet.
+
+    The non-stream and the stream call passed, and only their evidence is missing
+    (run 50265268485). ``verify_canary(llm_call=...)`` reads that evidence again and
+    makes no new LLM call. Any other red LLM pillar returns None.
+    """
+    details = pillar.details or {}
+    since = details.get("since")
+    if pillar.ok or not details.get("evidence_pending") or not isinstance(since, int):
+        return None
+    return {
+        "since": since,
+        "non_stream": details["non_stream"],
+        "stream": details["stream"],
+    }
+
+
+def _poll_block(var: str, read: str, ready: str, *, after_pass: bool) -> str:
+    """Read ``read`` into ``$var``, read again until ``ready`` holds, then print it.
+
+    With ``after_pass``, the reads repeat only when the non-stream call passed.
+    """
+    loop = (
+        f"for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do set -- ${var}; {ready} && break; "
+        f"sleep 5; {var}=$({read}); done"
+    )
+    if after_pass:
+        loop = (
+            f'case "$llm_out" in *\'"status":"pass"\'*|*\'"status": "pass"\'*) '
+            f"{loop} ;; esac"
+        )
+    return f'{var}=$({read}) && {loop} && printf "%s\\n" "${var}" && '
 
 
 def _container_python(container: str, script: str) -> str:
@@ -1287,7 +1349,13 @@ def verify_canary(
     expected_digest: str | None = None,
     slot: str | None = None,
     release_ref: str | None = None,
+    llm_call: dict[str, Any] | None = None,
 ) -> CanaryRealityReport:
+    """Verify the Canary of one environment and slot.
+
+    With ``require_llm``, ``llm_call`` (from `llm_call_awaiting_evidence`) reads the
+    GenAI spans and metrics of that earlier passed call again instead of a new call.
+    """
     root = repo_root or Path(__file__).resolve().parents[2]
     effective_ref = (
         release_ref.strip()
@@ -1418,6 +1486,7 @@ def verify_canary(
             environment=environment,
             window_seconds=max_age_seconds,
             version=telemetry_version,
+            since_param=True,
         )
     )
     gen_ai_metrics_sql = shlex.quote(
@@ -1436,24 +1505,53 @@ def verify_canary(
         sso_probe = _probe_public_summary_sso(domain)
     llm_block = ""
     if require_llm and (sso_probe is None or sso_probe[0]):
-        llm_non_stream_cmd = _summary_probe_command(container, stream=False)
-        llm_stream_cmd = _summary_probe_command(container, stream=True)
+        if llm_call is None:
+            # The span read counts only spans that start at or after the host second
+            # before this call. Run 50265268485: the two error spans of the 429 call of
+            # attempt 1 held invoke and chat, so the poll of attempt 2 stopped before
+            # the cost spans of its own passed call were in.
+            llm_non_stream_cmd = _summary_probe_command(container, stream=False)
+            llm_stream_cmd = _summary_probe_command(container, stream=True)
+            call_block = (
+                f'echo "=== LLM_SINCE ===" && llm_since=$(date +%s) && '
+                f'printf "%s\\n" "$llm_since" && '
+                f'echo "=== LLM_SUMMARY ===" && '
+                f"llm_out=$({llm_non_stream_cmd}) && "
+                f'printf "%s\\n" "$llm_out" && '
+                f'echo "=== LLM_SUMMARY_STREAM ===" && '
+                f"{llm_stream_cmd} && "
+            )
+        else:
+            # Read the evidence of the earlier passed call again: no new LLM call.
+            call_block = (
+                f'echo "=== LLM_SINCE ===" && llm_since={int(llm_call["since"])} && '
+                f'printf "%s\\n" "$llm_since" && '
+            )
+        spans_read = (
+            "docker exec platform-clickhouse clickhouse-client "
+            f'--param_{SINCE_PARAM}="$llm_since" --query {gen_ai_spans_sql}'
+        )
+        metrics_read = f"docker exec platform-clickhouse clickhouse-client --query {gen_ai_metrics_sql}"
+        two_counts = (
+            '[ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-0}" -ge 1 ] 2>/dev/null'
+        )
         llm_block = (
-            f'echo "=== LLM_SUMMARY ===" && '
-            f"llm_out=$({llm_non_stream_cmd}) && "
-            f'printf "%s\\n" "$llm_out" && '
-            f'echo "=== LLM_SUMMARY_STREAM ===" && '
-            f"{llm_stream_cmd} && "
-            f'echo "=== GEN_AI_SPANS ===" && '
-            f"gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}) && "
-            f'case "$llm_out" in *\'"status":"pass"\'*|*\'"status": "pass"\'*) '
-            f'for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do set -- $gen_ai_spans_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 5; gen_ai_spans_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_spans_sql}); done ;; esac && '
-            f'printf "%s\\n" "$gen_ai_spans_out" && '
-            f'echo "=== GEN_AI_METRICS ===" && '
-            f"gen_ai_metrics_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_metrics_sql}) && "
-            f'case "$llm_out" in *\'"status":"pass"\'*|*\'"status": "pass"\'*) '
-            f'for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do set -- $gen_ai_metrics_out; [ "${{1:-0}}" -ge 1 ] 2>/dev/null && [ "${{2:-0}}" -ge 1 ] 2>/dev/null && break; sleep 5; gen_ai_metrics_out=$(docker exec platform-clickhouse clickhouse-client --query {gen_ai_metrics_sql}); done ;; esac && '
-            f'printf "%s\\n" "$gen_ai_metrics_out" && '
+            call_block
+            + 'echo "=== GEN_AI_SPANS ===" && '
+            # Invoke, chat and cost spans of this one call (columns 1, 2 and 5).
+            + _poll_block(
+                "gen_ai_spans_out",
+                spans_read,
+                f'{two_counts} && [ "${{5:-0}}" -ge 1 ] 2>/dev/null',
+                after_pass=llm_call is None,
+            )
+            + 'echo "=== GEN_AI_METRICS ===" && '
+            + _poll_block(
+                "gen_ai_metrics_out",
+                metrics_read,
+                two_counts,
+                after_pass=llm_call is None,
+            )
         )
     remote_script = (
         f'echo "=== STATUS ===" && '
@@ -1607,6 +1705,7 @@ def verify_canary(
         domain=domain,
         require_llm=require_llm,
         sso_probe=sso_probe,
+        llm_call=llm_call if require_llm else None,
     )
     from common.observability.openpanel import openpanel_env
 
