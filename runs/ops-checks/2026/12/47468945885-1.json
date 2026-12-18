@@ -1,0 +1,186 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-05T02:51:28Z",
+ "head_branch": "main",
+ "head_sha": "8f3c54c79774f7984c2630b6c5e57e452518dc6c",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": 2.0,
+   "seconds": 19.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 1.0,
+   "seconds": 647.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Hook duration against budget",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.22]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 13.82834686199999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": false,
+      "seconds": 93.112066004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 157.68089207,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 91.86035789600004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 11.901370807000035,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 90.00241310900003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.22] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 90.002302182,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[main]",
+      "failure_domain": "",
+      "name": "platform/todo:scheduled_audit",
+      "ok": true,
+      "seconds": 2.507967061000045,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.44] ModuleNotFoundError: No module named 'httpx'",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 0.05075057700003072,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-05T02:50:23Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47468945885",
+    "schema": 1,
+    "started_at": "2026-12-05T02:41:03Z",
+    "subject": "sha:8f3c54c79774f7984c2630b6c5e57e452518dc6c",
+    "uncovered": [],
+    "units": [
+     "sdk:4.15.5"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-05T02:40:39Z",
+ "run_id": 47468945885,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47468945885/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-05T02:40:39Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

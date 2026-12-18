@@ -1,0 +1,195 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-08T09:56:03Z",
+ "head_branch": "main",
+ "head_sha": "426f1a5dfcca459af3eec75d8f4f1da2ed977227",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 2741.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Hook duration against budget",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.25]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_core_e2e",
+      "ok": true,
+      "seconds": 100.32007743400001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 10.910642082999999,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 74.779673194,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25] run timed out after 660s (check timeout 660s)",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": false,
+      "seconds": 660.014622184,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25] run timed out after 420s (check timeout 420s)",
+      "failure_domain": "",
+      "name": "finance_report/app:core_journey",
+      "ok": false,
+      "seconds": 420.010338014,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 11.919156910999845,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25] run timed out after 1200s (check timeout 1200s)",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": false,
+      "seconds": 1200.0037972619998,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.25] run stalled with no output for 90s",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": false,
+      "seconds": 90.00272128100005,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[main]",
+      "failure_domain": "",
+      "name": "platform/todo:scheduled_audit",
+      "ok": true,
+      "seconds": 0.7184297520002474,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.47] nightly verdict check failed: staging datahub_confidence_report@universe-list:sp500: red since 2026-12-08T02:45:00+00:00 (7.2 h ago) \u2014 failed: 4 Oracle magnitude breach(es) outside [0.67, 1.5] for universe:sp500-us-2026-09-30",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": false,
+      "seconds": 1.3862800289998631,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "dispatch",
+    "finished_at": "2026-12-08T09:54:38Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48026650865",
+    "schema": 1,
+    "started_at": "2026-12-08T09:10:37Z",
+    "subject": "sha:426f1a5dfcca459af3eec75d8f4f1da2ed977227",
+    "uncovered": [],
+    "units": [
+     "sdk:4.15.5"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-08T09:10:19Z",
+ "run_id": 48026650865,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/48026650865/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-08T09:10:19Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

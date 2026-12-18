@@ -1,0 +1,83 @@
+{
+ "conclusion": "success",
+ "event": "schedule",
+ "finished_at": "2026-12-06T08:30:15Z",
+ "head_branch": "main",
+ "head_sha": "8f3c54c79774f7984c2630b6c5e57e452518dc6c",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": 1.0,
+   "seconds": 54.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits and Canary verification",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Hook duration against budget",
+   "queue_seconds": null,
+   "seconds": null
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-06T08:29:19Z",
+ "run_id": 47628132806,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47628132806/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-06T08:29:19Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}

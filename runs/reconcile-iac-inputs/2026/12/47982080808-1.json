@@ -1,0 +1,238 @@
+{
+ "conclusion": "success",
+ "event": "push",
+ "finished_at": "2026-12-08T04:01:11Z",
+ "head_branch": "v3.2.118",
+ "head_sha": "f5b8b6398dcd892178d1fe2e04c6549e48882145",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 3.0,
+   "seconds": 25.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 492.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 1.0,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 3.0,
+   "seconds": 23.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.404,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.136,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-08T03:52:02Z",
+    "phase": "pre",
+    "ref": "refs/tags/v3.2.118",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47982080808",
+    "schema": 1,
+    "started_at": "2026-12-08T03:52:00Z",
+    "subject": "tag:v3.2.118",
+    "uncovered": [],
+    "units": [
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/todo",
+     "harness:common",
+     "sdk:4.15.7"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v3.2.118 uv.lock (infra2-sdk 4.15.5)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 1.017,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:platform/alerting,platform/authentik,platform/todo",
+      "ok": true,
+      "seconds": 332.825,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v3.2.118] smoke passed",
+      "failure_domain": "",
+      "name": "platform/todo:smoke",
+      "ok": true,
+      "seconds": 0.969,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, sdk=4.15.7, attempt 1 of 4); LLM summary passed (stream ok, spans=2, cost_spans=2, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "canary_verify",
+      "ok": true,
+      "seconds": 125.246,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "public_ingress",
+      "ok": true,
+      "seconds": 1.178,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "platform/alerting": "deployed",
+     "platform/authentik": "deployed",
+     "platform/todo": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-08T04:00:17Z",
+    "phase": "operation",
+    "ref": "refs/tags/v3.2.118",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47982080808",
+    "schema": 1,
+    "started_at": "2026-12-08T03:52:36Z",
+    "subject": "tag:v3.2.118",
+    "uncovered": [],
+    "units": [
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/todo",
+     "harness:common",
+     "sdk:4.15.7"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v3.2.118] staging_gate passed",
+      "failure_domain": "",
+      "name": "platform/todo:staging_gate",
+      "ok": true,
+      "seconds": 2.323,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-08T04:00:43Z",
+    "phase": "post",
+    "ref": "refs/tags/v3.2.118",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47982080808",
+    "schema": 1,
+    "started_at": "2026-12-08T04:00:40Z",
+    "subject": "tag:v3.2.118",
+    "uncovered": [
+     "infra:platform/alerting",
+     "infra:platform/authentik"
+    ],
+    "units": [
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/todo",
+     "harness:common",
+     "sdk:4.15.7"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-08T03:51:39Z",
+ "run_id": 47982080808,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/47982080808/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-08T03:51:39Z",
+ "title": "Reconcile IaC Inputs (staging v3.2.118)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
