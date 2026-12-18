@@ -9572,9 +9572,11 @@ def test_an_app_whose_served_release_does_not_read_tests_the_pin_on_main(
     that is not a release tag is no reason to test nothing. The App's segments test the pin
     on main, so an outage of Staging stays red instead of silent."""
     service = "finance_report/app"
-    pin = reconcile.load_app_release_tags(ROOT)[service]
     _serve_staging(monkeypatch, {service: served})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
+    # The pin on main is the one that the fakes serve, not the one of this checkout: each pin
+    # sync moves the checkout's pin and must not break this test.
+    pin = reconcile.load_app_release_tags(ROOT)[service]
 
     segments = reconcile.plan_scheduled_audit_segments(
         ROOT, services=[service], runner=_quiet_runner
