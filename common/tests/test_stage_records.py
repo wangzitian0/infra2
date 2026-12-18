@@ -2031,7 +2031,7 @@ def _hash_skip_train(
                 "slot": slot,
                 "status": "pass",
                 "summary": "ok",
-                "version_ref": "v9.9.2",
+                "version_ref": _plan.app_release_tags.get(svc) or "v9.9.2",
                 "duration_seconds": 0.5,
             }
             for svc in target_svcs
@@ -2143,6 +2143,23 @@ def test_a_hash_skip_carries_a_hash_skip_only_when_that_one_names_a_record(
     assert check.detail.endswith(f"carried from tag:v9.9.1 {EARLIER_RUN_URL}")
 
 
+def _assert_gated_again(hook_calls, post_rec, capsys, why: str) -> None:
+    """The hash-skipped App ran its own gate: a real verdict of its release, no hash_skip."""
+    assert any("finance_report/app" in services for services, _slot in hook_calls)
+    by_name = {c.name: c for c in post_rec.checks}
+    assert "finance_report/app:hash_skip" not in by_name
+    gate = by_name["finance_report/app:staging_gate"]
+    assert (gate.ok, gate.skipped) == (True, False)
+    assert gate.detail.startswith("[v0.3.25] ")
+    assert "app:finance_report/app" not in post_rec.uncovered
+    assert stage_records.staging_gates_verdict(
+        [post_rec.to_dict()], {"finance_report/app": "v0.3.25"}
+    )[0]
+    out = capsys.readouterr().out
+    assert "finance_report/app has no green gate to carry; its gate runs" in out
+    assert why in out
+
+
 CANARY_ONLY = {
     "name": "todo_v4_15/app:staging_gate#4.15.16",
     "ok": True,
@@ -2205,6 +2222,7 @@ OLDER_RUN_URL = "https://github.com/o/r/actions/runs/700"
 def test_a_hash_skip_carries_the_newest_record_with_a_gate_of_its_release(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     earlier: dict,
     tags: tuple[str, ...],
     carried: bool,
@@ -2213,19 +2231,19 @@ def test_a_hash_skip_carries_the_newest_record_with_a_gate_of_its_release(
 ) -> None:
     """#2519: the previous passing tag usually did not touch the App. The post records of the
     release tags before this one (those that ``_staging_before_tag`` scans, newest first) are
-    read until one holds a gate of the same release: green carries it, red is not
-    evaluated, and none within the scan is not evaluated."""
-    _, reads, _, post_rec = _hash_skip_train(
+    read until one holds a gate of the same release. A green one is carried and the gate is
+    skipped; a red one, or none within the scan, runs the gate again (evaluate, else carry)."""
+    hook_calls, reads, _, post_rec = _hash_skip_train(
         monkeypatch, tmp_path, earlier=earlier, tags=tags
     )
     assert [r["subject"] for r in reads] == [f"tag:{t}" for t in tags[:n_reads]]
+    if not carried:
+        _assert_gated_again(hook_calls, post_rec, capsys, why)
+        return
+    assert not any("finance_report/app" in services for services, _ in hook_calls)
     check = {c.name: c for c in post_rec.checks}["finance_report/app:hash_skip"]
-    assert (check.ok, check.skipped) == (carried, not carried)
-    assert check.detail.startswith(
-        "[v0.3.25] unchanged config/image hash"
-        if carried
-        else "[v0.3.25] not evaluated: "
-    )
+    assert (check.ok, check.skipped) == (True, False)
+    assert check.detail.startswith("[v0.3.25] unchanged config/image hash")
     assert why in check.detail
 
 
@@ -2303,30 +2321,25 @@ def test_a_hash_skipped_unit_with_no_gate_gets_no_check_and_stays_uncovered(
         ),
     ],
 )
-def test_a_hash_skip_with_no_green_gate_to_carry_is_not_evaluated(
+def test_a_hash_skipped_app_with_no_green_gate_to_carry_runs_its_gate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     earlier: stage_records.Reading | None,
     token: str,
     n_reads: int,
     why: str,
 ) -> None:
-    """#2519 (R2): a hash-skipped unit whose earlier records cannot be read, or hold no green
-    gate of the same release, is not evaluated: never a pass, and not red by itself."""
-    _, reads, _, post_rec = _hash_skip_train(
+    """#2519 (R2): a hash-skipped App whose earlier records cannot be read, or hold no green
+    gate of the same release, is gated again in ``post``: its record holds a fresh verdict,
+    not a carried one and not a ``hash_skip`` that is not evaluated. Its deploy stays
+    hash-skipped in ``operation``."""
+    hook_calls, reads, op_rec, post_rec = _hash_skip_train(
         monkeypatch, tmp_path, earlier=earlier, token=token
     )
+    assert op_rec.deploy_outcomes == {"finance_report/app": "skipped"}
     assert len(reads) == n_reads
-    check = {c.name: c for c in post_rec.checks}["finance_report/app:hash_skip"]
-    assert (check.ok, check.skipped) == (False, True)
-    assert check.detail.startswith("[v0.3.25] not evaluated: ")
-    assert why in check.detail
-    # The Canary gates still decide the record; the production guard refuses the unit.
-    assert post_rec.verdict == "pass"
-    ok, detail = stage_records.staging_gates_verdict(
-        [post_rec.to_dict()], {"finance_report/app": "v0.3.25"}
-    )
-    assert (ok, detail) == (False, "failed staging_gate for finance_report/app@v0.3.25")
+    _assert_gated_again(hook_calls, post_rec, capsys, why)
 
 
 def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_tags(
@@ -2652,10 +2665,12 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     assert found["4.15.2"][0] is True, found
 
 
-def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwise(
+def test_check_post_caches_counts_a_hash_skipped_app_that_may_run_its_gate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
 ) -> None:
-    """#2193: --check-post-caches prints false when App units are hash-skipped or absent, and true otherwise."""
+    """#2193, #2519: --check-post-caches prints true when an App may run its gate. A
+    hash-skipped App runs it when it has no green gate to carry, which ``post`` decides
+    from the records, so the caches stay on for it."""
     records = tmp_path / "records"
     records.mkdir()
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
@@ -2702,7 +2717,7 @@ def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwis
     )
     assert capsys.readouterr().out.strip() == "true"
 
-    # 2. operation StageRecord says all truealpha services skipped & pin unchanged -> false
+    # 2. All truealpha services hash-skipped, pin unchanged -> true: the App may run its gate
     writer.write_stage_record(
         env="staging.release_validation",
         phase="operation",
@@ -2734,7 +2749,7 @@ def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwis
         )
         == 0
     )
-    assert capsys.readouterr().out.strip() == "false"
+    assert capsys.readouterr().out.strip() == "true"
 
     # 3. Pin advanced since before -> true even if operation StageRecord said skipped
     monkeypatch.setattr(

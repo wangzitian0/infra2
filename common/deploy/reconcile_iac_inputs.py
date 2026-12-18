@@ -3696,8 +3696,9 @@ def hash_skip_checks(
     release: ``<service>:<gate_slot>`` with the ``[<version>]`` detail, or a ``hash_skip`` of
     that version that names a record. A green gate passes, carried from that record (its
     subject and ``run_url`` in the detail). A red gate, an unread record before it, or no
-    gate within the scan is not evaluated (``skipped``), never a pass. The detail starts
-    with ``[<version>]`` for ``staging_gates_verdict``.
+    gate within the scan is not evaluated (``skipped``), never a pass: ``run_post`` then runs
+    the gate of that App instead. The detail starts with ``[<version>]`` for
+    ``staging_gates_verdict``.
     """
     if not skipped_versions:
         return []
@@ -5004,11 +5005,15 @@ def _post_needs_app_caches(
         subject=f"tag:{args.after}",
         dry_run=args.dry_run,
     )
-    skipped = set(
-        _skipped_services_for_post(
+    # A hash-skipped App runs its gate when it has no green gate to carry (``run_post``),
+    # so only a skipped unit that is not an App is left out.
+    skipped = {
+        svc
+        for svc in _skipped_services_for_post(
             args, repo_root, stage, train, promote_prod=promote_prod
         )
-    )
+        if svc not in APP_SOURCES
+    }
     active = applied_services(train.applied) - skipped
     return any(
         svc.startswith(("finance_report/", "truealpha/"))
@@ -5119,8 +5124,11 @@ def run_post(
     so it can run again alone on a tag. It writes only its record.
 
     For a deployed service with no hooks, the ``smoke`` hook of its prover runs: a deploy
-    with no check is not a pass (#2181). For a Staging unit whose ``operation`` deploy was
-    hash-skipped, ``post`` skips its hook subprocesses and records ``<service>:hash_skip`` (#2193).
+    with no check is not a pass (#2181). A Staging unit whose ``operation`` deploy was
+    hash-skipped is evaluated, else carried (#2193, #2519): an App that ``hash_skip_checks``
+    finds a green gate of its release for skips its hook and records the carried
+    ``<service>:hash_skip``; an App with nothing to carry runs its gate like any active
+    unit. A unit with no gate (not an App) gets no check and stays in ``uncovered``.
     """
     started = utc_now()
     _, post_slots = split_hook_slots(train.slots, target_env)
@@ -5131,6 +5139,30 @@ def run_post(
     skipped_services = _skipped_services_for_post(
         args, repo_root, stage, train, promote_prod=promote_prod
     )
+    # Only an App has a gate in post (hooks run for APP_SOURCES only).
+    skipped_apps = {
+        svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
+        for svc in skipped_services
+        if svc in APP_SOURCES
+    }
+    skip_checks: list[CheckVerdict] = []
+    if skipped_apps and not args.dry_run:
+        walked = hash_skip_checks(
+            skipped_apps,
+            tags=prior_release_tags(args.after, repo_root),
+            env=stage.env,
+            gate_slot=stage_hook_plan(target_env).post_slot or "",
+        )
+        skip_checks = [check for check in walked if check.ok]
+        gated_again = set()
+        for check in walked:
+            if not check.ok:
+                svc = check.name.removesuffix(":hash_skip")
+                gated_again.add(svc)
+                print(
+                    f"post: {svc} has no green gate to carry; its gate runs ({check.detail})"
+                )
+        skipped_services = [svc for svc in skipped_services if svc not in gated_again]
     active_services = all_applied - set(skipped_services)
     op_record = _load_operation_stage_record(stage)
     service_digests = _service_digests_from_stage_record(op_record)
@@ -5235,24 +5267,9 @@ def run_post(
             if not post_ok
             else ""
         )
-        # Only an App has a gate in post (hooks run for APP_SOURCES only). A skipped
-        # unit with no gate gets no check and stays in `uncovered`, as when deployed.
-        skipped_apps = {
-            svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
-            for svc in skipped_services
-            if svc in APP_SOURCES
-        }
+        # A skipped unit with no gate gets no check and stays in `uncovered`.
         emit_post_record(
-            stage,
-            started,
-            hook_results,
-            skip_checks=hash_skip_checks(
-                skipped_apps,
-                tags=prior_release_tags(args.after, repo_root) if skipped_apps else (),
-                env=stage.env,
-                gate_slot=stage_hook_plan(target_env).post_slot or "",
-            ),
-            alert_text=post_alert,
+            stage, started, hook_results, skip_checks=skip_checks, alert_text=post_alert
         )
     return PhaseOutcome(
         post_ok,
