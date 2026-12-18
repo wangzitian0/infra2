@@ -12,10 +12,7 @@ from conftest import TestConfig, assert_authentik_login_ready
 @pytest.mark.smoke
 @pytest.mark.sso
 async def test_portal_accessible(page: Page, config: TestConfig):
-    """Verify Portal homepage is accessible (if configured)."""
-    if not config.PORTAL_URL:
-        pytest.skip("PORTAL_URL not configured")
-
+    """Verify Portal homepage is accessible."""
     await page.goto(config.PORTAL_URL, wait_until="domcontentloaded")
 
     current_url = page.url
@@ -35,8 +32,6 @@ async def test_sso_login_page_loads(page: Page, config: TestConfig):
 @pytest.mark.sso
 async def test_portal_password_login(page: Page, config: TestConfig):
     """Test Portal login with password (if credentials provided)."""
-    if not config.PORTAL_URL:
-        pytest.skip("PORTAL_URL not configured")
     if not config.E2E_USERNAME or not config.E2E_PASSWORD:
         pytest.skip("E2E credentials not configured")
 
@@ -70,10 +65,7 @@ async def test_portal_password_login(page: Page, config: TestConfig):
 
 @pytest.mark.sso
 async def test_portal_has_service_links(page: Page, config: TestConfig):
-    """Verify Portal displays service navigation links (if configured)."""
-    if not config.PORTAL_URL:
-        pytest.skip("PORTAL_URL not configured")
-
+    """Verify Portal displays service navigation links."""
     await page.goto(config.PORTAL_URL, wait_until="networkidle")
 
     links = page.locator("a, button, [role='link'], [role='button']")
@@ -84,10 +76,7 @@ async def test_portal_has_service_links(page: Page, config: TestConfig):
 
 @pytest.mark.sso
 async def test_portal_responsive_design(page: Page, config: TestConfig):
-    """Verify Portal works on different screen sizes (if configured)."""
-    if not config.PORTAL_URL:
-        pytest.skip("PORTAL_URL not configured")
-
+    """Verify Portal works on different screen sizes."""
     sizes = [
         {"width": 1920, "height": 1080},
         {"width": 768, "height": 1024},

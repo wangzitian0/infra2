@@ -182,9 +182,17 @@ def digest_code_test(
     value collects the runs that it judged that way.
     """
     by_time: set[int] = set()
+    # In a shallow clone `--is-ancestor` answers 1 ("not an ancestor") past the graft, which
+    # would list a defect as history: there every run is judged by its creation time.
+    try:
+        shallow = _git(root, "rev-parse", "--is-shallow-repository").strip() != "false"
+    except (OSError, subprocess.SubprocessError):
+        shallow = True
 
     @functools.cache
     def contains(sha: str) -> bool | None:
+        if shallow:
+            return None
         try:
             _git(
                 root, "merge-base", "--is-ancestor", DIGEST_RECORDS_COMMIT, sha,

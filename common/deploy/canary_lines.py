@@ -44,7 +44,7 @@ def canary_health_problem(body: object) -> str:
     """Why a Canary's ``/api/health`` body is not healthy, or ``""`` when it is.
 
     The body ``status`` is the verdict (infra2-sdk#413). A todo from before the SDK
-    health route (the 4.15 and 4.16 lines) also reports ``ok`` and ``canary.ok``: when
+    health route (the 4.16 line) also reports ``ok`` and ``canary.ok``: when
     the body has them they must be true. A body with neither is the SDK health body,
     whose ``checks`` must name at least one check and each must be ok. Drop the legacy
     branch when the last such line leaves the App table.

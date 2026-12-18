@@ -33,6 +33,10 @@ APP_HEALTH_PATH = "/api/health"
 # says only that the process answers; the body is the verdict.
 APP_HEALTHY_STATUS = "healthy"
 
+# The service key of a Canary result when `harness/apps.yaml` holds no readable Canary row.
+# It names the role, not a row, so the retirement of a Canary line never edits it.
+NO_CANARY_SERVICE = "canary/app"
+
 # The tries, and the pause between tries, of the public edge and ingress checks.
 PUBLIC_PROBE_ATTEMPTS = 4
 PUBLIC_PROBE_PAUSE_SECONDS = 3.0

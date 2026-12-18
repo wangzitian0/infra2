@@ -29,7 +29,7 @@ SERVICE = "platform/demo"
 _SYNTHETIC_PREVIEW_COMPOSE = """\
 services:
   todo:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.15.0
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.16.0
     environment:
       DATABASE_URL: postgresql://todo_app:${TODO_POSTGRES_PASSWORD}@platform-postgres${ENV_SUFFIX}:5432/postgres
       REDIS_URL: redis://:${REDIS_PASSWORD}@platform-redis${ENV_SUFFIX}:6379/0

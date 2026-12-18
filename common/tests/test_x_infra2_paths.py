@@ -1,6 +1,6 @@
 """The paths that handle an ``x-infra2`` stack (infra2#1822 Slice 1, part 2).
 
-Each test writes a synthetic ``x-infra2`` file or uses ``todo_v4_15/todo_v4_15/10.app/compose.yaml``.
+Each test writes a synthetic ``x-infra2`` file or uses ``todo_v4_16/todo_v4_16/10.app/compose.yaml``.
 No test calls Dokploy, SSH or the network: each client is a fake that records calls.
 """
 
@@ -33,7 +33,7 @@ from common.tests.test_compose_compile import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-TODO_DIR = "todo_v4_15/todo_v4_15/10.app"
+TODO_DIR = "todo_v4_16/todo_v4_16/10.app"
 TODO = f"{TODO_DIR}/compose.yaml"
 TODO_MANIFEST = f"{TODO_DIR}/env.manifest.json"
 FULL_SHA = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
@@ -136,7 +136,7 @@ def test_preview_uploads_an_x_infra2_slot_compiled_in_preview_mode_as_raw(
     source = _todo_with_preview()
     _repo_with(monkeypatch, tmp_path, TODO, source)
     client = _PreviewClient(github_id=None)
-    result = _preview_up(monkeypatch, "todo_v4_15/app", client, compose_path=TODO)
+    result = _preview_up(monkeypatch, "todo_v4_16/app", client, compose_path=TODO)
 
     preview = load_stack(TODO, mode="preview").compiled
     deploy = load_stack(TODO, mode="deploy").compiled
@@ -145,8 +145,8 @@ def test_preview_uploads_an_x_infra2_slot_compiled_in_preview_mode_as_raw(
     assert "db" not in yaml.safe_load(deploy)["services"]
     assert client.created == [
         {
-            "name": "todo-v4-15-preview-branch-main",
-            "app_name": "todo-v4-15-preview-branch-main",
+            "name": "todo-v4-16-preview-branch-main",
+            "app_name": "todo-v4-16-preview-branch-main",
             "source_type": "raw",
         }
     ]
@@ -171,7 +171,7 @@ def test_preview_stops_an_x_infra2_slot_that_is_not_raw_eligible_before_any_writ
     client = _PreviewClient(github_id="gh-1")
     with pytest.raises(ComposeSourceError, match="raw-eligible"):
         _preview_up(
-            monkeypatch, "todo_v4_15/app", client, compose_path="s/compose.yaml"
+            monkeypatch, "todo_v4_16/app", client, compose_path="s/compose.yaml"
         )
     assert client.created == [] and client.updated == [] and client.deployed == []
 
@@ -186,7 +186,7 @@ def test_preview_keeps_the_github_source_and_the_bytes_of_every_plain_slot(
     assert stack.compiled.encode() == text.encode() and stack.source_type == "github"
 
     client = _PreviewClient(github_id="gh-1")
-    _preview_up(monkeypatch, "todo_v4_15/app", client, compose_path=path)
+    _preview_up(monkeypatch, "todo_v4_16/app", client, compose_path=path)
     assert client.created[0]["source_type"] == "github"
     assert client.updated == [
         {
@@ -227,8 +227,8 @@ def test_app_preview_slots_compile_x_infra2_as_raw(monkeypatch, service: str) ->
 def _old_manifest() -> bytes:
     """The todo manifest with another DATABASE_URL port: a release with another template."""
     text = (ROOT / TODO_MANIFEST).read_text(encoding="utf-8")
-    assert text.count(":5432/todo_v4_15") == 1
-    return text.replace(":5432/todo_v4_15", ":6543/todo_v4_15").encode()
+    assert text.count(":5432/todo_v4_16") == 1
+    return text.replace(":5432/todo_v4_16", ":6543/todo_v4_16").encode()
 
 
 def _drift_at(monkeypatch, files_by_ref: dict[str, dict[str, bytes]]):
@@ -268,7 +268,7 @@ def test_config_drift_compiles_an_x_infra2_stack_with_the_template_at_the_ref(
 
     # At a ref with another manifest: the template of that ref, not of this checkout.
     # The old manifest moves DATABASE_URL to port 6543; nothing else in the template moves.
-    old_template = _template().replace(":5432/todo_v4_15", ":6543/todo_v4_15")
+    old_template = _template().replace(":5432/todo_v4_16", ":6543/todo_v4_16")
     assert old_template != _template()
     got_old, _ = drift.expected_hash_at(object, MagicMock(), "v-old", env)
     assert got_old == config_hash_from_items(
@@ -372,14 +372,14 @@ def test_the_release_run_imports_the_sdk_that_the_release_pins(
     monkeypatch.setattr(
         drift, "_sdk_dir_for", lambda version, url, sha256: tmp_path / version
     )
-    drift.hashes_with_ref_code("abc", ["todo_v4_15/app"])
+    drift.hashes_with_ref_code("abc", ["todo_v4_16/app"])
     # The release SDK goes first; an inherited path stays after it.
     assert seen["env"]["PYTHONPATH"] == f"{tmp_path / OTHER_SDK}{os.pathsep}/inherited"
     # The same SDK as this process: nothing to put first.
     monkeypatch.setattr(
         drift, "sdk_at_ref", lambda ref: (drift.installed_sdk_version(), "u", "h")
     )
-    drift.hashes_with_ref_code("abc", ["todo_v4_15/app"])
+    drift.hashes_with_ref_code("abc", ["todo_v4_16/app"])
     assert seen["env"]["PYTHONPATH"] == "/inherited"
 
 
@@ -465,15 +465,15 @@ def _vault_service(compose_path: str):
 
     directory = compose_path.rsplit("/", 1)[0]
     return VaultService(
-        id="todo_v4_15/app",
-        project="todo_v4_15",
+        id="todo_v4_16/app",
+        project="todo_v4_16",
         dokploy_service="app",
         compose_path=compose_path,
         vault_agent_config_path=f"{directory}/vault-agent.hcl",
         secret_template_path=f"{directory}/secrets.ctmpl",
-        vault_path_template="secret/data/todo_v4_15/{env}/app",
-        vault_agent_container="todo_v4_15-app-vault-agent${ENV_SUFFIX}",
-        app_containers=("todo_v4_15-app${ENV_SUFFIX}",),
+        vault_path_template="secret/data/todo_v4_16/{env}/app",
+        vault_agent_container="todo_v4_16-app-vault-agent${ENV_SUFFIX}",
+        app_containers=("todo_v4_16-app${ENV_SUFFIX}",),
         auth_method="approle",
     )
 
@@ -664,12 +664,12 @@ def test_the_audit_passes_a_compiled_sidecar_that_runs_the_release_template(
     monkeypatch.setattr(audit, "_ssh", ssh)
     service = _vault_service(TODO)
     obs = audit.collect_live_observations([service], env="production")
-    observed = obs["services"]["todo_v4_15/app"]
+    observed = obs["services"]["todo_v4_16/app"]
     deployed = observed["deployed_template_sha256"]
     assert observed["deployed_template_form"] == "compiled"
     assert len(seen) == 1
     assert seen[0].startswith("sh -c ")
-    assert "docker exec todo_v4_15-app-vault-agent cat " in seen[0]
+    assert "docker exec todo_v4_16-app-vault-agent cat " in seen[0]
     result = va.classify_deployed_template(service, deployed, "compiled")
     assert result.status == "pass", result
     # The message names the compiled compose, not the secrets.ctmpl that is not deployed.

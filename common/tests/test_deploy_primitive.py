@@ -179,11 +179,7 @@ def _stub_schema_gate(monkeypatch):
     monkeypatch.setattr(
         dp.schema_gate,
         "resolve_schema_check_spec",
-        lambda service, **_k: (
-            finance_spec
-            if service == "finance_report/app"
-            else dp.schema_gate._SCHEMA_CHECK_SPECS.get(service)
-        ),
+        lambda service, **_k: finance_spec if service == "finance_report/app" else None,
     )
 
 
@@ -1100,8 +1096,8 @@ def test_deploy_raises_before_any_mutation_when_approle_creds_missing():
 
 
 def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatch):
-    """finance_report/app IS registered in common.deploy.schema_gate._SCHEMA_CHECK_SPECS —
-    a blocking gate must stop deploy() before it touches Dokploy at all."""
+    """finance_report/app declares schema_check in its own runtime-hooks.manifest.json
+    (stubbed above) — a blocking gate must stop deploy() before it touches Dokploy at all."""
     calls = []
 
     def _record_and_block(service, **kwargs):
@@ -1131,8 +1127,8 @@ def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatc
 
 
 def test_deploy_skips_schema_gate_for_an_unregistered_service(monkeypatch):
-    """truealpha/app has no _SCHEMA_CHECK_SPECS entry — it must not be gated (a future
-    service needs registering there first, same as the onboarding SOP already says)."""
+    """truealpha/app declares no schema_check in its manifest — it must not be gated (a future
+    service needs to declare one first, same as the onboarding SOP already says)."""
     calls = []
     monkeypatch.setattr(
         dp.schema_gate,
@@ -1507,11 +1503,11 @@ def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
 
     from common.observability.openpanel import openpanel_env
 
-    todo_preview = openpanel_env("preview", app="todo_v4_15/app", domain="zitian.party")
+    todo_preview = openpanel_env("preview", app="todo_v4_16/app", domain="zitian.party")
     assert todo_preview["OPENPANEL_CLIENT_ID"] == ""
     assert todo_preview["OPENPANEL_ENVIRONMENT"] == ""
 
-    todo_app_staging = openpanel_env("staging", app="todo_v4_15", domain="zitian.party")
+    todo_app_staging = openpanel_env("staging", app="todo_v4_16", domain="zitian.party")
     assert todo_app_staging["OPENPANEL_CLIENT_ID"] == ""
     assert todo_app_staging["OPENPANEL_ENVIRONMENT"] == ""
 

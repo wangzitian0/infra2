@@ -123,6 +123,7 @@ URL_SUBDOMAIN_KEYS = {
     "SSO_URL": "sso",
     "S3_CONSOLE_URL": "s3_console",
     "S3_API_URL": "s3",
+    "PORTAL_URL": "portal",
 }
 
 
@@ -156,7 +157,7 @@ class TestConfig:
 
     Required: INTERNAL_DOMAIN (env or 1Password fallback).
     Optional: DEPLOY_ENV (defaults to production), BASE_DOMAIN (app domain override),
-    E2E_USERNAME/E2E_PASSWORD, PORTAL_URL, DB creds.
+    E2E_USERNAME/E2E_PASSWORD, DB creds.
     """
 
     ENV_CONTEXT = _build_env_context()
@@ -200,8 +201,10 @@ class TestConfig:
         f"https://{FINANCE_REPORT_BASE}/api",
     )
 
-    # Optional portal/homepage
-    PORTAL_URL = os.getenv("PORTAL_URL", "")
+    # Portal (Homer homepage)
+    PORTAL_URL = os.getenv(
+        "PORTAL_URL", _default_url("PORTAL_URL", ENV_SUFFIX, INTERNAL_DOMAIN)
+    )
 
     # Auth (optional, only required for login flows)
     E2E_USERNAME = os.getenv("E2E_USERNAME")
@@ -231,6 +234,7 @@ class TestConfig:
             "OP_URL": cls.OP_URL,
             "S3_CONSOLE_URL": cls.S3_CONSOLE_URL,
             "S3_API_URL": cls.S3_API_URL,
+            "PORTAL_URL": cls.PORTAL_URL,
             "FINANCE_REPORT_URL": cls.FINANCE_REPORT_URL,
             "FINANCE_REPORT_API_URL": cls.FINANCE_REPORT_API_URL,
         }
@@ -254,14 +258,7 @@ class TestConfig:
         if not allow_custom_domain:
             expected_domains = {
                 name: _service_host(name, cls.ENV_SUFFIX, cls.INTERNAL_DOMAIN)
-                for name in (
-                    "DOKPLOY_URL",
-                    "OP_URL",
-                    "VAULT_URL",
-                    "SSO_URL",
-                    "S3_CONSOLE_URL",
-                    "S3_API_URL",
-                )
+                for name in URL_SUBDOMAIN_KEYS
             }
             expected_domains["FINANCE_REPORT_URL"] = _host_for_subdomain(
                 "report", cls.ENV_SUFFIX, cls.INTERNAL_DOMAIN
@@ -273,9 +270,6 @@ class TestConfig:
                         f"{name} host mismatch. Expected {expected_host}, got {actual_host}. "
                         "Set E2E_ALLOW_CUSTOM_DOMAIN=true to override."
                     )
-
-        if cls.PORTAL_URL:
-            _validate_url("PORTAL_URL", cls.PORTAL_URL)
 
 
 @pytest.fixture(scope="session")

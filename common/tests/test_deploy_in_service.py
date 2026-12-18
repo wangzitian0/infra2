@@ -1292,8 +1292,8 @@ def test_verify_checkout_identity_routes_a_raw_stack_and_keeps_head_for_github(
 
 
 def test_the_real_todo_stack_is_raw_with_both_identity_labels() -> None:
-    """The real todo_v4_15/app deployer takes the raw proof, with both labels."""
-    todo = deployer_module.load_deployer_class("todo_v4_15/app")
+    """The real todo_v4_16/app deployer takes the raw proof, with both labels."""
+    todo = deployer_module.load_deployer_class("todo_v4_16/app")
     labels = todo._raw_identity_labels()
     assert labels is not None and len(labels) == 2
     assert {label.split("=")[0] for label in labels} == {
@@ -1507,7 +1507,7 @@ def test_the_real_todo_containers_set_configuration_sha256() -> None:
         "vault-agent",
     }
 
-    app_todo = deployer_module.load_deployer_class("todo_v4_15/app")
+    app_todo = deployer_module.load_deployer_class("todo_v4_16/app")
     app_services = yaml.safe_load(load_stack(app_todo.compose_path).compiled)[
         "services"
     ]
@@ -1516,7 +1516,8 @@ def test_the_real_todo_containers_set_configuration_sha256() -> None:
         for name, spec in app_services.items()
         if "CONFIGURATION_SHA256" in (spec.get("environment") or {})
     }
-    assert app_carriers == {"app", "vault-agent"}
+    # The v4.16 stack runs a worker next to the app; it sets the variable as well.
+    assert app_carriers == {"app", "worker", "vault-agent"}
 
 
 # --- #1899 review: a one-off ssh failure is "not settled yet", not a verdict -------

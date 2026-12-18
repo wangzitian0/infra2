@@ -6,6 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
@@ -339,7 +340,10 @@ def test_wait_for_peer_train_operation_waits_clears_and_times_out(
 
     def runner(argv, **_kwargs):
         url = argv[2]
-        if f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url:
+        if (
+            f"workflows/{prod_queue.PREVIEW_WORKFLOW_FILE}/runs" in url
+            or f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in url
+        ):
             return SimpleNamespace(
                 returncode=0, stdout=json.dumps({"workflow_runs": []}), stderr=""
             )
@@ -573,6 +577,8 @@ def test_active_staging_pre_and_post_detected_for_api_and_staging_wait(
     }
 
     def fake_get_json(path, _token, _opener, _ua):
+        if f"workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}/runs" in path:
+            return {"workflow_runs": []}
         if "runs?status=in_progress" in path:
             return {"workflow_runs": [pre_run, post_run, hook_run]}
         for run_id, jobs in jobs_by_id.items():
@@ -782,6 +788,16 @@ def _preview_job(*steps: tuple[str, str, str], name: str = "deploy_v2 preview") 
     }
 
 
+def _as_listed(runs: list[dict], url: str) -> list[dict]:
+    """The runs that GitHub lists for `url`: its `status` filter, then its page size.
+
+    A fake that ignored the query hid a finder that listed only `in_progress` runs (#2545)."""
+    query = parse_qs(urlsplit(url).query)
+    if "status" in query:
+        runs = [run for run in runs if run.get("status") == query["status"][0]]
+    return runs[: int(query.get("per_page", ["30"])[0])]
+
+
 def _host_runner(
     *,
     trains: list | None = None,
@@ -789,7 +805,7 @@ def _host_runner(
     previews: list | None = None,
     jobs: dict | None = None,
 ):
-    """A `gh api` fake: the in-progress runs of each workflow, and the jobs of each run."""
+    """A `gh api` fake: the runs of each workflow as GitHub lists them, and the jobs of each run."""
     by_workflow = {
         prod_queue.WORKFLOW_FILE: trains or [],
         prod_queue.OPS_CHECKS_WORKFLOW_FILE: audits or [],
@@ -802,9 +818,7 @@ def _host_runner(
         calls.append(url)
         for workflow, runs in by_workflow.items():
             if f"workflows/{workflow}/runs" in url:
-                value = runs() if callable(runs) else runs
-                if "status=in_progress" in url:  # as GitHub filters the list
-                    value = [run for run in value if run.get("status") == "in_progress"]
+                value = _as_listed(runs() if callable(runs) else runs, url)
                 return SimpleNamespace(
                     returncode=0, stdout=json.dumps({"workflow_runs": value}), stderr=""
                 )
@@ -1114,3 +1128,84 @@ def test_a_segment_past_its_cache_step_holds_the_host_and_the_report_job_does_no
     assert holds(_audit_job(old, cache="success", audit="in_progress"))
     # A dry run skips the work of a segment: it holds nothing.
     assert not holds(_audit_job(SEGMENT_JOB, cache="skipped", audit="queued"))
+
+
+def _segmented_audit_runs() -> tuple[list[dict], dict[int, list[dict]]]:
+    """Three ops-checks runs as GitHub lists them while segment 4 of an audit runs.
+
+    With `max-parallel: 1` GitHub reports the run `queued` while one segment runs and the next
+    wait (run 50261791392 at 09:07Z on 2026-12-18). Run 952 is queued with no segment started;
+    run 953 has completed."""
+    prefix = prod_queue.OPS_CHECKS_AUDIT_JOB_PREFIX
+    plan = {
+        "name": "Plan scheduled App runtime audit segments",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [],
+    }
+    done = _audit_job(
+        f"{prefix} (finance_report/app 3)", cache="success", audit="completed"
+    ) | {"status": "completed", "conclusion": "success"}
+    running = _audit_job(
+        f"{prefix} (finance_report/app 4)", cache="success", audit="in_progress"
+    )
+    waiting = {"name": f"{prefix} (finance_report/app 5)", "status": "queued"}
+    first = {"name": f"{prefix} (finance_report/app 1)", "status": "queued"}
+    run = {
+        "id": 951,
+        "display_title": "Ops Checks",
+        "path": ".github/workflows/ops-checks.yml",
+        "status": "queued",
+    }
+    runs = [
+        run,
+        run | {"id": 952},
+        run | {"id": 953, "status": "completed", "conclusion": "success"},
+    ]
+    return runs, {951: [plan, done, running, waiting], 952: [plan, first]}
+
+
+def test_a_segmented_audit_that_github_reports_queued_holds_the_host(
+    tmp_path: Path,
+) -> None:
+    """#2545: the Staging train v4.10.46 (run 50259610243) printed `peer-wait: clear` and
+    deployed while segment `finance_report/app 5` of audit run 50255617341 ran its checks."""
+    runs, jobs = _segmented_audit_runs()
+    runner = _host_runner(audits=runs, jobs=jobs)
+    ids, err = prod_queue.find_active_ops_checks_audits(tmp_path, runner=runner)
+    assert (ids, err) == ([951], "")
+    calls = runner.calls  # type: ignore[attr-defined]
+    assert [url for url in calls if "/runs?" in url] == [
+        f"repos/{{owner}}/{{repo}}/actions/workflows/{prod_queue.OPS_CHECKS_WORKFLOW_FILE}"
+        "/runs?per_page=30"
+    ]
+    # A completed run holds nothing: its jobs are not read.
+    assert not any("runs/953/jobs" in url for url in calls)
+
+    note: dict[str, str] = {}
+    rc = prod_queue.wait_for_peer_train_operation(
+        tmp_path,
+        current_env="staging",
+        timeout_seconds=0,
+        runner=_host_runner(audits=runs, jobs=jobs),
+        monotonic=lambda: 0.0,
+        note=note,
+    )
+    assert rc == prod_queue.EXIT_OCCUPIED
+    assert note["detail"] == "TIMED OUT waiting for scheduled-app-audit run(s): 951"
+
+
+def test_the_preview_plan_yields_to_a_segmented_audit_that_github_reports_queued() -> (
+    None
+):
+    """#2545: the Preview plan reads the audit as the Staging wait does."""
+    runs, jobs = _segmented_audit_runs()
+    runner = _host_runner(audits=runs, jobs=jobs)
+
+    def fake_get_json(path, _token, _opener, _ua):
+        return json.loads(runner(["gh", "api", path]).stdout)
+
+    assert prod_queue.active_host_runs_via_api(
+        "o/infra2", "tok", None, get_json_fn=fake_get_json, user_agent="ua"
+    ) == [951]
+    assert not any("runs/953/jobs" in url for url in runner.calls)  # type: ignore[attr-defined]

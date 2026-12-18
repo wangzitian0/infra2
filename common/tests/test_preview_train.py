@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -171,7 +172,7 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
     passwords: list[str] = []
     deploy_out = json.dumps({"detail": {"image_ref": "abcdef1"}})
 
-    def fake_run(argv, seconds):
+    def fake_run(argv, seconds, **_):
         calls.append(list(argv))
         passwords.append(os.environ["TA_PASSWORD"])
         if "--run-hook-slot" in argv:
@@ -229,9 +230,10 @@ def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
     down_codes = iter((124, 124))
     calls: list[list[str]] = []
 
-    def fake_run(argv, seconds):
+    def fake_run(argv, seconds, **kwargs):
         calls.append(list(argv))
         if "--down" in argv:
+            assert kwargs == {"with_stderr": True}
             return next(down_codes), "", 1.0
         if "--run-hook-slot" in argv:
             return 0, json.dumps({"status": "pass"}), 1.0
@@ -261,11 +263,11 @@ def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
 
 
 def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
-    monkeypatch.setattr(train, "_run", lambda *a: pytest.fail("no step may run"))
+    monkeypatch.setattr(train, "_run", lambda *a, **k: pytest.fail("no step may run"))
     monkeypatch.setattr(train, "has_record", lambda *a: pytest.fail("no read may run"))
     assert (
         train.check(
-            "todo_v4_15/app", "1" * 40, domain="example.org", repo="o/r", token="t"
+            "todo_v4_16/app", "1" * 40, domain="example.org", repo="o/r", token="t"
         )
         == 2
     )
@@ -278,7 +280,7 @@ def test_check_refuses_a_canary_or_a_short_sha_before_any_step(monkeypatch):
 
 
 def test_check_of_a_passing_recorded_commit_runs_no_step_unless_forced(monkeypatch):
-    monkeypatch.setattr(train, "_run", lambda *a: pytest.fail("no step may run"))
+    monkeypatch.setattr(train, "_run", lambda *a, **k: pytest.fail("no step may run"))
     monkeypatch.setattr(train, "has_passing_record", lambda *a: True)
     assert (
         train.check(
@@ -320,7 +322,7 @@ def test_check_reruns_failed_record_and_honors_force(monkeypatch, tmp_path):
     monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
     seen: list[list[str]] = []
 
-    def fake_run(argv, _seconds):
+    def fake_run(argv, _seconds, **_):
         seen.append(list(argv))
         return 0, '{"detail":{"image_ref":"img"}}', 1.0
 
@@ -391,7 +393,7 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
 
     calls: list[list[str]] = []
 
-    def fake_run(argv, _seconds):
+    def fake_run(argv, _seconds, **_):
         calls.append(list(argv))
         if "--down" in argv:
             return 0, "", 1.0
@@ -772,3 +774,319 @@ def test_audit_tips_reads_with_no_redirect_opener_and_reports_an_unreadable_newe
     assert rc == 1
     assert "could not be read" in findings["preview-tip:truealpha/app"]
     assert openers == [stage_record_reader.open_url]
+
+
+# Messages of the failed Preview deploys of 2026-12-11 to 2026-12-16 (Actions runs of
+# wangzitian0/infra2), cut to their first and last parts. Each of those 19 records held an
+# empty `detail` because the message goes to standard error (#2517).
+def _rollout_error(service: str, tail: str) -> str:
+    return (
+        f"deploy_v2 failed: preview deploy of {service} ended 'failed': {{'status': "
+        "'failed', 'deployment_id': 'c53a0b3fce371daa', 'env': 'preview', 'result': "
+        f"{{'success': False, 'failure_summary': [{{'service': '{service}', 'task': "
+        "'sync_pipeline:preview:up', 'error_kind': 'dokploy_deployment_error', "
+        "'summary': 'ERROR: SyncPipeline failed (RuntimeError): deploy rollout entered "
+        "error (compose SLuHNZDpAyIJ-UfwNVtDK) (deploymentId=j-8SEEWHce0cDS0IveAh0, "
+        f"logPath=/etc/dokploy/logs/x.log, log_tail={tail})', 'fix_hint': 'Inspect the "
+        "Dokploy compose build or pull log at /etc/dokploy/logs/x.log on the Dokploy "
+        "host and retry the deployment if the failure is transient.'}]}}"
+    )
+
+
+_GENERIC = " | Error: ❌ Docker command failed | Error occurred ❌, check the logs for details."
+_CONFLICT = (
+    'Error response from daemon: Conflict. The container name "/finance_report-app-vault-agent-'
+    'branch-main" is already in use by container "d6aee7ec0a79". You have to remove (or '
+    "rename) that container to be able to reuse that name."
+)
+_FAILED_DEPLOYS = [
+    pytest.param(
+        "deploy_v2 failed: Server error '521 <none>' for url "
+        "'https://iac-staging.zitian.party/deploy'\n"
+        "For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/521\n",
+        "Server error '521 <none>' for url 'https://iac-staging.zitian.party/deploy'",
+        id="edge-521-run-49677681287",
+    ),
+    pytest.param(
+        "deploy_v2 failed: release manifests at e5ec46ca4a84 need what infra2 release main "
+        "does not supply:\n"
+        "  truealpha/truealpha/10.app/env.manifest.json (apps/app-web/required-env.manifest.json): "
+        "CONFIGURATION_SHA256: differs (group: release 'runtime_identity', infra2 'release')\n"
+        "  truealpha/truealpha/10.app/env.manifest.json (apps/app-web/required-env.manifest.json): "
+        "ENVIRONMENT: differs (group: release 'runtime_identity', infra2 'runtime')\n"
+        "add the variable to the stack compose file in infra2\n",
+        "release manifests at e5ec46ca4a84 need what infra2 release main does not supply: "
+        "truealpha/truealpha/10.app/env.manifest.json (apps/app-web/required-env.manifest.json): "
+        "CONFIGURATION_SHA256: differs (group: release 'runtime_identity', infra2 'release')",
+        id="manifest-gap-run-48746645287",
+    ),
+    pytest.param(
+        "deploy_v2 failed: truealpha/truealpha/10.app: PORT.empty_ok declared differently in "
+        "apps/llm-service/required-env.generated.json at https://raw.githubusercontent.com/"
+        "wangzitian0/truealpha/e6b6f6d3/apps/llm-service/required-env.generated.json\n",
+        "truealpha/truealpha/10.app: PORT.empty_ok declared differently in "
+        "apps/llm-service/required-env.generated.json at https://raw.githubusercontent.com/"
+        "wangzitian0/truealpha/e6b6f6d3/apps/llm-service/required-env.generated.json",
+        id="manifest-differs-run-49479205409",
+    ),
+    pytest.param(
+        _rollout_error(
+            "finance_report/app",
+            "Container finance_report-app-vault-agent-branch-main Started | Container "
+            "finance_report-app-vault-agent-branch-main Error dependency vault-agent failed "
+            "to start | dependency failed to start: container "
+            "finance_report-app-vault-agent-branch-main is unhealthy" + _GENERIC,
+        ),
+        "dokploy_deployment_error: dependency failed to start: container "
+        "finance_report-app-vault-agent-branch-main is unhealthy",
+        id="vault-agent-unhealthy-run-49789599745",
+    ),
+    pytest.param(
+        _rollout_error(
+            "finance_report/app",
+            "Container finance_report-preview-db-branch-main Creating | "
+            + _CONFLICT
+            + _GENERIC,
+        ),
+        f"dokploy_deployment_error: {_CONFLICT}",
+        id="name-conflict-run-48762076919",
+    ),
+    pytest.param(
+        "deploy_v2 failed: preview deploy of truealpha/app ended 'failed': {'status': 'failed', "
+        "'result': {'success': False, 'failure_summary': [{'service': 'truealpha/app', 'task': "
+        "'sync_pipeline:preview:up', 'error_kind': 'unknown_invoke_failure', 'summary': "
+        "'ERROR: SyncPipeline failed (TimeoutError): deploy rollout did not finish within 540s "
+        "(compose 9SW8PRnpeIYAOsH7QPV54)', 'next_action': 'Inspect this service stderr tail.'}]}}",
+        "unknown_invoke_failure: ERROR: SyncPipeline failed (TimeoutError): deploy rollout did "
+        "not finish within 540s (compose 9SW8PRnpeIYAOsH7QPV54)",
+        id="rollout-timeout-run-48774704667",
+    ),
+    pytest.param(
+        "deploy_v2 failed: iac_runner deploy 801a7e6cdf31 to preview did not settle within 59 "
+        "polls (last status='in_progress')\n",
+        "iac_runner deploy 801a7e6cdf31 to preview did not settle within 59 polls "
+        "(last status='in_progress')",
+        id="no-settle-run-48794017928",
+    ),
+]
+
+
+@pytest.mark.parametrize(("stderr", "cause"), _FAILED_DEPLOYS)
+def test_failure_cause_names_why_each_failed_preview_deploy_failed(stderr, cause):
+    assert train.failure_cause(stderr) == cause
+
+
+def test_failure_cause_is_empty_without_a_deploy_message_and_cut_to_the_limit(
+    monkeypatch,
+):
+    assert train.failure_cause("") == ""
+    assert train.failure_cause("{}\nsome other line\n") == ""
+    long = train.failure_cause("deploy_v2 failed: " + "x" * 1000)
+    assert len(long) == train.CAUSE_CHARS and long.endswith("…")
+    # A record is public and not masked: the value of a secret-named variable never enters it.
+    monkeypatch.setenv("VAULT_ADDR_TOKEN", "s3cr3t-token-value")
+    monkeypatch.setenv("SHORT_KEY", "abc")
+    text = "deploy_v2 failed: 401 for s3cr3t-token-value, abc"
+    assert train.failure_cause(text) == "401 for ***, abc"
+
+
+def test_run_returns_standard_error_only_when_asked_to(capsys):
+    script = (
+        "import sys, json\n"
+        "print(json.dumps({'message': 'from stderr'}), file=sys.stderr)\n"
+        "print('deploy_v2 failed: ' + 'bo' * 2, file=sys.stderr)\n"
+        "print(json.dumps({'detail': {'image_ref': 'abc'}}))\n"
+    )
+    argv = [sys.executable, "-c", script]
+    code, out, _ = train._run(argv, 30)
+    assert code == 0 and train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    assert "bobo" not in out
+    capsys.readouterr()
+    code, out, _ = train._run(argv, 30, with_stderr=True)
+    assert code == 0 and "deploy_v2 failed: bobo" in out
+    # Standard error comes first: the marker on standard output stays the last JSON line.
+    assert train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    # It reached the log as well, and the output is printed once.
+    seen = capsys.readouterr()
+    assert "deploy_v2 failed: bobo" in seen.err
+    assert "bobo" not in seen.out
+
+
+def test_run_with_stderr_keeps_what_a_step_wrote_when_it_runs_out_of_time(capsys):
+    script = (
+        "import sys, time\n"
+        "print('partial output', flush=True)\n"
+        "print('deploy_v2 failed: slow', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    code, out, _ = train._run([sys.executable, "-c", script], 2, with_stderr=True)
+    assert code == 124
+    assert "partial output" in out and "deploy_v2 failed: slow" in out
+    assert out.rstrip().endswith("timed out after 2 s")
+    assert "deploy_v2 failed: slow" in capsys.readouterr().err
+
+
+def test_run_with_stderr_keeps_a_last_line_without_a_newline_apart_from_the_marker():
+    script = (
+        "import sys, json\n"
+        "sys.stderr.write('deploy_v2 failed: no newline')\n"
+        "print(json.dumps({'detail': {'image_ref': 'abc'}}))\n"
+    )
+    _, out, _ = train._run([sys.executable, "-c", script], 30, with_stderr=True)
+    assert train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    assert train.failure_cause(out) == "no newline"
+
+
+def test_a_broken_log_does_not_stop_the_step_from_being_read(monkeypatch):
+    class Broken:
+        def write(self, _):
+            raise OSError("closed")
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(train.sys, "stderr", Broken())
+    # Many lines: a reader that stopped at the first failed write leaves the pipe (64 KB) full.
+    script = "import sys\nsys.stderr.write(('e' * 99 + '\\n') * 6000)\nprint('done')\n"
+    code, out, _ = train._run([sys.executable, "-c", script], 30, with_stderr=True)
+    assert code == 0 and out.endswith("done\n") and len(out) > 600_000
+
+
+def test_run_with_stderr_kills_a_step_that_runs_out_of_time(tmp_path):
+    pidfile = tmp_path / "step.pid"
+    script = (
+        f"import os, time\nopen({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    code, _, _ = train._run([sys.executable, "-c", script], 2, with_stderr=True)
+    assert code == 124
+    pid = int(pidfile.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_the_gate_step_does_not_read_standard_error(monkeypatch):
+    seen = []
+
+    def fake_run(argv, seconds, **kwargs):
+        seen.append(kwargs)
+        return 0, "{}", 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    train._gate("finance_report/app", "a" * 40, "img", "example.test")
+    assert seen == [{}]
+
+
+def test_a_marker_message_is_scrubbed_and_kept_to_one_line(monkeypatch):
+    monkeypatch.setenv("MY_API_TOKEN", "SECRETVALUE1234567890")
+    marker = json.dumps({"message": "SECRETVALUE1234567890\n" + "m" * 1000})
+    detail = train._deploy_detail(3, marker, "img")
+    assert "SECRETVALUE" not in detail and "\n" not in detail
+    assert len(detail) <= train.CAUSE_CHARS
+
+
+def test_a_secret_is_scrubbed_before_the_cut_and_in_every_source(monkeypatch):
+    monkeypatch.setenv("MY_API_TOKEN", "SECRETVALUE1234567890")
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:p@h/db")
+    monkeypatch.setenv("PEM_KEY", "line1\nit's-line2")
+    cut = train.CAUSE_CHARS
+    # The window of the last `cut` characters starts inside the value: a value cut by the
+    # window must not survive as a suffix (the scrub reads the whole text, then the cut).
+    out = "x" + "SECRETVALUE1234567890" + "e" * (cut - 5)
+    assert "7890" not in train._deploy_detail(1, out, "img")
+    assert "7890" not in train._teardown_detail(1, out)
+    assert "***" in train._deploy_detail(1, "see postgres://u:p@h/db", "img")
+    # A repr writes the newline and the quote of a value escaped.
+    text = "deploy_v2 failed: " + repr({"key": "line1\nit's-line2"})
+    assert "line2" not in train.failure_cause(text)
+
+
+def test_deploy_detail_prefers_the_printed_message_then_the_marker_then_the_tail():
+    marker = json.dumps({"error": "BindingGap", "message": "NEW_FLAG is not bound"})
+    # A BindingGap prints no `deploy_v2 failed:` line the cause could read: the marker speaks.
+    gap = "deploy_v2 failed (BindingGap): see the marker\n" + marker
+    assert train._deploy_detail(3, gap, "img") == "NEW_FLAG is not bound"
+    # A JSON dict on standard error does not replace the printed message.
+    noisy = (
+        json.dumps({"message": "echo of an HTTP body"}) + "\ndeploy_v2 failed: boom\n"
+    )
+    assert train._deploy_detail(1, noisy, "img") == "boom"
+    assert train._deploy_detail(1, "a plain tail", "img") == "a plain tail"
+    assert train._deploy_detail(0, "", "abc") == "image abc"
+
+
+def test_failure_cause_reads_a_summary_that_a_repr_quotes_with_double_quotes():
+    tail = (
+        "Container a Started | Error: pull access denied, may require 'docker login' | "
+        "Error: ❌ Docker command failed"
+    )
+    text = (
+        "deploy_v2 failed: preview deploy of x ended 'failed': {'failure_summary': "
+        "[{'error_kind': 'dokploy_deployment_error', 'summary': \"ERROR: SyncPipeline failed "
+        f"(RuntimeError): log_tail={tail})\", 'fix_hint': 'retry'}}]}}"
+    )
+    assert train.failure_cause(text) == (
+        "dokploy_deployment_error: Error: pull access denied, may require 'docker login'"
+    )
+
+
+def test_failure_cause_reads_a_double_quoted_summary_without_a_log_tail():
+    text = (
+        "deploy_v2 failed: app deploy of x ended 'failed': {'failure_summary': "
+        "[{'error_kind': 'unknown_invoke_failure', 'summary': \"ERROR: can't reach "
+        "Dokploy\", 'next_action': 'retry'}]}"
+    )
+    assert train.failure_cause(text) == (
+        "unknown_invoke_failure: ERROR: can't reach Dokploy"
+    )
+
+
+def test_failure_cause_is_fast_on_a_message_that_repeats_its_markers():
+    import time
+
+    text = "deploy_v2 failed: " + "log_tail=" * 12_000
+    start = time.monotonic()
+    train.failure_cause(text)
+    assert time.monotonic() - start < 2
+
+
+def test_check_records_why_the_deploy_and_the_teardown_failed(monkeypatch, tmp_path):
+    def fake_run(argv, _seconds, **kwargs):
+        if "--down" in argv:
+            assert kwargs == {"with_stderr": True}
+            return 1, json.dumps({"action": "down", "containers_cleared": False}), 1.0
+        assert kwargs == {"with_stderr": True}
+        return (
+            1,
+            "deploy_v2 failed: Server error '521 <none>' for url 'https://x/deploy'",
+            1.0,
+        )
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "12")
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+
+    code = train.check(
+        "truealpha/app", "4" * 40, domain="example.org", repo="o/r", token="t"
+    )
+
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert code == 1
+    assert [(c["name"], c["ok"], c["detail"]) for c in record["checks"]] == [
+        ("deploy", False, "Server error '521 <none>' for url 'https://x/deploy'"),
+        ("preview_gate", False, "not run"),
+        ("teardown", False, "exit 1: containers of the slot remain after the delete"),
+    ]
+
+
+def test_teardown_detail_names_a_timeout_and_a_printed_cause():
+    assert train._teardown_detail(0, "") == "ok"
+    assert (
+        train._teardown_detail(124, "timed out after 240 s")
+        == "exit 124: timed out after 240 s"
+    )
+    assert train._teardown_detail(1, "deploy_v2 failed: boom") == "exit 1: boom"
+    assert train._teardown_detail(1, "") == "exit 1"

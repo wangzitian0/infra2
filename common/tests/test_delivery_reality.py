@@ -246,6 +246,37 @@ def test_the_digest_code_is_found_by_the_ancestry_of_the_run_commit(
     assert by_time == {4, 5}
 
 
+def test_a_shallow_clone_judges_every_run_by_its_creation_time(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Review of #2580: past the graft of a shallow clone `--is-ancestor` answers "not an
+    ancestor", which would list a defect as history."""
+    real_git = reality._git
+    asked: list[tuple[str, ...]] = []
+
+    def git(root: Path, *args: str, **kwargs) -> str:
+        asked.append(args)
+        if args == ("rev-parse", "--is-shallow-repository"):
+            return "true"
+        return real_git(root, *args, **kwargs)
+
+    monkeypatch.setattr(reality, "_git", git)
+    test, by_time = reality.digest_code_test(tmp_path)
+    before = {
+        "run_id": 1,
+        "head_sha": "a" * 40,
+        "run_created_at": "2026-12-17T03:00:00Z",
+    }
+    after = {
+        "run_id": 2,
+        "head_sha": "b" * 40,
+        "run_created_at": "2026-12-17T05:00:00Z",
+    }
+    assert (test(before), test(after)) == (False, True)
+    assert by_time == {1, 2}
+    assert all(args[0] != "merge-base" for args in asked)
+
+
 def test_critical_reds_are_red_checks_and_red_entries_that_mark_themselves_critical() -> (
     None
 ):

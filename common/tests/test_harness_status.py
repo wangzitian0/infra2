@@ -933,12 +933,12 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
     tmp_path: Path,
 ) -> None:
     """#2310: sdk_locks read deployed/pinned tags (git show -> gh api), never stale disk files,
-    and nested `app_releases` (`todo_v4_15/app`) are probed and rendered."""
+    and nested `app_releases` (`todo_v4_16/app`) are probed and rendered."""
     (tmp_path / "uv.lock").write_text("# root", encoding="utf-8")
-    # Submodule `truealpha` has `.git` AND a stale local uv.lock (v4.14.2) that MUST be ignored.
+    # Submodule `truealpha` has `.git` AND a stale local uv.lock (v4.16.2) that MUST be ignored.
     (tmp_path / "repos" / "truealpha" / ".git").mkdir(parents=True)
     (tmp_path / "repos" / "truealpha" / "uv.lock").write_text(
-        _fake_lock_toml("4.14.2"), encoding="utf-8"
+        _fake_lock_toml("4.16.2"), encoding="utf-8"
     )
     # `finance_report` has NO `.git` (uninitialized worktree/CI) -> must fall back to gh api.
     _write_lock(
@@ -960,11 +960,11 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
 
     manifest = _manifest()
     manifest["repositories"][1]["app_releases"] = {
-        "todo_v4_15/app": {
-            "release_tag": "v4.15.9",
+        "todo_v4_16/app": {
+            "release_tag": "v4.16.9",
             "health": {
-                "staging": _url("todo-v4-15", "staging"),
-                "production": _url("todo-v4-15", "production"),
+                "staging": _url("todo-v4-16", "staging"),
+                "production": _url("todo-v4-16", "production"),
             },
         }
     }
@@ -979,8 +979,8 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
         **BODIES,
         _url("finance-report", "staging"): {"version": "v0.3.25"},
         _url("truealpha", "staging"): {"version": "v0.3.51"},
-        _url("todo-v4-15", "staging"): {"version": "v4.15.9"},
-        _url("todo-v4-15", "production"): TimeoutError("not onboarded"),
+        _url("todo-v4-16", "staging"): {"version": "v4.16.9"},
+        _url("todo-v4-16", "production"): TimeoutError("not onboarded"),
     }
 
     calls: list[list[str]] = []
@@ -989,14 +989,14 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
         calls.append(list(argv))
         if argv[:2] == ["git", "-C"] and argv[3:5] == ["show", "v0.3.51:uv.lock"]:
             return SimpleNamespace(
-                returncode=0, stdout=_fake_lock_toml("4.15.5"), stderr=""
+                returncode=0, stdout=_fake_lock_toml("4.17.5"), stderr=""
             )
         if argv[:2] == ["gh", "api"] and (
             argv[2]
             == "repos/wangzitian0/finance_report/contents/apps/backend/uv.lock?ref=v0.3.25"
         ):
             return SimpleNamespace(
-                returncode=0, stdout=_fake_lock_toml("4.15.8"), stderr=""
+                returncode=0, stdout=_fake_lock_toml("4.17.8"), stderr=""
             )
         return SimpleNamespace(returncode=1, stdout="", stderr="unused")
 
@@ -1008,22 +1008,22 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
         marker_status=_markers(BEHIND),
         now=lambda: datetime.fromisoformat("2026-10-15T13:41:53+08:00"),
         runner=runner,
-        sdk_lock_reader=lambda p: "4.15.5" if p == tmp_path / "uv.lock" else "4.14.2",
+        sdk_lock_reader=lambda p: "4.17.5" if p == tmp_path / "uv.lock" else "4.16.2",
     )
 
     assert observed.sdk_locks == {
-        "infra2": "v4.15.5",
-        "finance_report/app": "v4.15.8",
-        "truealpha/app": "v4.15.5",
-        "todo_v4_15/app": "v4.15.9",
+        "infra2": "v4.17.5",
+        "finance_report/app": "v4.17.8",
+        "truealpha/app": "v4.17.5",
+        "todo_v4_16/app": "v4.16.9",
     }
     assert len(observed.app_releases) == 1
     rel = observed.app_releases[0]
-    assert rel.service == "todo_v4_15/app"
+    assert rel.service == "todo_v4_16/app"
     assert rel.parent_repo == "infra2-sdk"
-    assert rel.release_tag == "v4.15.9"
+    assert rel.release_tag == "v4.16.9"
     assert rel.served == {
-        "staging": "v4.15.9",
+        "staging": "v4.16.9",
         "production": "unreachable",
         "note": "production: TimeoutError",
     }
@@ -1035,14 +1035,14 @@ def test_observe_online_probes_app_releases_and_reads_sdk_locks_at_release_tags(
     )
     rendered = render_online_table(observed)
     assert any(
-        line.startswith("todo_v4_15/app") and "v4.15.9" in line for line in rendered
+        line.startswith("todo_v4_16/app") and "v4.16.9" in line for line in rendered
     )
     assert (
-        "sdk_locks: infra2=v4.15.5  finance_report/app=v4.15.8  "
-        "truealpha/app=v4.15.5  todo_v4_15/app=v4.15.9"
+        "sdk_locks: infra2=v4.17.5  finance_report/app=v4.17.8  "
+        "truealpha/app=v4.17.5  todo_v4_16/app=v4.16.9"
     ) in rendered
     payload = observed.to_dict()
-    assert payload["app_releases"][0]["service"] == "todo_v4_15/app"
+    assert payload["app_releases"][0]["service"] == "todo_v4_16/app"
 
 
 def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> None:
@@ -1060,8 +1060,8 @@ def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> N
         "    checkout: remote\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_15/app:\n"
-        "        release_tag: v4.15.9\n"
+        "      todo_v4_16/app:\n"
+        "        release_tag: v4.16.9\n"
         "  - id: finance-report\n"
         "    checkout: remote\n"
         "    role: external-application\n"
@@ -1106,11 +1106,11 @@ def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> N
         if argv[:2] == ["gh", "api"]:
             if "finance_report/contents/apps/backend/uv.lock?ref=v0.3.25" in argv[2]:
                 return SimpleNamespace(
-                    returncode=0, stdout=_fake_lock_toml("4.15.8"), stderr=""
+                    returncode=0, stdout=_fake_lock_toml("4.17.8"), stderr=""
                 )
             if "truealpha/contents/uv.lock?ref=v0.3.51" in argv[2]:
                 return SimpleNamespace(
-                    returncode=0, stdout=_fake_lock_toml("4.15.7"), stderr=""
+                    returncode=0, stdout=_fake_lock_toml("4.17.7"), stderr=""
                 )
         return SimpleNamespace(returncode=1, stdout="", stderr="unused")
 
@@ -1127,7 +1127,7 @@ def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> N
         fetcher=FakeFetcher(bodies),
         marker_status=_markers(BEHIND),
         runner=runner,
-        sdk_lock_reader=lambda _p: "4.15.5",
+        sdk_lock_reader=lambda _p: "4.17.5",
     )
     assert [item.contract_lock for item in observed.repositories] == [
         None,
@@ -1136,8 +1136,8 @@ def test_observe_online_reads_remote_sdk_locks_without_path(tmp_path: Path) -> N
         "v0.3.51",
     ]
     assert observed.sdk_locks == {
-        "infra2": "v4.15.5",
-        "finance_report/app": "v4.15.8",
-        "truealpha/app": "v4.15.7",
-        "todo_v4_15/app": "v4.15.9",
+        "infra2": "v4.17.5",
+        "finance_report/app": "v4.17.8",
+        "truealpha/app": "v4.17.7",
+        "todo_v4_16/app": "v4.16.9",
     }

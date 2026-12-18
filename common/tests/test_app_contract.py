@@ -743,23 +743,23 @@ def test_render_release_template_preview_substitutes_env_placeholder_in_committe
     None
 ):
     """Preview checks a {{env}}-templated vault-policy.hcl against source_env ('staging')."""
-    manifest_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/env.manifest.json"
-    policy_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/vault-policy.hcl"
-    binding_path = app_contract.ROOT / "todo_v4_15/todo_v4_15/10.app/env.binding.json"
+    manifest_path = app_contract.ROOT / "todo_v4_16/todo_v4_16/10.app/env.manifest.json"
+    policy_path = app_contract.ROOT / "todo_v4_16/todo_v4_16/10.app/vault-policy.hcl"
+    binding_path = app_contract.ROOT / "todo_v4_16/todo_v4_16/10.app/env.binding.json"
     manifest_body = manifest_path.read_text(encoding="utf-8")
     committed_policy = policy_path.read_text(encoding="utf-8")
     binding = json.loads(binding_path.read_text(encoding="utf-8")).get("fields")
 
     tpl, rendered_policy = app_contract.render_release_template(
-        "todo_v4_15/app",
+        "todo_v4_16/app",
         [("todo-release", manifest_body)],
         stack_manifest_body=manifest_body,
         committed_policy=committed_policy,
         preview=True,
         binding=binding,
     )
-    assert '"secret/data/todo_v4_15/%s/app" "staging"' in tpl
-    assert 'path "secret/data/todo_v4_15/staging/app"' in rendered_policy
+    assert '"secret/data/todo_v4_16/%s/app" "staging"' in tpl
+    assert 'path "secret/data/todo_v4_16/staging/app"' in rendered_policy
 
     raw = json.loads(manifest_body)
     raw["fields"].append(
@@ -773,7 +773,7 @@ def test_render_release_template_preview_substitutes_env_placeholder_in_committe
     )
     with pytest.raises(ValueError, match="not granted by"):
         app_contract.render_release_template(
-            "todo_v4_15/app",
+            "todo_v4_16/app",
             [("todo-ungranted", json.dumps(raw))],
             stack_manifest_body=manifest_body,
             committed_policy=committed_policy,
@@ -1079,28 +1079,28 @@ def test_canary_app_hook_context_manifest_path_and_sdk_requirement(
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_15\n"
+        "  - id: todo_v4_16\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.15\n",
+        "    release_line: v4.16\n",
         encoding="utf-8",
     )
     assert (
-        app_contract.app_hooks_manifest_path("todo_v4_15/app", tmp_path)
+        app_contract.app_hooks_manifest_path("todo_v4_16/app", tmp_path)
         == "canary/todo/runtime-hooks.manifest.json"
     )
     monkeypatch.setattr(
         "common.deploy.instance_names.APPS_YAML",
         harness / "apps.yaml",
     )
-    assert app_contract.app_hook_sdk_requirement("todo_v4_15/app", tmp_path) == ""
+    assert app_contract.app_hook_sdk_requirement("todo_v4_16/app", tmp_path) == ""
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "infra2-sdk"\n', encoding="utf-8"
     )
     assert (
-        app_contract.app_hook_sdk_requirement("todo_v4_15/app", tmp_path)
+        app_contract.app_hook_sdk_requirement("todo_v4_16/app", tmp_path)
         == f"infra2-sdk @ {tmp_path.resolve().as_uri()}"
     )
 
@@ -1123,13 +1123,13 @@ def test_canary_app_hook_context_manifest_path_and_sdk_requirement(
     _, ambient = app_contract.hook_env_for_slot(
         manifest,
         "staging_gate",
-        app_url="https://todo-v4-15-staging.zitian.party",
+        app_url="https://todo-v4-16-staging.zitian.party",
         environment="staging",
         version_ref="v9.8.7",
         ambient_env={"PATH": "/usr/bin:/bin"},
-        service_id="todo_v4_15/app",
+        service_id="todo_v4_16/app",
     )
-    assert ambient["INFRA_SERVICE_ID"] == "todo_v4_15/app"
+    assert ambient["INFRA_SERVICE_ID"] == "todo_v4_16/app"
 
 
 def test_unmet_uses_one_way_required_supply_implication_and_keeps_other_attrs_strict() -> (

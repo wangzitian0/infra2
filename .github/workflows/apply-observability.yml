@@ -3,7 +3,7 @@ name: Apply Observability (alerts + dashboard) IaC
 run-name: Apply Observability (${{ inputs.mode }} ${{ github.ref_name }})
 
 # Manual workflow_dispatch apply for SigNoz alert/dashboard definitions across
-# registered catalogs (finance_report, truealpha, todo_v4_15, standard rules).
+# registered catalogs (finance_report, truealpha, the Canary Todo Apps, standard rules).
 # Idempotent (apply tasks look up by name/title), so re-runs are safe.
 #
 # Required secret: SIGNOZ_API_KEY (a SigNoz ADMIN api key; read by the apply path

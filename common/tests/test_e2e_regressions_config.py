@@ -17,6 +17,7 @@ import importlib.util
 import re
 import sys
 import types
+import warnings
 from pathlib import Path
 
 import pytest
@@ -77,12 +78,13 @@ VALIDATED_URLS = {
     "SSO_URL": "sso",
     "S3_CONSOLE_URL": "s3_console",
     "S3_API_URL": "s3",
+    "PORTAL_URL": "portal",
 }
 
 
 @pytest.fixture
-def load_test_config(monkeypatch):
-    """Return a loader that executes the real conftest and returns its TestConfig."""
+def load_conftest(monkeypatch):
+    """Return a loader that executes the real conftest and returns the module."""
 
     def _load(deploy_env, **env):
         for name in CLEARED_ENV:
@@ -111,9 +113,28 @@ def load_test_config(monkeypatch):
         spec = importlib.util.spec_from_file_location("_e2e_conftest", CONFTEST)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.TestConfig
+        return module
 
     return _load
+
+
+@pytest.fixture
+def load_test_config(load_conftest):
+    """Return a loader that executes the real conftest and returns its TestConfig."""
+    return lambda deploy_env, **env: load_conftest(deploy_env, **env).TestConfig
+
+
+def _load_suite_file(monkeypatch, conftest, rel_path):
+    """Execute one e2e_regressions test file against an already loaded conftest."""
+    monkeypatch.setitem(sys.modules, "conftest", conftest)
+    path = ROOT / "e2e_regressions" / rel_path
+    spec = importlib.util.spec_from_file_location(f"_e2e_{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    # The suite registers its marks (e.g. `bootstrap`) in e2e_regressions/pytest.ini only.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pytest.PytestUnknownMarkWarning)
+        spec.loader.exec_module(module)
+    return module
 
 
 @pytest.mark.parametrize(("deploy_env", "suffix"), ENVIRONMENTS)
@@ -125,6 +146,28 @@ def test_default_config_passes_its_own_host_check(load_test_config, deploy_env, 
     for url_name, key in VALIDATED_URLS.items():
         expected = f"https://{SERVICE_SUBDOMAINS[key]}{suffix}.{DOMAIN}"
         assert getattr(config, url_name) == expected, url_name
+
+
+@pytest.mark.parametrize(("deploy_env", "suffix"), ENVIRONMENTS)
+def test_every_portal_check_gets_the_default_portal_url(
+    load_conftest, monkeypatch, deploy_env, suffix
+):
+    """The portal checks once skipped when PORTAL_URL was unset, a skip that read as a pass (#2517)."""
+    conftest = load_conftest(deploy_env)
+    config = conftest.TestConfig()
+    portal = f"https://{SERVICE_SUBDOMAINS['portal']}{suffix}.{DOMAIN}"
+    smoke = _load_suite_file(monkeypatch, conftest, "tests/smoke/test_smoke.py")
+    network = _load_suite_file(
+        monkeypatch, conftest, "tests/bootstrap/network_layer/test_network.py"
+    )
+
+    targets = {target.name: target for target in smoke._SMOKE_TARGETS}
+    assert targets["Portal"].url_fn(config) == portal
+    assert not getattr(targets["Portal"], "optional", False)
+    # No smoke target can resolve to an empty URL under the default config.
+    assert all(t.url_fn(config).startswith("https://") for t in targets.values())
+    assert smoke._core_services(config)["Portal"] == portal
+    assert portal in network._service_urls(config)
 
 
 def test_legacy_console_host_is_rejected_with_the_expected_host(load_test_config):

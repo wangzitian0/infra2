@@ -15,6 +15,7 @@ import yaml
 
 from common.deploy import promotion_guard as guard
 from common.deploy import promotion_probe as probe
+from common.deploy.contract import service_spec
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
 from common.tests.test_stage_records import FakeGitHub, _record
@@ -109,8 +110,22 @@ def test_v3_1_159_replay_is_refused_for_the_missing_staging_gate(world, repo) ->
     assert "::error::" not in verdict.detail
 
 
-def test_a_green_staging_gate_at_the_pinned_version_passes(world, repo) -> None:
+def test_a_green_staging_gate_at_the_pinned_version_passes(
+    world, repo, monkeypatch
+) -> None:
     _soak(world, gate="[v0.2.137] walk ok")
+    # The Staging operation recorded the digest of each image of the App (#2519).
+    digest = "sha256:" + "d" * 64
+    op = _record(subject="tag:v3.1.23", phase="operation", run=1)
+    op["checks"] = [
+        {"name": f"digest:truealpha/app:{image}", "ok": True, "detail": digest}
+        for image in service_spec("truealpha/app").image_repositories
+    ]
+    world.add(op, run=1)
+    monkeypatch.setattr(
+        "common.deploy.preflight.resolve_image_component_digest",
+        lambda *_a, **_k: digest,
+    )
     assert probe.probe("v3.1.23", repo, env=ENV).ok
 
 
