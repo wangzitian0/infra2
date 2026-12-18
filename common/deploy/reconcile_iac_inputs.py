@@ -53,6 +53,7 @@ from common.core.constants import (
     load_app_sdk_locks,
     parse_repos_yaml_release_tags,
 )
+from common.core.harness.prod_queue import HOST_ADMISSION_CHECK
 from common.core.registry import domain_for_service, service_attrs
 from common.deploy.app_contract import (
     ACCEPTED_HOOK_SCHEMA_VERSIONS,
@@ -1893,14 +1894,15 @@ def _wait_for_active_staging_train(
     timeout_seconds: int = 1800,
     poll_seconds: int = 15,
 ) -> bool:
-    """Wait until no Staging train (`pre`, `operation`, or `post`) is active (#2428)."""
+    """Wait until no Staging train (`pre`, `operation`, `post`) and no Preview check runs
+    (#2428, #2545)."""
     env = ambient_env if ambient_env is not None else os.environ
     token = (env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "").strip()
     if not token:
         return False
-    from common.core.harness.prod_queue import wait_for_staging_train_idle
+    from common.core.harness.prod_queue import wait_for_audit_turn
 
-    wait_for_staging_train_idle(
+    wait_for_audit_turn(
         repo_root,
         timeout_seconds=timeout_seconds,
         poll_seconds=poll_seconds,
@@ -2952,6 +2954,27 @@ def plan_units(plan: ReconcilePlan) -> tuple[str, ...]:
     return (
         *(f"{'app' if s in APP_SOURCES else 'infra'}:{s}" for s in plan.services),
         *(f"harness:{d}" for d in sorted(harness)),
+    )
+
+
+def host_admission(environ: Mapping[str, str]) -> CheckVerdict | None:
+    """The wait of the step `Wait for peer train operation on shared host`, as a check.
+
+    With `--github-env`, `prod_queue` writes HOST_ADMISSION (clear, timed_out, unreadable),
+    HOST_ADMISSION_SECONDS and HOST_ADMISSION_DETAIL into the job env and exits 0. None when
+    the step did not write them (a dry run, a production promotion). Red: the release was not
+    judged, because the host stayed busy or the wait could not read the runs (#2545).
+    """
+    outcome = (environ.get("HOST_ADMISSION") or "").strip()
+    if not outcome:
+        return None
+    try:
+        seconds = float(environ.get("HOST_ADMISSION_SECONDS") or 0)
+    except ValueError:
+        seconds = 0.0
+    detail = f"{outcome}: {(environ.get('HOST_ADMISSION_DETAIL') or '').strip()}"
+    return CheckVerdict(
+        HOST_ADMISSION_CHECK, outcome == "clear", detail[:300], seconds=seconds
     )
 
 
@@ -4452,6 +4475,23 @@ def run_operation(
     results: list[dict] = []
     hook_results: list[dict[str, object]] = []
     operation_slots, post_slots = split_hook_slots(train.slots, target_env)
+    admission = host_admission(os.environ)
+    if admission is not None:
+        checks.append(admission)
+        if not admission.ok:
+            payload = _alert_payload(
+                args, "operation", promote_prod=promote_prod, failed_checks=checks
+            )
+            stage.emit(
+                "operation",
+                started,
+                checks,
+                alert_text=str(payload.get("alert_text") or ""),
+            )
+            _write_payload(args, payload, stage)
+            raise SystemExit(
+                f"::error::no deploy: the shared host is not free ({admission.detail})"
+            )
     if (train.applied or not promote_prod) and not args.dry_run:
         try:
             if train.applied:
@@ -5377,6 +5417,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.run_hook_slot not in HOOK_SLOTS:
             raise SystemExit(
                 f"::error::unknown hook slot {args.run_hook_slot!r}; allowed: {list(HOOK_SLOTS)}"
+            )
+        admission = host_admission(os.environ)
+        if admission is not None and not admission.ok:
+            raise SystemExit(
+                f"::error::no hook run: the shared host is not free ({admission.detail})"
             )
         version_ref = args.version_ref or args.after or "main"
         explicit_url = args.target_url

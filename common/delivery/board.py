@@ -33,11 +33,12 @@ Numbers of a row:
   ``seconds``, for a unit the sum of its checks. A deploy of several units in one step
   gives them no seconds, and a check with no measured seconds gives no sample.
 - ``queue-p50``, ``queue-p90`` (stage rows): the seconds that the attempt waited: the run
-  before its first job (its turn), and each later job before its start (a runner or an
-  approval).
+  before its first job (its turn), each later job before its start (a runner or an
+  approval), and the wait for a free host (the seconds of the check ``host_admission``).
 
 Not counted: a cancelled attempt; a green run that stopped before its last step (a run of
-one phase); an attempt with no stage record (the header counts the failed ones for each
+one phase); an attempt whose only reds say that the environment was not ready
+(``ENVIRONMENT_CHECKS``: the header counts them); an attempt with no stage record (the header counts the failed ones for each
 workflow: the ledger cannot tell their stage); a check that did not run (``skipped``, the
 ``not run`` verdict of a Preview gate, or the ``hash_skip`` check of an unchanged unit); in
 an escape rate, a unit whose release no attempt of its subject names. An attempt whose
@@ -63,6 +64,7 @@ from typing import Any
 from infra2_sdk.delivery import STAGE_METADATA
 
 from common.core.harness.manifest import load_manifest
+from common.core.harness.prod_queue import HOST_ADMISSION_CHECK
 from common.delivery.ledger import LEDGER_ENVS, TRACKING, WINDOW_DAYS, read_window
 from common.deploy.instance_names import load_app_rows
 from common.deploy.train_queue import parse_iso_timestamp
@@ -89,6 +91,11 @@ _UNIT_CHECK = re.compile(r"^(?P<unit>[a-z0-9_]+/[a-z0-9_]+):(?P<check>[^#]+)(#.*
 _RELEASE = re.compile(r"^\[([^\]\s]+)\]")
 _PREVIEW_APP = re.compile(r"^app:(?P<app>[^@]+)@(?P<sha>[0-9a-f]{7,40})$")
 _DIGEST = "digest:"
+#: Checks whose red says that the environment was not ready, not that the release is wrong:
+#: the host stayed busy past the wait (``host_admission``, written by the operation phase
+#: from ``prod_queue``), or the edge could not reach the host (``origin_reachable``, of
+#: ``run_pre``). A rerun of the same run is their remedy, not a new release.
+ENVIRONMENT_CHECKS = frozenset({HOST_ADMISSION_CHECK, "origin_reachable"})
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -157,6 +164,8 @@ class Board:
     #: Attempts that did not run to their end.
     cancelled: int
     partial: int
+    #: Stage attempts that stopped because the environment was not ready (``ENVIRONMENT_CHECKS``).
+    environment: int
     #: Finished attempts with no stage record, and the failed ones of them for each workflow.
     no_record: int
     no_record_failed: dict[str, int]
@@ -215,6 +224,29 @@ def _waited(entry: Mapping[str, Any]) -> float | None:
     if entry.get("queue_seconds") is None:
         return None
     return float(entry["queue_seconds"]) + sum(waits[1:])
+
+
+def _host_wait(records: Sequence[Mapping[str, Any]]) -> float:
+    """The seconds that the attempt waited for a free host (``host_admission``)."""
+    return sum(
+        float(check.get("seconds") or 0)
+        for record in records
+        for check in record.get("checks") or ()
+        if check.get("name") == HOST_ADMISSION_CHECK
+    )
+
+
+def _environment_only(records: Sequence[Mapping[str, Any]]) -> bool:
+    """True when the records fail and each red check is one of ``ENVIRONMENT_CHECKS``."""
+    if all(record["verdict"] == "pass" for record in records):
+        return False
+    reds = [
+        str(check.get("name"))
+        for record in records
+        for check in record.get("checks") or ()
+        if not check.get("ok") and not check.get("skipped")
+    ]
+    return bool(reds) and all(name in ENVIRONMENT_CHECKS for name in reds)
 
 
 def _verdict(
@@ -391,7 +423,7 @@ def build(
     #: ``(subject, unit)`` to the releases that an attempt of the subject names, at any
     #: stage: a subject has the same pins at each stage.
     named: dict[tuple[str, str], set[str]] = defaultdict(set)
-    attempts = cancelled = partial = no_record = 0
+    attempts = cancelled = partial = no_record = environment = 0
     no_record_failed: dict[str, int] = defaultdict(int)
     newest = oldest = ""
     for entry in entries:
@@ -416,6 +448,9 @@ def build(
             continue
         for stage, items in staged.items():
             records = [record for _, record in items]
+            if _environment_only(records):
+                environment += 1
+                continue
             ok = _verdict(entry, records)
             if ok is None:
                 partial += 1
@@ -435,7 +470,10 @@ def build(
                     **base,
                     ok=ok,
                     seconds=_worked([record for fresh, record in items if fresh]),
-                    queue=_waited(entry),
+                    queue=None
+                    if (waited := _waited(entry)) is None
+                    else waited
+                    + _host_wait([record for fresh, record in items if fresh]),
                 )
             )
             if not entry.get("records_complete", True):
@@ -524,6 +562,7 @@ def build(
         short=dict(sorted(short.items(), key=lambda item: LEDGER_ENVS.index(item[0]))),
         cancelled=cancelled,
         partial=partial,
+        environment=environment,
         no_record=no_record,
         no_record_failed=dict(sorted(no_record_failed.items())),
     )
@@ -554,6 +593,8 @@ def render(board: Board) -> list[str]:
         f"delivery board: ledger {board.tip[:7] or '-'}, {board.attempts} run attempts "
         f"in a window of {board.window_days} days, {state}",
         f"not counted: {board.cancelled} cancelled, {board.partial} runs of one phase, "
+        f"{board.environment} stopped by the environment "
+        f"({', '.join(sorted(ENVIRONMENT_CHECKS))}), "
         f"{board.no_record} with no stage record"
         + (f" (failed with none: {failed})" if failed else ""),
     ]
