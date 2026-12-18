@@ -187,15 +187,6 @@ SERVICES: tuple[Service, ...] = (
         ),
     ),
     Service(
-        "todo_v4_15/todo_v4_15/10.app",
-        "todo_v4_15",
-        "app",
-        ("todo_v4_15/todo_v4_15/10.app/env.manifest.json",),
-        store_only_keys=("S3_BUCKET",),
-        preview_source_env="staging",
-        preview_exclude_envs=("DATABASE_URL", "REDIS_URL"),
-    ),
-    Service(
         "todo_v4_16/todo_v4_16/10.app",
         "todo_v4_16",
         "app",

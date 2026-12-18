@@ -299,9 +299,22 @@ def run_signoz_roundtrip(nonce: str) -> ProbeResult:
 
 
 def _default_authentik_probe_host(deploy_env: str) -> str:
-    from common.deploy.instance_names import app_row, instance_names
+    """The public host of the oldest Canary row of ``harness/apps.yaml``.
 
-    return instance_names(app_row("todo_v4_15"), deploy_env).host
+    The oldest line runs wherever a newer one does, so its Authentik binding exists in
+    both environments. A retirement of a line moves the probe to the next one."""
+    from common.deploy.instance_names import instance_names, load_app_rows
+
+    rows = [row for row in load_app_rows() if row.release_line is not None]
+    if not rows:
+        raise ProbeConfigError("harness/apps.yaml holds no Canary row to probe")
+    oldest = min(
+        rows,
+        key=lambda row: tuple(
+            int(part) for part in str(row.release_line).removeprefix("v").split(".")
+        ),
+    )
+    return instance_names(oldest, deploy_env).host
 
 
 def run_authentik_binding_probe(

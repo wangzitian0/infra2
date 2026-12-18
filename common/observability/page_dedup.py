@@ -29,7 +29,11 @@ from common.core._sdk_wire import (
     StageRecord,
     canonical_json_bytes,
 )
-from common.core.constants import REPO_ROOT, parse_repos_yaml_release_tags
+from common.core.constants import (
+    NO_CANARY_SERVICE,
+    REPO_ROOT,
+    parse_repos_yaml_release_tags,
+)
 from common.observability import ops_report_readers as _ops_reports
 from common.observability.estate_scheduler_liveness import BOUND_CAP_ENV
 from common.observability.issue_trail import GitHubIssues, issue_trail_mode, scrub
@@ -1190,7 +1194,7 @@ def _legacy_public_ingress_service(repo_root: Path = REPO_ROOT) -> str:
             pass
 
     if not candidates:
-        return "todo_v4_15/app"
+        return NO_CANARY_SERVICE
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1]
 

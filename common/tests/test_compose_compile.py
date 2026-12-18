@@ -27,7 +27,7 @@ from common.deploy.config_hash import config_hash_from_items
 from common.deploy.instance_names import load_app_rows
 
 ROOT = Path(__file__).resolve().parents[2]
-TODO = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
+TODO = "todo_v4_16/todo_v4_16/10.app/compose.yaml"
 # The stacks on x-infra2. A platform migration adds its file here and proves its
 # equivalence. Each stack of each App row is on x-infra2: an own store, then each service.
 X_INFRA2_FILES = {
@@ -410,7 +410,7 @@ def test_the_dokploy_client_sends_raw_source_and_compose_file() -> None:
 
 
 def _todo_source() -> str:
-    """The real todo_v4_15 compose: an x-infra2 source."""
+    """The real todo_v4_16 compose: an x-infra2 source."""
     return (ROOT / TODO).read_text(encoding="utf-8")
 
 
@@ -493,7 +493,7 @@ def test_the_compiled_sidecar_forwards_each_env_that_the_template_reads() -> Non
     reads = set(re.findall(r'env "([A-Z_]+)"', template))
     assert reads == {"ENVIRONMENT", "ENV_SUFFIX"}
     sidecar = yaml.safe_load(_todo_compiled())["services"]["vault-agent"]
-    assert sidecar["container_name"] == "todo_v4_15-app-vault-agent${ENV_SUFFIX}"
+    assert sidecar["container_name"] == "todo_v4_16-app-vault-agent${ENV_SUFFIX}"
     env = sidecar["environment"]
     assert {name: env.get(name) for name in ("ENVIRONMENT", "ENV_SUFFIX")} == {
         "ENVIRONMENT": "${ENV}",
@@ -760,10 +760,10 @@ def test_x_routes_preview_false_and_x_preview_redis_url() -> None:
     src = """
 x-infra2:
   vault:
-    name: todo_v4_15-app
+    name: todo_v4_16-app
   preview:
-    db_container: todo_v4_15-preview-db${ENV_SUFFIX}
-    redis_container: todo_v4_15-preview-redis${ENV_SUFFIX}
+    db_container: todo_v4_16-preview-db${ENV_SUFFIX}
+    redis_container: todo_v4_16-preview-redis${ENV_SUFFIX}
 services:
   app:
     image: ghcr.io/wangzitian0/infra2-canary-todo:${IMAGE_TAG}
@@ -773,44 +773,44 @@ services:
       database_url: postgresql
       redis_url: true
     x-routes:
-      service: todo-v4-15-app
+      service: todo-v4-16-app
       port: 8000
       routes:
-        - name: todo-v4-15-public
-          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && Path(`/api/health`)
+        - name: todo-v4-16-public
+          rule: Host(`todo-v4-16${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && Path(`/api/health`)
           priority: 100
           tls: true
-        - name: todo-v4-15-app
-          rule: Host(`todo-v4-15${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+        - name: todo-v4-16-app
+          rule: Host(`todo-v4-16${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
           priority: 10
           tls: true
-          sso: todo-v4-15-auth
+          sso: todo-v4-16-auth
           preview: false
 """
     deploy_doc = yaml.safe_load(
         compile_stack(
-            src, vault_template="secret/data/todo_v4_15/{{env}}/app", mode="deploy"
+            src, vault_template="secret/data/todo_v4_16/{{env}}/app", mode="deploy"
         )
     )
     deploy_labels = "\n".join(deploy_doc["services"]["app"]["labels"])
-    assert "todo-v4-15-public" in deploy_labels
-    assert "todo-v4-15-app" in deploy_labels
+    assert "todo-v4-16-public" in deploy_labels
+    assert "todo-v4-16-app" in deploy_labels
     assert "forwardauth" in deploy_labels
     assert "redis" not in deploy_doc["services"]
 
     preview_doc = yaml.safe_load(
         compile_stack(
-            src, vault_template="secret/data/todo_v4_15/{{env}}/app", mode="preview"
+            src, vault_template="secret/data/todo_v4_16/{{env}}/app", mode="preview"
         )
     )
     preview_labels = "\n".join(preview_doc["services"]["app"]["labels"])
-    assert "todo-v4-15-public" in preview_labels
-    assert "todo-v4-15-app${ENV_DOMAIN_SUFFIX}.rule" not in preview_labels
+    assert "todo-v4-16-public" in preview_labels
+    assert "todo-v4-16-app${ENV_DOMAIN_SUFFIX}.rule" not in preview_labels
     assert "forwardauth" not in preview_labels
     assert preview_doc["services"]["redis"]["image"] == "redis:7-alpine"
     assert (
         preview_doc["services"]["redis"]["container_name"]
-        == "todo_v4_15-preview-redis${ENV_SUFFIX}"
+        == "todo_v4_16-preview-redis${ENV_SUFFIX}"
     )
     assert preview_doc["services"]["redis"]["command"] == [
         "redis-server",
@@ -829,7 +829,7 @@ services:
     }
     entrypoint_str = " ".join(preview_doc["services"]["app"]["entrypoint"])
     assert (
-        'export REDIS_URL="redis://:ephemeral@todo_v4_15-preview-redis${ENV_SUFFIX}:6379/0"'
+        'export REDIS_URL="redis://:ephemeral@todo_v4_16-preview-redis${ENV_SUFFIX}:6379/0"'
         in entrypoint_str
     )
 
@@ -840,7 +840,7 @@ services:
     with pytest.raises(ComposeSourceError, match="no route left for mode 'preview'"):
         compile_stack(
             all_hidden,
-            vault_template="secret/data/todo_v4_15/{{env}}/app",
+            vault_template="secret/data/todo_v4_16/{{env}}/app",
             mode="preview",
         )
 

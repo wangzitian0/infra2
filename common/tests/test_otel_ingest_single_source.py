@@ -42,8 +42,6 @@ _LEGACY_CORS_ORIGINS = [
     "https://truealpha.club",
     "https://truealpha-staging.truealpha.club",
     "https://truealpha-branch-main.truealpha.club",
-    "https://todo-v4-15-staging.zitian.party",
-    "https://todo-v4-15.zitian.party",
     "https://todo-v4-16-staging.zitian.party",
     "https://todo-v4-16.zitian.party",
     "https://todo-v4-17-staging.zitian.party",

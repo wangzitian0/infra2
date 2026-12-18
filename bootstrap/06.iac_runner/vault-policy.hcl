@@ -49,11 +49,6 @@ path "secret/data/truealpha/{{env}}/*" {
   capabilities = ["create", "read", "update", "patch", "list"]
 }
 
-# Canary Todo v4.15 secrets for syncing app services.
-path "secret/data/todo_v4_15/{{env}}/*" {
-  capabilities = ["create", "read", "update", "patch", "list"]
-}
-
 # Canary Todo v4.16 secrets for syncing app services.
 path "secret/data/todo_v4_16/{{env}}/*" {
   capabilities = ["create", "read", "update", "patch", "list"]
@@ -74,9 +69,6 @@ path "secret/metadata/finance_report/{{env}}/*" {
   capabilities = ["read", "list"]
 }
 path "secret/metadata/truealpha/{{env}}/*" {
-  capabilities = ["read", "list"]
-}
-path "secret/metadata/todo_v4_15/{{env}}/*" {
   capabilities = ["read", "list"]
 }
 path "secret/metadata/todo_v4_16/{{env}}/*" {

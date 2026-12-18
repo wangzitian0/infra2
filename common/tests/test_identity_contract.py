@@ -214,24 +214,30 @@ def test_guard_covers_both_classes_and_each_service_of_the_app_table() -> None:
     assert set(services) == {"platform/alerting"} | APP_TABLE_SERVICES
 
 
-def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> dict:
+def _mutated(
+    meta: reg.ServiceMeta, compose_service: str | tuple[str, ...], value: str | None
+) -> dict:
+    """The compose of ``meta`` with ``value`` (``None`` drops the key) in each named service."""
     services = copy.deepcopy(compose_of(meta))
-    environment = raw_environment(services[compose_service])
-    if value is None:
-        del environment[ENV_KEY]
-    else:
-        environment[ENV_KEY] = value
-    services[compose_service]["environment"] = environment
+    names = (compose_service,) if isinstance(compose_service, str) else compose_service
+    for name in names:
+        environment = raw_environment(services[name])
+        if value is None:
+            del environment[ENV_KEY]
+        else:
+            environment[ENV_KEY] = value
+        services[name]["environment"] = environment
     return services
 
 
 @pytest.mark.parametrize(
     ("service_id", "compose_service", "mutant"),
     [
-        ("todo_v4_15/app", "app", "unknown"),
-        ("todo_v4_15/app", "app", None),
-        ("todo_v4_15/app", "app", "${INFRA_IAC_REF:-unknown}"),
-        ("todo_v4_15/app", "app", "${INFRA_IAC_REF}"),
+        ("todo_v4_16/app", "app", "unknown"),
+        # Both containers of a todo drop the key: one setter left is no violation.
+        ("todo_v4_16/app", ("app", "worker"), None),
+        ("todo_v4_16/app", "app", "${INFRA_IAC_REF:-unknown}"),
+        ("todo_v4_16/app", "app", "${INFRA_IAC_REF}"),
         ("platform/alerting", "feishu-alert-bridge", "unknown"),
         ("platform/alerting", "feishu-alert-bridge", None),
         ("platform/alerting", "feishu-alert-bridge", "${GIT_COMMIT_SHA:-unknown}"),
@@ -245,7 +251,7 @@ def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> 
     ids=lambda value: str(value).replace("/", "_"),
 )
 def test_guard_rejects_a_seeded_wrong_compose_value(
-    service_id: str, compose_service: str, mutant: str | None
+    service_id: str, compose_service: str | tuple[str, ...], mutant: str | None
 ) -> None:
     """RED proof: a compose file with the wrong value gives at least one violation."""
     meta = telemetry_services()[service_id]

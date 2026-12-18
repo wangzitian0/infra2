@@ -616,7 +616,7 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
             assert "svcs = tuple(s for s in SERVICES" in cmd
             payload = {
                 "ok": True,
-                "stores": [{"service": "todo_v4_15/app", "env": "staging", "ok": True}],
+                "stores": [{"service": "todo_v4_16/app", "env": "staging", "ok": True}],
                 "capacity": None,
                 "rendered": "stg ok",
             }
@@ -649,7 +649,7 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
     assert report["ok"] is False
     assert [(r["service"], r["env"]) for r in report["stores"]] == [
         ("platform/redis", "production"),
-        ("todo_v4_15/app", "staging"),
+        ("todo_v4_16/app", "staging"),
     ]
     assert "- platform/redis production: missing=['REDIS_PASSWORD']" in (
         secrets_reconcile_check.page_worthy_summary(report)
