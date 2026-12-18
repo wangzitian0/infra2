@@ -2548,6 +2548,19 @@ def test_read_preview_ancestor_record_reads_only_the_record_of_the_commit() -> N
     assert passed.exit_code == stage_records.EXIT_PASS
     assert passed.record is not None and passed.record["subject"] == f"sha:{s_sha}"
 
+    # 4b. The own record of S lies outside the listing that the caller holds (a cache that
+    # names only T1): the record is read by name, and T1 does not decide for S.
+    stale = [
+        a
+        for a in gh.artifacts
+        if a["name"] == f"stage-preview.runtime-post-sha-{t2_sha}"
+    ]
+    assert stale, "the failed record of T2 is in the listing"
+    by_name_only = read(s_sha, list(stale))
+    assert by_name_only.exit_code == stage_records.EXIT_PASS
+    assert by_name_only.record is not None
+    assert by_name_only.record["subject"] == f"sha:{s_sha}"
+
     # 5. Off-main commit (diverged) is refused without touching artifacts
     app_compare_status = "diverged"
     off_main = stage_records.read_preview_ancestor_record(

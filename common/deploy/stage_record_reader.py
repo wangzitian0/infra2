@@ -531,7 +531,8 @@ def read_preview_ancestor_record(
 
     The record of another commit says nothing about ``target_sha``: a release ships the image of
     its own commit, and a later commit can break or repair what that image does. With no record of
-    its own the commit has no verdict yet, and ``preview_train.candidates`` takes it next."""
+    its own the commit has no verdict yet. ``preview_train.plan`` takes the newest release commit
+    for a check; an older release gets one by a dispatch of ``deploy.yml`` with ``check``."""
     label = f"{env} sha:{target_sha} {phase}"
     skipped: list[str] = []
     try:

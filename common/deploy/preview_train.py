@@ -15,8 +15,10 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
 tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
 commit and the tip ride the check of the tip. A release commit rides no other check: ``plan``
-takes the newest ``vX.Y.Z`` commit with no record first, also when a newer commit has one,
-because a release pin is judged by the record of its own commit. Of the Apps, it takes the App that waits
+takes the newest ``vX.Y.Z`` commit first when no check of it left a record or a start marker,
+also when a newer commit has a record, because a release pin is judged by the record of its own
+commit. An older release, or one outside the window of ``WINDOW`` commits or the 30 listed tags,
+gets no check from ``plan``: dispatch ``deploy.yml`` with ``check`` for it. Of the Apps, it takes the App that waits
 longest: since its oldest commit after its newest checked commit. It skips a commit while its
 App CI runs, because its image can be missing. Each check uploads a start marker before its
 checkout. A
@@ -72,7 +74,8 @@ class Candidate:
     repository: str
     sha: str
     committed_at: datetime
-    #: The commit time of the oldest commit after the newest checked commit of the App.
+    #: The commit time of the oldest commit after the newest checked commit of the App; of the
+    #: release commit itself when ``plan`` takes a release behind a checked commit.
     waiting_since: datetime
 
 
@@ -185,13 +188,18 @@ def candidates(
     recorded: Callable[[str], bool],
     *,
     release_shas: Mapping[str, Collection[str]] | None = None,
+    attempted: Callable[[str], bool] | None = None,
 ) -> list[Candidate]:
     """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
     ``commits``: service -> (repository, its main commits, newest first). ``recorded`` is
     asked from the newest commit down and stops at the first ``True``. The newest release
     commit is asked too when it is older than that commit: a release is judged by its own
-    record (``stage_record_reader.read_preview_ancestor_record``), so it rides no other check."""
+    record (``stage_record_reader.read_preview_ancestor_record``), so it rides no other check.
+    ``attempted`` answers for that release only, and exactly: ``True`` when a check of the
+    commit left a record or a start marker, wherever it lies in the artifact listing. A release
+    that was attempted once is not taken again before a newer commit, so a check that writes
+    no record cannot hold the tip of its App. Without ``attempted``, ``recorded`` answers."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
@@ -208,7 +216,7 @@ def candidates(
             if (
                 release is not None
                 and release is not rows[last]
-                and not recorded(str(release["sha"]))
+                and not (attempted or recorded)(str(release["sha"]))
             ):
                 picked_row = oldest = release
         if picked_row is None and pending:
@@ -343,8 +351,20 @@ def plan(
         service: _release_tag_shas(repository, token, opener)
         for service, (repository, _) in commits.items()
     }
+
+    def _attempted(sha: str) -> bool:
+        """Exact reads by name: the listing above stops at the first pages that cover the tips."""
+        return bool(
+            _recorded(sha)
+            or has_record(repo, sha, token, opener)
+            or f"{START_PREFIX}{sha}" in by_name
+            or started_at(repo, sha, token, opener) is not None
+        )
+
     reasons = []
-    for candidate in candidates(commits, _recorded, release_shas=release_shas):
+    for candidate in candidates(
+        commits, _recorded, release_shas=release_shas, attempted=_attempted
+    ):
         start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
         started = (
             _when(str(start_rows[0]["created_at"]))
