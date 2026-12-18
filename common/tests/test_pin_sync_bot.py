@@ -802,9 +802,11 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert "### Also moves this repository's own SDK lock" in body
     assert f"- `infra2-sdk`: `{locked_ver}` -> `4.100.0`" in body
     assert "`review_required` (exit 3)" in body
+    assert "- Wave 0 of the train also rebuilds `bootstrap/iac-runner`" in body
     # The services are those that explain_fanout selects for the committed files
-    # (lock files, repos.yaml and the App manifest copy), minus bootstrap/*, which the
-    # train ignores. The list is exact: no missing and no made-up service.
+    # (lock files, repos.yaml and the App manifest copy), minus bootstrap/*, which
+    # build_plan skips (the runner has its own Wave 0 line). The list is exact: no
+    # missing and no made-up service.
     selected = explain_fanout(
         ["pyproject.toml", "uv.lock", "harness/repos.yaml", _CANARY_COPY],
         manifest=load_dependency_manifest(tmp_path / MANIFEST_PATH),
@@ -835,19 +837,31 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     ]
 
 
-def test_sdk_lock_section_names_review_only_with_pyproject_and_none_when_empty(
+def test_sdk_lock_section_names_each_effect_only_when_its_file_is_in_the_commit(
     tmp_path: Path,
 ) -> None:
-    """The review line needs pyproject.toml in the commit; an empty selection says none."""
+    """Review line needs pyproject.toml, runner line needs uv.lock; empty selection says none."""
     old, new = "4.99.0", "4.100.0"
     both = pin_sync_bot._sdk_lock_section(
         tmp_path, old, new, ["pyproject.toml", "uv.lock"]
     )
+    assert both[0].endswith("(`pyproject.toml`, `uv.lock`)")
     assert f"- `infra2-sdk`: `{old}` -> `{new}`" in both
     assert any("`review_required` (exit 3)" in line for line in both)
-    assert both[-1] == "  - none"
+    assert "  - none" in both
+    assert both[-1].startswith(
+        "- Wave 0 of the train also rebuilds `bootstrap/iac-runner`"
+    )
     lock_only = pin_sync_bot._sdk_lock_section(tmp_path, old, new, ["uv.lock"])
+    assert lock_only[0].endswith("(`uv.lock`)")
     assert not any("review_required" in line for line in lock_only)
+    assert any("Wave 0" in line for line in lock_only)
+    pyproject_only = pin_sync_bot._sdk_lock_section(
+        tmp_path, old, new, ["pyproject.toml"]
+    )
+    assert pyproject_only[0].endswith("(`pyproject.toml`)")
+    assert any("review_required" in line for line in pyproject_only)
+    assert not any("Wave 0" in line for line in pyproject_only)
 
 
 def test_sync_app_releases_decouples_canary_patch_from_uv_lock(

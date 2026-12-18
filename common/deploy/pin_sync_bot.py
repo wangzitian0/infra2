@@ -234,8 +234,9 @@ def _sdk_lock_section(
 
     A reviewer reads the title and this section, not the diff: the SDK move can make
     the merge gate ask for a review and selects services the App pins do not name.
-    The train plan ignores every ``bootstrap/*`` service (``build_plan``), so the list
-    leaves them out: naming one would claim a redeploy that never happens.
+    ``build_plan`` skips every ``bootstrap/*`` service, so the service list leaves them
+    out. The runner is rebuilt by Wave 0 of ``reconcile-iac-inputs.yml`` instead: its
+    input hash reads the SDK requirement of ``uv.lock``, so that line has its own bullet.
     """
     selected = {
         svc: why
@@ -246,8 +247,11 @@ def _sdk_lock_section(
         ).selected.items()
         if not svc.startswith("bootstrap/")
     }
+    lock_files = ", ".join(
+        f"`{name}`" for name in ("pyproject.toml", "uv.lock") if name in changed_files
+    )
     lines = [
-        "### Also moves this repository's own SDK lock (`pyproject.toml`, `uv.lock`)",
+        f"### Also moves this repository's own SDK lock ({lock_files})",
         f"- `infra2-sdk`: `{old_sdk}` -> `{new_sdk}`",
     ]
     if "pyproject.toml" in changed_files:
@@ -257,12 +261,19 @@ def _sdk_lock_section(
             "independent review of the head SHA is recorded on this pull request."
         )
     lines.append(
-        "- Next train redeploys (`explain_fanout` of the files of this pull request; "
-        "`bootstrap/*` is left out, the train ignores it):"
+        "- Next train redeploys these services (`explain_fanout` of the files of this "
+        "pull request, `bootstrap/*` left out):"
     )
     lines.extend(f"  - `{svc}`: {why}" for svc, why in sorted(selected.items()))
     if not selected:
         lines.append("  - none")
+    if "uv.lock" in changed_files:
+        lines.append(
+            "- Wave 0 of the train also rebuilds `bootstrap/iac-runner` when its input "
+            "hash differs from the live runner's. The `infra2-sdk` requirement of "
+            "`uv.lock` is part of that hash. The Staging runner is rebuilt in the next "
+            "Staging train, the production runner when the train runs with `promote_prod`."
+        )
     return lines
 
 
