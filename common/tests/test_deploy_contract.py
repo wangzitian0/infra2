@@ -341,7 +341,7 @@ def test_preview_capability_is_the_config_registry():
     )
 
     assert "supports_preview" not in {f.name for f in dataclasses.fields(ServiceSpec)}
-    assert "todo_v4_15/app" in _PREVIEW_SERVICE_CONFIGS
+    assert "todo_v4_16/app" in _PREVIEW_SERVICE_CONFIGS
     for key in _PREVIEW_SERVICE_CONFIGS:
         assert preview_service_config(key) is _PREVIEW_SERVICE_CONFIGS[key]
         service_spec(key)  # every registered unit is a known service

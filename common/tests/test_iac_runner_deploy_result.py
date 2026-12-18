@@ -2737,7 +2737,7 @@ def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
         "mode": "fixed",
         "action": "up",
         "env": "staging",
-        "service": "todo_v4_15/app",
+        "service": "todo_v4_16/app",
         "timeout": 3300,
     }
     res = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")

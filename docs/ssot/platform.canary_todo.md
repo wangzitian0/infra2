@@ -12,7 +12,7 @@
 | Startup environment check | `validate_startup_environment()` in infra2-sdk `canary/todo/app.py`; it calls `infra2_sdk.config.assert_env` |
 | Deployer: probes, signals, secrets, telemetry identity, Postgres roles | `<id>/<id>/10.app/deploy.py` of each Canary row (`AppDeployer`) |
 | Containers, routes and capabilities | `<id>/<id>/10.app/compose.yaml` of each Canary row (`x-capabilities` incl. `s3: {public: true}`) |
-| Pre-deploy schema gate | `common/deploy/schema_gate.py` reads `schema_check` from infra2-sdk `canary/todo/runtime-hooks.manifest.json` at the deployed source SHA. A release without it uses the `_SCHEMA_CHECK_SPECS` fallback of that file; a service with no key there gets no fallback |
+| Pre-deploy schema gate | `common/deploy/schema_gate.py` reads `schema_check` from infra2-sdk `canary/todo/runtime-hooks.manifest.json` at the deployed source SHA. A release without it is not gated |
 | Runtime verification hooks | infra2-sdk `canary/todo/runtime-hooks.manifest.json` (`app_hooks_manifest_path` in `common/deploy/app_contract.py`) |
 | Reality check and promotion guard | `tools/canary_verify.py` (`--help`), `common/observability/canary_verify.py`, `common/deploy/promotion_guard.py` |
 | Alert and dashboard | `<id>/<id>/observability/alert_rules.json` and `<id>/<id>/observability/dashboard.json` of each Canary row |

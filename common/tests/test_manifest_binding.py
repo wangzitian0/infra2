@@ -696,7 +696,7 @@ def test_the_release_check_reads_the_compose_contract_through_the_binding() -> N
 
 def test_convention_defaults_shrink_todo_binding_to_custom_and_overrides() -> None:
     """#2306: standard shared_env and shared stores derive by convention, keeping only custom keys."""
-    todo = next(s for s in PROJECTED if s.id == "todo_v4_15/app")
+    todo = next(s for s in PROJECTED if s.id == "todo_v4_16/app")
     raw_copy = _copy(todo)
     manifest = EnvironmentManifest.from_dict(raw_copy)
     minimal = minimal_binding(todo.id, binding_of(manifest), manifest=raw_copy)

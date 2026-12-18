@@ -1,4 +1,4 @@
-"""Canary depth for todo_v4_15/app (#991, #2239): the deploy-declaration side.
+"""Canary depth for todo_v4_16/app (#991, #2239): the deploy-declaration side.
 
 The app side of these checks lives in infra2-sdk canary/todo/tests/test_canary_depth.py (#247).
 """
@@ -32,11 +32,11 @@ def _no_ambient_telemetry_env(monkeypatch):
 
 
 def test_todo_declares_a_probe_on_the_internal_canary_status() -> None:
-    app_attrs = reg.service_attrs()["todo_v4_15/app"]
+    app_attrs = reg.service_attrs()["todo_v4_16/app"]
     assert not any(e.check_id == "probes" for e in app_attrs.exemptions)
     app_by_name = {probe.name: probe for probe in app_attrs.probes}
-    assert set(app_by_name) == {"todo-v4-15-app-http"}
-    probe = app_by_name["todo-v4-15-app-http"]
+    assert set(app_by_name) == {"todo-v4-16-app-http"}
+    probe = app_by_name["todo-v4-16-app-http"]
     assert probe.kind == "http"
     assert probe.expected == "200"
     assert probe.severity == "error"
@@ -48,13 +48,13 @@ def test_probe_renders_into_the_probe_runner_specs() -> None:
     lines = [
         line
         for line in render_probe_spec_text().splitlines()
-        if line.startswith("todo-v4-15-app-http|")
+        if line.startswith("todo-v4-16-app-http|")
     ]
     assert lines == [
-        "todo-v4-15-app-http|http|http://todo_v4_15-app${ENV_SUFFIX}:8000/api/canary/status"
-        "|200|error|15||todo_v4_15/app",
+        "todo-v4-16-app-http|http|http://todo_v4_16-app${ENV_SUFFIX}:8000/api/canary/status"
+        "|200|error|15||todo_v4_16/app",
     ]
-    assert "todo-v4-15-app-http|" in render_probe_spec_text(env="production")
+    assert "todo-v4-16-app-http|" in render_probe_spec_text(env="production")
 
 
 def test_todo_signal_is_a_debounced_minute_alert() -> None:
@@ -63,11 +63,11 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
     entries = [
         entry
         for entry in render_internal_signal_entries()
-        if entry["signal"] == "todo-v4-15-app-http"
+        if entry["signal"] == "todo-v4-16-app-http"
     ]
     assert {(e["environment"], e["signal"]) for e in entries} == {
-        ("production", "todo-v4-15-app-http"),
-        ("staging", "todo-v4-15-app-http"),
+        ("production", "todo-v4-16-app-http"),
+        ("staging", "todo-v4-16-app-http"),
     }
     for entry in entries:
         assert entry["severity"] == "error"
@@ -78,7 +78,7 @@ def test_todo_signal_is_a_debounced_minute_alert() -> None:
 
 def test_public_router_does_not_name_the_canary_status() -> None:
     """A second guard on the label itself: the public rule must not mention the path."""
-    services = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")
+    services = compose_services(ROOT / "todo_v4_16/todo_v4_16/10.app/compose.yaml")
     labels = services["app"]["labels"]
     public_rules = [
         label
@@ -105,13 +105,13 @@ SERVED_PATHS = {
 
 
 def test_probe_target_matches_the_compose_container_port_and_app_route() -> None:
-    v15_services = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")
+    v16_services = compose_services(ROOT / "todo_v4_16/todo_v4_16/10.app/compose.yaml")
     by_name = {
-        probe.name: probe for probe in reg.service_attrs()["todo_v4_15/app"].probes
+        probe.name: probe for probe in reg.service_attrs()["todo_v4_16/app"].probes
     }
-    probe = by_name["todo-v4-15-app-http"]
+    probe = by_name["todo-v4-16-app-http"]
     target = urlsplit(probe.target.replace("${ENV_SUFFIX}", "-staging"))
-    service = v15_services["app"]
+    service = v16_services["app"]
     assert target.scheme == "http", "the probe stays on the Docker network"
     assert target.hostname == service["container_name"].replace(
         "${ENV_SUFFIX}", "-staging"
@@ -124,11 +124,12 @@ def test_probe_target_matches_the_compose_container_port_and_app_route() -> None
 @pytest.mark.parametrize(
     ("file", "name"),
     [
-        ("todo_v4_15/todo_v4_15/10.app/compose.yaml", "app"),
+        ("todo_v4_16/todo_v4_16/10.app/compose.yaml", "app"),
+        ("todo_v4_17/todo_v4_17/10.app/compose.yaml", "app"),
     ],
 )
-def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
-    """#2181: the 4.15 line of the SDK has no default provider and no default model."""
+def test_a_canary_service_names_its_llm_provider_and_model(file, name) -> None:
+    """#2181: a Canary line of the SDK has no default provider and no default model."""
     env = compose_services(ROOT / file)[name]["environment"]
     assert resolve(env["LLM_PROVIDER"], {}) == "zai"
     assert resolve(env["LLM_SMALL_MODEL"], {}) == "glm-5.3-flash"
@@ -140,7 +141,7 @@ def test_a_4_15_service_names_its_llm_provider_and_model(file, name) -> None:
 def test_only_the_health_path_is_served_without_sso(domain_suffix, env_suffix) -> None:
     """Resolve the real routing decision for every path the app serves (Traefik rule
     language and priority order, not substring checks)."""
-    service = compose_services(ROOT / "todo_v4_15/todo_v4_15/10.app/compose.yaml")[
+    service = compose_services(ROOT / "todo_v4_16/todo_v4_16/10.app/compose.yaml")[
         "app"
     ]
     issued = {
@@ -150,7 +151,7 @@ def test_only_the_health_path_is_served_without_sso(domain_suffix, env_suffix) -
     }
     labels = [resolve(label, issued) for label in service["labels"]]
     routers = routers_from_labels(labels)
-    host = f"todo-v4-15{domain_suffix}.zitian.party"
+    host = f"todo-v4-16{domain_suffix}.zitian.party"
 
     forward_auth = {
         label.split("=", 1)[0].split(".")[3]
@@ -205,22 +206,22 @@ def test_the_probe_runner_sees_the_gap_in_its_observed_text() -> None:
     assert '"ok":false' in result.observed
 
 
-def test_todo_v4_15_app_compose_env_overrides_preview_uses_staging_bucket() -> None:
+def test_todo_v4_16_app_compose_env_overrides_preview_uses_staging_bucket() -> None:
     """PR #2293: Preview envs share the staging bucket and Staging Authentik endpoint."""
     deploy_mod = _load(
-        "todo_v4_15_app_deploy",
-        ROOT / "todo_v4_15/todo_v4_15/10.app/deploy.py",
+        "todo_v4_16_app_deploy",
+        ROOT / "todo_v4_16/todo_v4_16/10.app/deploy.py",
     )
     deployer = deploy_mod.AppDeployer()
     assert deployer.compose_env_overrides(
         env="branch-main", domain="zitian.party", env_suffix="-branch-main"
     ) == {
-        "S3_BUCKET": "todo-v4-15-staging",
+        "S3_BUCKET": "todo-v4-16-staging",
         "AUTHENTIK_ENDPOINT": "http://platform-authentik-server-staging:9000/-/health/live/",
     }
     assert deployer.compose_env_overrides(
         env="staging", domain="zitian.party", env_suffix="-staging"
-    ) == {"S3_BUCKET": "todo-v4-15-staging"}
+    ) == {"S3_BUCKET": "todo-v4-16-staging"}
     assert deployer.compose_env_overrides(
         env="production", domain="zitian.party", env_suffix=""
-    ) == {"S3_BUCKET": "todo-v4-15"}
+    ) == {"S3_BUCKET": "todo-v4-16"}

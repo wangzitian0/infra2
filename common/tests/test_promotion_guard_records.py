@@ -31,7 +31,7 @@ CI = ".github/workflows/infra-ci.yml"
 TAG = "v3.1.23"
 #: The Canary tags that the tests below name. The `repo` fixture copies the App table,
 #: so each other Canary row gets a tag from `canary_release_tags`.
-CANARY_PINS = {"todo_v4_15/app": "v4.15.13", "todo_v4_16/app": "v4.16.1"}
+CANARY_PINS = {"todo_v4_16/app": "v4.16.13", "todo_v4_17/app": "v4.17.1"}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -191,7 +191,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     red = _record(subject=f"tag:{TAG}", run=1)
     red["checks"] = [
         {
-            "name": "todo_v4_15/app:staging_gate",
+            "name": "todo_v4_16/app:staging_gate",
             "ok": True,
             "detail": "",
             "seconds": 1.0,
@@ -214,7 +214,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     with pytest.raises(SystemExit) as refused:
         _pre(world)
     assert "failed check truealpha/app:staging_gate" in str(refused.value)
-    assert "todo_v4_15/app" not in str(refused.value)
+    assert "todo_v4_16/app" not in str(refused.value)
 
 
 def test_pre_refuses_the_staging_post_record_of_another_tag(world) -> None:
@@ -508,18 +508,18 @@ def test_required_staging_gates_includes_canary_todo_on_platform_and_shared_chan
         "common/observability/canary_verify.py",
         "uv.lock",
     ):
-        assert "todo_v4_15/app" in reconcile.build_plan([changed]).selected, changed
+        assert "todo_v4_16/app" in reconcile.build_plan([changed]).selected, changed
         plan = reconcile.build_plan([changed], after="v3.2.14", app_release_tags={})
         assert plan.canary_version_ref == "v3.2.14", changed
         # One gate of each Canary line of the staged release, not of the checkout (#2239).
         staged = dataclasses.replace(plan, canary_version_ref="v1.0.0")
         assert guard.required_staging_gates(staged, lines_repo) == {
-            "todo_v4_14/app:staging_gate#4.14.4": "v4.14.4"
+            "todo_v4_16/app:staging_gate#4.16.4": "v4.16.4"
         }, changed
         head = dataclasses.replace(plan, canary_version_ref="HEAD")
         assert guard.required_staging_gates(head, lines_repo) == {
-            "todo_v4_15/app:staging_gate#4.15.6": "v4.15.6",
-            "todo_v4_14/app:staging_gate#4.14.4": "v4.14.4",
+            "todo_v4_17/app:staging_gate#4.17.6": "v4.17.6",
+            "todo_v4_16/app:staging_gate#4.16.4": "v4.16.4",
         }, changed
     with pytest.raises(ValueError, match="cannot read v9.9.9"):
         guard.required_staging_gates(
@@ -532,12 +532,22 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
 ) -> None:
     """Phase 3: live Prod /api/health failure and unverified/revoked uv.lock SDK refuse."""
     served = two_line_repo(tmp_path)
+    # A repo with no Deployer reads `not_yet_in_production` from the registry, where the
+    # real todo_v4_17 is staging-only. The line 4.17 of this fixture runs in production.
+    deploy_py = served / "todo_v4_17" / "todo_v4_17" / "10.app" / "deploy.py"
+    deploy_py.parent.mkdir(parents=True)
+    deploy_py.write_text(
+        "class AppDeployer(Deployer):\n    not_yet_in_production = False\n",
+        encoding="utf-8",
+    )
+    _git(served, "add", ".")
+    _git(served, "commit", "-q", "-m", "line 4.17 runs in production")
     probed: list[str] = []
     healthy = {"status": "healthy", "ok": True, "canary": {"ok": True}}
     ok_reply = (200, json.dumps(healthy))
     for ref, hosts in (
-        ("v1.0.0", ["todo-v4-14.zitian.party"]),
-        ("HEAD", ["todo-v4-15.zitian.party", "todo-v4-14.zitian.party"]),
+        ("v1.0.0", ["todo-v4-16.zitian.party"]),
+        ("HEAD", ["todo-v4-17.zitian.party", "todo-v4-16.zitian.party"]),
     ):
         probed.clear()
         guard.check_prod_canary_health(
@@ -1015,12 +1025,12 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
             sdk_resolver=lambda _svc, _tag: "4.16.2",
         )
 
-    # Allowed case: App locking 4.15.x passes because 4.15 is not in ungraduated lines.
+    # Allowed case: App locking 4.17.x passes because 4.17 is not in ungraduated lines.
     guard.assert_promoted_apps_canary_in_production(
         "v4.10.28",
         repo,
         required={"finance_report/app": "v0.3.40"},
-        sdk_resolver=lambda _svc, _tag: "4.15.16",
+        sdk_resolver=lambda _svc, _tag: "4.17.16",
     )
 
     # Graduation case: flipping not_yet_in_production = False in candidate ref unblocks 4.16.x.
@@ -1066,7 +1076,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         return rec
 
     # Staging record for v3.1.24 has only hash_skip for changed finance_report@v0.2.62
-    # and hash_skip for unchanged todo_v4_15@v4.15.13 + real gate for todo_v4_16@v4.16.1.
+    # and hash_skip for unchanged todo_v4_16@v4.16.13 + real gate for todo_v4_17@v4.17.1.
     gh.add(
         _staging_record(
             "v3.1.24",
@@ -1078,15 +1088,15 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
                     "seconds": 0.0,
                 },
                 {
-                    "name": "todo_v4_15/app:hash_skip",
+                    "name": "todo_v4_16/app:hash_skip",
                     "ok": True,
-                    "detail": "[v4.15.13] skipped",
+                    "detail": "[v4.16.13] skipped",
                     "seconds": 0.0,
                 },
                 {
-                    "name": "todo_v4_16/app:staging_gate#4.16.1",
+                    "name": "todo_v4_17/app:staging_gate#4.17.1",
                     "ok": True,
-                    "detail": "[v4.16.1] ok",
+                    "detail": "[v4.17.1] ok",
                     "seconds": 1.0,
                 },
             ],
@@ -1104,8 +1114,8 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
     required = {
         "finance_report/app": "v0.2.62",
-        "todo_v4_15/app:staging_gate#4.15.13": "v4.15.13",
-        "todo_v4_16/app:staging_gate#4.16.1": "v4.16.1",
+        "todo_v4_16/app:staging_gate#4.16.13": "v4.16.13",
+        "todo_v4_17/app:staging_gate#4.17.1": "v4.17.1",
     }
 
     # Changed finance_report@v0.2.62 with hash_skip only -> refused!
@@ -1135,7 +1145,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         )
 
     # Once a real staging_gate for changed finance_report@v0.2.62 exists in window,
-    # unchanged Canary line todo_v4_15/app:hash_skip is still accepted.
+    # unchanged Canary line todo_v4_16/app:hash_skip is still accepted.
     gh.add(
         _staging_record(
             "v3.1.23",

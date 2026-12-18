@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Canary Todo Multi-Pillar Touch Reality Physical Verification Tool.
 
-Verifies the physical execution state of Canary Todo (todo_v4_15/app) across:
+Verifies the physical execution state of the Canary Todo Apps across:
   1. SDK Version & Endpoints: /api/health sdk_version and /api/canary/status
   2. Telemetry (Tracking): SigNoz ClickHouse traces and custom metrics, scoped to env
   3. Logs: SigNoz ClickHouse structured logs, scoped to the environment
@@ -1680,7 +1680,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--slot",
         default=None,
-        help="Canary App id (e.g. todo_v4_15; default: the Canary of the newest SDK line)",
+        help="Canary App id (e.g. todo_v4_16; default: the Canary of the newest SDK line)",
     )
     parser.add_argument(
         "--all-slots",

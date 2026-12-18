@@ -677,8 +677,8 @@ def test_create_proxy_app_exits_nonzero_when_a_final_step_fails(
 @pytest.mark.parametrize(
     "rel",
     [
-        "todo_v4_15/todo_v4_15/10.app/deploy.py",
         "todo_v4_16/todo_v4_16/10.app/deploy.py",
+        "todo_v4_17/todo_v4_17/10.app/deploy.py",
         "platform/21.portal/deploy.py",
     ],
 )
@@ -733,14 +733,14 @@ def test_sso_setup_exits_nonzero_without_internal_domain(rel, monkeypatch):
     ("rel", "slug_prefix", "internal_prefix"),
     [
         (
-            "todo_v4_15/todo_v4_15/10.app/deploy.py",
-            "todo-v4-15",
-            "todo-v4-15-app-staging",
-        ),
-        (
             "todo_v4_16/todo_v4_16/10.app/deploy.py",
             "todo-v4-16",
             "todo-v4-16-app-staging",
+        ),
+        (
+            "todo_v4_17/todo_v4_17/10.app/deploy.py",
+            "todo-v4-17",
+            "todo-v4-17-app-staging",
         ),
     ],
 )

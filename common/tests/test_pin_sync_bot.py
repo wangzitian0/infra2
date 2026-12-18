@@ -570,12 +570,12 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_15\n"
+        "  - id: todo_v4_16\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.15\n",
+        "    release_line: v4.16\n",
         encoding="utf-8",
     )
     repos_path = harness / "repos.yaml"
@@ -589,8 +589,8 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
         "    source: https://github.com/example/sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_15/app:\n"
-        "        release_tag: v4.15.8\n",
+        "      todo_v4_16/app:\n"
+        "        release_tag: v4.16.8\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
@@ -610,37 +610,37 @@ def test_update_repos_yaml_updates_nested_app_releases_and_sync_filters_line(
         cwd=tmp_path,
         check=True,
     )
-    monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {"todo_v4_15/app": "example/sdk"})
+    monkeypatch.setattr(pin_sync_bot, "APP_SOURCES", {"todo_v4_16/app": "example/sdk"})
     assert pin_sync_bot.update_repos_yaml_release_tags(
-        tmp_path, {"todo_v4_15/app": "v4.15.9"}
+        tmp_path, {"todo_v4_16/app": "v4.16.9"}
     )
-    assert "release_tag: v4.15.9" in repos_path.read_text(encoding="utf-8")
+    assert "release_tag: v4.16.9" in repos_path.read_text(encoding="utf-8")
 
     monkeypatch.setattr(
         pin_sync_bot,
         "_query_remote_app_refs",
         lambda *_a, **_k: (
             "sha-main",
-            {"v4.15.9": "sha-4159", "v4.15.10": "sha-41510", "v4.16.0": "sha-4160"},
+            {"v4.16.9": "sha-4169", "v4.16.10": "sha-41610", "v4.17.0": "sha-4170"},
         ),
     )
     result = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path,
-        services=("todo_v4_15/app",),
-        canary_ci_verdicts_override={"todo_v4_15/app": (True, "ci+ghcr ok")},
+        services=("todo_v4_16/app",),
+        canary_ci_verdicts_override={"todo_v4_16/app": (True, "ci+ghcr ok")},
     )
-    assert result["updates"] == {"todo_v4_15/app": "v4.15.10"}
+    assert result["updates"] == {"todo_v4_16/app": "v4.16.10"}
 
     # A Canary row is held for a manifest that the schema gate cannot run, as an App row is.
     held = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path,
-        services=("todo_v4_15/app",),
-        canary_ci_verdicts_override={"todo_v4_15/app": (True, "ci+ghcr ok")},
+        services=("todo_v4_16/app",),
+        canary_ci_verdicts_override={"todo_v4_16/app": (True, "ci+ghcr ok")},
         schema_problem=lambda svc, sha: f"{svc}: manifest of {sha} is empty",
     )
     assert held["updates"] == {}
-    assert "manifest of sha-41510 is empty" in str(
-        held["apps"]["todo_v4_15/app"]["schema_held_reason"]
+    assert "manifest of sha-41610 is empty" in str(
+        held["apps"]["todo_v4_16/app"]["schema_held_reason"]
     )
 
 

@@ -1383,8 +1383,7 @@ def _own_dir_services(changed_files: list[str]) -> set[str]:
         if parts[0] == "platform" and len(parts) >= 2 and "." in parts[1]:
             services.add(f"platform/{parts[1].split('.', 1)[1]}")
         elif (
-            parts[0]
-            in ("finance_report", "truealpha", "todo_v4_15", "todo_v4_16", "todo_v4_17")
+            parts[0] in ("finance_report", "truealpha", "todo_v4_16", "todo_v4_17")
             and len(parts) >= 3
         ):
             if "." in parts[2]:

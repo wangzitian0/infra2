@@ -101,7 +101,7 @@ def _drive_staging_reconcile(
             for svc in (
                 sorted(services)
                 if services is not None
-                else ("platform/alerting", "todo_v4_15/app")
+                else ("platform/alerting", "todo_v4_16/app")
             )
         ],
     )
@@ -156,7 +156,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert [(c.name, c.seconds) for c in loaded["operation"].checks][3:-tail] == [
         ("staging:platform/alerting", 12.5),
         ("platform/alerting:smoke", 3.0),
-        ("todo_v4_15/app:smoke", 3.0),
+        ("todo_v4_16/app:smoke", 3.0),
     ]
     # Each Canary line gets its own canary_verify check (#2239).
     verify = loaded["operation"].checks[-tail:-1]
@@ -172,7 +172,7 @@ def test_writer_emits_three_valid_records(monkeypatch, tmp_path) -> None:
     assert loaded["operation"].checks[2].name == "canary_lines"
     # the changed service and each Canary line run the gate (#2239)
     canaries = sorted(line.service for line in lines)
-    assert "todo_v4_15/app" in canaries
+    assert "todo_v4_16/app" in canaries
     assert [(c.name, c.seconds) for c in loaded["post"].checks] == [
         ("platform/alerting:staging_gate", 3.0),
         *((f"{service}:staging_gate", 3.0) for service in canaries),
@@ -798,8 +798,8 @@ def test_a_record_written_before_the_line_checks_passes_each_line_as_the_old_rul
     - A verdict that reads the unlined check of a record with line checks passes a missing line.
     """
     required = {
-        "platform/todo:staging_gate#4.15.6": "v3.2.116",
-        "platform/todo:staging_gate#4.14.4": "v3.2.116",
+        "platform/todo:staging_gate#4.17.6": "v3.2.116",
+        "platform/todo:staging_gate#4.16.4": "v3.2.116",
     }
 
     def legacy(ok: bool, ref: str = "v3.2.116") -> dict:
@@ -819,7 +819,7 @@ def test_a_record_written_before_the_line_checks_passes_each_line_as_the_old_rul
     ok, detail = stage_records.staging_gates_verdict([legacy(False)], required)
     assert (
         ok is False
-        and "failed staging_gate for platform/todo#4.14.4@v3.2.116" in detail
+        and "failed staging_gate for platform/todo#4.16.4@v3.2.116" in detail
     )
     ok, detail = stage_records.staging_gates_verdict(
         [legacy(True, "v3.2.115")], required
@@ -835,7 +835,7 @@ def test_a_record_written_before_the_line_checks_passes_each_line_as_the_old_rul
                 "ok": True,
             },
             {
-                "name": "platform/todo:staging_gate#4.15.6",
+                "name": "platform/todo:staging_gate#4.17.6",
                 "detail": "[v3.2.116] ok",
                 "ok": True,
             },
@@ -843,7 +843,7 @@ def test_a_record_written_before_the_line_checks_passes_each_line_as_the_old_rul
     }
     ok, detail = stage_records.staging_gates_verdict([new], required)
     assert ok is False and detail == (
-        "missing staging_gate for platform/todo#4.14.4@v3.2.116"
+        "missing staging_gate for platform/todo#4.16.4@v3.2.116"
     )
 
 
@@ -1192,16 +1192,16 @@ def _lines():
 
     return (
         CanaryLine(
-            "4.15", "4.15.5", "platform/todo", "v4-15", "p-v4-15", "s15", "t15", "d"
+            "4.17", "4.17.5", "platform/todo", "v4-17", "p-v4-17", "s17", "t17", "d"
         ),
         CanaryLine(
-            "4.14", "4.14.4", "platform/todo", "v4-14", "p-v4-14", "s14", "t14", "d"
+            "4.16", "4.16.4", "platform/todo", "v4-16", "p-v4-16", "s16", "t16", "d"
         ),
     )
 
 
-_G15, _G14 = "platform/todo:staging_gate#4.15.5", "platform/todo:staging_gate#4.14.4"
-_V15, _V14 = "platform/todo:canary_verify#4.15.5", "platform/todo:canary_verify#4.14.4"
+_G17, _G16 = "platform/todo:staging_gate#4.17.5", "platform/todo:staging_gate#4.16.4"
+_V17, _V16 = "platform/todo:canary_verify#4.17.5", "platform/todo:canary_verify#4.16.4"
 _TAGS = ["v1.0.4", "v1.0.3", "v1.0.2", "v1.0.1"]
 
 
@@ -1218,31 +1218,31 @@ def test_the_proof_scan_reads_records_by_tag_and_stops_when_each_line_is_decided
 ):
     """#2239: the newest record of a tag decides both lines; the scan reads no older tag."""
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
-    gh.add(_line_record("v1.0.3", {_G15: False, _G14: False}, run=103), run=103)
-    found = _proof(gh, ["4.15.5", "4.14.4"])
-    assert found["4.15.5"][0] is True and found["4.14.4"][0] is True, found
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.3", {_G17: False, _G16: False}, run=103), run=103)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is True and found["4.16.4"][0] is True, found
     assert gh.run_reads == 1
     # An older pin of the line is proved by a newer release of the same line.
     assert _proof(_CountingGitHub(), []) == {}
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
-    assert _proof(gh, ["4.15.3"])["4.15.3"][0] is True
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
+    assert _proof(gh, ["4.17.3"])["4.17.3"][0] is True
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
-    ok, reason = _proof(gh, ["4.15.6"])["4.15.6"]
-    assert ok is False and "older than 4.15.6" in reason
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
+    ok, reason = _proof(gh, ["4.17.6"])["4.17.6"]
+    assert ok is False and "older than 4.17.6" in reason
 
 
 def test_a_red_check_of_one_line_does_not_touch_the_proof_of_another_line() -> None:
-    """#2239: a red 4.15 gate revokes only the 4.15 pins; the 4.14 pins keep their proof."""
+    """#2239: a red 4.17 gate revokes only the 4.17 pins; the 4.16 pins keep their proof."""
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.4", {_G15: False, _G14: True}, run=104), run=104)
-    gh.add(_line_record("v1.0.3", {_G15: True, _G14: True}, run=103), run=103)
-    found = _proof(gh, ["4.15.5", "4.14.4"])
-    assert found["4.15.5"][0] is False and "red checks" in found["4.15.5"][1]
-    assert "staging_gate#4.15.5" in found["4.15.5"][1]
-    assert found["4.14.4"][0] is True, found
+    gh.add(_line_record("v1.0.4", {_G17: False, _G16: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.3", {_G17: True, _G16: True}, run=103), run=103)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is False and "red checks" in found["4.17.5"][1]
+    assert "staging_gate#4.17.5" in found["4.17.5"][1]
+    assert found["4.16.4"][0] is True, found
     assert gh.run_reads == 1  # the red check decides: no older pass counts
 
 
@@ -1250,51 +1250,51 @@ def test_an_operation_record_decides_only_when_it_is_red() -> None:
     """With no post record, a red operation check decides; a green one reads on (#2239)."""
     gh = _CountingGitHub()
     gh.add(
-        _line_record("v1.0.4", {_V15: False, _V14: True}, phase="operation", run=104),
+        _line_record("v1.0.4", {_V17: False, _V16: True}, phase="operation", run=104),
         run=104,
     )
     gh.add(
-        _line_record("v1.0.3", {_V15: True, _V14: True}, phase="operation", run=103),
+        _line_record("v1.0.3", {_V17: True, _V16: True}, phase="operation", run=103),
         run=103,
     )
-    gh.add(_line_record("v1.0.2", {_G15: True, _G14: True}, run=102), run=102)
-    found = _proof(gh, ["4.15.5", "4.14.4"])
-    assert found["4.15.5"][0] is False and "canary_verify#4.15.5" in found["4.15.5"][1]
-    assert found["4.14.4"][0] is True and "v1.0.2" in found["4.14.4"][1], found
+    gh.add(_line_record("v1.0.2", {_G17: True, _G16: True}, run=102), run=102)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is False and "canary_verify#4.17.5" in found["4.17.5"][1]
+    assert found["4.16.4"][0] is True and "v1.0.2" in found["4.16.4"][1], found
 
 
 def test_a_tag_with_a_post_record_gets_no_operation_read() -> None:
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.4", {_G15: True, _G14: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.4", {_G17: True, _G16: True}, run=104), run=104)
     gh.add(
-        _line_record("v1.0.4", {_V15: False}, phase="operation", run=204),
+        _line_record("v1.0.4", {_V17: False}, phase="operation", run=204),
         run=204,
     )
-    assert _proof(gh, ["4.15.5"])["4.15.5"][0] is True
+    assert _proof(gh, ["4.17.5"])["4.17.5"][0] is True
     assert gh.run_reads == 1
 
 
 def test_a_fork_record_and_a_schedule_record_never_decide() -> None:
     gh = _CountingGitHub()
     gh.add(
-        _line_record("v1.0.4", {_G15: False, _G14: False}, run=104),
+        _line_record("v1.0.4", {_G17: False, _G16: False}, run=104),
         run=104,
         head_repository_id=2,
     )
-    schedule = _line_record("v1.0.3", {_G15: False, _G14: False}, run=103)
+    schedule = _line_record("v1.0.3", {_G17: False, _G16: False}, run=103)
     schedule["event"] = "schedule"
     gh.add(schedule, run=103)
-    gh.add(_line_record("v1.0.2", {_G15: True, _G14: True}, run=102), run=102)
-    found = _proof(gh, ["4.15.5", "4.14.4"])
-    assert found["4.15.5"][0] is True and found["4.14.4"][0] is True, found
+    gh.add(_line_record("v1.0.2", {_G17: True, _G16: True}, run=102), run=102)
+    found = _proof(gh, ["4.17.5", "4.16.4"])
+    assert found["4.17.5"][0] is True and found["4.16.4"][0] is True, found
 
 
 def test_the_proof_scan_reads_at_most_max_proof_tags(monkeypatch) -> None:
     monkeypatch.setattr(stage_records, "MAX_PROOF_TAGS", 2)
     gh = _CountingGitHub()
-    gh.add(_line_record("v1.0.1", {_G15: True, _G14: True}, run=101), run=101)
-    found = _proof(gh, ["4.15.5"])
-    assert found["4.15.5"][0] is False, found
+    gh.add(_line_record("v1.0.1", {_G17: True, _G16: True}, run=101), run=101)
+    found = _proof(gh, ["4.17.5"])
+    assert found["4.17.5"][0] is False, found
     assert gh.run_reads == 0
 
 
@@ -1318,18 +1318,18 @@ def test_an_unread_record_stops_the_proof_scan_and_a_404_skips_one_record(
 
     def window(error, part="/actions/runs/104") -> _Refuses:
         gh = _Refuses(part, error)
-        gh.add(_line_record("v1.0.4", {_G15: False}, run=104), run=104)
-        gh.add(_line_record("v1.0.1", {_G15: True}, run=101), run=101)
+        gh.add(_line_record("v1.0.4", {_G17: False}, run=104), run=104)
+        gh.add(_line_record("v1.0.1", {_G17: True}, run=101), run=101)
         return gh
 
     for unread in (_http(403), _http(429), _http(502), urllib.error.URLError("reset")):
         with pytest.raises(RuntimeError, match="post-tag-v1.0.4 is unread"):
-            _proof(window(unread), ["4.15.5"])
+            _proof(window(unread), ["4.17.5"])
         listing = "name=stage-staging.release_validation-post-tag-v1.0.4"
         with pytest.raises(RuntimeError, match="the listing of .* is unread"):
-            _proof(window(unread, part=listing), ["4.15.5"])
+            _proof(window(unread, part=listing), ["4.17.5"])
     # A 404 of the run skips the red record of v1.0.4: the pass of v1.0.1 decides.
-    assert _proof(window(_http(404)), ["4.15.5"])["4.15.5"][0] is True
+    assert _proof(window(_http(404)), ["4.17.5"])["4.17.5"][0] is True
 
 
 # -- a GitHub GET that fails with 5xx is sent again (#1645) -------------------------------------
@@ -1842,9 +1842,9 @@ def test_the_reads_of_one_record_run_at_the_same_time() -> None:
             return super().__call__(request, timeout)
 
     gh = _Slow()
-    gh.add(_line_record("v1.0.4", {_G15: True}, run=104), run=104)
+    gh.add(_line_record("v1.0.4", {_G17: True}, run=104), run=104)
     began = _time.monotonic()
-    assert _proof(gh, ["4.15.5"])["4.15.5"][0] is True
+    assert _proof(gh, ["4.17.5"])["4.17.5"][0] is True
     seconds = _time.monotonic() - began
     assert gh.run_reads == 1
     # A listing call, then the run, the commit and the archive (an API call and its
@@ -1942,7 +1942,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
     monkeypatch.setattr(
         reconcile,
         "run_canary_reality_gate",
-        lambda **_k: (True, "canary_verify passed (staging, sdk=4.15.8)"),
+        lambda **_k: (True, "canary_verify passed (staging, sdk=4.17.8)"),
     )
     hook_calls: list[tuple[list[str], str]] = []
 
@@ -1980,7 +1980,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
 
     # finance_report/app was hash-skipped in post, while Canaries still ran staging_gate (#2265/#2239).
     canaries = sorted(line.service for line in canary_lines())
-    assert "todo_v4_15/app" in canaries
+    assert "todo_v4_16/app" in canaries
     assert hook_calls == [(canaries, "staging_gate")]
 
     op_rec = StageRecord.from_dict(
@@ -1999,7 +1999,7 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         by_name["finance_report/app:hash_skip"].detail
         == "[v0.3.25] unchanged config/image hash; deploy and gate skipped"
     )
-    assert by_name["todo_v4_15/app:staging_gate"].ok is True
+    assert by_name["todo_v4_16/app:staging_gate"].ok is True
     assert post_rec.uncovered == ()
 
 
@@ -2050,8 +2050,8 @@ def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_t
     )
     assert (
         reconcile._service_hash_skip_allowed(
-            "todo_v4_15/app",
-            outcomes={"todo_v4_15/app": "skipped"},
+            "todo_v4_16/app",
+            outcomes={"todo_v4_16/app": "skipped"},
             train=train,
             after="v0.0.1-nonexistent-tag",
             repo_root=ROOT,
@@ -2090,8 +2090,8 @@ def test_canary_never_hash_skips_even_when_manifests_match(monkeypatch) -> None:
     )
     assert (
         reconcile._service_hash_skip_allowed(
-            "todo_v4_15/app",
-            outcomes={"todo_v4_15/app": "skipped"},
+            "todo_v4_16/app",
+            outcomes={"todo_v4_16/app": "skipped"},
             train=train,
             after="v9.9.2",
             repo_root=ROOT,
@@ -2248,31 +2248,31 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
         "subject": "tag:v3.2.106",
         "checks": [
             {
-                "name": "todo_v4_15/app:hash_skip",
+                "name": "todo_v4_16/app:hash_skip",
                 "ok": True,
-                "detail": "[v4.15.6] skipped",
+                "detail": "[v4.16.6] skipped",
                 "seconds": 0.0,
             },
             {
-                "name": "todo_v4_16/app:hash_skip",
+                "name": "todo_v4_17/app:hash_skip",
                 "ok": True,
-                "detail": "[v4.16.1] skipped",
+                "detail": "[v4.17.1] skipped",
                 "seconds": 0.0,
             },
         ],
     }
     canary_req = {
-        "todo_v4_15/app:staging_gate#4.15.6": "v4.15.6",
-        "todo_v4_16/app:staging_gate#4.16.1": "v4.16.1",
+        "todo_v4_16/app:staging_gate#4.16.6": "v4.16.6",
+        "todo_v4_17/app:staging_gate#4.17.1": "v4.17.1",
     }
     ok_canary_skip, detail_canary_skip = stage_records.staging_gates_verdict(
         [canary_mixed_record],
         canary_req,
-        changed_gates={"todo_v4_15/app:staging_gate#4.15.6"},
+        changed_gates={"todo_v4_16/app:staging_gate#4.16.6"},
     )
     assert (
         ok_canary_skip is False
-        and "missing staging_gate for todo_v4_15/app#4.15.6@v4.15.6"
+        and "missing staging_gate for todo_v4_16/app#4.16.6@v4.16.6"
         in detail_canary_skip
     )
     ok_canary_unchanged, _ = stage_records.staging_gates_verdict(
@@ -2287,12 +2287,12 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     gh.add(
         {
             **_record(subject="tag:v3.2.98", run=98),
-            "units": ["infra:todo_v4_15/app"],
+            "units": ["infra:todo_v4_16/app"],
             "checks": [
                 {
-                    "name": "todo_v4_15/app:staging_gate#4.15.2",
+                    "name": "todo_v4_16/app:staging_gate#4.16.2",
                     "ok": True,
-                    "detail": "[v4.15.2] ok",
+                    "detail": "[v4.16.2] ok",
                     "seconds": 12.0,
                 }
             ],
@@ -2303,12 +2303,12 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     gh.add(
         {
             **_record(subject="tag:v3.2.100", run=100),
-            "units": ["infra:todo_v4_15/app"],
+            "units": ["infra:todo_v4_16/app"],
             "checks": [
                 {
-                    "name": "todo_v4_15/app:hash_skip",
+                    "name": "todo_v4_16/app:hash_skip",
                     "ok": True,
-                    "detail": f"[v4.15.2] {reconcile.HASH_SKIP_DETAIL}",
+                    "detail": f"[v4.16.2] {reconcile.HASH_SKIP_DETAIL}",
                     "seconds": 0.0,
                 }
             ],
@@ -2319,11 +2319,11 @@ def test_the_proof_scan_and_staging_gates_verdict_with_hash_skip() -> None:
     from common.deploy.canary_lines import sdk_pin_verdicts
 
     found = sdk_pin_verdicts(
-        ["4.15.2"],
+        ["4.16.2"],
         stage_records.canary_proof_records("o/r", "tok", ["v3.2.100", "v3.2.98"], gh),
         _lines(),
     )
-    assert found["4.15.2"][0] is True, found
+    assert found["4.16.2"][0] is True, found
 
 
 def test_check_post_caches_skips_when_all_apps_hash_skipped_and_enables_otherwise(

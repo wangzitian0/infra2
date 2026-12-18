@@ -623,22 +623,22 @@ def test_the_telemetry_environment_is_the_vault_environment_or_the_alias(
 
 def test_a_canary_row_gets_the_names_of_the_ssot_example() -> None:
     row = _row(
-        "todo_v4_15",
+        "todo_v4_16",
         repository="infra2-sdk",
         path="canary/todo",
         stores={"postgres": "shared", "redis": "shared"},
-        release_line="v4.15",
+        release_line="v4.16",
     )
     staging = instance_names(row, "staging", platform_domain="zitian.party")
     production = instance_names(row, "production", platform_domain="zitian.party")
-    assert production.host == "todo-v4-15.zitian.party"
-    assert staging.host == "todo-v4-15-staging.zitian.party"
-    assert (staging.database, staging.database_role) == ("todo_v4_15", "todo_v4_15_app")
-    assert staging.vault_path() == "todo_v4_15/staging/app"
-    assert staging.check_name("staging_gate") == "todo_v4_15/app:staging_gate"
+    assert production.host == "todo-v4-16.zitian.party"
+    assert staging.host == "todo-v4-16-staging.zitian.party"
+    assert (staging.database, staging.database_role) == ("todo_v4_16", "todo_v4_16_app")
+    assert staging.vault_path() == "todo_v4_16/staging/app"
+    assert staging.check_name("staging_gate") == "todo_v4_16/app:staging_gate"
     assert staging.hooks_manifest_path == "canary/todo/runtime-hooks.manifest.json"
-    assert staging.bucket == "todo-v4-15-staging"
-    assert staging.redis_prefix == "todo_v4_15:"
+    assert staging.bucket == "todo-v4-16-staging"
+    assert staging.redis_prefix == "todo_v4_16:"
     problems = validate_rows(
         (row,),
         repositories=["infra2-sdk"],
