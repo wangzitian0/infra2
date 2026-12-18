@@ -31,6 +31,8 @@ ALLOWED_CONTRACTS = {"pinned", "snapshot"}
 ALLOWED_RULES_LAYER = {"none"}
 # `health` maps an environment to the https URL of an App health endpoint (`status --online`).
 HEALTH_ENVIRONMENTS = ("staging", "production")
+#: The App table, relative to the workspace root (`common.deploy.instance_names`).
+APP_TABLE = "harness/apps.yaml"
 
 
 def _git(
@@ -228,6 +230,56 @@ def _validate_app_releases(
         )
 
 
+def _validate_app_table_binding(
+    root: Path, repository_id: str, app_releases: Any, findings: list[Finding]
+) -> None:
+    """The release rows of a repository name the App rows of ``harness/apps.yaml`` that it
+    holds, and each health URL is the one that the App table gives (#2518 slice 1.6).
+
+    A repository with ``app_releases`` (one repository, several Apps) holds a row for each
+    App whose ``repository`` is its id, and no other. The URL of an environment is
+    ``https://<host>/api/health``, with the host of ``instance_names``.
+    """
+    if not isinstance(app_releases, dict) or not (root / APP_TABLE).is_file():
+        return
+    from common.core.environ import infra_domain
+    from common.deploy.instance_names import instance_names, load_app_rows
+
+    rows = {
+        f"{row.id}/app": row
+        for row in load_app_rows(root / APP_TABLE)
+        if row.repository == repository_id
+    }
+    keys = {key for key in app_releases if isinstance(key, str)}
+    if missing := sorted(set(rows) - keys):
+        _error(
+            findings,
+            "app-table-drift",
+            f"{repository_id} app_releases lacks {missing}: {APP_TABLE} names them for this repository",
+        )
+    if extra := sorted(keys - set(rows)):
+        _error(
+            findings,
+            "app-table-drift",
+            f"{repository_id} app_releases has {extra}: no row of {APP_TABLE} names this repository for them",
+        )
+    domain = infra_domain()
+    for key in sorted(keys & set(rows)):
+        health = (app_releases.get(key) or {}).get("health")
+        if not isinstance(health, dict):
+            continue
+        for environment, url in sorted(health.items()):
+            if environment not in HEALTH_ENVIRONMENTS:
+                continue
+            host = instance_names(rows[key], environment, platform_domain=domain).host
+            if url != (expected := f"https://{host}/api/health"):
+                _error(
+                    findings,
+                    "health-app-table-drift",
+                    f"{repository_id} app_releases.{key}.health.{environment} {url!r} is not {expected!r}, the route of the App table",
+                )
+
+
 def _validate_external_app_registry_binding(
     root: Path,
     repository_id: str,
@@ -399,6 +451,9 @@ def _validate_repository_entry(
     _validate_release_tag(repository_id, role, repository.get("release_tag"), findings)
     _validate_app_releases(
         repository_id, checkout, repository.get("app_releases"), findings
+    )
+    _validate_app_table_binding(
+        root, repository_id, repository.get("app_releases"), findings
     )
     _validate_external_app_registry_binding(
         root, repository_id, relative, role, repository.get("health"), findings
