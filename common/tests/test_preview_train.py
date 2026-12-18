@@ -230,9 +230,10 @@ def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
     down_codes = iter((124, 124))
     calls: list[list[str]] = []
 
-    def fake_run(argv, seconds, **_):
+    def fake_run(argv, seconds, **kwargs):
         calls.append(list(argv))
         if "--down" in argv:
+            assert kwargs == {"with_stderr": True}
             return next(down_codes), "", 1.0
         if "--run-hook-slot" in argv:
             return 0, json.dumps({"status": "pass"}), 1.0
@@ -889,15 +890,105 @@ def test_failure_cause_is_empty_without_a_deploy_message_and_cut_to_the_limit(
     assert train.failure_cause(text) == "401 for ***, abc"
 
 
-def test_run_returns_standard_error_only_when_asked_to():
+def test_run_returns_standard_error_only_when_asked_to(capsys):
     script = (
-        "import sys; print('out'); print('deploy_v2 failed: boom', file=sys.stderr)"
+        "import sys, json\n"
+        "print(json.dumps({'message': 'from stderr'}), file=sys.stderr)\n"
+        "print('deploy_v2 failed: ' + 'bo' * 2, file=sys.stderr)\n"
+        "print(json.dumps({'detail': {'image_ref': 'abc'}}))\n"
     )
     argv = [sys.executable, "-c", script]
     code, out, _ = train._run(argv, 30)
-    assert (code, out.strip()) == (0, "out")
+    assert code == 0 and train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    assert "bobo" not in out
+    capsys.readouterr()
     code, out, _ = train._run(argv, 30, with_stderr=True)
-    assert code == 0 and "out" in out and "deploy_v2 failed: boom" in out
+    assert code == 0 and "deploy_v2 failed: bobo" in out
+    # Standard error comes first: the marker on standard output stays the last JSON line.
+    assert train._last_json(out) == {"detail": {"image_ref": "abc"}}
+    # It reached the log as well, and the output is printed once.
+    seen = capsys.readouterr()
+    assert "deploy_v2 failed: bobo" in seen.err
+    assert "bobo" not in seen.out
+
+
+def test_run_with_stderr_keeps_what_a_step_wrote_when_it_runs_out_of_time(capsys):
+    script = (
+        "import sys, time\n"
+        "print('partial output', flush=True)\n"
+        "print('deploy_v2 failed: slow', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    code, out, _ = train._run([sys.executable, "-c", script], 2, with_stderr=True)
+    assert code == 124
+    assert "partial output" in out and "deploy_v2 failed: slow" in out
+    assert out.rstrip().endswith("timed out after 2 s")
+    assert "deploy_v2 failed: slow" in capsys.readouterr().err
+
+
+def test_a_secret_is_scrubbed_before_the_cut_and_in_every_source(monkeypatch):
+    monkeypatch.setenv("MY_API_TOKEN", "SECRETVALUE1234567890")
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:p@h/db")
+    monkeypatch.setenv("PEM_KEY", "line1\nit's-line2")
+    cut = train.CAUSE_CHARS
+    # The window of the last `cut` characters starts inside the value: a value cut by the
+    # window must not survive as a suffix (the scrub reads the whole text, then the cut).
+    out = "x" + "SECRETVALUE1234567890" + "e" * (cut - 5)
+    assert "7890" not in train._deploy_detail(1, out, "img")
+    assert "7890" not in train._teardown_detail(1, out)
+    assert "***" in train._deploy_detail(1, "see postgres://u:p@h/db", "img")
+    # A repr writes the newline and the quote of a value escaped.
+    text = "deploy_v2 failed: " + repr({"key": "line1\nit's-line2"})
+    assert "line2" not in train.failure_cause(text)
+
+
+def test_deploy_detail_prefers_the_printed_message_then_the_marker_then_the_tail():
+    marker = json.dumps({"error": "BindingGap", "message": "NEW_FLAG is not bound"})
+    # A BindingGap prints no `deploy_v2 failed:` line the cause could read: the marker speaks.
+    gap = "deploy_v2 failed (BindingGap): see the marker\n" + marker
+    assert train._deploy_detail(3, gap, "img") == "NEW_FLAG is not bound"
+    # A JSON dict on standard error does not replace the printed message.
+    noisy = (
+        json.dumps({"message": "echo of an HTTP body"}) + "\ndeploy_v2 failed: boom\n"
+    )
+    assert train._deploy_detail(1, noisy, "img") == "boom"
+    assert train._deploy_detail(1, "a plain tail", "img") == "a plain tail"
+    assert train._deploy_detail(0, "", "abc") == "image abc"
+
+
+def test_failure_cause_reads_a_summary_that_a_repr_quotes_with_double_quotes():
+    tail = (
+        "Container a Started | Error: pull access denied, may require 'docker login' | "
+        "Error: ❌ Docker command failed"
+    )
+    text = (
+        "deploy_v2 failed: preview deploy of x ended 'failed': {'failure_summary': "
+        "[{'error_kind': 'dokploy_deployment_error', 'summary': \"ERROR: SyncPipeline failed "
+        f"(RuntimeError): log_tail={tail})\", 'fix_hint': 'retry'}}]}}"
+    )
+    assert train.failure_cause(text) == (
+        "dokploy_deployment_error: Error: pull access denied, may require 'docker login'"
+    )
+
+
+def test_failure_cause_reads_a_double_quoted_summary_without_a_log_tail():
+    text = (
+        "deploy_v2 failed: app deploy of x ended 'failed': {'failure_summary': "
+        "[{'error_kind': 'unknown_invoke_failure', 'summary': \"ERROR: can't reach "
+        "Dokploy\", 'next_action': 'retry'}]}"
+    )
+    assert train.failure_cause(text) == (
+        "unknown_invoke_failure: ERROR: can't reach Dokploy"
+    )
+
+
+def test_failure_cause_is_fast_on_a_message_that_repeats_its_markers():
+    import time
+
+    text = "deploy_v2 failed: " + "log_tail=" * 12_000
+    start = time.monotonic()
+    train.failure_cause(text)
+    assert time.monotonic() - start < 2
 
 
 def test_check_records_why_the_deploy_and_the_teardown_failed(monkeypatch, tmp_path):

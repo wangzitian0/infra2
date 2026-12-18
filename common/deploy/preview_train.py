@@ -42,6 +42,7 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -398,18 +399,33 @@ def plan(
 CAUSE_CHARS = 300
 _FAILED_PREFIX = "deploy_v2 failed:"
 _ERROR_KIND = re.compile(r"'error_kind': '([A-Za-z0-9_]+)'")
-_LOG_TAIL = re.compile(r"log_tail=(.*?)\)', '")
-_SUMMARY = re.compile(r"'summary': '([^']+)'")
+# A repr quotes a string with `"` when the string holds an apostrophe: both forms are read.
+_LOG_TAIL = re.compile(r"log_tail=(.*?)\)['\"], ")
+_SUMMARY = re.compile(r"'summary': (?:'([^']+)'|\"([^\"]+)\")")
 _DOCKER_SUMMARY = ("Error: ❌ Docker command failed", "Error occurred")
-_SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|KEY", re.IGNORECASE)
+_SECRET_NAME = re.compile(
+    r"TOKEN|SECRET|PASSWORD|PASSWD|KEY|COOKIE|AUTH|CREDENTIAL|DATABASE_URL",
+    re.IGNORECASE,
+)
+# A real message is below 8 KB; the cap keeps the patterns linear on any input.
+_MESSAGE_CHARS = 10_000
 
 
 def _scrub(text: str) -> str:
-    """The text without the value of any secret-named variable: a record is not masked."""
+    """The text without the value of any secret-named variable: a record is not masked.
+
+    The value is replaced as it is and as a repr writes it (quotes and newlines escaped).
+    """
     for name, value in os.environ.items():
         if len(value) >= 8 and _SECRET_NAME.search(name):
-            text = text.replace(value, "***")
+            for form in {value, repr(value)[1:-1]}:
+                text = text.replace(form, "***")
     return text
+
+
+def _one_line(text: str, limit: int = CAUSE_CHARS) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def failure_cause(text: str, limit: int = CAUSE_CHARS) -> str:
@@ -428,7 +444,7 @@ def failure_cause(text: str, limit: int = CAUSE_CHARS) -> str:
     )
     if index is None:
         return ""
-    message = lines[index][len(_FAILED_PREFIX) :].strip()
+    message = lines[index][len(_FAILED_PREFIX) :].strip()[:_MESSAGE_CHARS]
     if message.endswith(":"):
         message += " " + next((line for line in lines[index + 1 :] if line), "")
     kind, tail = _ERROR_KIND.search(message), _LOG_TAIL.search(message)
@@ -437,19 +453,22 @@ def failure_cause(text: str, limit: int = CAUSE_CHARS) -> str:
         parts = [p for p in parts if p and not p.startswith(_DOCKER_SUMMARY)]
         message = parts[-1] if parts else message
     elif kind and (summary := _SUMMARY.search(message)):
-        message = summary.group(1)
+        message = summary.group(1) or summary.group(2)
     if kind:
         message = f"{kind.group(1)}: {message}"
-    message = " ".join(message.split())
-    return message if len(message) <= limit else message[: limit - 1] + "…"
+    return _one_line(message, limit)
 
 
 def _deploy_detail(code: int, out: str, image: str) -> str:
     """The detail of the ``deploy`` check: the image, or why the deploy failed (#2517)."""
     if code == 0:
         return f"image {image}"
+    # The message that `deploy_v2` prints comes first. The JSON marker of a failure that has
+    # no such message (a BindingGap) is the second source, the tail of the output the last.
     message = _last_json(out).get("message")
-    return _scrub(str(message or failure_cause(out) or out.strip()[-CAUSE_CHARS:]))
+    return failure_cause(out) or _one_line(
+        _scrub(str(message)) if message else _scrub(out).strip()[-CAUSE_CHARS:]
+    )
 
 
 def _teardown_detail(code: int, out: str) -> str:
@@ -458,34 +477,77 @@ def _teardown_detail(code: int, out: str) -> str:
         return "ok"
     if _last_json(out).get("containers_cleared") is False:
         return f"exit {code}: containers of the slot remain after the delete"
-    cause = failure_cause(out) or _scrub(out.strip()[-CAUSE_CHARS:])
+    cause = failure_cause(out) or _one_line(_scrub(out).strip()[-CAUSE_CHARS:])
     return f"exit {code}: {cause}" if cause else f"exit {code}"
+
+
+def _run_teed(argv: Sequence[str], seconds: int) -> tuple[int, str, str]:
+    """Exit code, standard output and standard error of one step.
+
+    Standard error goes to the log as the step writes it, and is returned too. A step that
+    runs out of time is killed and returns what it wrote, then ``timed out after N s``.
+    """
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+    )
+    out: list[str] = []
+    err: list[str] = []
+
+    def drain(stream: Any, sink: list[str], echo: bool) -> None:
+        for line in stream:
+            sink.append(line)
+            if echo:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+
+    readers = [
+        threading.Thread(target=drain, args=(proc.stdout, out, False), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, err, True), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        code = proc.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        code = 124
+    for reader in readers:
+        reader.join(timeout=5)
+    text = "".join(out)
+    if code == 124:
+        text += f"{chr(10) if text else ''}timed out after {seconds} s"
+    return code, text, "".join(err)
 
 
 def _run(
     argv: Sequence[str], seconds: int, *, with_stderr: bool = False
 ) -> tuple[int, str, float]:
-    """Exit code, standard output and seconds of one step.
+    """Exit code, output and seconds of one step.
 
-    Standard error goes to the log; with ``with_stderr`` it follows the standard output in
-    the returned text, so a failed deploy step can name its cause.
+    The output is the standard output. Standard error goes to the log; with ``with_stderr``
+    it is also put before the standard output in the returned text, so a failed deploy step
+    can name its cause, and its JSON marker, written last on standard output, stays the last.
     """
     print(f"$ {' '.join(argv)}", flush=True)
     start = time.monotonic()
-    try:
-        done = subprocess.run(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if with_stderr else None,
-            text=True,
-            timeout=seconds,
-            check=False,
-        )
-        code, out = done.returncode, done.stdout or ""
-    except subprocess.TimeoutExpired:
-        code, out = 124, f"timed out after {seconds} s"
+    err = ""
+    if with_stderr:
+        code, out, err = _run_teed(argv, seconds)
+    else:
+        try:
+            done = subprocess.run(
+                argv, stdout=subprocess.PIPE, text=True, timeout=seconds, check=False
+            )
+            code, out = done.returncode, done.stdout or ""
+        except subprocess.TimeoutExpired:
+            code, out = 124, f"timed out after {seconds} s"
     print(out, flush=True)
-    return code, out, round(time.monotonic() - start, 1)
+    return code, err + out, round(time.monotonic() - start, 1)
 
 
 def _last_json(text: str) -> dict[str, Any]:
