@@ -4307,11 +4307,11 @@ def check_apps_provisioned(target_env: str, commands, *, client=None) -> str:
             continue  # not the App service of a row
     if not targets:
         return "no App unit in this deploy"
-    if client is None:
-        from common.deploy.dokploy_client import get_dokploy
-
-        client = get_dokploy()
     try:
+        if client is None:
+            from common.deploy.dokploy_client import get_dokploy
+
+            client = get_dokploy()
         projects = list(client.list_projects())
     except Exception as exc:  # noqa: BLE001 — a failed read is not proof of a missing compose
         return f"not read: Dokploy lookup failed ({type(exc).__name__}); the rollout decides"
@@ -4336,6 +4336,10 @@ def check_apps_provisioned(target_env: str, commands, *, client=None) -> str:
             except ValueError:
                 stops.append(
                     f"{target.service} has no Vault AppRole credentials in {env_name}: run {command}"
+                )
+            except Exception as exc:  # noqa: BLE001 — an unread env is no proof of a missing key
+                read.append(
+                    f"{target.service}: credentials not read ({type(exc).__name__})"
                 )
             else:
                 read.append(f"{target.service}: compose and AppRole credentials")
