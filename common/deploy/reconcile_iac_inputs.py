@@ -3666,31 +3666,105 @@ def _service_post_version_ref(
     return after.strip()
 
 
+#: A ``hash_skip`` that carries a gate names its record: ``carried from tag:<before> <run_url>``.
+_CARRIED_FROM = re.compile(r"; carried from tag:\S+ \S+/actions/runs/\d+")
+
+
+def hash_skip_checks(
+    skipped_versions: Mapping[str, str],
+    *,
+    before: str,
+    env: str,
+    gate_slot: str,
+) -> list[CheckVerdict]:
+    """One ``<service>:hash_skip`` check for each unit that ``post`` did not gate again (#2519).
+
+    The check carries the ``post`` record of ``tag:<before>``, read with ``read_record``: it
+    passes only when that record holds a green ``<service>:<gate_slot>`` of the same release,
+    or a green ``hash_skip`` that itself names a record. Otherwise it is not evaluated
+    (``skipped``), never a pass. The detail starts with ``[<version>]`` for
+    ``staging_gates_verdict``.
+    """
+    if not skipped_versions:
+        return []
+    subject = f"tag:{before}"
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    earlier: Mapping[str, Any] | None = None
+    why = f"no GitHub token to read the post record of {subject}"
+    if repo and token:
+        try:
+            reading = read_record(
+                repo, token, env=env, subject=subject, phase="post", event="push"
+            )
+            earlier, why = reading.record, reading.detail
+        except Exception as exc:  # noqa: BLE001 - an unread record is not evaluated
+            why = (
+                f"the post record of {subject} is unread ({type(exc).__name__}: {exc})"
+            )
+    checks: list[CheckVerdict] = []
+    for svc, ver in sorted(skipped_versions.items()):
+        ver = str(ver or "").strip()
+        prefix = f"[{ver}] " if ver else ""
+        gate = None
+        if earlier is not None and ver:
+            gate = next(
+                (
+                    check
+                    for check in earlier.get("checks") or ()
+                    if isinstance(check, Mapping)
+                    and check.get("ok") is True
+                    and str(check.get("detail") or "").startswith(f"[{ver}]")
+                    and (
+                        check.get("name") == f"{svc}:{gate_slot}"
+                        or (
+                            check.get("name") == f"{svc}:hash_skip"
+                            and _CARRIED_FROM.search(str(check.get("detail") or ""))
+                        )
+                    )
+                ),
+                None,
+            )
+        if gate is not None:
+            checks.append(
+                CheckVerdict(
+                    f"{svc}:hash_skip",
+                    True,
+                    f"{prefix}{HASH_SKIP_DETAIL}; carried from {subject} "
+                    f"{earlier.get('run_url')}",
+                    seconds=0.0,
+                )
+            )
+            continue
+        reason = (
+            f"{subject} post ({earlier.get('run_url')}) has no green {gate_slot} "
+            f"of {svc}@{ver or '?'}"
+            if earlier is not None
+            else why
+        )
+        checks.append(
+            CheckVerdict(
+                f"{svc}:hash_skip",
+                False,
+                f"{prefix}not evaluated: {reason}"[:300],
+                seconds=0.0,
+                skipped=True,
+            )
+        )
+    return checks
+
+
 def emit_post_record(
     stage: StageRun,
     started: str,
     hook_results: Sequence[dict[str, object]],
     *,
-    skipped_services: Sequence[str] = (),
-    skipped_versions: Mapping[str, str] | None = None,
+    skip_checks: Sequence[CheckVerdict] = (),
     alert_text: str = "",
 ) -> None:
     """The ``post`` record: one check for each gate hook or hash-skipped unit, and uncovered units."""
     hooked = {str(item["service"]) for item in hook_results}
-    covered = hooked | set(skipped_services)
-    skip_checks = [
-        CheckVerdict(
-            f"{svc}:hash_skip",
-            True,
-            (
-                f"[{ver}] {HASH_SKIP_DETAIL}"
-                if (ver := str((skipped_versions or {}).get(svc, "")).strip())
-                else HASH_SKIP_DETAIL
-            ),
-            seconds=0.0,
-        )
-        for svc in skipped_services
-    ]
+    covered = hooked | {c.name.removesuffix(":hash_skip") for c in skip_checks}
     checks = [*(post_checks(hook_results) if hook_results else []), *skip_checks] or (
         post_checks(())
     )
@@ -5134,11 +5208,17 @@ def run_post(
             stage,
             started,
             hook_results,
-            skipped_services=skipped_services,
-            skipped_versions={
-                svc: _service_post_version_ref(svc, plan=train.plan, after=args.after)
-                for svc in skipped_services
-            },
+            skip_checks=hash_skip_checks(
+                {
+                    svc: _service_post_version_ref(
+                        svc, plan=train.plan, after=args.after
+                    )
+                    for svc in skipped_services
+                },
+                before=train.before,
+                env=stage.env,
+                gate_slot=stage_hook_plan(target_env).post_slot or "",
+            ),
             alert_text=post_alert,
         )
     return PhaseOutcome(

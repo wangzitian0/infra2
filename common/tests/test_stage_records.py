@@ -1916,10 +1916,39 @@ def test_deploy_outcomes_from_results_parses_app_and_batch_skips() -> None:
     }
 
 
-def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """#2193/#2262/#2265: an App with unchanged pin hash-skips in post, while Canary never skips."""
+#: The ``post`` record of the train before (``tag:v9.9.1``) that a hash-skipped unit carries.
+EARLIER_RUN_URL = "https://github.com/o/r/actions/runs/800"
+GATE_OF_FR = {
+    "name": "finance_report/app:staging_gate",
+    "ok": True,
+    "detail": "[v0.3.25] staging_gate passed",
+    "seconds": 9.0,
+}
+
+
+def _earlier_reading(*checks: dict, exit_code: int = stage_records.EXIT_PASS):
+    record = {
+        "env": "staging.release_validation",
+        "phase": "post",
+        "subject": "tag:v9.9.1",
+        "run_url": EARLIER_RUN_URL,
+        "checks": list(checks),
+    }
+    return stage_records.Reading(exit_code, "tag:v9.9.1 post", record)
+
+
+def _hash_skip_train(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    earlier: stage_records.Reading | None,
+    token: str = "t",
+) -> tuple[list, list, StageRecord, StageRecord]:
+    """Run ``operation`` and ``post`` of a Staging train of v9.9.2 (before v9.9.1) in which
+    ``finance_report/app`` is hash-skipped. ``earlier`` is what ``read_record`` answers.
+
+    Returns the hook calls of ``post``, the ``read_record`` calls, and the two records.
+    """
     records = tmp_path / "records"
     monkeypatch.setenv("STAGE_RECORD_DIR", str(records))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
@@ -2002,33 +2031,163 @@ def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_ski
         "--changed-file",
         "finance_report/finance_report/10.app/compose.yaml",
     ]
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     assert reconcile.main(["--phase", "operation", *common_argv]) == 0
     hook_calls.clear()
+    reads: list[dict] = []
+
+    def _read_record(repo, tok, **kw):
+        reads.append({"repo": repo, "token": tok, **kw})
+        assert earlier is not None
+        return earlier
+
+    monkeypatch.setattr(reconcile, "read_record", _read_record)
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
     assert reconcile.main(["--phase", "post", *common_argv]) == 0
 
+    def _record(phase: str) -> StageRecord:
+        path = next(records.glob(f"*-{phase}-*.json"))
+        return StageRecord.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+    return hook_calls, reads, _record("operation"), _record("post")
+
+
+def test_staging_post_skips_hooks_and_emits_hash_skip_verdict_when_operation_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2193/#2262/#2265: an App with unchanged pin hash-skips in post, while Canary never skips.
+
+    #2519: the ``hash_skip`` names the record that it carries, the ``post`` record of
+    ``tag:<before>`` in which the gate of the same App release is green.
+    """
+    hook_calls, reads, op_rec, post_rec = _hash_skip_train(
+        monkeypatch, tmp_path, earlier=_earlier_reading(GATE_OF_FR)
+    )
     # finance_report/app was hash-skipped in post, while Canaries still ran staging_gate (#2265/#2239).
     canaries = sorted(line.service for line in canary_lines())
     assert "todo_v4_15/app" in canaries
     assert hook_calls == [(canaries, "staging_gate")]
 
-    op_rec = StageRecord.from_dict(
-        json.loads(next(records.glob("*-operation-*.json")).read_text(encoding="utf-8"))
-    )
     assert op_rec.deploy_outcomes == {"finance_report/app": "skipped"}
     assert any("canary_verify" in c.name for c in op_rec.checks)
 
-    post_rec = StageRecord.from_dict(
-        json.loads(next(records.glob("*-post-*.json")).read_text(encoding="utf-8"))
-    )
     assert post_rec.verdict == "pass"
     by_name = {c.name: c for c in post_rec.checks}
     assert by_name["finance_report/app:hash_skip"].ok is True
     assert (
         by_name["finance_report/app:hash_skip"].detail
-        == "[v0.3.25] unchanged config/image hash; deploy and gate skipped"
+        == "[v0.3.25] unchanged config/image hash; deploy and gate skipped; "
+        f"carried from tag:v9.9.1 {EARLIER_RUN_URL}"
     )
+    assert reads == [
+        {
+            "repo": "o/r",
+            "token": "t",
+            "env": "staging.release_validation",
+            "subject": "tag:v9.9.1",
+            "phase": "post",
+            "event": "push",
+        }
+    ]
+    assert stage_records.staging_gates_verdict(
+        [post_rec.to_dict()], {"finance_report/app": "v0.3.25"}
+    )[0]
     assert by_name["todo_v4_15/app:staging_gate"].ok is True
     assert post_rec.uncovered == ()
+
+
+def test_a_hash_skip_carries_a_hash_skip_only_when_that_one_names_a_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2519: a chain of unchanged trains carries the gate one record at a time."""
+    carried = {
+        "name": "finance_report/app:hash_skip",
+        "ok": True,
+        "detail": f"[v0.3.25] {reconcile.HASH_SKIP_DETAIL}; carried from tag:v9.9.0 "
+        "https://github.com/o/r/actions/runs/700",
+        "seconds": 0.0,
+    }
+    *_, post_rec = _hash_skip_train(
+        monkeypatch, tmp_path, earlier=_earlier_reading(carried)
+    )
+    check = {c.name: c for c in post_rec.checks}["finance_report/app:hash_skip"]
+    assert check.ok is True
+    assert check.detail.endswith(f"carried from tag:v9.9.1 {EARLIER_RUN_URL}")
+
+
+@pytest.mark.parametrize(
+    ("earlier", "token", "why"),
+    [
+        pytest.param(None, "", "no GitHub token", id="no-token"),
+        pytest.param(
+            stage_records.Reading(
+                stage_records.EXIT_UNREADABLE, "cannot read (HTTPError: 502)"
+            ),
+            "t",
+            "cannot read (HTTPError: 502)",
+            id="unreadable",
+        ),
+        pytest.param(
+            stage_records.Reading(stage_records.EXIT_REFUSED, "no record that counts"),
+            "t",
+            "no record that counts",
+            id="no-record",
+        ),
+        pytest.param(
+            _earlier_reading({**GATE_OF_FR, "detail": "[v0.3.24] staging_gate passed"}),
+            "t",
+            f"tag:v9.9.1 post ({EARLIER_RUN_URL}) has no green staging_gate",
+            id="other-release",
+        ),
+        pytest.param(
+            _earlier_reading(
+                {**GATE_OF_FR, "ok": False},
+                exit_code=stage_records.EXIT_REFUSED,
+            ),
+            "t",
+            f"tag:v9.9.1 post ({EARLIER_RUN_URL}) has no green staging_gate",
+            id="red-gate",
+        ),
+        pytest.param(
+            _earlier_reading(
+                {
+                    "name": "finance_report/app:hash_skip",
+                    "ok": True,
+                    "detail": f"[v0.3.25] {reconcile.HASH_SKIP_DETAIL}",
+                    "seconds": 0.0,
+                }
+            ),
+            "t",
+            f"tag:v9.9.1 post ({EARLIER_RUN_URL}) has no green staging_gate",
+            id="hash-skip-that-names-no-record",
+        ),
+    ],
+)
+def test_a_hash_skip_with_no_green_gate_to_carry_is_not_evaluated(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    earlier: stage_records.Reading | None,
+    token: str,
+    why: str,
+) -> None:
+    """#2519 (R2): a hash-skipped unit whose earlier record cannot be read, or holds no green
+    gate of the same release, is not evaluated: never a pass, and not red by itself."""
+    _, reads, _, post_rec = _hash_skip_train(
+        monkeypatch, tmp_path, earlier=earlier, token=token
+    )
+    assert len(reads) == (1 if token else 0)
+    check = {c.name: c for c in post_rec.checks}["finance_report/app:hash_skip"]
+    assert (check.ok, check.skipped) == (False, True)
+    assert check.detail.startswith("[v0.3.25] not evaluated: ")
+    assert why in check.detail
+    # The Canary gates still decide the record; the production guard refuses the unit.
+    assert post_rec.verdict == "pass"
+    ok, detail = stage_records.staging_gates_verdict(
+        [post_rec.to_dict()], {"finance_report/app": "v0.3.25"}
+    )
+    assert (ok, detail) == (False, "failed staging_gate for finance_report/app@v0.3.25")
 
 
 def test_service_hash_skip_allowed_fails_closed_on_missing_rev_or_empty_before_tags(
