@@ -40,7 +40,7 @@ python -m tools.deploy_v2 --service finance_report/app --type staging --version-
 # 3. Verify
 invoke fr-postgres.shared.status
 invoke fr-redis.shared.status
-invoke fr-app.shared.status
+invoke fr-app.status
 
 # 4. Access
 open https://report.${INTERNAL_DOMAIN}

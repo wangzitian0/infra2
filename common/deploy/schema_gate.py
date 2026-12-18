@@ -247,6 +247,13 @@ class SchemaGateError(RuntimeError):
         self.verdict = verdict
 
 
+class SchemaManifestUnreadable(SchemaGateError):
+    """The ``runtime-hooks.manifest.json`` of a commit could not be fetched.
+
+    This says nothing about the commit: a caller that judges a release retries or holds, and
+    does not refuse."""
+
+
 def verdict_for_exit(returncode: int) -> str:
     """The gate verdict for a non-zero check exit code."""
     if returncode == EXIT_BLOCKED:
@@ -328,7 +335,7 @@ def resolve_schema_check_spec(
                 msg = str(exc)
                 _, _, err_tail = msg.partition(" failed: ")
                 if not re.search(r"\bHTTP(?:\s+Error)?\s+404\b", err_tail or msg):
-                    raise SchemaGateError(
+                    raise SchemaManifestUnreadable(
                         f"{service}: failed to fetch {hooks_path} at {source_sha}: {exc}"
                     ) from None
             else:
@@ -348,6 +355,30 @@ def resolve_schema_check_spec(
                 if declared is not None:
                     return declared
     return _SCHEMA_CHECK_SPECS.get(service)
+
+
+def declared_schema_check_problem(
+    service: str,
+    source_sha: str,
+    *,
+    manifest_fetcher: Callable[[str], bytes] | None = None,
+) -> str:
+    """The reason that the gate of ``staging.operation`` cannot run for the manifest of
+    ``service`` at ``source_sha``, or ``""`` when it can.
+
+    It reads the same file in the same way as ``evaluate_schema_gate``, with no image and no
+    database: a ``schema_check`` block that is not an object, not valid, or has an empty
+    ``image_repository`` is a defect of the release, found by file alone. An unreadable
+    manifest raises ``SchemaManifestUnreadable`` and gives no verdict."""
+    try:
+        resolve_schema_check_spec(
+            service, source_sha=source_sha, manifest_fetcher=manifest_fetcher
+        )
+    except SchemaManifestUnreadable:
+        raise
+    except SchemaGateError as exc:
+        return str(exc)
+    return ""
 
 
 def gate_applies(

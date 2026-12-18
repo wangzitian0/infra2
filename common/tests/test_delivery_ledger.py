@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import urllib.error
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -304,6 +305,74 @@ def test_an_attempt_that_cannot_be_read_does_not_hold_the_others() -> None:
     assert found.left == 0
 
 
+def test_a_stage_artifact_that_expired_is_not_downloaded() -> None:
+    expired = _name(RECORD_POST)
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS, expired=(expired,))
+    second = _harvest(github, max_attempts=1).popitem()[1]
+    assert [item["record"]["phase"] for item in second["records"]] == [
+        "pre",
+        "operation",
+    ]
+    assert sum(call.endswith("/zip") for call in github.calls) == 2
+
+
+def _refused(github: Github, part: str, code: int, headers: dict[str, str]):
+    """An opener that answers ``code`` to each call whose address holds ``part``."""
+
+    def opener(request, timeout: float = 0):
+        if part in request.full_url:
+            raise urllib.error.HTTPError(request.full_url, code, "no", headers, None)
+        return github(request, timeout)
+
+    return opener
+
+
+@pytest.mark.parametrize(
+    ("code", "headers"),
+    [
+        (429, {}),
+        (403, {"x-ratelimit-remaining": "0"}),
+        (403, {"retry-after": "60"}),
+    ],
+)
+def test_a_rate_limit_ends_the_harvest(code: int, headers: dict[str, str]) -> None:
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+    found = dl.harvest(
+        REPO, "token", now=NOW, opener=_refused(github, "/jobs", code, headers)
+    )
+    second = f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json"
+    assert (found.entries, list(found.skipped), found.left) == ({}, [second], 1)
+    assert str(code) in found.skipped[second]
+    # The first attempt was not started: no call names it.
+    assert not [call for call in github.calls if "/attempts/1" in call]
+
+
+@pytest.mark.parametrize(
+    ("code", "headers"),
+    [(403, {}), (403, {"x-ratelimit-remaining": "4000"}), (404, {}), (500, {})],
+)
+def test_a_refusal_that_is_no_rate_limit_skips_one_attempt_only(
+    code: int, headers: dict[str, str]
+) -> None:
+    """A 403 of one file is not a rate limit: the older attempts are still read."""
+    github = Github({TRAIN: [_run()]}, STAGE_ARTIFACTS)
+    found = dl.harvest(
+        REPO,
+        "token",
+        now=NOW,
+        opener=_refused(github, "/attempts/2/jobs", code, headers),
+    )
+    first, second = (
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-1.json",
+        f"runs/reconcile-iac-inputs/2026/12/{RUN_ID}-2.json",
+    )
+    assert (list(found.entries), list(found.skipped), found.left) == (
+        [first],
+        [second],
+        0,
+    )
+
+
 def test_a_harvest_stops_at_its_time_budget_and_keeps_what_it_has() -> None:
     ticks = iter(range(0, 1000, 100))
     found = dl.harvest(
@@ -424,6 +493,22 @@ def test_publish_adds_to_a_branch_whose_earlier_blobs_the_checkout_lacks(
     assert missing() == 2
 
 
+def test_read_entries_fetches_nothing_when_it_may_not(checkout: Path) -> None:
+    """In a clone made with a blob filter, git fetches an entry on demand, one fetch each."""
+    entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
+    one = dl.publish(checkout, entries, tip=None)
+    origin, partial = checkout.parent / "origin.git", checkout.parent / "partial"
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(
+        checkout.parent, "clone", "--quiet", "--no-checkout", "--filter=blob:none",
+        origin.as_uri(), str(partial),
+    )  # fmt: skip
+    assert dl.ledger_tip(partial) == one
+    with pytest.raises(ValueError, match="not a file of this clone"):
+        list(dl.read_entries(partial, one, lazy=False))
+    assert list(dl.read_entries(partial, one)) == [entries[p] for p in sorted(entries)]
+
+
 def test_publish_refuses_a_tip_that_moved(checkout: Path) -> None:
     entries = _harvest(Github({TRAIN: [_run()]}, STAGE_ARTIFACTS))
     first, second = sorted(entries)
@@ -501,6 +586,8 @@ def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
     job = _train()["jobs"]["sync-inputs"]
     step = job["steps"][-1]
     assert "python -m tools.delivery_ledger" in step["run"]
+    # A dry run of the workflow pushes no ledger commit.
+    assert '[[ "$INPUT_DRY_RUN" == "true" ]] && ledger_args+=(--dry-run)' in step["run"]
     assert step["continue-on-error"] is True
     assert step["timeout-minutes"] * 60 > dl.BUDGET_SECONDS
     assert step["timeout-minutes"] < job["timeout-minutes"]
@@ -511,6 +598,10 @@ def test_the_harvest_step_cannot_fail_or_hold_the_sync_job() -> None:
 
 
 def test_a_change_of_the_ledger_redeploys_no_service() -> None:
-    paths = ["common/delivery/ledger.py", "tools/delivery_ledger.py"]
+    paths = [
+        "common/delivery/ledger.py",
+        "common/delivery/board.py",
+        "tools/delivery_ledger.py",
+    ]
     assert all((ROOT / path).is_file() for path in paths)
     assert match_changed_services(paths) == set()

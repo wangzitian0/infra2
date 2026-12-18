@@ -18,6 +18,7 @@ The machine-readable inventories are [`repos.yaml`](./repos.yaml) and [`apps.yam
 uv run python -m tools.harness check
 uv run python -m tools.harness status --fetch --online
 uv run python -m tools.harness prod-queue
+uv run python -m tools.harness board
 ```
 
 The command is read-only. It validates inventory structure and does not clone
@@ -27,6 +28,8 @@ staging/production release identity. Its optional `--fetch` refreshes origin met
 it never checks out or pulls a repository. Add `--require-current` when drift should make
 CI/scripting fail. `prod-queue` reports active `reconcile-iac-inputs.yml` production
 promotion runs before a dispatch.
+`board` prints the delivery numbers of each stage, unit and check from the branch
+`delivery-ledger`; `board --help` defines each number.
 
 ## Repository entry points
 

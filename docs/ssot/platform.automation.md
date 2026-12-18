@@ -26,7 +26,7 @@
 
 - **SOP-000 本地 CLI 就绪检查**: `common/core/local_init.py` (`invoke --list local`).
 - **SOP-001 部署服务**: `python -m tools.deploy_v2 --help`. The CLI tasks of a service are `<service>.status` and `<service>.sync` (`make_tasks` in `common/deploy/deployer.py`). A deploy to production is a production change: Root section `Production reservation`.
-- **SOP-002 检查服务状态**: `DEPLOY_ENV=<env> invoke <service>.shared.status`.
+- **SOP-002 检查服务状态**: `DEPLOY_ENV=<env> invoke <service>.status`. A service with shared tasks also has `<service>.shared.status` (`invoke --list`).
 - **SOP-003 管理密钥**: `tools/env_tool.py` (`invoke --help env.get`, `invoke --help env.set`).
 - **SOP-004 创建 Dokploy 环境**: `tools/dokploy_env.py` (`invoke --help dokploy.env-ensure`).
 - **SOP-005 部署非 platform 项目**: `python -m tools.deploy_v2 --help`. AppRole: [`db.vault-integration.md`](./db.vault-integration.md#sop-002).

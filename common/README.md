@@ -13,7 +13,7 @@ Each domain package is self-contained with its own local `README.md` (locked by 
 | [`security/`](./security/README.md) | Secret supply & Vault lifecycle | [security/README.md](./security/README.md) | `VaultSecrets`, `apply_secret_supply`, token generation, orphan key pruning |
 | [`backup/`](./backup/README.md) | Disaster recovery & rehearsal | [backup/README.md](./backup/README.md) | `load_backup_inventory`, manifest verification, `RehearsalSpecification` sandboxed drills |
 | [`observability/`](./observability/README.md) | Probes, triage & watchdogs | [observability/README.md](./observability/README.md) | `ProbeSpec`/`run_probes`, `analyze_container_logs`, watchdog issue trail, resident watchers |
-| [`deploy/`](./deploy/README.md) | Deployment engine & promotion | [deploy/README.md](./deploy/README.md) | `Deployer`, fixed-env `deploy()`, preview `up()`/`down()`, pre-deploy `schema_gate` |
+| [`deploy/`](./deploy/README.md) | Deployment engine & promotion | [deploy/README.md](./deploy/README.md) | `Deployer`, `execute_fixed_rollout()`, `execute_preview_up()`/`execute_preview_down()`, pre-deploy `schema_gate` |
 | [`alerting/`](./alerting/README.md) | SigNoz alerting & Feishu delivery | [alerting/README.md](./alerting/README.md) | `PagerMessage`, `build_feishu_card_payload`, `build_signoz_log_alert_rule_payload`, webhook/app delivery |
 | [`gate/`](./gate/README.md) | PR merge gate & lock audit | [gate/README.md](./gate/README.md) | PR merge-gate evaluator (`tools.pr_merge_gate`), `production_contract.py`, review-set direction proofs |
 | [`delivery/`](./delivery/README.md) | Run data of each delivery stage | [delivery/README.md](./delivery/README.md) | `harvest()`, `publish()`, the ledger entry of each run attempt (branch `delivery-ledger`) |

@@ -234,7 +234,14 @@ def test_each_canary_row_has_a_link_to_the_host_that_its_probe_reads(
     """The App table decides the Canary links: the template names no Canary host."""
     from common.core.registry import service_attrs
 
-    rows = _canary_rows()
+    attrs = service_attrs()
+    # A Canary that its Deployer keeps out of production has no production probe.
+    rows = [
+        row
+        for row in _canary_rows()
+        if environment != "production"
+        or not attrs[f"{row.id}/app"].not_yet_in_production
+    ]
     assert rows, "the App table holds no Canary row"
     links = [
         item
@@ -244,11 +251,39 @@ def test_each_canary_row_has_a_link_to_the_host_that_its_probe_reads(
     assert [item["name"] for item in links] == [
         f"Canary Todo {row.release_line}" for row in rows
     ]
-    attrs = service_attrs()
     for row, item in zip(rows, links, strict=True):
         probe = attrs[f"{row.id}/app"].public_routes[0].name
         probed = urlparse(_probe_target(environment, probe))
         assert item["url"] == f"https://{probed.hostname}"
+
+
+def test_an_app_not_yet_in_production_has_no_production_link() -> None:
+    """The production portal links no host that has no production deployment."""
+    import dataclasses
+
+    from common.core.registry import service_attrs
+    from common.observability.portal_apps import application_items, canary_items
+
+    canary = _canary_rows()[0]
+    flagged = {"Truealpha", f"Canary Todo {canary.release_line}"}
+    attrs = dict(service_attrs())
+    for service_id in ("truealpha/app", f"{canary.id}/app"):
+        attrs[service_id] = dataclasses.replace(
+            attrs[service_id], not_yet_in_production=True
+        )
+
+    def names(suffix: str) -> set[str]:
+        items = [
+            *application_items(
+                internal_domain=DOMAIN, domain_suffix=suffix, attrs=attrs
+            ),
+            *canary_items(internal_domain=DOMAIN, domain_suffix=suffix, attrs=attrs),
+        ]
+        return {item["name"] for item in items}
+
+    assert flagged <= names("-staging")
+    assert not flagged & names("")
+    assert "Finance Report" in names("")
 
 
 def test_a_new_canary_row_gets_a_link_and_a_missing_fact_fails_closed() -> None:

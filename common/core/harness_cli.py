@@ -104,12 +104,22 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["prod-queue"]:
         return _prod_queue(argv[1:])
+    if argv[:1] == ["board"]:
+        from common.delivery.board import main as board_main
+
+        return board_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser(
         "prod-queue",
         help="production promotion queue; run before every production promotion "
         "dispatch (see `prod-queue --help`)",
+        add_help=False,
+    )
+    subparsers.add_parser(
+        "board",
+        help="delivery numbers of each stage, unit and check, read from the delivery "
+        "ledger (see `board --help`)",
         add_help=False,
     )
     check = subparsers.add_parser("check", help="validate the workspace inventory")

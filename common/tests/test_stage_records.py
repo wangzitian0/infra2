@@ -2549,7 +2549,8 @@ def test_read_preview_ancestor_record_reads_only_the_record_of_the_commit() -> N
     assert passed.record is not None and passed.record["subject"] == f"sha:{s_sha}"
 
     # 4b. The own record of S lies outside the listing that the caller holds (a cache that
-    # names only T1): the record is read by name, and T1 does not decide for S.
+    # holds only the failed record of T2): the record is read by name, and T2 does not decide
+    # for S.
     stale = [
         a
         for a in gh.artifacts

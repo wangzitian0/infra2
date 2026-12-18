@@ -15,15 +15,16 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
 tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
 commit and the tip ride the check of the tip. A release commit rides no other check: ``plan``
-takes the newest ``vX.Y.Z`` commit first when no check of it left a record or a start marker,
-also when a newer commit has a record, because a release pin is judged by the record of its own
-commit. An older release, or one outside the window of ``WINDOW`` commits or the 30 listed tags,
+takes the newest ``vX.Y.Z`` commit first when no check of it left a record or a live start
+marker (a marker lives one day), also when a newer commit has a record, because a release pin is
+judged by the record of its own commit. An older release, or one outside the window of ``WINDOW`` commits or the 30 listed tags,
 gets no check from ``plan``: dispatch ``deploy.yml`` with ``check`` for it. Of the Apps, it takes the App that waits
 longest: since its oldest commit after its newest checked commit. It skips a commit while its
 App CI runs, because its image can be missing. Each check uploads a start marker before its
 checkout. A
 commit with a marker younger than ``STARTED_HOLD`` and no record is running, or its run ended
-with no record; ``plan`` skips it, so a failing run starts again at most once each hold.
+with no record; ``plan`` skips it, so a failing run starts again at most once each hold. A
+release behind a checked commit is the exception: it is judged by its marker for a day.
 ``check`` skips a commit only when it already has a passing record (or when ``--force``
 is omitted after a pass). Automated ``plan`` skips any recorded commit (pass or fail)
 so a broken commit does not loop forever while newer descendant ``main`` commits heal
@@ -198,8 +199,10 @@ def candidates(
     record (``stage_record_reader.read_preview_ancestor_record``), so it rides no other check.
     ``attempted`` answers for that release only, and exactly: ``True`` when a check of the
     commit left a record or a start marker, wherever it lies in the artifact listing. A release
-    that was attempted once is not taken again before a newer commit, so a check that writes
-    no record cannot hold the tip of its App. Without ``attempted``, ``recorded`` answers."""
+    that was attempted is not taken again before a newer commit while its start marker lives
+    (``retention-days`` of ``deploy.yml``, one day), so a check that writes no record holds the
+    tip of its App for that day at most, and is tried once a day after it. Without
+    ``attempted``, ``recorded`` answers."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
@@ -356,7 +359,7 @@ def plan(
         """Exact reads by name: the listing above stops at the first pages that cover the tips."""
         return bool(
             _recorded(sha)
-            or has_record(repo, sha, token, opener)
+            or (not truncated and has_record(repo, sha, token, opener))
             or f"{START_PREFIX}{sha}" in by_name
             or started_at(repo, sha, token, opener) is not None
         )
