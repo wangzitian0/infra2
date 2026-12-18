@@ -29,6 +29,7 @@ from common.core import registry as reg
 from common.core.constants import APP_HEALTH_PATH
 from common.core.service_identity import ServiceIdentity
 from common.deploy.env_config import preview_service_config
+from common.deploy.instance_names import load_app_rows
 from common.tests.compose_env import compose_services, raw_environment, resolve
 from common.tests.test_sdk_contract_adoption import _tracked_sources
 
@@ -45,14 +46,16 @@ CONTRACT_COLUMNS = [
 ]
 ENV_KEY = "GIT_COMMIT_SHA"
 
-#: The service class that the contract assigns to each registry layer. A new layer raises
-#: `KeyError`: the author must decide its class and update the contract table.
+#: The service class that the contract assigns to each registry layer. The layer of each
+#: row of the App table is an `app`. Another new layer raises `KeyError`: the author must
+#: decide its class and update the contract table.
 CLASS_OF_LAYER = {
     "platform": "platform",
-    "finance_report": "app",
-    "truealpha": "app",
-    "todo_v4_15": "app",
-    "todo_v4_16": "app",
+    **{row.id: "app" for row in load_app_rows()},
+}
+#: Each service of each App row. The registry and the compose files must agree with it.
+APP_TABLE_SERVICES = {
+    f"{row.id}/{service}" for row in load_app_rows() for service in row.services
 }
 
 SHA40 = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
@@ -203,18 +206,12 @@ def test_compose_sets_the_commit_of_its_class(service_id: str) -> None:
     assert violations_of(meta, compose_of(meta)) == []
 
 
-def test_guard_covers_both_classes_and_all_four_services() -> None:
+def test_guard_covers_both_classes_and_each_service_of_the_app_table() -> None:
     """The parametrization is not empty and reaches both classes."""
     services = telemetry_services()
     assert {class_of(meta) for meta in services.values()} == {"platform", "app"}
-    assert set(services) == {
-        "platform/alerting",
-        "finance_report/app",
-        "todo_v4_15/app",
-        "todo_v4_16/app",
-        "truealpha/app",
-        "truealpha/data_engine",
-    }
+    assert {"finance_report/app", "truealpha/data_engine"} <= APP_TABLE_SERVICES
+    assert set(services) == {"platform/alerting"} | APP_TABLE_SERVICES
 
 
 def _mutated(meta: reg.ServiceMeta, compose_service: str, value: str | None) -> dict:
@@ -610,12 +607,6 @@ def test_the_container_values_exist_for_both_classes() -> None:
     assert {(service_id, name) for service_id, name, _ in PLATFORM_VALUES} == {
         ("platform/alerting", "feishu-alert-bridge"),
     }
-    assert {service_id for service_id, _, _ in APP_VALUES} == {
-        "finance_report/app",
-        "todo_v4_15/app",
-        "todo_v4_16/app",
-        "truealpha/app",
-        "truealpha/data_engine",
-    }
+    assert {service_id for service_id, _, _ in APP_VALUES} == APP_TABLE_SERVICES
     assert {value for _, _, value in PLATFORM_VALUES} == {SHA40}
     assert {value for _, _, value in APP_VALUES} == {APP_SHA40}

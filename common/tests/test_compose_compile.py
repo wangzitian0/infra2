@@ -24,19 +24,18 @@ from common.deploy.compose_equivalence import (
     tracked_compose_files,
 )
 from common.deploy.config_hash import config_hash_from_items
+from common.deploy.instance_names import load_app_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 TODO = "todo_v4_15/todo_v4_15/10.app/compose.yaml"
-# The stacks on x-infra2. A migration adds its file here and proves its equivalence.
+# The stacks on x-infra2. A platform migration adds its file here and proves its
+# equivalence. Each stack of each App row is on x-infra2: an own store, then each service.
 X_INFRA2_FILES = {
-    "finance_report/finance_report/01.postgres/compose.yaml",
-    "finance_report/finance_report/02.redis/compose.yaml",
-    "truealpha/truealpha/01.postgres/compose.yaml",
-    "finance_report/finance_report/10.app/compose.yaml",
-    "truealpha/truealpha/10.app/compose.yaml",
-    "truealpha/truealpha/20.data_engine/compose.yaml",
-    "todo_v4_15/todo_v4_15/10.app/compose.yaml",
-    "todo_v4_16/todo_v4_16/10.app/compose.yaml",
+    *(
+        f"{row.stack_directory(owner)}/compose.yaml"
+        for row in load_app_rows()
+        for owner in row.owners
+    ),
     # Platform Redis, Postgres, Prefect, S3, Authentik and Alerting moved to x-infra2 in
     # #1822 step B.
     "platform/02.redis/compose.yaml",

@@ -37,11 +37,12 @@ from common.deploy.config_hash import (  # noqa: E402
     parse_compose_services,
 )
 from common.deploy.dependencies import (  # noqa: E402
-    CANONICAL_SERVICE_ROOTS,
+    canonical_service_roots,
     config_hash_input_count,
     fanout_coverage_violations,
     service_key_from_path,
 )
+from common.deploy.instance_names import load_app_rows  # noqa: E402
 from common.observability.ops_report_readers import (  # noqa: E402, F401
     ALL_GUARD_KEYS,
     RUNTIME_GUARD_KEYS,
@@ -74,26 +75,50 @@ from common.observability.ops_report_readers import (  # noqa: E402, F401
     load_deploy_guard_report as load_report,
 )
 
-# Canonical service roots whose layout service_key_from_path understands.
-_CANONICAL_SERVICE_ROOTS = CANONICAL_SERVICE_ROOTS
+# Canonical service roots whose layout service_key_from_path understands: `platform`,
+# each App of the App table (`harness/apps.yaml`), then `bootstrap`.
+_CANONICAL_SERVICE_ROOTS = canonical_service_roots()
 _SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _REQUIRED_SERVICE_ROOTS = _CANONICAL_SERVICE_ROOTS
 _COMPOSE_GLOB = "*compose*.y*ml"
 
-# Minimum (compose_count, input_count) per service root (#1123).
+# Minimum (compose_count, input_count) of the two roots that are not Apps (#1123).
 # Prevents silent drop when a service directory is renamed without a dot,
 # `_SERVICE_ROOTS` is truncated, or bind mounts/contexts are rewritten to bare `${VAR}`.
+# An App root has no entry: `service_root_floors` takes its floor from the App table.
 _SERVICE_ROOT_FLOORS: dict[str, tuple[int, int]] = {
     "platform": (11, 117),
-    # finance_report and truealpha use x-infra2 + prebuilt GHCR images across all
-    # stacks (including mode="preview" off 10.app/compose.yaml), leaving 3 compose
-    # files per root and 0 local Dockerfile/template bind-mount inputs.
-    "finance_report": (3, 0),
-    "truealpha": (3, 0),
-    "todo_v4_15": (1, 0),
-    "todo_v4_16": (1, 0),
     "bootstrap": (4, 12),
 }
+
+
+def service_root_floors() -> dict[str, tuple[int, int]]:
+    """The floor of each root: its entry, or the floor that the App table gives.
+
+    An App root needs one compose file for each stack directory of its row
+    (`AppRow.owners`) and no local input: each App stack runs prebuilt GHCR images,
+    also for mode="preview" off 10.app/compose.yaml.
+    """
+    floors = dict(_SERVICE_ROOT_FLOORS)
+    for row in load_app_rows():
+        floors[row.id] = (len(row.owners), 0)
+    return floors
+
+
+def unlisted_app_roots(root: Path = ROOT) -> list[str]:
+    """Top directories laid out as an App that are not a service root.
+
+    The audit reads the roots of the App table only. Without this check, a directory
+    `<name>/<name>/<nn>.<stack>/` with a compose file that has no row is skipped with
+    no finding.
+    """
+    unlisted: list[str] = []
+    for base in sorted(root.iterdir()):
+        if base.name in _SERVICE_ROOTS or base.name.startswith("."):
+            continue
+        if any((base / base.name).glob(f"[0-9][0-9].*/{_COMPOSE_GLOB}")):
+            unlisted.append(base.name)
+    return unlisted
 
 
 def _iter_compose_files(root: Path, service_roots: tuple[str, ...]) -> list[Path]:
@@ -233,17 +258,14 @@ def floor_violations(
         violations.append(
             f"_SERVICE_ROOTS is missing required service roots: {', '.join(missing_roots)}"
         )
-    missing_floors = [
-        sr for sr in _CANONICAL_SERVICE_ROOTS if sr not in _SERVICE_ROOT_FLOORS
-    ]
+    floors = service_root_floors()
+    missing_floors = [sr for sr in _CANONICAL_SERVICE_ROOTS if sr not in floors]
     if missing_floors:
         violations.append(
             f"_SERVICE_ROOT_FLOORS is missing required service roots: {', '.join(missing_floors)}"
         )
     non_positive_floors = [
-        sr
-        for sr, (min_c, min_i) in _SERVICE_ROOT_FLOORS.items()
-        if min_c < 1 or min_i < 0
+        sr for sr, (min_c, min_i) in floors.items() if min_c < 1 or min_i < 0
     ]
     if non_positive_floors:
         violations.append(
@@ -253,10 +275,15 @@ def floor_violations(
         violations.append(
             f"{rel}: compose file does not map to a service key in service_key_from_path"
         )
+    for name in unlisted_app_roots(root):
+        violations.append(
+            f"{name}: laid out as an App, but harness/apps.yaml has no row for it; "
+            "the audit does not read its compose files"
+        )
     resolved_counts = (
         service_root_counts(composes, root=root) if counts is None else counts
     )
-    for sr, (min_composes, min_inputs) in _SERVICE_ROOT_FLOORS.items():
+    for sr, (min_composes, min_inputs) in floors.items():
         actual_composes, actual_inputs = resolved_counts.get(sr, (0, 0))
         if actual_composes < min_composes:
             violations.append(

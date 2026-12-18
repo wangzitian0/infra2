@@ -34,21 +34,19 @@ from common.core.ref_worktree import run_at_ref
 _ROOT = REPO_ROOT
 MANIFEST_REL_PATH = "docs/ssot/deploy-dependencies.yaml"
 DEFAULT_MANIFEST = _ROOT / "docs" / "ssot" / "deploy-dependencies.yaml"
-CANONICAL_SERVICE_ROOTS: tuple[str, ...] = (
-    "platform",
-    "finance_report",
-    "truealpha",
-    "todo_v4_15",
-    "todo_v4_16",
-    "bootstrap",
-)
 
 
 def _app_roots() -> tuple[str, ...]:
+    """The id of each App, in the order of the App table (``harness/apps.yaml``)."""
+    # Imported here: instance_names needs PyYAML, and this module imports without it.
     from common.deploy.instance_names import app_layers
 
-    roots = tuple(sorted(app_layers(_ROOT)))
-    return roots or ("finance_report", "truealpha", "todo_v4_15", "todo_v4_16")
+    return tuple(app_layers(_ROOT))
+
+
+def canonical_service_roots() -> tuple[str, ...]:
+    """Each top directory that holds service stacks: ``platform``, each App, ``bootstrap``."""
+    return ("platform", *_app_roots(), "bootstrap")
 
 
 def _is_ignored_doc_path(file_path: str) -> bool:
@@ -506,7 +504,7 @@ def x_infra2_stacks(root: Path = _ROOT) -> dict[str, str]:
     from common.deploy.compose_compile import has_x_infra2
 
     stacks: dict[str, str] = {}
-    for top in CANONICAL_SERVICE_ROOTS:
+    for top in canonical_service_roots():
         for compose in sorted((root / top).rglob("compose.yaml")):
             rel = compose.relative_to(root).as_posix()
             key = service_key_from_path(rel)

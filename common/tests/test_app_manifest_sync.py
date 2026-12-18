@@ -78,14 +78,13 @@ def _fetcher(seen: list[str]):
     return fetch
 
 
-def test_projected_services_are_the_three_app_stacks() -> None:
-    assert [s.id for s in sync.projected_services()] == [
-        "finance_report/app",
-        "truealpha/app",
-        "truealpha/data_engine",
-        "todo_v4_15/app",
-        "todo_v4_16/app",
-    ]
+def test_projected_services_are_each_service_of_each_app_row() -> None:
+    """The secret registry and the Deployers name an upstream manifest for each one."""
+    from common.deploy.instance_names import load_app_rows
+
+    table = [f"{row.id}/{svc}" for row in load_app_rows() for svc in row.services]
+    assert {"finance_report/app", "truealpha/data_engine"} <= set(table)
+    assert [s.id for s in sync.projected_services()] == table
 
 
 def test_upstream_paths_follow_app_upstream_manifests_plus_compose_only() -> None:

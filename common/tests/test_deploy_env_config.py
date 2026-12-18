@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from common.deploy import env_config as ec
+from common.deploy.instance_names import load_app_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -78,7 +79,8 @@ def test_unknown_env_raises():
 
 def test_app_compose_targets_name_each_app_in_staging_and_prod():
     # The module holds no compose id: a target is the Dokploy names only.
-    assert ec.app_compose_targets() == (
+    targets = ec.app_compose_targets()
+    assert targets[:2] == (
         ec.ComposeTarget(
             service="finance_report/app",
             env="staging",
@@ -93,48 +95,19 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
             compose_name="app",
             dokploy_env_name="production",
         ),
+    )
+    # Each row of the App table, in its order: the project is the App id, the compose is
+    # `app`, and each App has a staging and a production compose.
+    assert targets == tuple(
         ec.ComposeTarget(
-            service="truealpha/app",
-            env="staging",
-            project_name="truealpha",
+            service=f"{row.id}/app",
+            env=env,
+            project_name=row.id,
             compose_name="app",
-            dokploy_env_name="staging",
-        ),
-        ec.ComposeTarget(
-            service="truealpha/app",
-            env="prod",
-            project_name="truealpha",
-            compose_name="app",
-            dokploy_env_name="production",
-        ),
-        ec.ComposeTarget(
-            service="todo_v4_15/app",
-            env="staging",
-            project_name="todo_v4_15",
-            compose_name="app",
-            dokploy_env_name="staging",
-        ),
-        ec.ComposeTarget(
-            service="todo_v4_15/app",
-            env="prod",
-            project_name="todo_v4_15",
-            compose_name="app",
-            dokploy_env_name="production",
-        ),
-        ec.ComposeTarget(
-            service="todo_v4_16/app",
-            env="staging",
-            project_name="todo_v4_16",
-            compose_name="app",
-            dokploy_env_name="staging",
-        ),
-        ec.ComposeTarget(
-            service="todo_v4_16/app",
-            env="prod",
-            project_name="todo_v4_16",
-            compose_name="app",
-            dokploy_env_name="production",
-        ),
+            dokploy_env_name=dokploy_env,
+        )
+        for row in load_app_rows()
+        for env, dokploy_env in (("staging", "staging"), ("prod", "production"))
     )
 
 
