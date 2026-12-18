@@ -23,7 +23,7 @@ This repository is both the infrastructure implementation/deployment control pla
 3. **Preferences live in `dev_env`:** Cross-repository workflow rules and collaboration preferences are managed in `dev_env`, not in `infra2`.
 4. **Dependency boundary:** External Apps are never nested submodules or local source dependencies. Stable cross-repository code contracts travel only through a published `infra2-sdk` version.
 5. **Independent checkouts:** Develop changes for `infra2-sdk` and external Apps in independent checkouts or worktrees per repository (`dev_env` `Agent collaboration system`), never via nested checkouts inside `infra2`.
-6. **Canary role:** This repository is the first consumer and Canary proving ground for released `infra2-sdk` versions before downstream adoption. Canary Todo runs on the standard App path, one App row per supported `infra2-sdk` `X.Y` minor line (`harness/apps.yaml` `release_line`; SSOT [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md)): each `X.Y` line runs only its latest patch version, and at most 3 `X.Y` lines coexist (adding a 4th requires offboarding the oldest line). Its probes prove Redis writes, Postgres logins, and S3 writes for each line.
+6. **Canary role:** This repository deploys the Canary Todo App as the proving ground for released `infra2-sdk` versions before downstream adoption. Its code and image belong to infra2-sdk (`canary/todo` there); this repository holds its App rows and deploy layers. Canary Todo runs on the standard App path, one App row per supported `infra2-sdk` `X.Y` minor line (`harness/apps.yaml` `release_line`; SSOT [`docs/ssot/platform.canary_todo.md`](docs/ssot/platform.canary_todo.md)): each `X.Y` line runs only its latest patch version, and at most 3 `X.Y` lines coexist (adding a 4th requires offboarding the oldest line). Its probes prove Redis writes, Postgres logins, and S3 writes for each line.
 
 ## Core mandatory principles (one upstream per fact)
 
@@ -65,6 +65,8 @@ Full procedures are in [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.
 | Open a PR, decide merge readiness, or merge | [`docs/ssot/ops.merge-gate.md`](docs/ssot/ops.merge-gate.md) |
 | Read layer boundaries, Facet/watcher extension rules, or doc-generator contracts | [`docs/ssot/core.md`](docs/ssot/core.md) |
 | Find technical truth, architecture, or SOPs | [`docs/ssot/README.md`](docs/ssot/README.md), generated from `MANIFEST.yaml` |
+| Read what each stage accepts, checks and mints, the rules R1 to R7, or the gaps between the model and the code | [`docs/ssot/ops.pipeline.md`](docs/ssot/ops.pipeline.md) section 2.0 |
+| Read the pass rate, the false-red rate or the queue time of a stage | `python -m tools.harness board` |
 | Batch the Staging train, or read open production decisions | [`release-train`](.agents/skills/release-train/SKILL.md) |
 | Find the current task | The GitHub issues of this repository |
 | Integrate an App or onboard | [`docs/onboarding/README.md`](docs/onboarding/README.md) |
