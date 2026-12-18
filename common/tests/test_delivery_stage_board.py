@@ -84,6 +84,7 @@ def _entry(
         "workflow": workflow,
         "run_id": run_id,
         "run_attempt": attempt,
+        "head_branch": "main",
         "head_sha": head,
         "conclusion": conclusion or ("success" if green else "failure"),
         "run_created_at": f"2026-12-17T{at}Z",
@@ -474,6 +475,14 @@ def test_the_wait_between_two_jobs_is_queue_and_not_work() -> None:
     assert (stage.seconds_p50, stage.queue_p50) == (706.0, 2142.0)
 
 
+def test_a_record_that_ends_inside_another_adds_no_seconds() -> None:
+    records = [
+        _record(PROD, "operation", "tag:v1", [_check("production_marker")], end="08:10:00"),
+        _record(PROD, "post", "tag:v1", [_check("contract")], start="08:02:00", end="08:05:00"),
+    ]  # fmt: skip
+    assert _rows([_entry(1, records)])[PROD, "*", "*"].seconds_p50 == 600.0
+
+
 def test_a_run_with_no_measured_wait_has_no_queue_seconds() -> None:
     assert _rows([_train(1, "v1", queue=None)])[STAGING, "*", "*"].queue_p50 is None
 
@@ -510,8 +519,36 @@ def test_a_first_red_that_names_no_release_is_still_the_first_attempt_there() ->
     green = _train(11, "v1", env=PROD, release="v0.3.61", attempt=2, at="07:30:00")
     unit = _rows([staging, red, green])[STAGING, FR, "*"]
     assert (unit.escapes, unit.reached) == (1, 1)
-    # With no attempt that names the release, the unit is in no escape rate.
-    assert _rows([staging, red])[STAGING, FR, "*"].reached == 0
+    # The Staging attempt of the tag names the release too, so a promotion that was not
+    # tried again is still an escape.
+    alone = _rows([staging, red])[STAGING, FR, "*"]
+    assert (alone.escapes, alone.reached) == (1, 1)
+    # With no attempt of the tag that names a release, the unit is in no escape rate.
+    silent = _train(1, "v1", release="", at="06:00:00")
+    assert _rows([silent, red])[STAGING, FR, "*"].reached == 0
+
+
+def test_a_release_is_named_by_the_attempts_of_its_own_subject_only() -> None:
+    """The red promotion of one tag is not the first attempt of the release of another tag."""
+    entries = [
+        _train(1, "v1", release="v0.3.61", at="06:00:00"),
+        _train(2, "v2", release="v0.3.62", at="06:10:00"),
+        _train(11, "v1", env=PROD, red="operation", at="07:00:00"),
+        _train(12, "v2", env=PROD, release="v0.3.62", at="07:30:00"),
+    ]
+    unit = _rows(entries)[STAGING, FR, "*"]
+    assert (unit.escapes, unit.reached) == (1, 2)
+
+
+def test_the_first_attempt_at_the_next_stage_is_the_earliest_one() -> None:
+    """The ledger gives its entries in path order, which is not the order of time."""
+    entries = [
+        _train(1, "v1", release="v0.3.61", at="06:00:00"),
+        _train(12, "v1", env=PROD, release="v0.3.61", at="07:40:00"),
+        _train(11, "v1", env=PROD, release="v0.3.61", red="post", at="07:10:00"),
+    ]
+    unit = _rows(entries)[STAGING, FR, "*"]
+    assert (unit.escapes, unit.reached) == (1, 1)
 
 
 def test_the_release_of_the_train_in_a_detail_is_not_the_release_of_the_app() -> None:
@@ -619,6 +656,8 @@ def test_the_header_names_the_oldest_run_that_the_ledger_holds() -> None:
     board = db.build(entries, now=NOW)
     assert board.oldest == "2026-12-17T06:00:00Z"
     assert "runs created from 2026-12-17T06:00:00Z," in db.render(board)[0]
+    # The entries come in path order: the newest one is not the last one read.
+    assert db.build(entries[::-1], now=NOW).newest == "2026-12-17T08:10:00Z"
 
 
 def test_an_entry_before_the_window_is_not_counted() -> None:
@@ -768,13 +807,38 @@ def test_an_offline_board_fetches_no_entry_that_the_clone_lacks(
     assert "2 run attempts" in capsys.readouterr().out
 
 
+def test_an_offline_board_reads_no_tag_list(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(db, "_now", lambda: NOW)
+    preview = _preview(3)
+    path = dl.entry_path(
+        preview["workflow"], preview["run_created_at"], preview["run_id"], 1
+    )
+    tip = dl.publish(checkout, {path: preview}, tip=dl.ledger_tip(checkout))
+    _harness(checkout, str(checkout))
+    real, calls = subprocess.run, []
+
+    def spy(argv, **options):
+        calls.append(argv[1])
+        return real(argv, **options)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    assert harness_cli.main(["board", "--root", str(checkout), "--offline"]) == 0
+    out = capsys.readouterr().out
+    # The header names the ledger commit that was read.
+    assert out.startswith(f"delivery board: ledger {tip[:7]}, ")
+    assert "git reads: 0" in out
+    assert not {"fetch", "ls-remote"} & set(calls)
+
+
 def test_the_command_fails_when_the_entries_cannot_be_read(
     checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     def lacking(*_args, **_options):
         raise ValueError("runs/x.json of 9cb12d4: not a file of this clone")
 
-    monkeypatch.setattr(db, "read_entries", lacking)
+    monkeypatch.setattr(dl, "read_entries", lacking)
     assert harness_cli.main(["board", "--root", str(checkout), "--offline"]) == 1
     err = capsys.readouterr().err
     assert "note: the ledger entries were not read (ValueError: runs/x.json" in err

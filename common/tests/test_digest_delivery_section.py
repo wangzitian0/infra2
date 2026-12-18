@@ -13,7 +13,7 @@ from common.observability.delivery_section import (
     summarize_delivery,
     wilson_interval,
 )
-from common.deploy import stage_record_reader as stage_records
+from common.delivery import ledger
 from tools import watchdog_weekly_digest
 
 STAGING, PROD, PREVIEW = (
@@ -187,15 +187,18 @@ def test_the_weekly_digest_text_and_card_carry_the_delivery_section(
 ) -> None:
     seen = {}
 
-    def fetcher(repo, token, *, since):
-        seen.update(repo=repo, token=token, since=since)
+    def fetcher(since):
+        seen.update(since=since)
         return _forty_records()
 
     text, card = _run_cli(monkeypatch, fetcher=fetcher)
     assert "Delivery (stage records):" in text
     assert "- staging: 6 runs, pass 66.7% (95% CI 30.0-90.3)" in text
     assert "交付记录 (Delivery)" in card and "staging: 6 runs, pass 66.7%" in card
-    assert seen["token"] == "tok"
+    # The reader sees how new the records are: a ledger that stopped shows here.
+    newest = max(record["finished_at"] for record in _forty_records())
+    assert text.count(f"- newest record: {newest}") == 1
+    assert f"newest record: {newest}" in card
     assert (
         timedelta(days=6)
         < datetime.now(timezone.utc) - seen["since"]
@@ -219,7 +222,12 @@ def test_without_a_fetcher_the_digest_has_no_delivery_section(monkeypatch) -> No
     assert "Delivery" not in text
 
 
-def test_the_digest_entry_point_reads_the_records_with_the_reader(monkeypatch) -> None:
+def test_a_week_with_no_record_has_no_line_of_the_newest_record(monkeypatch) -> None:
+    text, _ = _run_cli(monkeypatch, fetcher=lambda since: [])
+    assert "newest record" not in text
+
+
+def test_the_digest_entry_point_reads_the_records_of_the_ledger(monkeypatch) -> None:
     captured = {}
     monkeypatch.setattr(
         watchdog_weekly_digest, "digest_main", lambda **kw: captured.update(kw) or 0
@@ -227,5 +235,56 @@ def test_the_digest_entry_point_reads_the_records_with_the_reader(monkeypatch) -
     assert watchdog_weekly_digest.main(["--monthly"]) == 0
     assert captured == {
         "argv": ["--monthly"],
-        "delivery_fetcher": stage_records.list_records,
+        "delivery_fetcher": watchdog_weekly_digest.ledger_records,
     }
+
+
+def test_the_ledger_records_of_the_digest_are_those_of_the_newest_attempts(
+    monkeypatch,
+) -> None:
+    since = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    first = _rec(STAGING, "post", 1, ("app:x",), 10, failed=("gate",))
+    again = _rec(STAGING, "post", 1, ("app:x",), 20)
+
+    def entry(attempt: int, record: dict) -> dict:
+        return {
+            "workflow": "reconcile-iac-inputs.yml",
+            "run_id": 7,
+            "run_attempt": attempt,
+            "finished_at": record["finished_at"],
+            "records": [{"fresh": True, "record": record}],
+        }
+
+    seen = {}
+
+    def read(root, start):
+        seen.update(root=root, since=start)
+        return ledger.Window("tip", (entry(1, first), entry(2, again)), (), 1)
+
+    monkeypatch.setattr(watchdog_weekly_digest, "read_window", read)
+    records = watchdog_weekly_digest.ledger_records(since)
+    assert seen == {"root": watchdog_weekly_digest.ROOT, "since": since}
+    # The rerun replaced the record of the first attempt, as its artifact did.
+    assert records == [again]
+    assert summarize_delivery(records)["staging"]["all"] == {
+        **summarize_delivery([again])["staging"]["all"]
+    }
+
+
+def test_a_ledger_with_no_entry_of_the_window_is_unavailable(monkeypatch) -> None:
+    """The digest prints no rate of nothing: the section says that the records are missing."""
+    notes = ("the ledger was not fetched (CalledProcessError): local copy",)
+    monkeypatch.setattr(
+        watchdog_weekly_digest,
+        "read_window",
+        lambda root, since: ledger.Window("", (), notes, 1),
+    )
+    text, card = _run_cli(monkeypatch, fetcher=watchdog_weekly_digest.ledger_records)
+    assert "stage records unavailable (RuntimeError)" in text
+    assert "stage records unavailable (RuntimeError)" in card
+    try:
+        watchdog_weekly_digest.ledger_records(datetime.now(timezone.utc))
+    except RuntimeError as exc:
+        assert str(exc) == f"no delivery ledger entry: {notes[0]}"
+    else:
+        raise AssertionError("an empty ledger read gave records")
