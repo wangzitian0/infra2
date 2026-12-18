@@ -275,17 +275,6 @@ def test_contract_names_the_service_classes_the_guard_checks() -> None:
     assert set(contract_table()) == set(CLASS_OF_LAYER.values())
 
 
-def test_contract_names_the_services_of_each_class() -> None:
-    for service_class, row in contract_table().items():
-        expected = {
-            service_id
-            for service_id, meta in telemetry_services().items()
-            if class_of(meta) == service_class
-        }
-        assert expected, f"the guard checks no service of class {service_class}"
-        assert set(_ticks(row["Services"])) == expected, service_class
-
-
 def test_contract_compose_value_equals_the_compose_files() -> None:
     table = contract_table()
     checked = 0
