@@ -154,6 +154,14 @@ def _repo_deps(rel: str) -> set[str]:
                     for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
                         if (root / candidate).is_file():
                             found.add(candidate)
+                    # `from pkg import module` loads pkg/module.py, not only pkg/__init__.py.
+                    for alias in node.names:
+                        for candidate in (
+                            f"{stem}/{alias.name}.py",
+                            f"{stem}/{alias.name}/__init__.py",
+                        ):
+                            if (root / candidate).is_file():
+                                found.add(candidate)
     for match in re.finditer(r"""["']((?:docs|common|tools)/[\w./-]+)["']""", source):
         rel_data = match.group(1)
         if rel_data.endswith(_DATA_SUFFIXES) and (root / rel_data).is_file():
