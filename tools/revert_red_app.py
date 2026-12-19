@@ -83,6 +83,7 @@ GREEN_SCAN_TAGS = 12
 #: Records of two release tags in which the same release must be red, whatever the kind.
 CONFIRMING_RECORDS = 2
 BRANCH_PREFIX = "chore/revert-red-app-"
+MARKER_ANCHOR = "production marker"
 _NOT_EVALUATED = "not evaluated: "
 _DEPLOY_HEADS = ("staging", "prod")
 
@@ -115,6 +116,9 @@ class RevertPlan:
     reason: str
     run_url: str
     confirmed_tags: tuple[str, ...] = ()
+    #: ``""`` when ``green_tag`` has a green Staging gate of the release; ``MARKER_ANCHOR`` when
+    #: no tag in reach has one and ``green_tag`` is the production marker that pins it.
+    anchor: str = ""
 
     @property
     def branch(self) -> str:
@@ -398,6 +402,17 @@ def plan_reverts(
                 tuple(confirming),
             )
             break
+        if found is None and not why:
+            found, why = _marker_anchor(
+                service,
+                red_release,
+                red_tag,
+                marker,
+                pins_at,
+                red_verdict.reason,
+                run_url,
+                confirming,
+            )
         if found is not None:
             plans.append(found)
         else:
@@ -413,6 +428,51 @@ def plan_reverts(
                 )
             )
     return plans, held
+
+
+def _marker_anchor(
+    service: str,
+    red_release: str,
+    red_tag: str,
+    marker: str,
+    pins_at: Callable[[str], Mapping[str, str]],
+    reason: str,
+    run_url: str,
+    confirming: Sequence[str],
+) -> tuple[RevertPlan | None, str]:
+    """The release that production runs, as the last green release when no Staging record in
+    reach holds a green gate of the unit (a train that does not redeploy a unit writes no
+    check of it). The production promotion required the marker tag to be whole-green on
+    Staging, and reverting to its pin equals production. Never the red release, and never a
+    release newer than it. Returns ``(plan, "")`` or ``(None, why not)``."""
+    pinned = pins_at(marker).get(service)
+    named = (
+        f"no Staging-green release of {service} older than {red_tag}, and the {MARKER_ANCHOR}"
+        f" {marker}"
+    )
+    if not pinned:
+        return None, f"{named} pins no release of {service}"
+    if pinned == red_release:
+        return None, f"{named} pins {pinned}, the red release itself: no revert"
+    if version_key(pinned) > version_key(red_release):
+        return None, (
+            f"{named} pins {pinned}, newer than the red release {red_release}: no downgrade"
+            " target"
+        )
+    return (
+        RevertPlan(
+            service,
+            red_release,
+            pinned,
+            red_tag,
+            marker,
+            reason,
+            run_url,
+            tuple(confirming),
+            MARKER_ANCHOR,
+        ),
+        "",
+    )
 
 
 def render_pr_body(plan: RevertPlan) -> str:
@@ -434,8 +494,15 @@ def render_pr_body(plan: RevertPlan) -> str:
             "a release defect."
         )
     lines += [
-        f"- `{plan.green_release}` is the last Staging-green release of this App: its "
-        f"gate is green in `{plan.green_tag}`.",
+        (
+            f"- `{plan.green_release}` is the last green release of this App. No Staging "
+            f"gate of this unit is green in the records in reach, so the anchor is the "
+            f"{MARKER_ANCHOR} {plan.green_tag} pins {plan.green_release}: production "
+            f"runs it, and the promotion required that tag to be whole-green at Staging."
+            if plan.anchor
+            else f"- `{plan.green_release}` is the last Staging-green release of this App: "
+            f"its gate is green in `{plan.green_tag}`."
+        ),
         "",
         f"This pull request does not mark `{plan.red_release}` green. The red verdict "
         "stays in the stage record and the delivery ledger of that run, and the red "

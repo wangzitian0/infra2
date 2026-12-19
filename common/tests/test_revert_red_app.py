@@ -279,35 +279,119 @@ def test_a_platform_unit_red_reverts_no_app() -> None:
     assert plan(posts) == ([], [])
 
 
-def test_no_earlier_green_release_within_the_bound_names_the_reason() -> None:
+def _no_marker_pin() -> dict[str, dict[str, str]]:
+    pins = {t: dict(v) for t, v in PINS.items()}
+    del pins["v1.0.1"][FR]  # the marker tag pins no release of the unit
+    return pins
+
+
+def test_no_green_release_and_no_marker_pin_names_the_reason() -> None:
     posts = {t: post(t, gate(FR, PINS[t][FR], ok=False)) for t in PINS}
-    posts["v1.0.4"] = post("v1.0.4", gate(FR, "v0.3.5", ok=False))
-    posts["v1.0.5"] = post("v1.0.5", gate(FR, "v0.3.5", ok=False))
-    posts["v1.0.5"]["checks"].append(gate(TA, "v0.2.5"))
-    posts["v1.0.4"]["checks"].append(gate(TA, "v0.2.5"))
-    plans, held = plan(posts)
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag] = post(tag, gate(FR, "v0.3.5", ok=False), gate(TA, "v0.2.5"))
+    plans, held = plan(posts, pins=_no_marker_pin())
     assert plans == []
     assert held[0].service == FR
     assert (
         "no Staging-green release of finance_report/app older than v1.0.5"
         in held[0].reason
     )
+    assert "the production marker v1.0.1 pins no release of finance_report/app" in (
+        held[0].reason
+    )
 
 
-def test_the_scan_bound_counts_tags() -> None:
+def test_the_scan_bound_counts_tags_and_the_marker_pin_is_the_fallback() -> None:
     posts = red_twice(fr=gate(FR, "v0.3.5", ok=False))
     posts["v1.0.3"] = post("v1.0.3", gate(FR, "v0.3.3", ok=False), gate(TA, "v0.2.3"))
     # The tags below the red tag: v1.0.4 (red), v1.0.3 (red), v1.0.2 (green).
-    assert plan(posts, green_scan_tags=2)[0] == []
-    assert plan(posts, green_scan_tags=3)[0][0].green_release == "v0.3.2"
+    two = plan(posts, green_scan_tags=2)[0][0]
+    assert (two.green_release, two.green_tag, two.anchor) == (
+        "v0.3.1",
+        "v1.0.1",
+        rra.MARKER_ANCHOR,
+    )
+    three = plan(posts, green_scan_tags=3)[0][0]
+    assert (three.green_release, three.anchor) == ("v0.3.2", "")
 
 
 def test_the_production_marker_bounds_the_scan() -> None:
     posts = red_twice(fr=gate(FR, "v0.3.5", ok=False))
     posts["v1.0.3"] = post("v1.0.3", gate(FR, "v0.3.3", ok=False), gate(TA, "v0.2.3"))
-    plans, held = plan(posts, marker="v1.0.3")
-    assert plans == [] and "not below the production marker v1.0.3" in held[0].reason
+    # No green gate in reach above the marker v1.0.3: the marker pin is the anchor.
+    plans, _ = plan(posts, marker="v1.0.3")
+    assert [(p.green_release, p.green_tag, p.anchor) for p in plans] == [
+        ("v0.3.3", "v1.0.3", rra.MARKER_ANCHOR)
+    ]
     assert plan(posts, marker="v1.0.2")[0][0].green_tag == "v1.0.2"
+
+
+def _real_case_posts() -> dict[str, dict]:
+    """Two tags whose trains did not redeploy the unit, then the red release in two tags."""
+    posts = {
+        "v1.0.2": post("v1.0.2", gate(TA, "v0.2.2"), gate(CANARY, "v4.16.2")),
+        "v1.0.3": post("v1.0.3", gate(TA, "v0.2.3"), gate(CANARY, "v4.16.3")),
+    }
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag] = post(
+            tag,
+            gate(FR, "v0.3.5", ok=False),
+            gate(TA, "v0.2.5"),
+            gate(CANARY, "v4.16.5"),
+        )
+    return posts
+
+
+def test_a_unit_not_redeployed_since_the_marker_reverts_to_the_marker_pin() -> None:
+    plans, held = plan(_real_case_posts(), marker="v1.0.2")
+    assert held == []
+    (found,) = plans
+    assert (found.service, found.red_release, found.green_release) == (
+        FR,
+        "v0.3.5",
+        "v0.3.2",
+    )
+    assert (found.green_tag, found.anchor) == ("v1.0.2", rra.MARKER_ANCHOR)
+    assert found.confirmed_tags == ("v1.0.5", "v1.0.4")
+    body = rra.render_pr_body(found)
+    assert "production marker v1.0.2 pins v0.3.2" in body
+    assert "No Staging gate of this unit is green" in body
+
+
+def test_a_marker_pin_equal_to_the_red_release_reverts_nothing() -> None:
+    pins = {t: dict(v) for t, v in PINS.items()}
+    pins["v1.0.2"][FR] = "v0.3.5"
+    plans, held = plan(_real_case_posts(), marker="v1.0.2", pins=pins)
+    assert plans == []
+    assert "production marker v1.0.2 pins v0.3.5, the red release itself" in (
+        held[0].reason
+    )
+
+
+def test_a_marker_pin_newer_than_the_red_release_is_no_downgrade_target() -> None:
+    pins = {t: dict(v) for t, v in PINS.items()}
+    pins["v1.0.2"][FR] = "v0.3.9"
+    plans, held = plan(_real_case_posts(), marker="v1.0.2", pins=pins)
+    assert plans == []
+    assert "newer than the red release" in held[0].reason
+
+
+def test_a_green_gate_newer_than_the_marker_beats_the_marker_pin() -> None:
+    posts = _real_case_posts()
+    posts["v1.0.3"] = post("v1.0.3", gate(FR, "v0.3.3"), gate(TA, "v0.2.3"))
+    (found,) = plan(posts, marker="v1.0.2")[0]
+    assert (found.green_release, found.green_tag, found.anchor) == (
+        "v0.3.3",
+        "v1.0.3",
+        "",
+    )
+    assert "gate is green in `v1.0.3`" in rra.render_pr_body(found)
+
+
+def test_no_marker_pin_readable_plans_nothing() -> None:
+    plans, held = plan(_real_case_posts(), marker="v1.0.1", pins=_no_marker_pin())
+    assert plans == []
+    assert "pins no release of finance_report/app" in held[0].reason
 
 
 def test_an_unread_production_marker_fails_closed() -> None:
