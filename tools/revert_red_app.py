@@ -353,6 +353,14 @@ def plan_reverts(
     for service, found_reds in sorted(reds.items()):
         red_tag, red_verdict, run_url = found_reds[0]
         red_release = current_pins[service]
+        if _pin_key(red_release) is None:
+            held.append(
+                Held(
+                    service,
+                    f"main pins {red_release}, which is not a release tag: no revert",
+                )
+            )
+            continue
         confirming = [t for t, _, _ in found_reds]
         if len(confirming) < CONFIRMING_RECORDS:
             held.append(
@@ -389,7 +397,8 @@ def plan_reverts(
                     "not proven; no revert"
                 )
                 break
-            if version_key(green) > version_key(red_release):
+            green_key = _pin_key(green)
+            if green_key is None or green_key > version_key(red_release):
                 continue
             found = RevertPlan(
                 service,
@@ -430,6 +439,16 @@ def plan_reverts(
     return plans, held
 
 
+def _pin_key(pin: str) -> tuple[int, ...] | None:
+    """The order key of an App pin, or None when the pin is not ``vX.Y.Z`` (a pre-release such
+    as ``v1.2.3-rc1``): such a pin has no place in the order of releases, so no revert is
+    planned from or to it."""
+    try:
+        return version_key(pin)
+    except ValueError:
+        return None
+
+
 def _marker_anchor(
     service: str,
     red_release: str,
@@ -454,6 +473,11 @@ def _marker_anchor(
         return None, f"{named} pins no release of {service}"
     if pinned == red_release:
         return None, f"{named} pins {pinned}, the red release itself: no revert"
+    if _pin_key(pinned) is None:
+        return (
+            None,
+            f"{named} pins {pinned}, which is not a release tag: no revert target",
+        )
     if version_key(pinned) > version_key(red_release):
         return None, (
             f"{named} pins {pinned}, newer than the red release {red_release}: no downgrade"
