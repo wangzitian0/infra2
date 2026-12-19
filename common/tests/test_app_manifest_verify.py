@@ -248,6 +248,33 @@ def test_production_set_skips_service_absent_from_production_apps_yaml(
     assert "pinned truealpha/app: no App release tag" in pinned_problems
 
 
+def test_an_unreadable_apps_yaml_at_the_marker_is_could_not_read_not_no_release_tag(
+    tmp_path: Path,
+) -> None:
+    """#2519 (run 50419810427): a failed read of harness/apps.yaml at the production marker
+    (a lazy blob fetch that stalled for 5 minutes) was taken for "the App is in production",
+    so the check printed "no App release tag" about an App that production does not have."""
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness/other.txt").write_text("x\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "prod marker without apps.yaml")
+    _git(tmp_path, "tag", "production/v3.9.0")
+
+    problems = verify.verify_all(
+        {"production": {"finance_report/app": "v0.2.80"}},
+        root=tmp_path,
+        verifier=lambda service, **kw: {service: "ok"},
+        fetcher=_fetcher,
+    )
+    assert problems, "an unreadable source is a failed check, never an empty one"
+    assert not any("no App release tag" in p for p in problems), problems
+    assert any(
+        "could not read" in p and "harness/apps.yaml" in p and "production/v3.9.0" in p
+        for p in problems
+    ), problems
+
+
 def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
     tmp_path: Path,
 ) -> None:

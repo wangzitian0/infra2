@@ -95,7 +95,12 @@ def _app_in_production_marker(
     app_service: str,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> bool:
-    """True when ``harness/apps.yaml`` at the newest production marker includes ``app_service``."""
+    """True when ``harness/apps.yaml`` at the newest production marker includes ``app_service``.
+
+    Raises ``ValueError`` when that file cannot be read: an unreadable source is a failed
+    check that says so, never "the App is in production" (run 50419810427: a read that
+    stalled for 5 minutes became "no App release tag").
+    """
     marker = production_marker(root, runner)
     if not marker:
         return True
@@ -106,7 +111,10 @@ def _app_in_production_marker(
         text=True,
     )
     if shown.returncode != 0 or not shown.stdout.strip():
-        return True
+        why = (shown.stderr or "").strip().splitlines()[-1:] or ["empty answer"]
+        raise ValueError(
+            f"could not read harness/apps.yaml at {marker}: {why[0][:160]}"
+        )
     import yaml
     from common.deploy.yaml_text import safe_load_text
 
@@ -200,9 +208,12 @@ def verify_all(
                 continue
             tag = tags.get(app_service, "")
             if not tag:
-                if label == "production" and not _app_in_production_marker(
-                    root, app_service
-                ):
+                try:
+                    in_production = _app_in_production_marker(root, app_service)
+                except ValueError as exc:
+                    problems.append(f"{label} {service}: {exc}")
+                    continue
+                if label == "production" and not in_production:
                     continue
                 problems.append(f"{label} {service}: no App release tag")
                 continue
