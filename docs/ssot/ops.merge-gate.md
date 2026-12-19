@@ -13,12 +13,21 @@ Run `python -m tools.pr_merge_gate <n> --policy either --merge`. Act on the exit
 | Exit | Meaning | Next step |
 |---|---|---|
 | 0 | Ready (merged with `--merge`). | Continue from the latest main. |
-| 1 | Wait. Time alone fixes it: a check is pending, no check has reported yet, or the head is settling. | Wait and re-run. |
+| 1 | Wait. Time alone fixes it: a check is pending, no check has reported yet, the head is settling, or a production promotion run holds a workflow or release-code edit (see "Production run hold"). | Wait and re-run, or add `--wait`. |
 | 2 | Production path (`outcome="owner"`). | Ask the owner about this head SHA. |
 | 3 | Review set (`outcome="review_required"`) or action required (`outcome="action"`). | For `review_required`, record an independent review of the head (or retarget the PR when base is not `main`). For `action`, fix the cause (red or cancelled check, open review thread, conflict, draft, PR not open, or base changed under green checks), push, and re-run. |
-| 4 | Could not evaluate. This is not a verdict on the PR. The gate checkout's rules differ from main's, or `gh` failed or returned unreadable data. | Pull main in the gate checkout, or retry after the `gh` failure. |
+| 4 | Could not evaluate. This is not a verdict on the PR. The gate checkout's rules differ from main's, or `gh` failed or returned unreadable data. | Pull main in the gate checkout, or retry after the `gh` failure. For a workflow or release-code edit this includes an unreadable production queue. |
 
 Settle and quiet times: `SETTLE_SECONDS` in `common/gate/types.py` and the `--quiet-minutes` option of the tool. Review weights: `SEVERITY_WEIGHTS` in `common/gate/types.py`. Behind-main window: `common.gate.evaluator.PR_BEHIND_MAX_AGE_SECONDS`.
+
+## Production run hold
+
+A PR that edits a workflow (`.github/workflows/**`) or release code gets exit 1 while a production promotion run of `reconcile-iac-inputs.yml` is active or waits for approval (#2566). The verdict names each run id. A merge during a run can make GitHub refuse the release marker push (#2294).
+
+- Release code: `release_code_files()` in `common/gate/self_governance.py`: the entrypoints in `RELEASE_CODE_FILES` and the Python modules they import. Data and Markdown are not in it.
+- Queue reader: `read_production_queue` in `common/core/harness/prod_queue.py`, the reader of `tools.harness prod-queue`. Only `PROD` runs count; a Staging train never holds a PR.
+- The queue is read only for a PR of this repository that touches those files. An unreadable queue is exit 4.
+- `--wait` re-reads the PR every 60 s while a run holds it.
 
 ## Independent verification comment
 

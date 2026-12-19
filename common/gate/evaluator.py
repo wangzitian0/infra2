@@ -20,6 +20,7 @@ from common.gate.self_governance import (
     SCHEDULED_AUTOMATION_FILES,
     _owner_instruction_quoted,
     is_self_governing,
+    production_run_sensitive,
 )
 from common.gate.types import (
     ABSENT,
@@ -459,6 +460,45 @@ def _check_checks_green_and_stale(
         )
 
 
+def _check_production_run(facts: HeadFacts, reasons: Reasons) -> tuple[int, ...]:
+    """Hold a workflow or release-code edit while a production promotion runs (#2566).
+
+    A merge of such an edit during a run can make GitHub refuse the release marker
+    push (#2294). Time alone clears it, so it is a wait; an unread queue (an error, or
+    no read at all) is never a pass. Returns the ids of the runs that hold the PR."""
+    if facts.state != "OPEN" or not _is_local_root_repo(facts.repo):
+        return ()
+    touched = production_run_sensitive(facts.files)
+    if not touched:
+        return ()
+    if facts.production_queue_error:
+        reasons.append(
+            "cannot read the production queue (reconcile-iac-inputs.yml runs): "
+            f"{facts.production_queue_error}; this PR edits a workflow or release "
+            f"code ({', '.join(touched[:3])}), so it cannot be judged",
+            UNEVALUABLE,
+        )
+        return ()
+    if facts.production_runs is None:
+        # Never pass on a fact that was not read: `collect` always reads it here.
+        reasons.append(
+            "production queue not read for a workflow or release-code PR "
+            f"({', '.join(touched[:3])}): the gate cannot tell whether a promotion "
+            "is in flight",
+            UNEVALUABLE,
+        )
+        return ()
+    runs = facts.production_runs
+    if runs:
+        listed = "; ".join(f"run {rid} PROD {tag} status={st}" for rid, tag, st in runs)
+        reasons.append(
+            f"a production promotion is in flight ({listed}) and this PR edits a "
+            f"workflow or release code ({', '.join(touched[:3])}): wait until the run "
+            "ends, then re-run the gate"
+        )
+    return tuple(rid for rid, _, _ in runs)
+
+
 def _check_reviews(facts: HeadFacts, reasons: Reasons) -> None:
     """Validate review decision and unresolved thread weights."""
     if facts.review_decision == "CHANGES_REQUESTED":
@@ -639,6 +679,9 @@ def evaluate(
     # Step 5: Closing issue label protection (#1545)
     _check_closing_issues(facts, reasons)
 
+    # Step 5b: a production run in flight holds a workflow or release-code edit (#2566)
+    production_run_ids = _check_production_run(facts, reasons)
+
     # Step 6: Settling window applies only when a PR touches self-governing gate/deploy files;
     # ordinary code PRs merge once CI checks and reviews are green.
     remaining = (
@@ -662,6 +705,7 @@ def evaluate(
         action_required=ACT in reasons.kinds,
         unevaluable=UNEVALUABLE in reasons.kinds,
         review_required=REVIEW in reasons.kinds,
+        production_run_ids=production_run_ids,
     )
 
 
