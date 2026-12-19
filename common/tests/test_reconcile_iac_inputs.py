@@ -341,6 +341,90 @@ def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> N
     assert "v0.2.76 -> v0.2.77" in changed["truealpha/app"]
 
 
+def test_a_pin_moved_back_to_the_green_base_is_selected_for_staging_only() -> None:
+    """v4.10.51: finance_report v0.3.63 equals the pin of the green base, but the red train
+    before it deployed v0.3.67 to Staging. The App is selected for Staging, not for production
+    (production is cumulative from its own marker)."""
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"finance_report/app": "v0.3.63", "truealpha/app": "v0.3.70"},
+        predecessor_pins={"finance_report/app": "v0.3.67", "truealpha/app": "v0.3.70"},
+    )
+
+    assert list(plan.selected) == ["finance_report/app"]
+    assert "v0.3.67 -> v0.3.63, previous train" in plan.selected["finance_report/app"]
+    assert plan.staging_services == ["finance_report/app"]
+    assert plan.prod_services == []
+    assert plan.app_release_tags["finance_report/app"] == "v0.3.63"
+
+
+def test_a_pin_equal_to_the_previous_train_adds_no_selection() -> None:
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"finance_report/app": "v0.3.63"},
+        predecessor_pins={"finance_report/app": "v0.3.63"},
+    )
+
+    assert plan.selected == {}
+    assert plan.staging_services == []
+
+
+def test_the_previous_train_rule_keeps_the_selection_of_a_pin_that_differs_from_the_base(
+    monkeypatch,
+) -> None:
+    """The previous train was red before it deployed this App and its pin equals the new one:
+    the pin still differs from the green base, so the App is selected again (not carried green)."""
+    monkeypatch.setattr(
+        reconcile,
+        "changed_app_services_from_repos_yaml",
+        lambda *_a, **_kw: {
+            "finance_report/app": "release_tag in harness/repos.yaml (v0.3.63 -> v0.3.67)"
+        },
+    )
+    plan = build_plan(
+        ["harness/repos.yaml"],
+        app_release_tags={"finance_report/app": "v0.3.67"},
+        predecessor_pins={"finance_report/app": "v0.3.67"},
+    )
+
+    assert plan.selected["finance_report/app"].endswith("(v0.3.63 -> v0.3.67)")
+    assert "finance_report/app" in plan.staging_services
+    assert "finance_report/app" in plan.prod_services
+
+
+@pytest.mark.parametrize(
+    ("promote_prod", "target_env", "before", "changed_file", "expected"),
+    [
+        (False, "staging", "", [], {"finance_report/app": "v0.3.67"}),
+        (True, "staging", "", [], None),
+        (False, "prod", "", [], None),
+        (False, "staging", "v4.10.45", [], None),
+        (False, "staging", "", ["README.md"], None),
+    ],
+)
+def test_the_predecessor_pins_are_read_for_a_staging_train_with_its_own_base_only(
+    monkeypatch, promote_prod, target_env, before, changed_file, expected
+) -> None:
+    monkeypatch.setattr(reconcile, "prior_release_tags", lambda *_a: ["v4.10.50"])
+    seen: list[str | None] = []
+
+    def fake_load(_root, *, rev=None, **_kw):
+        seen.append(rev)
+        return {"finance_report/app": "v0.3.67"}
+
+    monkeypatch.setattr(reconcile, "load_app_release_tags", fake_load)
+    args = argparse.Namespace(
+        after="v4.10.51", before=before, changed_file=changed_file
+    )
+
+    pins = reconcile._predecessor_pins(
+        args, ROOT, promote_prod=promote_prod, target_env=target_env
+    )
+
+    assert pins == expected
+    assert seen == (["v4.10.50"] if expected else [])
+
+
 def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> None:
     """post_checks([]) reports post_plan; _staging_before_tag skips failed prior staging tags."""
     from common.deploy.stage_record_reader import Reading

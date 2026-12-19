@@ -2456,8 +2456,13 @@ def build_plan(
     before: str | None = None,
     after: str | None = None,
     app_release_tags: Mapping[str, str] | None = None,
+    predecessor_pins: Mapping[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> ReconcilePlan:
+    """The plan of ``after``. ``predecessor_pins`` are the App pins of the train that last wrote
+    Staging (a Staging plan only): an App whose pin differs from them is selected for Staging
+    even when its pin equals the pin at ``before``. A red train deploys Apps too, so a pin that
+    moved back to the green base is a change for the environment."""
     files = sorted(dict.fromkeys(str(path) for path in changed_files if str(path)))
     changed_manifest_keys: list[str] | None = None
     manifest_fallback = False
@@ -2529,6 +2534,16 @@ def build_plan(
         if repos_selected and HARNESS_REPOS_PATH in dropped:
             dropped.remove(HARNESS_REPOS_PATH)
 
+    #: App -> reason, for Apps selected only because the previous train deployed another pin.
+    previous_train: dict[str, str] = {}
+    for svc, tag in sorted(effective_app_tags.items()):
+        deployed = (predecessor_pins or {}).get(svc, "")
+        if deployed and deployed != tag and svc not in selected:
+            reason = f"release_tag in {HARNESS_REPOS_PATH} ({deployed} -> {tag}, previous train)"
+            selected[svc] = previous_train[svc] = reason
+    if previous_train and HARNESS_REPOS_PATH in dropped:
+        dropped.remove(HARNESS_REPOS_PATH)
+
     manifest_candidates = (
         [
             (key, f"dependency manifest changed ({MANIFEST_PATH})")
@@ -2593,6 +2608,9 @@ def build_plan(
             not_yet_in_production.append(service)
         elif spec.env_shared:
             prod_services.append(service)
+        elif previous_train.get(service) == selected[service]:
+            # Production is cumulative from its own marker and judges this pin there.
+            staging_services.append(service)
         else:
             staging_services.append(service)
             prod_services.append(service)
@@ -3839,6 +3857,24 @@ class PhaseOutcome:
     facts: dict[str, object] = field(default_factory=dict)
 
 
+def _predecessor_pins(
+    args: argparse.Namespace,
+    repo_root: Path,
+    *,
+    promote_prod: bool,
+    target_env: str,
+) -> dict[str, str] | None:
+    """The App pins of the release tag before ``args.after``, for a Staging plan whose base the
+    train chose itself; ``None`` otherwise. That train is what last wrote Staging, red or green:
+    the base is the newest green one, so a pin moved back to it must still be deployed."""
+    if promote_prod or target_env != "staging" or args.changed_file or args.before:
+        return None
+    prior = prior_release_tags(args.after, repo_root)
+    if not prior:
+        return None
+    return load_app_release_tags(repo_root, rev=prior[0]) or None
+
+
 def plan_train(
     args: argparse.Namespace,
     repo_root: Path,
@@ -3871,6 +3907,9 @@ def plan_train(
         before=before or None,
         after=args.after,
         app_release_tags=tag_overrides,
+        predecessor_pins=_predecessor_pins(
+            args, repo_root, promote_prod=promote_prod, target_env=target_env
+        ),
     )
     if plan.manual_bootstrap_services:
         print(
