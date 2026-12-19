@@ -823,3 +823,38 @@ def test_main_fails_closed_when_the_production_marker_cannot_be_read(
     assert code == 0
     assert "production marker" in out and "no revert planned" in out
     assert '"plans": []' in out or "->" not in out
+
+
+def _pins_with(**by_tag: str) -> dict[str, dict[str, str]]:
+    return {
+        t: {**p, **({FR: by_tag[t]} if t in by_tag else {})} for t, p in PINS.items()
+    }
+
+
+def test_a_pin_that_is_not_a_release_tag_is_held_not_a_crash() -> None:
+    pins = _pins_with(**{"v1.0.5": "v0.3.5-rc1", "v1.0.4": "v0.3.5-rc1"})
+    posts = {t: post(t, *(gate(s, r) for s, r in pins[t].items())) for t in pins}
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag] = post(
+            tag,
+            gate(FR, "v0.3.5-rc1", ok=False),
+            gate(TA, "v0.2.5"),
+            gate(CANARY, "v4.16.5"),
+        )
+    plans, held = plan(posts, pins=pins)
+    assert plans == []
+    assert [(h.service, "not a release tag" in h.reason) for h in held] == [(FR, True)]
+
+
+def test_an_older_green_pin_that_is_not_a_release_tag_is_skipped() -> None:
+    pins = _pins_with(**{"v1.0.3": "v0.3.3-rc1"})
+    posts = {t: post(t, *(gate(s, r) for s, r in pins[t].items())) for t in pins}
+    for tag in ("v1.0.5", "v1.0.4"):
+        posts[tag] = post(
+            tag,
+            gate(FR, "v0.3.5", ok=False),
+            gate(TA, "v0.2.5"),
+            gate(CANARY, "v4.16.5"),
+        )
+    plans, held = plan(posts, pins=pins)
+    assert [(p.service, p.green_release) for p in plans] == [(FR, "v0.3.2")]
