@@ -678,8 +678,15 @@ def require_upstream_post(
             )
 
         with ThreadPoolExecutor(max_workers=min(4, len(window_tags))) as executor:
-            for op_reading in executor.map(staging_operation, window_tags):
-                if op_reading.ok and op_reading.record:
+            for tag, op_reading in zip(
+                window_tags, executor.map(staging_operation, window_tags)
+            ):
+                # An unread record is unknown, not absent: it may hold the newest digest of a
+                # unit. A red record is still read: its own digest checks speak for themselves
+                # (a failed one refuses below), and dropping it hid them (#2519 G6).
+                if op_reading.exit_code == EXIT_UNREADABLE:
+                    readings[f"staging operation {tag}"] = op_reading
+                elif op_reading.record:
                     op_window.append(op_reading.record)
     refusals = []
     for name, reading in readings.items():

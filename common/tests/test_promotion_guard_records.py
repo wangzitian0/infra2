@@ -1327,6 +1327,53 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     assert _pre(world) == 0
 
 
+def test_an_unread_or_red_staging_operation_record_is_not_dropped(
+    world, monkeypatch
+) -> None:
+    """#2519 G6: `require_upstream_post` kept a Staging operation record only when the whole
+    record was green and readable. An unread one hid the newest digest of a unit (an older
+    record then decided), and a red one hid its own failed digest check."""
+    _green(world)
+    _staging_digests(world, world.repo, monkeypatch)
+    assert _pre(world) == 0
+
+    real = guard.read_record
+
+    def unread_operation(*args, **kwargs):
+        if kwargs.get("phase") == "operation":
+            return stage_records.Reading(stage_records.EXIT_UNREADABLE, "api down")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(guard, "read_record", unread_operation)
+    with pytest.raises(SystemExit, match=r"staging operation v\S+: api down"):
+        _pre(world)
+    monkeypatch.setattr(guard, "read_record", real)
+
+
+def test_a_red_staging_operation_record_speaks_through_its_failed_digest_check(
+    world, monkeypatch
+) -> None:
+    """#2519 G6: the only Staging operation record of the release is red; its failed digest
+    check refuses the promotion, where the record was dropped and the cause was lost."""
+    _green(world)
+    red = _record(subject=f"tag:{TAG}", phase="operation", run=3)
+    red["checks"] = [
+        {"name": f"digest:{svc}:{image}", "ok": False, "detail": "bad", "seconds": 0.0}
+        for svc in (
+            "finance_report/app",
+            *(line.service for line in canary_lines(world.repo)),
+        )
+        for image in service_spec(svc).image_repositories
+    ]
+    world.add(red, run=3)
+    monkeypatch.setattr(
+        "common.deploy.preflight.resolve_image_component_digest",
+        lambda *_a, **_k: DIGEST,
+    )
+    with pytest.raises(SystemExit, match="staging digest check failed"):
+        _pre(world)
+
+
 def test_a_not_evaluated_staging_digest_never_matches_a_production_digest() -> None:
     """R2: a skipped digest check of the writer refuses, even when its text would match."""
     # The newest Staging operation deployed the unit with no digest in its result.
