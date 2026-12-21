@@ -239,3 +239,25 @@ def test_the_pull_request_names_the_edits_and_the_production_step() -> None:
         "DEPLOY_ENV=production invoke vault.setup-approle --project=todo_v4_9 "
         "--service=app" in body
     )
+
+
+def test_a_line_in_an_unexpected_shape_is_warned_about_and_does_not_stop_the_sync(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    root = _tree(tmp_path)
+    (root / grad.WATCHDOG_SIGNALS_PATH).write_text(
+        _SIGNALS.replace("staging.todo-v4-9-api", "staging.renamed"), encoding="utf-8"
+    )
+
+    class _Line:
+        service = "todo_v4_9/app"
+
+    monkeypatch.setattr(pin_sync_bot, "canary_lines", lambda _root: ["line"])
+    monkeypatch.setattr(
+        pin_sync_bot, "canary_line_for_version", lambda _sdk, _lines: _Line()
+    )
+
+    assert pin_sync_bot._graduate_lines_of(root, {"truealpha/app": "4.9.2"}) == {}
+
+    assert "todo_v4_9/app is not graduated" in capsys.readouterr().err
+    assert grad.is_staging_only("todo_v4_9/app", repo_root=root)

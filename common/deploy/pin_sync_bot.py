@@ -779,10 +779,21 @@ def _graduate_lines_of(
             governing.service, repo_root=repo_root
         ):
             found.setdefault(governing.service, []).append(app)
-    return {
-        service: (apps, graduate_canary_line(service, repo_root=repo_root))
-        for service, apps in found.items()
-    }
+    graduated: dict[str, tuple[list[str], list[str]]] = {}
+    for service, apps in found.items():
+        try:
+            graduated[service] = (
+                apps,
+                graduate_canary_line(service, repo_root=repo_root),
+            )
+        except ValueError as exc:
+            # The promotion guard still refuses these Apps: a file of the line in an
+            # unexpected shape must not stop the sync of every other App.
+            sys.stderr.write(
+                f"::warning::{service} is not graduated, edit it by hand "
+                f"(`python -m common.deploy.canary_graduation {service}`): {exc}\n"
+            )
+    return graduated
 
 
 def _graduation_section(
