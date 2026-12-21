@@ -621,7 +621,8 @@ def test_a_release_that_cannot_be_told_is_unknown_never_assumed_equal(
     monkeypatch, records, token, markers, why
 ) -> None:
     """Fail closed: the App is selected again (costs a redeploy, never a missing gate)."""
-    _served_fixture(monkeypatch, records, token=token, markers=markers)
+    # every tag has a refused pre record: only the marker or the records can be missing
+    _served_fixture(monkeypatch, records, token=token, markers=markers, pre=_TAGS)
 
     served = reconcile.staging_served_pins(
         "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
