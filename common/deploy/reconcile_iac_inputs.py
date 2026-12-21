@@ -119,7 +119,7 @@ from common.deploy.release_markers import (
     version_key,
 )
 from common.deploy.promotion_guard import require_upstream_post, required_staging_gates
-from common.observability.issue_trail import CheckVerdict
+from common.observability.issue_trail import CheckVerdict, scrub
 from common.deploy.stage_hooks import (  # noqa: F401
     STAGE_HOOK_PLANS,
     HookRunResult,
@@ -3221,9 +3221,11 @@ def failure_summary_from_result(result: Mapping[str, object]) -> list[dict]:
 
     deploy_v2 raises with the runner's final status record appended as a Python literal
     (``... ended 'failed': {...}``); that record carries ``failure_summary`` — one entry per
-    failed service with the runner's ``error_kind`` / ``summary`` / ``next_action`` — either
-    at the top level or under ``details``. Anything unparseable yields an empty list so the
-    caller falls back to the stderr tail; the alert is never silent because parsing failed.
+    failed service with the runner's ``error_kind`` / ``summary`` / ``next_action`` — at the
+    top level, under ``details`` or under ``result`` (an App deploy, v4.10.46: the first two
+    missed it and the alert ended inside the record, before the cause). Anything unparseable
+    yields an empty list so the caller falls back to the stderr tail; the alert is never
+    silent because parsing failed.
     """
     stderr = str(result.get("stderr") or "")
     match = _RUNNER_FINAL_RE.search(stderr)
@@ -3235,7 +3237,7 @@ def failure_summary_from_result(result: Mapping[str, object]) -> list[dict]:
         return []
     if not isinstance(final, dict):
         return []
-    for candidate in (final, final.get("details")):
+    for candidate in (final, final.get("details"), final.get("result")):
         if isinstance(candidate, dict) and isinstance(
             candidate.get("failure_summary"), list
         ):
@@ -3313,9 +3315,17 @@ def failure_alert_text(
             summary = failure_summary_from_result(item)
             if summary:
                 for entry in summary:
+                    # The summary is a raw output line of the runner: scrub secret values.
+                    cause = scrub(str(entry.get("summary") or ""), os.environ).strip()
+                    action = str(entry.get("next_action") or "").strip()
+                    text = (
+                        f"{cause[:200]} (next: {action[:120]})"
+                        if cause and action
+                        else cause or action
+                    )
                     lines.append(
                         f"- {env} {entry.get('service') or services}: {entry.get('error_kind') or 'unknown'}"
-                        f" — {str(entry.get('next_action') or entry.get('summary') or '').strip()[:200]}"
+                        f" — {text}"
                     )
             else:
                 stderr_lines = [
