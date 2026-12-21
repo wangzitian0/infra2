@@ -345,15 +345,29 @@ def prior_release_tags(after: str, repo_root: Path) -> list[str]:
 
 
 def _staging_before_tag(tags: Sequence[str]) -> str:
-    """Return the newest prior tag with a passing staging post record when GitHub credentials exist."""
+    """Return the newest prior tag with a passing staging post record.
+
+    A tag whose record cannot be told (a failed read, or no passing record in the first
+    ``STAGING_SCAN_TAGS`` tags) is not a base: the plan then starts at the oldest tag of that
+    scan, so it holds more changes and never fewer (#2519 G9). The direct predecessor was the
+    answer before, and it dropped the changes of each tag between. Without GitHub credentials
+    (a local dry run; a workflow always has them) the direct predecessor stays, with a notice."""
     if not tags:
         return ""
+    scan = list(tags)[:STAGING_SCAN_TAGS]
+    widest = scan[-1]
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
     if not (repo and token):
+        # A local dry run holds no credentials; a workflow always does. Not read, so say so.
+        print(
+            "::warning::staging_before not evaluated: no GitHub credentials; "
+            f"the plan starts at the direct predecessor {tags[0]}",
+            file=sys.stderr,
+        )
         return tags[0]
     staging_env = stage_hook_plan("staging").stage_id
-    for tag in tags[:STAGING_SCAN_TAGS]:
+    for tag in scan:
         try:
             reading = read_record(
                 repo,
@@ -363,15 +377,21 @@ def _staging_before_tag(tags: Sequence[str]) -> str:
                 phase="post",
                 event="push",
             )
-        except Exception as exc:  # noqa: BLE001 - fall back to direct predecessor on API error
+        except Exception as exc:  # noqa: BLE001 - an unread record is not a base
             print(
-                f"::warning::staging_before lookup failed for {tag}: {exc}; falling back to {tags[0]}",
+                f"::warning::staging_before not evaluated: lookup failed for {tag}: "
+                f"{exc}; the plan starts at {widest}",
                 file=sys.stderr,
             )
-            return tags[0]
+            return widest
         if reading.ok:
             return tag
-    return tags[0]
+    print(
+        f"::warning::staging_before: no passing staging post record in the last "
+        f"{len(scan)} tags; the plan starts at {widest}",
+        file=sys.stderr,
+    )
+    return widest
 
 
 #: The scan of ``staging_served_pins`` reads the operation records of at most this many tags.
