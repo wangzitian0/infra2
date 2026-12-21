@@ -35,9 +35,17 @@ def _production_probe_environment(monkeypatch):
 
 
 def _load_probe_runner():
-    return load_repo_module(
+    runner = load_repo_module(
         "common/observability/infra_probe_runner.py", "infra_probe_runner_under_test"
     )
+    # No test reads the Docker socket or posts to a collector: the module is fresh per
+    # test, so the stub records the calls on it.
+    pressure_calls: list[dict] = []
+    runner.push_pressure = lambda facts, **_k: (
+        pressure_calls.append(dict(facts)) or "pressure fake"
+    )
+    runner.pressure_calls = pressure_calls
+    return runner
 
 
 class FakeResponse:
@@ -117,14 +125,6 @@ def _scripted_runner(monkeypatch, *, env: str | None = "production", clock=None)
     monkeypatch.setattr(runner, "post_alert_bridge_payload", fake_post)
     monkeypatch.setattr(runner, "run_probes", fake_run_probes)
     monkeypatch.setattr(runner, "urlopen", fake_urlopen)
-    # No test here reads the Docker socket or posts to a collector.
-    pressure_calls: list[dict] = []
-    monkeypatch.setattr(
-        runner,
-        "push_pressure",
-        lambda facts, **_k: pressure_calls.append(dict(facts)) or "pressure fake",
-    )
-    runner.pressure_calls = pressure_calls
     if clock is not None:
         monkeypatch.setattr(runner.time, "time", clock)
     return runner, posted, beats, script, bridge
