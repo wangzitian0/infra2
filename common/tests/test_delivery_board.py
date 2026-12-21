@@ -393,6 +393,14 @@ def test_a_board_that_cannot_be_computed_sends_a_card_and_returns_1(
     monkeypatch.setattr(
         tool, "deliver_report_card", lambda env, card, **kw: sent.append(card)
     )
+    # The production card has its own tests (test_production_approvals.py): no network here.
+    monkeypatch.setattr(
+        tool.production_approvals,
+        "read",
+        lambda repo, token, **kw: tool.production_approvals.Report(
+            tool.production_approvals.OBSERVED_FROM
+        ),
+    )
 
     def refused(*args, **kwargs):
         raise RuntimeError("GitHub GraphQL: rate limited")
@@ -407,4 +415,5 @@ def test_a_board_that_cannot_be_computed_sends_a_card_and_returns_1(
     monkeypatch.setattr(tool, "collect_board", lambda *a, **kw: _board())
     monkeypatch.setattr(tool, "write_signoz", lambda board, env: "")
     assert tool.main() == 0
-    assert "SigNoz 记录：已写入" in json.dumps(sent[1], ensure_ascii=False)
+    boards = [c for c in sent if "交付日报" in c["header"]["title"]["content"]]
+    assert "SigNoz 记录：已写入" in json.dumps(boards[1], ensure_ascii=False)
