@@ -1331,9 +1331,9 @@ _RUNNER_FINAL_STDERR = (
     "deploy_v2 failed: platform batch deploy of ['platform/alerting', 'truealpha/data_engine'] "
     "to staging ended 'failed': {'deployment_id': 'abc', 'details': {'failure_summary': ["
     "{'error_kind': 'onepassword_auth_failed', 'next_action': 'OP_SERVICE_ACCOUNT_TOKEN is invalid. "
-    "Recreate the service account.', 'service': 'platform/alerting', 'summary': 'record', "
+    "Recreate the service account.', 'service': 'platform/alerting', 'summary': '1Password refused the token', "
     "'task': 'alerting.sync'}, {'error_kind': 'unknown_invoke_failure', 'next_action': 'Inspect this "
-    "service stderr tail.', 'service': 'truealpha/data_engine', 'summary': 'record', "
+    "service stderr tail.', 'service': 'truealpha/data_engine', 'summary': 'sync crashed', "
     "'task': 'ta-data-engine.sync'}], 'success': False}, 'status': 'failed', 'triggered_by': 'deploy_v2'}\n"
 )
 
@@ -1362,14 +1362,55 @@ def test_failure_alert_names_each_service_and_its_error_kind() -> None:
         "🚨 IaC reconcile FAILED for v1.1.57 (staging soak)"
     )
     assert (
-        "- staging platform/alerting: onepassword_auth_failed — OP_SERVICE_ACCOUNT_TOKEN is invalid"
-        in text
-    )
+        "- staging platform/alerting: onepassword_auth_failed — 1Password refused the token "
+        "(next: OP_SERVICE_ACCOUNT_TOKEN is invalid"
+    ) in text
     assert (
-        "- staging truealpha/data_engine: unknown_invoke_failure — Inspect this service stderr tail."
-        in text
-    )
+        "- staging truealpha/data_engine: unknown_invoke_failure — sync crashed "
+        "(next: Inspect this service stderr tail.)"
+    ) in text
     assert text.endswith("Run: https://x/runs/1")
+
+
+# The runner record of an App deploy that failed (v4.10.46, run 50259610243): the
+# failure_summary sits under ``result``, not at the top level or under ``details``.
+_APP_DEPLOY_FINAL_STDERR = (
+    "deploy_v2 progress: iac-runner SyncPipeline of todo_v4_17/app to staging: failed after 42.7s\n"
+    "deploy_v2 failed: app deploy of todo_v4_17/app to staging ended 'failed': {'status': 'failed', "
+    "'deployment_id': 'dad17c9ae1dd873a', 'env': 'staging', 'ref': 'a0074f2b9ae06ae8d3347d0d507cf86baa4f4551', "
+    "'triggered_by': 'deploy_v2', 'requested_services': ['todo_v4_17/app'], 'result': {'success': False, "
+    "'failed': 1, 'error': '', 'failure_summary': [{'service': 'todo_v4_17/app', "
+    "'task': 'sync_pipeline:fixed:up', 'error_kind': 'unknown_invoke_failure', 'summary': "
+    "\"ERROR: SyncPipeline failed (ValueError): 'todo_v4_17/app' env 'staging': Dokploy has 0 composes "
+    "named todo_v4_17/staging/app, expected 1\", 'next_action': 'Inspect this service stderr tail and the "
+    "corresponding container/Dokploy logs.'}], 'results': []}, 'version_ref': 'v4.17.2', 'action': 'up'}\n"
+)
+
+
+def test_failure_alert_of_an_app_deploy_names_the_cause_not_the_start_of_the_record() -> (
+    None
+):
+    """v4.10.46: the alert ended inside the runner record, 200 characters before the cause."""
+    results = [
+        {
+            "service": "todo_v4_17/app",
+            "type": "staging",
+            "returncode": 1,
+            "stderr": _APP_DEPLOY_FINAL_STDERR,
+        }
+    ]
+
+    text = reconcile.failure_alert_text(
+        after="v4.10.46", results=results, run_url="u", promote_prod=False
+    )
+
+    assert text is not None
+    assert (
+        "- staging todo_v4_17/app: unknown_invoke_failure — ERROR: SyncPipeline failed "
+        "(ValueError): 'todo_v4_17/app' env 'staging': Dokploy has 0 composes named "
+        "todo_v4_17/staging/app, expected 1 (next: Inspect this service stderr tail"
+    ) in text
+    assert "'deployment_id'" not in text
 
 
 def test_failure_alert_falls_back_to_the_stderr_tail_and_is_silent_on_success() -> None:
