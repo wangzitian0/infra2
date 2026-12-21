@@ -266,6 +266,7 @@ jobs:
       # A failed or timed-out board shows on the step and does not fail the job
       # (`continue-on-error`), so the reminder and the probe still run.
       - name: Send the delivery board
+        id: delivery_board
         timeout-minutes: 3
         continue-on-error: true
         if: ${{ github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all' }}
@@ -283,15 +284,17 @@ jobs:
           python tools/promotion_probe.py --report-only
 
       - name: Alert on failure
-        if: failure() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1'
+        if: failure() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1' || steps.delivery_board.outcome == 'failure' && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           WATCHDOG_SCHEDULE: ${{ github.event.schedule }}
           WATCHDOG_TASK: ${{ inputs.task }}
         run: python -m common.observability.page_dedup alert --preset watchdog-digest
 
+      # `continue-on-error` makes a failed board step leave the job green, so `success()` alone
+      # would close the alert of a board that did not send (#2519 G5): ask for the step's outcome.
       - name: Resolve the delivery board failure alert
-        if: success() && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1' && (github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all')
+        if: success() && steps.delivery_board.outcome == 'success' && env.INFRA2_STABILITY_REPORT_DRY_RUN != '1' && (github.event.schedule == '0 13 * * *' || inputs.task == 'promotion-reminder' || inputs.task == 'all')
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m common.observability.page_dedup resolve --job daily-delivery-board --label "每日交付看板与晋升探针"

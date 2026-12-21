@@ -103,6 +103,7 @@ def _runs(
     dry: bool = False,
     schedule: str = "",
     task: str = "",
+    steps: dict | None = None,
 ):
     """Would GitHub run this step? Evaluates the `if:` of the workflow (the forms that
     these steps use) for a job whose earlier steps all succeeded (ok) or one failed.
@@ -120,6 +121,7 @@ def _runs(
         "inputs.task", "_task"
     )
     expr = expr.replace("github.event_name", "_event").replace("inputs.dry_run", "_dry")
+    expr = re.sub(r"steps\.(\w+)\.outcome", r'_steps.get("\1", "success")', expr)
     expr = expr.replace("success()", "_ok").replace("failure()", "(not _ok)")
     expr = expr.replace("always()", "True").replace("!cancelled()", "True")
     return bool(
@@ -133,6 +135,7 @@ def _runs(
                 "_dry": dry,
                 "_schedule": schedule,
                 "_task": task,
+                "_steps": steps or {},
             },
         )
     )
@@ -527,6 +530,22 @@ def test_a_reminder_run_runs_only_the_board_the_reminder_and_the_probe(
         task=task,
     )
     assert paged is True
+
+
+def test_a_failed_board_pages_and_is_not_resolved_by_a_green_job() -> None:
+    """#2519 G5: `continue-on-error` keeps the job green when the board step fails. The alert
+    reads the step outcome, and the resolve step does not close the alert of a board that did
+    not send."""
+    daily = {"schedule": "0 13 * * *", "event": "schedule"}
+    board_red = {"delivery_board": "failure"}
+    alert = _step("watchdog.yml", "digest", "Alert on failure")
+    resolve = _step(
+        "watchdog.yml", "digest", "Resolve the delivery board failure alert"
+    )
+    assert _runs(alert, ok=True, env={}, steps=board_red, **daily) is True
+    assert _runs(resolve, ok=True, env={}, steps=board_red, **daily) is False
+    assert _runs(resolve, ok=True, env={}, steps={}, **daily) is True
+    assert _runs(alert, ok=True, env={}, steps={}, **daily) is False
 
 
 def test_daily_delivery_board_and_weekly_digest_do_not_cross_resolve(
