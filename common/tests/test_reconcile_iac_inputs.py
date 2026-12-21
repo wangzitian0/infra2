@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import dataclasses
 import functools
 import io
 import json
@@ -903,9 +904,21 @@ def test_the_production_scan_does_not_read_for_an_app_with_no_production_deploym
     assert reads == []
 
 
-def test_an_app_with_no_production_deployment_yet_is_not_selected_by_the_production_scan() -> (
-    None
-):
+def test_an_app_with_no_production_deployment_yet_is_not_selected_by_the_production_scan(
+    monkeypatch,
+) -> None:
+    # The flag is set on a copy of the spec, not read from a live Canary line: a line
+    # leaves Staging-only when the sync graduates it (common/deploy/canary_graduation.py).
+    real_spec = reconcile.service_spec
+    monkeypatch.setattr(
+        reconcile,
+        "service_spec",
+        lambda key: (
+            dataclasses.replace(real_spec(key), not_yet_in_production=True)
+            if key == "todo_v4_18/app"
+            else real_spec(key)
+        ),
+    )
     plan = build_plan(
         ["README.md"],
         app_release_tags={"todo_v4_18/app": "v4.18.0"},
