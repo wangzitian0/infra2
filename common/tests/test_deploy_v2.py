@@ -2162,12 +2162,11 @@ def test_a_service_with_no_image_repository_logs_that_the_image_is_not_evaluated
     caplog,
 ):
     """#2519 R6: no declared image repository proved nothing and said nothing."""
-    from types import SimpleNamespace
-
-    spec = SimpleNamespace(service="platform/demo", image_repositories=())
+    spec = dv2.service_spec("platform/postgres")
+    assert not spec.image_repositories
     with caplog.at_level("WARNING", logger="deploy_v2"):
         assert dv2._wait_for_image_dependencies(spec, "abcdef0") == {}
-    assert "platform/demo at abcdef0 not evaluated" in caplog.text
+    assert "platform/postgres at abcdef0 not evaluated" in caplog.text
 
 
 def test_wait_for_image_dependencies_retries_until_all_artifacts_exist(monkeypatch):

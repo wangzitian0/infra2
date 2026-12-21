@@ -394,7 +394,7 @@ def _wait_for_image_dependencies(
         # a silent {} read as "the image exists" (#2519 R6).
         logging.getLogger("deploy_v2").warning(
             "image existence of %s at %s not evaluated: no image repository is declared",
-            getattr(spec, "service", "") or getattr(spec, "name", "") or "the service",
+            getattr(spec, "key", "") or "the service",
             image_ref,
         )
         return {}
