@@ -90,6 +90,8 @@ The minimal closed loop: "real" means made through real paths (registration, upl
 | Platform check (`contract`, `provenance`, `env`, `upstream_post`) | The check list of the `pre` cells in the SDK stage file. No manifest declares one | infra2: `run_pre` in `common/deploy/reconcile_iac_inputs.py` (G4, G13) |
 | infra2 merge gate | [ci-gate-inventory.yaml](./ci-gate-inventory.yaml) | `infra-ci.yml` |
 
+The count of every place that writes a check or stops a phase is a command, not a list: `python -m common.deploy.gate_inventory` (`--json` for a machine read) prints each site with its file and line for each stage and phase, from the code. It is a lower bound (three site forms, reach by name); the stages file declares fewer names than the code writes.
+
 Owners (Standing decisions D1): infra2-sdk owns the definition (stages, cells, check lists, budgets, the runner of a cell, the validation of a manifest). infra2 owns the orchestration (order, waves, parallelism, retries, skip, admission) and the environment (hosts, domains, secret scope, data policy: [core.environments.md](./core.environments.md)). An App implements its checks and publishes its manifest.
 
 #### Release objects
