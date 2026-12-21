@@ -1,0 +1,160 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-21T03:32:13Z",
+ "head_branch": "v4.10.53",
+ "head_sha": "1d3d68d9136b8c5b916e93be001a1bac0fd67322",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 1.0,
+   "seconds": 17.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 3.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\uded1 IaC reconcile REFUSED for v4.10.53 (PRODUCTION promotion): refused; nothing was deployed.\n- upstream_post: ::error::upstream_post refused: finance_report/app@v0.3.68 locks infra2-sdk 4.17.3 (line 4.17), but Canary todo_v4_17/app still sets not_yet_in_production=True at v4.10.53; graduate todo_v4_17/app to \nRun: https://github.com/wangzitian0/infra2/actions/runs/50721748302",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.006,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.251,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-16.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 1.199,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 1.271,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::upstream_post refused: finance_report/app@v0.3.68 locks infra2-sdk 4.17.3 (line 4.17), but Canary todo_v4_17/app still sets not_yet_in_production=True at v4.10.53; graduate todo_v4_17/app to production first or in the same release",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": false,
+      "seconds": 1.353,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-21T03:31:46Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.53",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50721748302",
+    "schema": 1,
+    "started_at": "2026-12-21T03:31:38Z",
+    "subject": "tag:v4.10.53",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app",
+     "infra:finance_report/postgres",
+     "infra:finance_report/redis",
+     "infra:platform/alerting",
+     "infra:platform/authentik",
+     "infra:platform/clickhouse",
+     "infra:platform/free",
+     "infra:platform/openpanel",
+     "infra:platform/portal",
+     "infra:platform/postgres",
+     "infra:platform/prefect",
+     "infra:platform/redis",
+     "infra:platform/s3",
+     "infra:platform/signoz",
+     "app:todo_v4_16/app",
+     "app:todo_v4_17/app",
+     "app:truealpha/app",
+     "infra:truealpha/data_engine",
+     "infra:truealpha/postgres",
+     "harness:.github",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-21T03:31:27Z",
+ "run_id": 50721748302,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50721748302/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-21T03:31:27Z",
+ "title": "Reconcile IaC Inputs (PROD v4.10.53)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
