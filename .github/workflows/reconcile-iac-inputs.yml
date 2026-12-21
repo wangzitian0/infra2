@@ -680,8 +680,9 @@ jobs:
     needs: [pre, operation, post, sync-inputs]
     # Reads the stage records of the train jobs. It holds only the delivery secrets of
     # the alert, so a refusal in `pre` (which holds no secret) still reaches the owner.
-    # Successful schedule/sync-only runs skip alert; failed sync runs still report here.
-    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && ((github.event_name != 'schedule' && !inputs.sync_app_releases) || needs.sync-inputs.result == 'failure' || needs.operation.result == 'failure') }}
+    # A failed sync tick pages once (page_dedup state `reconcile-iac-inputs-sync`, #2613); the first
+    # green sync tick after it resolves that page. A green sync tick with nothing open sends nothing.
+    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && ((github.event_name != 'schedule' && !inputs.sync_app_releases) || needs.sync-inputs.result == 'failure' || needs.sync-inputs.result == 'success' || needs.operation.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -693,6 +694,7 @@ jobs:
       # What the failed job was, and whether the run reached the deploy phase. A sync-only run,
       # a manual hook slot run and a refused run neither page nor resolve a deploy failure.
       FAILED_JOB: ${{ needs.pre.result == 'failure' && 'pre' || needs.sync-inputs.result == 'failure' && 'sync-inputs' || needs.operation.result == 'failure' && 'operation' || needs.post.result == 'failure' && 'post' || '' }}
+      SYNC_INPUTS_RESULT: ${{ needs.sync-inputs.result }}
       RECONCILE_PHASE: ${{ (github.event_name == 'schedule' || inputs.sync_app_releases) && 'sync-app-releases' || (needs.operation.result == 'success' || needs.post.result == 'success') && !inputs.run_hook_slot && 'reconcile-deploy' || '' }}
       # A failed reconcile pages out of band (#658): the runner's per-service error_kind is
       # the earliest machine-readable point of every deploy-chain incident of 2026-09-04..08.
@@ -754,6 +756,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_PROMOTE_PROD: ${{ inputs.promote_prod || false }}
         run: python -m common.observability.page_dedup stage-resolve --records-dir stage-records
+
+      # A green sync tick proves the sync path healthy again: it closes the sync page only (its own
+      # state, never the Staging or production reconcile page above).
+      - name: Resolve the sync failure alert
+        if: env.FAILED_JOB == '' && env.SYNC_INPUTS_RESULT == 'success' && env.RECONCILE_PHASE == 'sync-app-releases' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m common.observability.page_dedup resolve --job reconcile-iac-inputs-sync --label "App 发布同步"
 
       # One card for the stage, from the records of the three jobs. It never stops the run.
       - name: Show the stage card

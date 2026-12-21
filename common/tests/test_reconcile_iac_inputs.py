@@ -3361,7 +3361,8 @@ def test_reconcile_workflow_skips_deploy_outage_alert_when_sync_app_releases_fai
 ) -> None:
     """#1463/#2193: the `alert` job of reconcile-iac-inputs.yml sets RECONCILE_PHASE=sync-app-releases
     for a sync run and RECONCILE_PHASE=reconcile-deploy only when a deploy job succeeded, and
-    Alert on failure skips the page when a failure occurs during sync-app-releases before any StageRecord exists."""
+    Alert on failure skips the deploy-outage page when a failure occurs during sync-app-releases before any
+    StageRecord exists; a failed sync-inputs job itself pages once (#2613)."""
     import shlex
 
     import common.alerting.delivery as alert_delivery
@@ -3419,6 +3420,13 @@ def test_reconcile_workflow_skips_deploy_outage_alert_when_sync_app_releases_fai
         "App release PR sync failed before reconcile-deploy phase; skipping deploy-outage Feishu alert."
         in capsys.readouterr().out
     )
+
+    # Case 1b (#2613): the failed job is sync-inputs itself -> one page, from the sync state
+    monkeypatch.setenv("FAILED_JOB", "sync-inputs")
+    assert page_dedup.main(alert_argv) == 0
+    assert len(delivered) == 1 and delivered[0].startswith(page_dedup.SYNC_FAILURE_HEAD)
+    delivered.clear()
+    monkeypatch.delenv("FAILED_JOB")
 
     # Case 2: failure during reconcile-deploy (no StageRecords) -> pages Feishu
     monkeypatch.setenv("RECONCILE_PHASE", "reconcile-deploy")
