@@ -46,6 +46,9 @@ def _stub_guards(
     monkeypatch.setattr(
         pin_sync_bot, "declared_schema_check_problem", lambda *_a, **_kw: ""
     )
+    # The graduation of a Canary line reads the App table of the repository root; its own
+    # cases are in test_canary_graduation.py.
+    monkeypatch.setattr(pin_sync_bot, "_graduate_lines_of", lambda *_a, **_kw: {})
     if "sdk" not in request.node.name.lower():
         monkeypatch.setattr(
             pin_sync_bot, "assert_app_sdk_version_verified", lambda *_a, **_kw: None

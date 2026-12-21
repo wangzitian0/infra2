@@ -17,6 +17,7 @@ import pytest
 
 from common.core import registry as reg
 from common.core.facets import SecretsFacet
+from common.deploy.instance_names import load_app_rows
 from common.security import vault_audit as vault_audit_module
 from common.security.vault_audit import (
     VaultService,
@@ -27,10 +28,14 @@ from common.security.vault_audit import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-#: The allow-list of the services that a Deployer holds out of production
-#: (`not_yet_in_production`). A service that starts in Staging only is added here by
-#: hand, and removed at its promotion. A flag on another service fails the test below.
-STAGING_ONLY_SERVICES: frozenset[str] = frozenset({"todo_v4_18/app"})
+#: The services whose Deployer may hold them out of production (`not_yet_in_production`):
+#: the Canary rows of the App table (a row with a `release_line`). A new line starts in
+#: Staging only and `common.deploy.canary_graduation` clears the flag in the release that
+#: carries its first business App, so no hand-kept list changes at either step. A flag on
+#: another service fails the test below.
+CANARY_SERVICES: frozenset[str] = frozenset(
+    f"{row.id}/app" for row in load_app_rows() if row.release_line
+)
 
 
 def test_absorbed_constants_equivalence() -> None:
@@ -69,7 +74,7 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
         if facet.service_id
     }
     assert excluded == flagged | surfaces
-    assert flagged == STAGING_ONLY_SERVICES
+    assert flagged <= CANARY_SERVICES
     # todo_v4_16 graduated to production alongside truealpha.
     assert "todo_v4_16/app" not in excluded
     assert "todo_v4_16/preview" not in excluded

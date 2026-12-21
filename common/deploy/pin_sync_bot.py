@@ -23,7 +23,12 @@ from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.environ import infra_domain
 from common.deploy.app_contract import git_url, next_app_release_tag
 from common.deploy.app_manifest_sync import write_copies as write_app_manifest_copies
-from common.deploy.canary_lines import _line_matches
+from common.deploy.canary_graduation import graduate_canary_line, is_staging_only
+from common.deploy.canary_lines import (
+    _line_matches,
+    canary_line_for_version,
+    canary_lines,
+)
 from common.deploy.dependencies import explain_fanout, load_dependency_manifest
 from common.deploy.git_refs import next_patch_tag
 from common.deploy.preflight import assert_app_version_ref_on_main
@@ -754,6 +759,62 @@ def _schema_check_hold(
     return ""
 
 
+def _graduate_lines_of(
+    repo_root: Path, app_sdks: Mapping[str, str]
+) -> dict[str, tuple[list[str], list[str]]]:
+    """Graduate the Staging-only Canary line of each moved business App (``canary_graduation``).
+
+    ``app_sdks`` maps each moved business App to the SDK version its new tag locks, whose
+    Canary proof ``assert_app_sdk_version_verified`` has just read. Returns
+    ``{canary service: ([locking Apps], [changed paths])}``. A line with no flag is left alone.
+    """
+    moved = {app: sdk for app, sdk in sorted(app_sdks.items()) if sdk}
+    if not moved:
+        return {}
+    lines = canary_lines(repo_root)
+    found: dict[str, list[str]] = {}
+    for app, sdk in moved.items():
+        governing = canary_line_for_version(sdk, lines)
+        if governing is not None and is_staging_only(
+            governing.service, repo_root=repo_root
+        ):
+            found.setdefault(governing.service, []).append(app)
+    graduated: dict[str, tuple[list[str], list[str]]] = {}
+    for service, apps in found.items():
+        try:
+            graduated[service] = (
+                apps,
+                graduate_canary_line(service, repo_root=repo_root),
+            )
+        except ValueError as exc:
+            # The promotion guard still refuses these Apps: a file of the line in an
+            # unexpected shape must not stop the sync of every other App.
+            sys.stderr.write(
+                f"::warning::{service} is not graduated, edit it by hand "
+                f"(`python -m common.deploy.canary_graduation {service}`): {exc}\n"
+            )
+    return graduated
+
+
+def _graduation_section(
+    canary: str, apps: Sequence[str], paths: Sequence[str]
+) -> list[str]:
+    """Body lines of a train PR that also graduates a Canary line (``canary_graduation``)."""
+    return [
+        "",
+        f"### Graduates Canary `{canary}` to production with the next release",
+        f"- `{', '.join(apps)}` lock the SDK line of `{canary}`, which is Staging only. "
+        "The promotion guard refuses such an App until the flag is gone at the promoted "
+        "ref, so this pull request carries the edits "
+        "(`common/deploy/canary_graduation.py`): "
+        + ", ".join(f"`{path}`" for path in paths),
+        "- Production change before the promotion, with the owner present: "
+        f"`DEPLOY_ENV=production invoke vault.setup-approle "
+        f"--project={canary.partition('/')[0]} --service=app`. Without it the production "
+        "operation stops at `app_provisioned`.",
+    ]
+
+
 def sync_app_releases(
     repo_root: Path = REPO_ROOT,
     *,
@@ -789,6 +850,7 @@ def sync_app_releases(
     target_shas: dict[str, str] = {}
     sdk_lock_paths: list[str] = []
     sdk_lock_move: dict[str, str] = {}
+    app_sdks: dict[str, str] = {}
     preview_artifacts_cache: list[dict[str, Any]] = []
 
     for service in target_services:
@@ -939,7 +1001,7 @@ def sync_app_releases(
                     sdk_lock_move["to"] = target_sdk
             if drifted and not dry_run and not release_line:
                 try:
-                    assert_app_sdk_version_verified(
+                    app_sdks[service] = assert_app_sdk_version_verified(
                         service,
                         target_tag,
                         repo_root=repo_root,
@@ -989,6 +1051,7 @@ def sync_app_releases(
 
     repos_yaml_updated = False
     manifests_updated: list[str] = []
+    graduated: dict[str, tuple[list[str], list[str]]] = {}
     next_infra_tag = ""
     pr_created = False
     pr_updated = False
@@ -1005,6 +1068,12 @@ def sync_app_releases(
                 root=repo_root,
                 fetcher=manifest_fetcher,
             )
+            # The release that first carries an App on a Staging-only Canary line carries that
+            # line to production too: the promotion guard reads the flag at the promoted ref.
+            graduated = _graduate_lines_of(
+                repo_root,
+                {svc: sdk for svc, sdk in app_sdks.items() if svc in updates},
+            )
 
     if updates:
         try:
@@ -1019,7 +1088,14 @@ def sync_app_releases(
             "chore(train): advance app release tags (" + ", ".join(title_parts) + ")"
         )
         paths_to_add = list(
-            dict.fromkeys([*sdk_lock_paths, HARNESS_REPOS_PATH, *manifests_updated])
+            dict.fromkeys(
+                [
+                    *sdk_lock_paths,
+                    HARNESS_REPOS_PATH,
+                    *manifests_updated,
+                    *(path for _, paths in graduated.values() for path in paths),
+                ]
+            )
         )
         if create_pr and repos_yaml_updated and not dry_run:
             body_lines = [
@@ -1043,6 +1119,8 @@ def sync_app_releases(
                         paths_to_add,
                     )
                 )
+            for canary, (apps, paths) in sorted(graduated.items()):
+                body_lines.extend(_graduation_section(canary, apps, paths))
             body_lines.append("")
             body_lines.append(
                 f"Next `infra2` release tag candidate: `{next_infra_tag}`"
@@ -1068,6 +1146,7 @@ def sync_app_releases(
         "needs_update": bool(updates),
         "repos_yaml_updated": repos_yaml_updated,
         "manifests_updated": manifests_updated,
+        "graduated_canaries": {svc: paths for svc, (_, paths) in graduated.items()},
         "next_infra_tag": next_infra_tag,
         "pr_branch": pr_branch if create_pr else "",
         "pr_created": pr_created,
