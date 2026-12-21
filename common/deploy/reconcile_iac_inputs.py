@@ -373,6 +373,113 @@ def _staging_before_tag(tags: Sequence[str]) -> str:
     return tags[0]
 
 
+#: The scan of ``staging_served_pins`` reads the operation records of at most this many tags.
+STAGING_SERVED_SCAN_TAGS = 20
+
+
+def staging_served_pins(
+    after: str,
+    repo_root: Path,
+    app_tags: Mapping[str, str],
+) -> dict[str, tuple[str, str]] | None:
+    """For each App, ``(release, how we know)`` that Staging runs before the train of ``after``.
+
+    ``("", why)`` means it cannot be told: the caller then treats the App as changed
+    (fail closed). ``None`` means there is no earlier release tag.
+
+    A tag that selects no App leaves the old release running, and a red train deploys Apps
+    too, so the pins of the tag before say what Staging serves only where that tag applied
+    them. The newest release tag whose Staging ``operation`` record applied an App
+    (``deploy_outcomes`` ``deployed`` or ``skipped``) decides: Staging runs the pin of that
+    tag. The scan goes from the newest tag back to the newest production marker, whose pin
+    is the anchor (Staging verified it: production promotes only a verified tag). An App
+    whose pin is the new pin in every tag of that range needs no read. A failed deploy, an
+    unreadable record, a range longer than ``STAGING_SERVED_SCAN_TAGS`` or a missing GitHub
+    token leave the release unknown (#2520).
+    """
+    tags = prior_release_tags(after, repo_root)
+    if not tags:
+        return None
+    apps = sorted(app_tags)
+    try:
+        markers = [
+            m
+            for m in _marker_releases(repo_root, subprocess.run)
+            if version_key(m) < version_key(after)
+        ]
+    except SystemExit:
+        markers = []
+    marker = max(markers, key=version_key, default="")
+    #: The range reaches the marker: its pin anchors the Apps that no tag applied.
+    anchored = marker in tags and tags.index(marker) <= STAGING_SERVED_SCAN_TAGS
+    window = tags[: tags.index(marker)] if anchored else tags[:STAGING_SERVED_SCAN_TAGS]
+    pins_at = {tag: load_app_release_tags(repo_root, rev=tag) for tag in window}
+    if anchored:
+        pins_at[marker] = load_app_release_tags(repo_root, rev=marker)
+
+    found: dict[str, tuple[str, str]] = {}
+    if anchored:
+        for svc in apps:
+            if all(pins_at[tag].get(svc) == app_tags[svc] for tag in [*window, marker]):
+                found[svc] = (app_tags[svc], f"unchanged since production tag:{marker}")
+    todo = [svc for svc in apps if svc not in found]
+
+    def unknown(why: str) -> dict[str, tuple[str, str]]:
+        return {svc: found.get(svc, ("", why)) for svc in apps}
+
+    if todo:
+        repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        token = (
+            os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+        ).strip()
+        if not (repo and token):
+            return unknown("no GitHub token to read the Staging operation records")
+        staging_env = stage_hook_plan("staging").stage_id
+        for tag in window:
+            if not todo:
+                break
+            try:
+                reading = read_record(
+                    repo,
+                    token,
+                    env=staging_env,
+                    subject=f"tag:{tag}",
+                    phase="operation",
+                    event="push",
+                )
+            except Exception as exc:  # noqa: BLE001 - an unread record is an unknown release
+                return unknown(f"the operation record of tag:{tag} is unread ({exc})")
+            if reading.exit_code == EXIT_UNREADABLE:
+                return unknown(reading.detail)
+            outcomes = (reading.record or {}).get("deploy_outcomes") or {}
+            for svc in list(todo):
+                outcome = outcomes.get(svc)
+                pin = pins_at[tag].get(svc, "")
+                if outcome == "failed":
+                    found[svc] = ("", f"the deploy of {svc} failed in tag:{tag}")
+                elif outcome in ("deployed", "skipped") and pin:
+                    found[svc] = (pin, f"applied by tag:{tag}")
+                else:
+                    continue
+                todo.remove(svc)
+    if todo and anchored:
+        for svc in todo:
+            pin = pins_at[marker].get(svc, "")
+            found[svc] = (
+                (pin, f"production tag:{marker}, no tag after it applied it")
+                if pin
+                else ("", f"{svc} has no pin at production tag:{marker}")
+            )
+    elif todo:
+        why = (
+            f"no operation record of the {len(window)} newest tags applied it and "
+            "the production marker is out of reach"
+        )
+        for svc in todo:
+            found[svc] = ("", why)
+    return found
+
+
 def plan_base(
     after: str,
     before: str,
@@ -2456,13 +2563,14 @@ def build_plan(
     before: str | None = None,
     after: str | None = None,
     app_release_tags: Mapping[str, str] | None = None,
-    predecessor_pins: Mapping[str, str] | None = None,
+    staging_served: Mapping[str, tuple[str, str]] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> ReconcilePlan:
-    """The plan of ``after``. ``predecessor_pins`` are the App pins of the train that last wrote
-    Staging (a Staging plan only): an App whose pin differs from them is selected for Staging
-    even when its pin equals the pin at ``before``. A red train deploys Apps too, so a pin that
-    moved back to the green base is a change for the environment."""
+    """The plan of ``after``. ``staging_served`` is ``staging_served_pins`` (a Staging plan
+    only): an App whose pin differs from the release that Staging runs, or whose release cannot
+    be told, is selected for Staging even when its pin equals the pin at ``before``. A red train
+    deploys Apps too, so a pin that moved back to the green base is a change for the
+    environment."""
     files = sorted(dict.fromkeys(str(path) for path in changed_files if str(path)))
     changed_manifest_keys: list[str] | None = None
     manifest_fallback = False
@@ -2534,14 +2642,23 @@ def build_plan(
         if repos_selected and HARNESS_REPOS_PATH in dropped:
             dropped.remove(HARNESS_REPOS_PATH)
 
-    #: App -> reason, for Apps selected only because the previous train deployed another pin.
-    previous_train: dict[str, str] = {}
+    #: App -> reason, for Apps selected only because Staging runs another release.
+    staging_drift: dict[str, str] = {}
     for svc, tag in sorted(effective_app_tags.items()):
-        deployed = (predecessor_pins or {}).get(svc, "")
-        if deployed and deployed != tag and svc not in selected:
-            reason = f"release_tag in {HARNESS_REPOS_PATH} ({deployed} -> {tag}, previous train)"
-            selected[svc] = previous_train[svc] = reason
-    if previous_train and HARNESS_REPOS_PATH in dropped:
+        if staging_served is None or svc in selected:
+            continue
+        served, how = staging_served.get(svc, ("", "no record of it"))
+        if served == tag:
+            continue
+        detail = (
+            f"{served} -> {tag}, {how}"
+            if served
+            else f"{tag}, Staging's release is unknown: {how}"
+        )
+        selected[svc] = staging_drift[svc] = (
+            f"release_tag in {HARNESS_REPOS_PATH} ({detail})"
+        )
+    if staging_drift and HARNESS_REPOS_PATH in dropped:
         dropped.remove(HARNESS_REPOS_PATH)
 
     manifest_candidates = (
@@ -2608,7 +2725,7 @@ def build_plan(
             not_yet_in_production.append(service)
         elif spec.env_shared:
             prod_services.append(service)
-        elif previous_train.get(service) == selected[service]:
+        elif staging_drift.get(service) == selected[service]:
             # Production is cumulative from its own marker and judges this pin there.
             staging_services.append(service)
         else:
@@ -3857,22 +3974,19 @@ class PhaseOutcome:
     facts: dict[str, object] = field(default_factory=dict)
 
 
-def _predecessor_pins(
+def _staging_served(
     args: argparse.Namespace,
     repo_root: Path,
+    app_tags: Mapping[str, str],
     *,
     promote_prod: bool,
     target_env: str,
-) -> dict[str, str] | None:
-    """The App pins of the release tag before ``args.after``, for a Staging plan whose base the
-    train chose itself; ``None`` otherwise. That train is what last wrote Staging, red or green:
-    the base is the newest green one, so a pin moved back to it must still be deployed."""
+) -> dict[str, tuple[str, str]] | None:
+    """The release that Staging runs for each App, for a Staging plan whose base the train
+    chose itself; ``None`` otherwise (production is cumulative from its marker)."""
     if promote_prod or target_env != "staging" or args.changed_file or args.before:
         return None
-    prior = prior_release_tags(args.after, repo_root)
-    if not prior:
-        return None
-    return load_app_release_tags(repo_root, rev=prior[0]) or None
+    return staging_served_pins(args.after, repo_root, app_tags)
 
 
 def plan_train(
@@ -3907,8 +4021,14 @@ def plan_train(
         before=before or None,
         after=args.after,
         app_release_tags=tag_overrides,
-        predecessor_pins=_predecessor_pins(
-            args, repo_root, promote_prod=promote_prod, target_env=target_env
+        staging_served=_staging_served(
+            args,
+            repo_root,
+            tag_overrides
+            or load_app_release_tags(repo_root, rev=args.after)
+            or load_app_release_tags(repo_root),
+            promote_prod=promote_prod,
+            target_env=target_env,
         ),
     )
     if plan.manual_bootstrap_services:
