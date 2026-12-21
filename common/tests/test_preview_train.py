@@ -776,6 +776,30 @@ def test_audit_tips_reads_with_no_redirect_opener_and_reports_an_unreadable_newe
     assert openers == [stage_record_reader.open_url]
 
 
+def test_audit_tips_says_not_evaluated_for_an_app_with_no_record_in_the_window(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """No record among the newest commits is not "green": the line names the App as not evaluated."""
+    monkeypatch.setenv("RECORDED_CHECK_FINDINGS", str(tmp_path / "findings.json"))
+    monkeypatch.setattr(train, "preview_apps", lambda: {"truealpha/app": "o/ta"})
+    monkeypatch.setattr(
+        train,
+        "get_json",
+        lambda path, *a: (
+            _commits(("b", "11:00"), ("a", "10:00"))
+            if "/repos/o/ta/" in path
+            else {"total_count": 0, "artifacts": []}
+        ),
+    )
+
+    rc, findings = train.audit_tips("o/infra2", "t")
+
+    out = capsys.readouterr().out
+    assert (rc, findings) == (0, {})
+    assert "all latest recorded" not in out
+    assert "not evaluated" in out and "truealpha/app" in out
+
+
 # Messages of the failed Preview deploys of 2026-12-11 to 2026-12-16 (Actions runs of
 # wangzitian0/infra2), cut to their first and last parts. Each of those 19 records held an
 # empty `detail` because the message goes to standard error (#2517).

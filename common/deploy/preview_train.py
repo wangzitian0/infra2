@@ -767,6 +767,7 @@ def audit_tips(
             by_name.setdefault(name, []).append(row)
 
     findings: dict[str, str] = {}
+    recorded: list[str] = []
     for service, (_, rows) in sorted(commits.items()):
         for row in rows:
             sha = str(row.get("sha") or "")
@@ -779,6 +780,7 @@ def audit_tips(
             )
             if not matching:
                 continue
+            recorded.append(service)
             ok, detail = _read_record_verdict(matching[0], token)
             if ok is None:
                 # The newest record of this App is not evaluated: no older record answers for it.
@@ -796,7 +798,18 @@ def audit_tips(
         for line in findings.values():
             print(f"::error::{line}", file=sys.stderr)
         return 1, findings
-    print("preview_train audit-tips: all latest recorded App Preview tips are green")
+    unrecorded = sorted(set(commits) - set(recorded))
+    if unrecorded:
+        # An App with no record in the window was not evaluated: say so, never "green".
+        print(
+            f"preview_train audit-tips: green for {', '.join(recorded) or 'no App'}; "
+            f"not evaluated (no Preview record among its newest {WINDOW} main commits): "
+            f"{', '.join(unrecorded)}"
+        )
+    else:
+        print(
+            "preview_train audit-tips: all latest recorded App Preview tips are green"
+        )
     return 0, {}
 
 
