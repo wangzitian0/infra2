@@ -107,6 +107,7 @@ from common.deploy.canary_lines import (
 from common.deploy.stage_record_reader import (
     EXIT_REFUSED,
     EXIT_UNREADABLE,
+    Reading,
     read_preview_ancestor_record,
     read_record,
 )
@@ -401,14 +402,16 @@ def staging_served_pins(
     if not tags:
         return None
     apps = sorted(app_tags)
-    try:
-        markers = [
-            m
-            for m in _marker_releases(repo_root, subprocess.run)
-            if version_key(m) < version_key(after)
-        ]
-    except SystemExit:
-        markers = []
+    markers: list[str] = []
+    if RELEASE_TAG_RE.fullmatch(after):
+        try:
+            markers = [
+                m
+                for m in _marker_releases(repo_root, subprocess.run)
+                if version_key(m) < version_key(after)
+            ]
+        except SystemExit:
+            markers = []
     marker = max(markers, key=version_key, default="")
     #: The range reaches the marker: its pin anchors the Apps that no tag applied.
     anchored = marker in tags and tags.index(marker) <= STAGING_SERVED_SCAN_TAGS
@@ -435,23 +438,42 @@ def staging_served_pins(
         if not (repo and token):
             return unknown("no GitHub token to read the Staging operation records")
         staging_env = stage_hook_plan("staging").stage_id
-        for tag in window:
-            if not todo:
-                break
+
+        def read(tag: str, phase: str) -> Reading:
             try:
-                reading = read_record(
+                return read_record(
                     repo,
                     token,
                     env=staging_env,
                     subject=f"tag:{tag}",
-                    phase="operation",
+                    phase=phase,
                     event="push",
                 )
             except Exception as exc:  # noqa: BLE001 - an unread record is an unknown release
-                return unknown(f"the operation record of tag:{tag} is unread ({exc})")
+                return Reading(
+                    EXIT_UNREADABLE,
+                    f"the {phase} record of tag:{tag} is unread ({exc})",
+                )
+
+        for tag in window:
+            if not todo:
+                break
+            reading = read(tag, "operation")
             if reading.exit_code == EXIT_UNREADABLE:
                 return unknown(reading.detail)
-            outcomes = (reading.record or {}).get("deploy_outcomes") or {}
+            if reading.record is None:
+                # No operation record: a refused ``pre`` record proves that nothing was
+                # deployed. Anything else may hide a deploy (a crash before the upload, an
+                # expired artifact), so the release is unknown.
+                refused = read(tag, "pre")
+                if refused.exit_code == EXIT_UNREADABLE:
+                    return unknown(refused.detail)
+                if refused.record is None or refused.ok:
+                    return unknown(
+                        f"tag:{tag} has no operation record and no refused pre record"
+                    )
+                continue
+            outcomes = reading.record.get("deploy_outcomes") or {}
             for svc in list(todo):
                 outcome = outcomes.get(svc)
                 pin = pins_at[tag].get(svc, "")

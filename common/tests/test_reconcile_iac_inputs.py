@@ -468,6 +468,7 @@ def _served_fixture(
     markers=("v4.10.44",),
     tags=None,
     pins=None,
+    pre=None,
 ):
     """``records`` maps a tag to its operation ``deploy_outcomes`` (None: no record,
     "unreadable": exit 4)."""
@@ -497,6 +498,13 @@ def _served_fixture(
     def fake_read(_repo, _token, *, subject, phase, **_kw):
         tag = subject.removeprefix("tag:")
         reads.append(f"{phase}:{tag}")
+        if phase == "pre":
+            # ``pre``: a refused record, or no record
+            return (
+                Reading(EXIT_REFUSED, "refused", {"checks": []})
+                if tag in (pre or ())
+                else Reading(EXIT_REFUSED, f"{tag} no record")
+            )
         assert phase == "operation"
         outcomes = records.get(tag)
         if outcomes == "unreadable":
@@ -566,7 +574,9 @@ def test_a_hash_skipped_deploy_counts_as_applied(monkeypatch) -> None:
 def test_an_app_that_no_tag_applied_runs_the_pin_of_the_production_marker(
     monkeypatch,
 ) -> None:
-    _served_fixture(monkeypatch, {})
+    _served_fixture(
+        monkeypatch, {}, pre=("v4.10.51", "v4.10.50", "v4.10.49", "v4.10.45")
+    )
 
     served = reconcile.staging_served_pins(
         "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
@@ -625,6 +635,46 @@ def test_a_release_that_cannot_be_told_is_unknown_never_assumed_equal(
         staging_served=served,
     )
     assert list(plan.selected) == ["finance_report/app"]
+
+
+def test_a_tag_whose_pre_was_refused_deployed_nothing(monkeypatch) -> None:
+    """No operation record, but a refused ``pre`` record: the tag is passed over."""
+    reads = _served_fixture(
+        monkeypatch,
+        {"v4.10.50": {"finance_report/app": "deployed"}},
+        pre=("v4.10.51",),
+    )
+
+    served = reconcile.staging_served_pins(
+        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served == {"finance_report/app": ("v0.3.67", "applied by tag:v4.10.50")}
+    assert reads == ["operation:v4.10.51", "pre:v4.10.51", "operation:v4.10.50"]
+
+
+def test_a_tag_with_no_operation_and_no_refused_pre_record_is_unknown(
+    monkeypatch,
+) -> None:
+    """A deploy may have run and left no record (a crash, an expired artifact)."""
+    _served_fixture(monkeypatch, {"v4.10.50": {"finance_report/app": "deployed"}})
+
+    served = reconcile.staging_served_pins(
+        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    release, how = served["finance_report/app"]
+    assert release == "" and "tag:v4.10.51 has no operation record" in how
+
+
+def test_a_dry_run_after_that_is_not_a_release_tag_does_not_crash(monkeypatch) -> None:
+    _served_fixture(monkeypatch, {}, token="")
+
+    served = reconcile.staging_served_pins(
+        "HEAD", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served["finance_report/app"][0] == ""
 
 
 def test_no_earlier_release_tag_gives_no_served_release(monkeypatch) -> None:
