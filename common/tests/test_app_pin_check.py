@@ -258,6 +258,11 @@ def test_the_default_hooks_check_is_the_names_audit_of_the_staging_operation(
                 "a/app: failed to fetch hooks manifest runtime-hooks.manifest.json: 502"
             ],
         },
+        {
+            "ok": False,
+            "services": {"a/app": {"ok": False}},
+            "errors": ["a/app: git ls-remote failed for https://github.com/x/y.git"],
+        },
         {"ok": False, "services": {}, "errors": []},
     ],
 )

@@ -86,9 +86,13 @@ def hooks_manifest_problem(service: str, tag: str) -> str:
     errors = [str(e) for e in audit.get("errors") or ()]
     if not errors:
         raise RuntimeError(f"the hooks audit of {service}@{tag} gave no verdict")
-    # A fetch that failed, or a ref that the remote did not answer for ("not found in"), is
-    # not a verdict on the release.
-    if any(m in e for e in errors for m in ("failed to fetch", "not found in")):
+    # A fetch that failed, a ref that the remote did not answer for ("not found in") or a
+    # failed ``git ls-remote`` is not a verdict on the release.
+    if any(
+        m in e
+        for e in errors
+        for m in ("failed to fetch", "not found in", "ls-remote failed")
+    ):
         raise RuntimeError("; ".join(errors))
     return "; ".join(errors)
 
