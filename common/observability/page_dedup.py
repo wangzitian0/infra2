@@ -1199,6 +1199,10 @@ def _legacy_public_ingress_service(repo_root: Path = REPO_ROOT) -> str:
     return candidates[0][1]
 
 
+#: The first part of the name of a deploy check of an ``operation`` record (``staging:<unit>``).
+_DEPLOY_CHECK_HEADS = frozenset({"staging", "prod"})
+
+
 def hook_findings_from_stage_records(
     records: Sequence[StageRecord],
 ) -> tuple[list[tuple[str, str]], list[str]]:
@@ -1215,6 +1219,21 @@ def hook_findings_from_stage_records(
         )
         for chk in rec.checks:
             if chk.skipped:
+                continue
+            head, _, rest = chk.name.partition(":")
+            if rec.phase == "operation" and head in _DEPLOY_CHECK_HEADS:
+                # A deploy command of the operation: one key for each unit that it holds, so
+                # a second red unit of the phase pages by itself and a later run resolves
+                # only the units that it deployed green (#2519 R2).
+                summary = (chk.detail.strip() or "deploy failed").splitlines()[0][:200]
+                for unit in (u.strip() for u in rest.split(",") if u.strip()):
+                    key = f"{APP_HOOK_KEY_PREFIX}{unit}:deploy:{norm_env}"
+                    if chk.ok:
+                        green_keys.add(key)
+                    else:
+                        red_by_key[key] = (
+                            f"- {unit} [deploy @ {default_vref}]: {summary}"
+                        )
                 continue
             if chk.name == "public_ingress":
                 if legacy_ingress_service is None:
