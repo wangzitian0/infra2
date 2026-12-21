@@ -822,6 +822,91 @@ def test_an_unreadable_state_marker_is_not_resolved_by_a_green_run(
     assert w.api.open_titles()
 
 
+def _write_operation(
+    tmp_path, *deploys: tuple[str, bool], tag: str = "v4.10.46"
+) -> None:
+    """A Staging ``operation`` record of ``tag``: one deploy check for each ``(unit, ok)``."""
+    from common.core._sdk_wire import CheckVerdict, StageRecord
+
+    records_dir = tmp_path / "stage-records"
+    records_dir.mkdir(exist_ok=True)
+    for existing in records_dir.glob("*.json"):
+        existing.unlink()
+    red = [unit for unit, ok in deploys if not ok]
+    rec = StageRecord(
+        env="staging.release_validation",
+        phase="operation",
+        subject=f"tag:{tag}",
+        ref=f"refs/tags/{tag}",
+        event="push",
+        run_url="https://github.com/wangzitian0/infra2/actions/runs/7",
+        started_at="2026-12-20T00:00:00Z",
+        finished_at="2026-12-20T00:01:00Z",
+        checks=tuple(
+            CheckVerdict(
+                f"staging:{unit}", ok, "ok" if ok else f"deploy_v2 failed: {unit} red"
+            )
+            for unit, ok in deploys
+        ),
+        alert_text=("🚨 IaC reconcile FAILED: " + ", ".join(red)) if red else "",
+    )
+    (
+        records_dir / f"stage-staging.release_validation-operation-tag-{tag}.json"
+    ).write_text(json.dumps(rec.to_dict()), encoding="utf-8")
+
+
+def test_each_red_unit_of_a_train_has_its_own_page_key_and_resolves_alone(
+    monkeypatch, tmp_path
+) -> None:
+    """#2519 R2, replayed on the shape of the v4.10.46 train, where a unit's deploy was red
+    (here two units are red). The deploy page was keyed by the phase: a second red unit
+    shared the first one's page, and any later run without a failed job resolved it, also a
+    run that never redeployed the unit. Now each unit has its own key, and only a run whose
+    operation record shows that unit's deploy green resolves it."""
+    w = World(monkeypatch, tmp_path)
+    todo = "app-hook:todo_v4_17/app:deploy:staging"
+    truealpha = "app-hook:truealpha/app:deploy:staging"
+
+    _write_operation(tmp_path, ("todo_v4_17/app", False), ("finance_report/app", True))
+    assert w.step(
+        NAME, JOB, ALERT, ok=False, event="push", FAILED_JOB="operation", **DEPLOY
+    )
+    (state,) = w.api.issues.values()
+    assert todo in state["body"] and truealpha not in state["body"]
+
+    # The next train: a second unit is red. It joins the page by its own key.
+    _write_operation(
+        tmp_path,
+        ("todo_v4_17/app", False),
+        ("truealpha/app", False),
+        tag="v4.10.47",
+    )
+    assert w.step(
+        NAME, JOB, ALERT, ok=False, event="push", FAILED_JOB="operation", **DEPLOY
+    )
+    assert todo in state["body"] and truealpha in state["body"]
+
+    # A later train that deploys neither unit (only finance_report) resolves nothing.
+    _write_operation(tmp_path, ("finance_report/app", True), tag="v4.10.48")
+    w.step(NAME, JOB, RESOLVE, ok=True, event="push", FAILED_JOB="", **DEPLOY)
+    assert w.api.open_titles()
+    assert todo in state["body"] and truealpha in state["body"]
+    assert all(not t.startswith("✅") for t in w.titles())
+
+    # todo_v4_17/app deploys green: only its key goes; truealpha/app keeps the page open.
+    _write_operation(tmp_path, ("todo_v4_17/app", True), tag="v4.10.49")
+    w.step(NAME, JOB, RESOLVE, ok=True, event="push", FAILED_JOB="", **DEPLOY)
+    (state,) = w.api.issues.values()
+    assert todo not in state["body"] and truealpha in state["body"]
+    assert w.api.open_titles()
+
+    # truealpha/app deploys green: the page resolves.
+    _write_operation(tmp_path, ("truealpha/app", True), tag="v4.10.50")
+    w.step(NAME, JOB, RESOLVE, ok=True, event="push", FAILED_JOB="", **DEPLOY)
+    assert w.api.open_titles() == []
+    assert w.titles()[-1].startswith("✅ [已恢复]")
+
+
 SYNC_ALERT, SYNC_RESOLVE = "Alert on failure", "Resolve the sync failure alert"
 SYNC = {"RECONCILE_PHASE": "sync-app-releases"}
 
