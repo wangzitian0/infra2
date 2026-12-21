@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #: The allow-list of the services that a Deployer holds out of production
 #: (`not_yet_in_production`). A service that starts in Staging only is added here by
 #: hand, and removed at its promotion. A flag on another service fails the test below.
-STAGING_ONLY_SERVICES: frozenset[str] = frozenset()
+STAGING_ONLY_SERVICES: frozenset[str] = frozenset({"todo_v4_18/app"})
 
 
 def test_absorbed_constants_equivalence() -> None:

@@ -194,6 +194,7 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
         _cmd(STORES),
         _cmd("todo_v4_16/app"),
         _cmd("todo_v4_17/app"),
+        _cmd("todo_v4_18/app"),
         _cmd("finance_report/app"),
         _cmd("truealpha/app"),
         _cmd("truealpha/data_engine"),
@@ -209,7 +210,7 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
     assert "finance_report/app" in ran
     assert ("smoke", "finance_report/app") in hooks
     assert ("smoke", "truealpha/app") not in hooks
-    assert sorted(verified) == ["todo_v4_16/app", "todo_v4_17/app"]
+    assert sorted(verified) == ["todo_v4_16/app", "todo_v4_17/app", "todo_v4_18/app"]
     record = _record(stage, "operation")
     assert record.deploy_outcomes["truealpha/app"] == "failed"
     assert record.deploy_outcomes["finance_report/app"] == "deployed"
@@ -225,15 +226,16 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
 def test_a_red_canary_line_no_longer_stops_the_other_apps(
     monkeypatch, tmp_path
 ) -> None:
+    newest = canary_lines()[0]
     _staging(monkeypatch, tmp_path)
     ran = _fake_deploys(monkeypatch, set())
     hooks = _fake_hooks(monkeypatch)
     monkeypatch.setattr(
         reconcile,
         "run_canary_reality_gate",
-        lambda *, line, **_kw: (line.service != "todo_v4_17/app", "red ledger"),
+        lambda *, line, **_kw: (line.service != newest.service, "red ledger"),
     )
-    train = _train(_cmd(STORES), _cmd("todo_v4_17/app"), _cmd("finance_report/app"))
+    train = _train(_cmd(STORES), _cmd(newest.service), _cmd("finance_report/app"))
     stage = _stage()
 
     outcome = reconcile.run_operation(
@@ -241,11 +243,11 @@ def test_a_red_canary_line_no_longer_stops_the_other_apps(
     )
 
     assert outcome.ok is False
-    assert ran == [STORES, "todo_v4_17/app", "finance_report/app"]
+    assert ran == [STORES, newest.service, "finance_report/app"]
     assert ("smoke", "finance_report/app") in hooks
     record = _record(stage, "operation")
     red = {c.name for c in record.checks if not c.ok and not c.skipped}
-    assert red == {"todo_v4_17/app:canary_verify#" + canary_lines()[0].version}
+    assert red == {f"{newest.service}:canary_verify#" + newest.version}
     # public_ingress names the newest line, which is red: it does not run.
     assert not [c for c in record.checks if c.name.endswith(":public_ingress")]
 
@@ -287,7 +289,12 @@ def test_post_after_a_red_operation_gates_every_other_unit(
     )
 
     gated = {svc for slot, svc in hooks if slot == "staging_gate"}
-    assert gated == {"finance_report/app", "todo_v4_16/app", "todo_v4_17/app"}
+    assert gated == {
+        "finance_report/app",
+        "todo_v4_16/app",
+        "todo_v4_17/app",
+        "todo_v4_18/app",
+    }
     assert not {svc for _, svc in hooks} & {"truealpha/app", "truealpha/data_engine"}
     record = _record(stage, "post")
     not_evaluated = {c.name: c for c in record.checks if c.skipped}
