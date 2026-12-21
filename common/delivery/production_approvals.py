@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,8 @@ OBSERVED_FROM = datetime(2026, 12, 20, 16, 0, tzinfo=timezone.utc)
 LOOKBACK_DAYS = 14
 _PAGE_SIZE = 100
 MAX_PAGES = 5
+#: The digest step that sends the card has a 3-minute limit and sends the board first.
+BUDGET_SECONDS = 90
 #: The most findings that the card lists; the row counts all of them.
 MAX_LISTED = 6
 
@@ -119,9 +122,7 @@ class ProductionRun:
         approved = [r for r in self.reviews if r.state == "approved"]
         if not approved:
             found.append(("no_approval", "started with no approval record"))
-        own = sorted(
-            {r.login for r in self.reviews} & {self.actor, self.triggering_actor}
-        )
+        own = sorted({r.login for r in approved} & {self.actor, self.triggering_actor})
         if own:
             found.append(("self_approval", f"approver {'/'.join(own)} is the starter"))
         others = sorted({r.login for r in approved} - {APPROVER} - set(own))
@@ -251,10 +252,14 @@ def read(
     since = since or max(OBSERVED_FROM, now - timedelta(days=LOOKBACK_DAYS))
     runs: list[ProductionRun] = []
     unreadable: list[str] = []
+    deadline = time.monotonic() + BUDGET_SECONDS
     try:
         for source in SOURCES:
             for raw in _list_runs(repo, token, source, since, opener):
                 run_id = int(raw["id"])
+                if time.monotonic() > deadline:
+                    unreadable.append(f"run {run_id} (time budget)")
+                    continue
                 try:
                     jobs = get_json(
                         f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=all&per_page=100",

@@ -453,3 +453,23 @@ def test_every_job_with_the_production_environment_has_a_source() -> None:
         )
     ]
     assert missing == []
+
+
+def test_a_rejection_by_the_starter_is_no_self_approval() -> None:
+    """Only an approving login counts as an approver who is a starter."""
+    run = _one(AI, [_approval(AI, "rejected"), _approval(OWNER)])
+    assert _codes(run) == ["rejected"]
+
+
+def test_a_read_that_runs_out_of_time_names_the_runs_it_did_not_read(
+    monkeypatch,
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        pa.time,
+        "monotonic",
+        lambda: 1000.0 if calls.append(1) or len(calls) > 1 else 0.0,
+    )
+    report, _ = _read({"reconcile-iac-inputs.yml": [_run(1, AI)]}, {}, {})
+    assert report.runs == () and report.error == ""
+    assert report.unreadable == ("run 1 (time budget)",)
