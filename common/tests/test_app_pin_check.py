@@ -74,8 +74,15 @@ def train(monkeypatch):
             raise answers["schema_unread"]
         return str(answers.get("schema", ""))
 
+    def hooks_problem(service, tag):
+        calls.append(("hooks", service, tag))
+        if "hooks_unread" in answers:
+            raise answers["hooks_unread"]
+        return str(answers.get("hooks", ""))
+
     # autospec: a call that the real signature refuses raises TypeError here too.
     monkeypatch.setattr(app_pin_check, "schema_check_problem", schema_problem)
+    monkeypatch.setattr(app_pin_check, "hooks_manifest_problem", hooks_problem)
     for module, name, fake in (
         (preflight, "assert_app_version_ref_on_main", on_main),
         (reconcile_iac_inputs, "assert_app_sdk_versions_verified", sdk_verified),
@@ -93,6 +100,7 @@ def test_each_moved_pin_goes_to_the_train_checks(checkout, train, capsys) -> Non
     assert calls == [
         ("truealpha/app", "ta-2", "staging"),
         ("schema", "truealpha/app", "ta-2"),
+        ("hooks", "truealpha/app", "ta-2"),
         [("truealpha/app", "ta-2")],
         ("preview", [("truealpha/app", "ta-2")]),
     ]
@@ -180,6 +188,92 @@ def test_the_default_schema_check_reads_the_file_at_the_commit_of_the_tag(
         app_pin_check.schema_check_problem("no-such/app", "ta-2")
 
 
+def test_a_hooks_manifest_that_the_staging_audit_refuses_fails_the_pin(
+    checkout, train, capsys
+) -> None:
+    """The cell of a slot with no check fails ``staging.operation``; here it fails the pull
+    request that moves the pin (#2519 slice 2.2)."""
+    _, answers = train
+    answers["hooks"] = (
+        "truealpha/app: no check runs in cell 'staging.post' (slot 'staging_gate')"
+    )
+    assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 1
+    assert (
+        "refuses this pin: truealpha/app@ta-2: truealpha/app: no check runs in cell"
+        in capsys.readouterr().out
+    )
+
+
+def test_an_unreadable_hooks_manifest_is_not_a_verdict(checkout, train, capsys) -> None:
+    _, answers = train
+    answers["hooks_unread"] = RuntimeError("failed to fetch hooks manifest")
+    assert (
+        app_pin_check.main(["--base", "HEAD"], root=checkout, sleep=lambda _s: None)
+        == 1
+    )
+    out = capsys.readouterr().out
+    assert (
+        "a source is not readable: truealpha/app@ta-2 hooks manifest: RuntimeError"
+        in out
+    )
+    assert "refuses this pin" not in out
+
+
+@pytest.mark.parametrize(
+    ("audit", "verdict"),
+    [
+        ({"ok": True, "services": {"a/app": {"ok": True}}, "errors": []}, ""),
+        (
+            {
+                "ok": False,
+                "services": {"a/app": {"ok": False}},
+                "errors": ["a/app: unsupplied required_env 'X'"],
+            },
+            "a/app: unsupplied required_env 'X'",
+        ),
+    ],
+)
+def test_the_default_hooks_check_is_the_names_audit_of_the_staging_operation(
+    monkeypatch, audit, verdict
+) -> None:
+    seen: list[dict] = []
+
+    def fake_audit(*_a, **kw):
+        seen.append(kw)
+        return audit
+
+    monkeypatch.setattr(reconcile_iac_inputs, "audit_app_hooks", fake_audit)
+    assert app_pin_check.hooks_manifest_problem("a/app", "v1") == verdict
+    # names mode: no ambient env, the pin is the one that this pull request moves
+    assert seen == [{"services": ["a/app"], "pinned_tags": {"a/app": "v1"}}]
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        {
+            "ok": False,
+            "services": {"a/app": {"ok": False, "error": "x"}},
+            "errors": [
+                "a/app: failed to fetch hooks manifest runtime-hooks.manifest.json: 502"
+            ],
+        },
+        {
+            "ok": False,
+            "services": {"a/app": {"ok": False}},
+            "errors": ["a/app: git ls-remote failed for https://github.com/x/y.git"],
+        },
+        {"ok": False, "services": {}, "errors": []},
+    ],
+)
+def test_a_hooks_audit_that_could_not_read_gives_no_verdict(monkeypatch, audit) -> None:
+    monkeypatch.setattr(
+        reconcile_iac_inputs, "audit_app_hooks", lambda *_a, **_k: audit
+    )
+    with pytest.raises(RuntimeError):
+        app_pin_check.hooks_manifest_problem("a/app", "v1")
+
+
 def test_a_tag_that_is_off_the_app_main_fails(checkout, train, capsys) -> None:
     train[1]["on_main"] = ValueError("version_ref 'ta-2' is not on main")
     assert app_pin_check.main(["--base", "HEAD"], root=checkout) == 1
@@ -243,6 +337,7 @@ def test_transient_unreadable_source_recovers_on_retry(
 
     monkeypatch.setattr(preflight, "assert_app_version_ref_on_main", flaky_on_main)
     monkeypatch.setattr(app_pin_check, "schema_check_problem", lambda *_a: "")
+    monkeypatch.setattr(app_pin_check, "hooks_manifest_problem", lambda *_a: "")
     monkeypatch.setattr(
         reconcile_iac_inputs,
         "assert_app_sdk_versions_verified",
