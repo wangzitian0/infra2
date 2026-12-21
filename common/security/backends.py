@@ -17,6 +17,10 @@ from common.security.manifest_model import (
 from common.core._sdk_wire import field_rendered, field_store_key
 from common.core.http_transport import HttpResponse, HttpTransport, urllib_transport
 
+# The one place that names the 1Password vault. The owner names a vault by an email
+# address and may rename it, so every `op` call and `op://` reference uses this id.
+OP_VAULT_ID = "b6jjxbogutjxnlbepbdkrpxdbu"
+
 _VAULT_USER_AGENT = "infra2-sdk/secrets (+https://github.com/wangzitian0/infra2-sdk)"
 _WRITE_MODES = ("patch", "update")
 
@@ -237,7 +241,7 @@ def _stderr_note(stderr: str | None) -> str:
 class OnePasswordBackend:
     def __init__(
         self,
-        vault: str = "Infra2",
+        vault: str = OP_VAULT_ID,
         *,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
         category: str = "Login",

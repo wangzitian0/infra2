@@ -944,7 +944,7 @@ def test_wait_for_new_deployment_record_surfaces_log_tail_on_error(
 def test_the_default_op_runner_cannot_reach_an_op_binary_on_path(tmp_path, monkeypatch):
     """#1470: default OnePasswordBackend raises FileNotFoundError and honours explicit runner."""
     import subprocess
-    from common.security.backends import OnePasswordBackend
+    from common.security.backends import OP_VAULT_ID, OnePasswordBackend
 
     marker = tmp_path / "op-ran"
     script = tmp_path / "op"
@@ -952,13 +952,14 @@ def test_the_default_op_runner_cannot_reach_an_op_binary_on_path(tmp_path, monke
     script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     with pytest.raises(FileNotFoundError):
-        OnePasswordBackend("Infra2").read("init/env_vars")
+        OnePasswordBackend(OP_VAULT_ID).read("init/env_vars")
     assert not marker.exists(), "the real op binary ran inside a unit test"
     calls: list[list[str]] = []
     ok = subprocess.CompletedProcess(["op"], 0, stdout='{"fields": []}', stderr="")
     runner = lambda argv, **_: calls.append(argv) or ok  # noqa: E731
-    assert OnePasswordBackend("Infra2", runner=runner).read("init/env_vars") == {}
+    assert OnePasswordBackend(OP_VAULT_ID, runner=runner).read("init/env_vars") == {}
     assert calls and calls[0][:3] == ["op", "item", "get"]
+    assert f"--vault={OP_VAULT_ID}" in calls[0]
 
 
 def test_dokploy_client_pools_http_clients_when_unpatched_and_closes_pool(

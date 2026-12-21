@@ -24,6 +24,7 @@ from common.security.approle import (
 
 # AppRole auth setup (replaces token_file periodic tokens; see infra2 #257)
 from common.security.backends import (
+    OP_VAULT_ID,
     VaultTokenTarget,
     normalize_selector,
     policy_name as vault_policy_name,
@@ -93,15 +94,7 @@ class VaultDeployer(Deployer):
         try:
             from common.security.store import OpSecrets
 
-            vault_result = c.run(
-                "op vault get Infra2 --format json", hide=True, warn=True
-            )
-            if vault_result.ok:
-                vault = json.loads(vault_result.stdout)
-                env_vars["OP_VAULT_ID"] = vault["id"]
-            else:
-                error("Failed to resolve Infra2 vault ID for 1Password Connect")
-                return None
+            env_vars["OP_VAULT_ID"] = OP_VAULT_ID
 
             # OP_CONNECT_TOKEN (from the 1Password Connect server token)
             # Item: "infra2.0 Access Token: infra2.0"
@@ -119,7 +112,7 @@ class VaultDeployer(Deployer):
                 # Here we assume it might exist or will be created.
                 # passing name might work if unsealer supports it, but compose expects ID usually.
                 # Let's try to look it up.
-                cmd = "op item get 'bootstrap/vault/Unseal Keys' --vault Infra2 --format json"
+                cmd = f"op item get 'bootstrap/vault/Unseal Keys' --vault {OP_VAULT_ID} --format json"
                 res = c.run(cmd, hide=True, warn=True)
                 if res.ok:
                     item = json.loads(res.stdout)
@@ -709,7 +702,7 @@ def setup_approle(c, project=None, service=None, deploy=True):
     if not root_token:
         error("VAULT_ROOT_TOKEN not set")
         info(
-            "Get from: op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token' "
+            f"Get from: op read 'op://{OP_VAULT_ID}/dexluuvzg5paff3cltmtnlnosm/Root Token' "
             "(item: bootstrap/vault/Root Token), then: export VAULT_ROOT_TOKEN=<token>"
         )
         return

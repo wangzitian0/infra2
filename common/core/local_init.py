@@ -177,7 +177,7 @@ def version(c):
 def bootstrap(c):
     """Verify 1Password is ready for bootstrap (zero-frame init)
 
-    Validates init/env_vars exists in 1Password Infra2 vault.
+    Validates init/env_vars exists in the 1Password vault of `OP_VAULT_ID`.
     No local .env file needed - common/common.py reads directly from 1Password.
 
     Dependency chain:

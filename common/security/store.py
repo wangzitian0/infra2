@@ -29,6 +29,7 @@ import sys
 from typing import Any, Literal, Mapping, Optional
 
 from common.security.backends import (
+    OP_VAULT_ID,
     OnePasswordBackend,
     SecretsError,
     VaultKvBackend,
@@ -81,7 +82,7 @@ def vault_address(environ=None) -> str:
 class OpSecrets:
     """One 1Password item, read through the SDK's ``op`` adapter."""
 
-    VAULT = "Infra2"
+    VAULT = OP_VAULT_ID
     INIT_ITEM = "init/env_vars"
 
     def __init__(

@@ -4,6 +4,7 @@ import re
 import json
 from invoke import task
 from common.common import check_service
+from common.security.backends import OP_VAULT_ID
 from common.core.environ import (
     OTLP_TRACES_PATH,
     get_env,
@@ -284,13 +285,13 @@ def create_api_key(
     op_item = "platform/signoz/admin"
     try:
         email_result = subprocess.run(
-            ["op", "read", f"op://Infra2/{op_item}/username"],
+            ["op", "read", f"op://{OP_VAULT_ID}/{op_item}/username"],
             capture_output=True,
             text=True,
             check=True,
         )
         password_result = subprocess.run(
-            ["op", "read", f"op://Infra2/{op_item}/password"],
+            ["op", "read", f"op://{OP_VAULT_ID}/{op_item}/password"],
             capture_output=True,
             text=True,
             check=True,

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from common.security.backends import (
+    OP_VAULT_ID,
     HttpTransport,
     OnePasswordBackend,
     SecretsError,
@@ -35,7 +36,7 @@ from common.security.backends import (
 from common.core._sdk_wire import field_store_key
 from common.security.registry import Service, merged_manifest
 
-ONEPASSWORD_VAULT = "Infra2"
+ONEPASSWORD_VAULT = OP_VAULT_ID
 
 # #810: one SSL EOF ("SSL: UNEXPECTED_EOF_WHILE_READING") mid a Vault call failed a
 # whole staging deploy that a 28-minutes-earlier release had passed fine -- the TCP/TLS

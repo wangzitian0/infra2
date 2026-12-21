@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from common.deploy.deployer import Deployer, make_tasks
+from common.security.backends import OP_VAULT_ID
 from common.security.store import generate_password
 from common.console import header, success, error, warning, info, env_vars
 from common.core.facets import (
@@ -268,7 +269,14 @@ class S3Deployer(Deployer):
         try:
             # Check if item exists
             check_result = subprocess.run(
-                ["op", "item", "get", op_item, "--vault=Infra2", "--format=json"],
+                [
+                    "op",
+                    "item",
+                    "get",
+                    op_item,
+                    f"--vault={OP_VAULT_ID}",
+                    "--format=json",
+                ],
                 capture_output=True,
                 text=True,
             )
@@ -281,7 +289,7 @@ class S3Deployer(Deployer):
                         "item",
                         "edit",
                         op_item,
-                        "--vault=Infra2",
+                        f"--vault={OP_VAULT_ID}",
                         f"username={username}",
                         f"password={password}",
                     ],
@@ -298,7 +306,7 @@ class S3Deployer(Deployer):
                         "create",
                         "--category=login",
                         f"--title={op_item}",
-                        "--vault=Infra2",
+                        f"--vault={OP_VAULT_ID}",
                         f"username={username}",
                         f"password={password}",
                     ],

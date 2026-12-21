@@ -247,14 +247,14 @@ secrets and GitHub Actions secrets:
 status_token="$(
   env -u OP_SERVICE_ACCOUNT_TOKEN op item get \
     'bootstrap/cloudflare-worker' \
-    --vault=Infra2 \
+    --vault="$OP_VAULT_ID" \
     --fields label=WATCHDOG_STATUS_TOKEN \
     --reveal
 )"
 worker_api_token="$(
   env -u OP_SERVICE_ACCOUNT_TOKEN op item get \
     'bootstrap/cloudflare-worker' \
-    --vault=Infra2 \
+    --vault="$OP_VAULT_ID" \
     --fields label=CLOUDFLARE_WORKER_API_TOKEN \
     --reveal
 )"

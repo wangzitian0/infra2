@@ -30,7 +30,7 @@ exit
 ### 3. 上传 Credentials
 
 ```bash
-op document get "infra2.0 Credentials File" --vault Infra2 | \
+op document get "infra2.0 Credentials File" --vault "$OP_VAULT_ID" | \
   ssh ${VPS_SSH_USER:-root}@<VPS_IP> 'cat > /data/bootstrap/1password/1password-credentials.json && chown 1000:1000 /data/bootstrap/1password/1password-credentials.json'
 
 # 验证
@@ -53,7 +53,7 @@ curl https://op.$INTERNAL_DOMAIN/health
 # 预期响应: {"name":"1Password Connect API","version":"1.8.2",...}
 
 # 测试读取 secrets
-TOKEN=$(op item get "infra2.0 Access Token: infra2.0" --vault Infra2 --fields label=credential --reveal)
+TOKEN=$(op item get "infra2.0 Access Token: infra2.0" --vault "$OP_VAULT_ID" --fields label=credential --reveal)
 curl -H "Authorization: Bearer $TOKEN" https://op.$INTERNAL_DOMAIN/v1/vaults
 ```
 
