@@ -18,7 +18,10 @@ run-name: Reconcile IaC Inputs (${{ inputs.promote_prod && 'PROD' || 'staging' }
   push:
     tags: ["v*.*.*"]
   schedule:
-    - cron: "0 */4 * * *"
+    # Every 15 minutes, off the :00/:15 minutes of the App `release-tag` workflows and the Preview
+    # train, so an App tag that a green Preview just released waits at most 15 minutes for its pin
+    # pull request (measured 2026-12-21, wangzitian0/infra2#2613: 0 to 4 h with a 4-hour tick).
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
       before:

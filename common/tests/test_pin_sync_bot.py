@@ -1046,6 +1046,73 @@ def test_open_or_update_pr_skips_force_push_when_tree_sha_matches(
     assert ["git", "reset", "--hard", "orig123"] in calls
 
 
+def _keep_head_runner(
+    calls: list[list[str]],
+    *,
+    owned_files_equal: bool,
+    main_ts: str = "1000000\n",
+    base_ts: str = "999000\n",
+):
+    """Fake runner: the trees differ (main moved); the sync files and the base age vary."""
+
+    def _runner(cmd, **_kw):
+        argv = [str(item) for item in cmd]
+        calls.append(argv)
+        out = ""
+        code = 0
+        if argv == ["git", "rev-parse", "HEAD"]:
+            out = "orig123\n"
+        elif argv == ["git", "rev-parse", "HEAD^{tree}"]:
+            out = "local_tree\n"
+        elif argv == ["git", "rev-parse", "origin/chore/sync^{tree}"]:
+            out = "remote_tree\n"
+        elif argv[:3] == ["git", "diff", "--quiet"]:
+            code = 0 if owned_files_equal else 1
+        elif argv[:2] == ["git", "merge-base"]:
+            out = "basesha\n"
+        elif argv[:4] == ["git", "show", "-s", "--format=%ct"]:
+            out = main_ts if argv[4] == "orig123" else base_ts
+        elif argv[:3] == ["gh", "pr", "list"]:
+            out = json.dumps([{"number": 7, "url": "https://github.com/w/i/pull/7"}])
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr="")
+
+    return _runner
+
+
+@pytest.mark.parametrize(
+    ("owned_files_equal", "main_ts", "pushes"),
+    [
+        (True, "1000000\n", False),  # only main moved, base 1000 s old: keep the head
+        (False, "1000000\n", True),  # the sync files differ: push
+        (
+            True,
+            str(999000 + 12 * 3600 + 1) + "\n",
+            True,
+        ),  # base older than the lag limit
+        (True, "not-a-number\n", True),  # unreadable time: the old behavior
+    ],
+)
+def test_open_or_update_pr_keeps_its_head_when_only_main_moved(
+    tmp_path: Path, owned_files_equal: bool, main_ts: str, pushes: bool
+) -> None:
+    """A sync run every 15 minutes must not reset the checks and the gate's quiet period."""
+    calls: list[list[str]] = []
+    res = pin_sync_bot._open_or_update_pr(
+        tmp_path,
+        pr_branch="chore/sync",
+        commit_msg="chore: pin",
+        pr_body="body",
+        paths_to_add=["harness/repos.yaml"],
+        runner=_keep_head_runner(
+            calls, owned_files_equal=owned_files_equal, main_ts=main_ts
+        ),
+    )
+    assert any(argv[:2] == ["git", "push"] for argv in calls) is pushes
+    assert any(argv[:3] == ["gh", "pr", "edit"] for argv in calls) is pushes
+    assert res["pr_updated"] is pushes
+    assert res["pr_number"] == 7
+
+
 def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
