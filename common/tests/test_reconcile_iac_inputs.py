@@ -874,6 +874,24 @@ def test_no_tag_between_the_marker_and_the_release_gives_no_production_scan(
     )
 
 
+def test_the_production_scan_does_not_read_for_an_app_with_no_production_deployment_yet(
+    monkeypatch,
+) -> None:
+    reads = _production_fixture(monkeypatch, {})
+    monkeypatch.setattr(
+        reconcile,
+        "_not_yet_in_production",
+        lambda svc: svc == "finance_report/app",
+    )
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served == {}
+    assert reads == []
+
+
 def test_an_app_with_no_production_deployment_yet_is_not_selected_by_the_production_scan() -> (
     None
 ):

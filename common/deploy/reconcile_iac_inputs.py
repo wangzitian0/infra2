@@ -530,6 +530,13 @@ def _applied_pins(
     return found, ""
 
 
+def _not_yet_in_production(service: str) -> bool:
+    try:
+        return service_spec(service).not_yet_in_production
+    except ValueError:
+        return False
+
+
 #: The production scan reads the operation records of at most this many tags after the marker.
 PRODUCTION_SERVED_SCAN_TAGS = 20
 
@@ -560,7 +567,8 @@ def production_served_pins(
     ]
     if not window:
         return None
-    apps = sorted(app_tags)
+    # An App with no production deployment yet has nothing to compare (``build_plan`` skips it).
+    apps = sorted(svc for svc in app_tags if not _not_yet_in_production(svc))
     pins_at = {
         tag: load_app_release_tags(repo_root, rev=tag) for tag in [*window, marker]
     }
