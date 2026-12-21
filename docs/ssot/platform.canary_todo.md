@@ -26,6 +26,8 @@ Each supported SDK `X.Y` minor line is one App row with a `release_line` in `har
 
 Retention policy: **each `X.Y` minor line keeps only its latest `X.Y.Z` release, and at most 3 `X.Y` lines exist simultaneously** — onboarding a 4th minor line requires offboarding the oldest line first (`invoke --help service.offboard`). A business App cannot promote an SDK minor line to Production while that line's Canary still declares `not_yet_in_production = True` (`assert_promoted_apps_canary_in_production` in `common/deploy/promotion_guard.py`).
 
+**Graduation rides the release of the first App on the line.** The edits that take a line out of Staging only are mechanical (`common/deploy/canary_graduation.py`: the Deployer flag, the `environments` of its registry row and of its telemetry alert, and its production watchdog signal). The sync of an App pin (`common/deploy/pin_sync_bot.py`) makes them in the same pull request when the new tag locks the SDK line of a Staging-only Canary, after the Canary proof of that SDK version; `python -m common.deploy.canary_graduation <id>/app` makes them by hand. The production AppRole of the line (`DEPLOY_ENV=production invoke vault.setup-approle --project=<id> --service=app`) stays a production change: the owner is present, and it runs before the promotion, or the production operation stops at `app_provisioned`.
+
 Service key, host, check names and the proof rule of an App SDK pin: `canary_lines()` and `sdk_pin_verdicts` in `common/deploy/canary_lines.py`; check `app_pins` in `common/deploy/reconcile_iac_inputs.py`; proof window: #2265.
 
 ## 2. What Each Check Proves
