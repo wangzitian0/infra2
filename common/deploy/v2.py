@@ -781,7 +781,7 @@ def _deploy_preview_v2(
     preview_service_config(service)
     _validate_domain(domain)
     encoded = ""
-    if opt.verify_manifests and os.environ.get("VAULT_SECRETS_TEMPLATE") is None:
+    if opt.verify_manifests and not os.environ.get("VAULT_SECRETS_TEMPLATE"):
         rendered = verify_app_manifests(
             service,
             source_sha=resolved.sha,
@@ -929,7 +929,7 @@ def _deploy_fixed_v2(
 ) -> DeployV2Result:
     _validate_domain(domain)
     encoded = ""
-    if opt.verify_manifests and os.environ.get("VAULT_SECRETS_TEMPLATE") is None:
+    if opt.verify_manifests and not os.environ.get("VAULT_SECRETS_TEMPLATE"):
         rendered = verify_app_manifests(
             service,
             source_sha=resolved.sha,
