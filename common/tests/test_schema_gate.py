@@ -1600,3 +1600,20 @@ def test_pull_image_formats_sha256_and_gates_inspect_short_circuit_to_immutable_
         assert pull_remote == f"timeout -k 10 5 docker pull --quiet {expected_image}"
     check_argv = shlex.split(runner.calls[2]["args"][-1])
     assert expected_image in check_argv
+
+
+def test_a_rollout_with_no_schema_check_says_the_gate_was_not_evaluated(
+    monkeypatch, capsys
+) -> None:
+    """#2519 G10: no ``schema_check`` block, or a 404 on the hooks manifest, ran no gate and
+    printed nothing. The log now says that the gate was not evaluated."""
+    from common.deploy.steps import app_rollout
+
+    monkeypatch.setattr(sg, "resolve_schema_check_spec", lambda *_a, **_k: None)
+    assert (
+        app_rollout.evaluate_schema_gate(
+            "todo/app", object(), "v1.2.3", source_sha="b" * 40
+        )
+        is None
+    )
+    assert "[schema gate] todo/app: not evaluated" in capsys.readouterr().out

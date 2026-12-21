@@ -390,6 +390,13 @@ def _wait_for_image_dependencies(
     """Wait until the service's declared image artifacts expose image_ref and return digests."""
     repositories = tuple(getattr(spec, "image_repositories", ()) or ())
     if not repositories:
+        # No declared image artifact: nothing is waited for or proved. Name that in the log;
+        # a silent {} read as "the image exists" (#2519 R6).
+        logging.getLogger("deploy_v2").warning(
+            "image existence of %s at %s not evaluated: no image repository is declared",
+            getattr(spec, "service", "") or getattr(spec, "name", "") or "the service",
+            image_ref,
+        )
         return {}
     max_wait = _env_number("DEPLOY_V2_IMAGE_WAIT_SECONDS", _DEFAULT_IMAGE_WAIT_SECONDS)
     interval = _DEFAULT_IMAGE_POLL_SECONDS

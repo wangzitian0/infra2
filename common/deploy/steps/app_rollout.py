@@ -612,6 +612,12 @@ def evaluate_schema_gate(
     """
     spec = schema_gate.resolve_schema_check_spec(service, source_sha=source_sha)
     if spec is None:
+        # No block, or no manifest at that commit (an HTTP 404 reads as no manifest): the
+        # rollout then runs no schema gate. Say so in the log: a silent None read as a pass (#2519 G10).
+        print(
+            f"[schema gate] {service}: not evaluated: no schema_check declared at "
+            f"{source_sha[:12] or 'the checkout'} (none, or no hooks manifest there)"
+        )
         return None
     if not spec.compares_live_schema:
         print(
