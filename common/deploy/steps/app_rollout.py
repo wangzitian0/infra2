@@ -228,8 +228,9 @@ def ensure_generated_secrets(service: str, env: str) -> None:
         provisioned = deployer_cls.ensure_runtime_secrets(env=env)
     except (VaultSecrets.VaultAuthError, VaultSecrets.VaultConnectionError) as exc:
         warning(
-            f"{service}: skipping generated-secret self-heal for env {env!r} — "
-            f"no Vault access in this context ({exc.__class__.__name__})."
+            f"Vault self-heal skipped: {service} env {env!r}: "
+            f"no Vault access in this context ({exc.__class__.__name__}). "
+            "The rollout goes on; the generated secrets are not checked here."
         )
         return
     if not provisioned:
