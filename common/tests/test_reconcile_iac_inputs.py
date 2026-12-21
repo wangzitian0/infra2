@@ -1387,6 +1387,34 @@ _APP_DEPLOY_FINAL_STDERR = (
 )
 
 
+def test_failure_alert_scrubs_a_secret_value_in_the_runner_summary(monkeypatch) -> None:
+    monkeypatch.setenv("DOKPLOY_API_KEY", "s3cr3t-value-123")
+    stderr = _APP_DEPLOY_FINAL_STDERR.replace(
+        "Dokploy has 0 composes",
+        "key s3cr3t-value-123 rejected; Dokploy has 0 composes",
+    )
+
+    text = reconcile.failure_alert_text(
+        after="v4.10.46",
+        results=[
+            {
+                "service": "todo_v4_17/app",
+                "type": "staging",
+                "returncode": 1,
+                "stderr": stderr,
+            }
+        ],
+        run_url="u",
+        promote_prod=False,
+    )
+
+    assert (
+        text is not None
+        and "s3cr3t-value-123" not in text
+        and "key *** rejected" in text
+    )
+
+
 def test_failure_alert_of_an_app_deploy_names_the_cause_not_the_start_of_the_record() -> (
     None
 ):

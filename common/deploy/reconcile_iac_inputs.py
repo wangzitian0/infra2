@@ -118,7 +118,7 @@ from common.deploy.release_markers import (
     version_key,
 )
 from common.deploy.promotion_guard import require_upstream_post, required_staging_gates
-from common.observability.issue_trail import CheckVerdict
+from common.observability.issue_trail import CheckVerdict, scrub
 from common.deploy.stage_hooks import (  # noqa: F401
     STAGE_HOOK_PLANS,
     HookRunResult,
@@ -3176,7 +3176,8 @@ def failure_alert_text(
             summary = failure_summary_from_result(item)
             if summary:
                 for entry in summary:
-                    cause = str(entry.get("summary") or "").strip()
+                    # The summary is a raw output line of the runner: scrub secret values.
+                    cause = scrub(str(entry.get("summary") or ""), os.environ).strip()
                     action = str(entry.get("next_action") or "").strip()
                     text = (
                         f"{cause[:200]} (next: {action[:120]})"
