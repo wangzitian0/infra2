@@ -1302,16 +1302,10 @@ def test_ensure_generated_secrets_is_a_noop_when_the_service_has_no_deployer(
     "exc_attr",
     ["VaultAuthError", "VaultConnectionError"],
 )
-def test_ensure_generated_secrets_degrades_when_this_context_has_no_vault_access(
-    monkeypatch, exc_attr
-):
-    # Real bug found via a live deploy (not caught by mocked unit tests): the
-    # app-deploy-request receiver — promote.deploy()'s actual caller in
-    # production — has no VAULT_ROOT_TOKEN (deliberately: DOKPLOY_API_KEY /
-    # IAC_WEBHOOK_SECRET only). VaultSecrets._load() raises VaultAuthError
-    # immediately in that context. A deploy must still proceed — this context
-    # simply cannot perform the self-heal, which is not the same as the
-    # self-heal having failed.
+def test_ensure_generated_secrets_does_not_swallow_a_vault_error(monkeypatch, exc_attr):
+    """A deployer that has a store to check and cannot reach Vault has not provisioned its
+    secrets: the rollout stops, it does not go on with a warning (#2519 G8). Every App of the
+    train is manifest-registered and returns before it asks Vault."""
     from common.security.store import VaultSecrets
 
     exc_cls = getattr(VaultSecrets, exc_attr)
@@ -1325,13 +1319,13 @@ def test_ensure_generated_secrets_degrades_when_this_context_has_no_vault_access
         "common.deploy.deployer.load_deployer_class",
         lambda service: _NoVaultAccessDeployer,
     )
-    _real_ensure_generated_secrets("truealpha/app", "production")  # must not raise
+    with pytest.raises(exc_cls):
+        _real_ensure_generated_secrets("truealpha/app", "production")
 
 
-def test_deploy_proceeds_when_secret_provisioning_has_no_vault_access(monkeypatch):
-    """End-to-end: deploy() itself must not fail closed on this — the whole point
-    is that a routine staging/prod deploy keeps working even though its receiver
-    has no Vault credentials to self-heal with."""
+def test_a_vault_error_while_provisioning_stops_the_rollout_before_any_deploy(
+    monkeypatch,
+):
     from common.security.store import VaultSecrets
 
     class _NoVaultAccessDeployer:
@@ -1353,11 +1347,11 @@ def test_deploy_proceeds_when_secret_provisioning_has_no_vault_access(monkeypatc
         lambda service: _NoVaultAccessDeployer,
     )
     client = FakeDokploy()
-    plan = dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=client, domain="zitian.party")
-    )
-    assert plan.sha == FULL_SHA
-    assert client.deployed  # the deploy still happened
+    with pytest.raises(VaultSecrets.VaultAuthError):
+        dp.execute_fixed_rollout(
+            "staging", FULL_SHA, deps=PromoteDeps(client=client, domain="zitian.party")
+        )
+    assert client.deployed == []
 
 
 def test_real_truealpha_app_deployer_degrades_without_vault_token(monkeypatch):

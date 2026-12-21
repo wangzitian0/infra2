@@ -219,19 +219,14 @@ def assert_approle_creds_present(service: str, client, compose_id: str) -> None:
 def ensure_generated_secrets(service: str, env: str) -> None:
     """Ensure Vault-generated runtime secrets exist before deploying."""
     from common.deploy.deployer import load_deployer_class
-    from common.security.store import VaultSecrets
 
     deployer_cls = load_deployer_class(service)
     if deployer_cls is None:
         return
-    try:
-        provisioned = deployer_cls.ensure_runtime_secrets(env=env)
-    except (VaultSecrets.VaultAuthError, VaultSecrets.VaultConnectionError) as exc:
-        warning(
-            f"{service}: skipping generated-secret self-heal for env {env!r} — "
-            f"no Vault access in this context ({exc.__class__.__name__})."
-        )
-        return
+    # A Vault error is not caught: a deployer that has a store to check and cannot reach
+    # Vault has not provisioned its secrets, and a rollout must not go on as if it had (#2519
+    # G8). A manifest-registered service (every App of the train) returns before it asks.
+    provisioned = deployer_cls.ensure_runtime_secrets(env=env)
     if not provisioned:
         raise ValueError(
             f"{service}: failed to auto-provision one or more runtime secrets in Vault for env {env!r}"
