@@ -317,6 +317,22 @@ def test_release_code_is_the_entrypoints_and_the_python_they_import():
     assert release <= gate.self_governing_files()
 
 
+def test_a_from_import_of_a_submodule_puts_that_module_in_the_closure():
+    """`from common.deploy import schema_gate` loads schema_gate.py (and a function-local
+    import of a submodule is the same): the closure followed only the package `__init__`."""
+    from common.gate.self_governance import _repo_deps, release_code_files
+
+    deps = _repo_deps("common/deploy/steps/app_rollout.py")
+    assert "common/deploy/schema_gate.py" in deps
+    assert "common/deploy/config_drift.py" in deps
+    assert "common/alerting/stage_card.py" in deps
+    assert {
+        "common/deploy/schema_gate.py",
+        "common/deploy/config_drift.py",
+        "common/alerting/stage_card.py",
+    } <= release_code_files()
+
+
 def test_production_run_sensitive_picks_workflows_and_release_code_only():
     from common.gate.self_governance import production_run_sensitive
 
