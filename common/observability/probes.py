@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 from infra2_sdk.storage import Postgres, Redis, S3
 
 from common.core.constants import APP_HEALTHY_STATUS
+from common.observability.host_pressure import PSI_RESOURCES, psi_facts
 from common.observability.probe_environment import resolve_probe_environment
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -591,21 +592,18 @@ def _disk_percent(path: str) -> float:
 
 
 def collect_host_facts(proc_root: str | Path = "/proc") -> dict[str, float | int]:
-    """Read zero-cost host Facts (CPU PSI avg60/avg300 and zombie process count)."""
+    """Read zero-cost host facts: pressure of cpu, io and memory, and the zombie count.
+
+    Pressure facts are ``<resource>_psi_<some|full>_<avg60|avg300|total>`` (``total`` is the
+    cumulative stalled microseconds, so a 60 s loop loses nothing between reads)."""
     root = Path(proc_root)
     facts: dict[str, float | int] = {}
-    psi_path = root / "pressure" / "cpu"
-    try:
-        for line in psi_path.read_text(encoding="utf-8").splitlines():
-            if not line.startswith("some "):
-                continue
-            for token in line.split()[1:]:
-                key, _, raw_val = token.partition("=")
-                if key in {"avg60", "avg300"} and raw_val:
-                    with_key = f"cpu_psi_{key}"
-                    facts[with_key] = float(raw_val)
-    except (OSError, ValueError):
-        pass
+    for resource in PSI_RESOURCES:
+        try:
+            text = (root / "pressure" / resource).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        facts.update(psi_facts(resource, text))
 
     try:
         zombies = 0

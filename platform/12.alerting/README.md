@@ -517,6 +517,10 @@ says what the host is short of rather than pointing at a service.
 - `host-cpu`: `top -o %CPU` and `docker stats --no-stream`; a busy-looping `dockerd`
   is a known cause.
 
+The same runner round also sends host and Postgres-container pressure to SigNoz as facts
+(never as an alert): `docs/ssot/ops.observability.md` §4.5b. Its log line shows
+`pressure sent, <n> points, postgres <k>/6`; a `postgres` count below 6 names what it could not read.
+
 ### Failing round-trips: two lanes (#726)
 
 `command` probes (the `signoz-roundtrip` / `openpanel-roundtrip` round-trips) fail
