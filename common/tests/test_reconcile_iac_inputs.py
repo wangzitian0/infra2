@@ -949,6 +949,36 @@ def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> 
     assert reconcile._staging_before_tag(["v3.2.67", "v3.2.66", "v3.2.65"]) == "v3.2.66"
 
 
+def test_staging_before_tag_starts_wider_when_no_base_can_be_told(
+    monkeypatch, capsys
+) -> None:
+    """#2519 G9: a failed read or no passing record in the scan made the direct predecessor
+    the base, which dropped the changes of every tag between. Now the plan starts at the
+    oldest tag of the scan (more changes, never fewer)."""
+    from common.deploy.stage_record_reader import Reading
+
+    tags = [f"v3.2.{n}" for n in range(60, 40, -1)]
+    scan = tags[: reconcile.STAGING_SCAN_TAGS]
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+
+    monkeypatch.setattr(reconcile, "read_record", lambda *_a, **_k: Reading(1, "red"))
+    assert reconcile._staging_before_tag(tags) == scan[-1]
+    assert "no passing staging post record" in capsys.readouterr().err
+
+    def unreadable(*_a, **_k):
+        raise OSError("api down")
+
+    monkeypatch.setattr(reconcile, "read_record", unreadable)
+    assert reconcile._staging_before_tag(tags) == scan[-1]
+    assert "staging_before not evaluated" in capsys.readouterr().err
+
+    monkeypatch.delenv("GITHUB_TOKEN")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    assert reconcile._staging_before_tag(tags) == tags[0]
+    assert "no GitHub credentials" in capsys.readouterr().err
+
+
 def test_deployed_canary_lines_public_edge_and_public_ingress_read_the_deployed_release(
     tmp_path, monkeypatch
 ) -> None:
