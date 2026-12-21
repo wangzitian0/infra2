@@ -364,9 +364,7 @@ def _keeps_remote_head(
     """
 
     def _git(*args: str) -> subprocess.CompletedProcess:
-        return runner(
-            ["git", *args], cwd=repo_root, capture_output=True, text=True
-        )
+        return runner(["git", *args], cwd=repo_root, capture_output=True, text=True)
 
     same = _git("diff", "--quiet", f"origin/{pr_branch}", "HEAD", "--", *paths_to_add)
     if getattr(same, "returncode", 1) != 0:
@@ -463,12 +461,16 @@ def _open_or_update_pr(
         if getattr(tree_proc, "returncode", 1) == 0:
             remote_tree = (tree_proc.stdout or "").strip()
     pushed = not (local_tree and remote_tree and local_tree == remote_tree)
-    if pushed and remote_tree and _keeps_remote_head(
-        repo_root,
-        pr_branch=pr_branch,
-        paths_to_add=paths_to_add,
-        main_head=orig_head,
-        runner=runner,
+    if (
+        pushed
+        and remote_tree
+        and _keeps_remote_head(
+            repo_root,
+            pr_branch=pr_branch,
+            paths_to_add=paths_to_add,
+            main_head=orig_head,
+            runner=runner,
+        )
     ):
         pushed = False
     if pushed:

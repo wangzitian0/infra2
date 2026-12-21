@@ -1081,7 +1081,11 @@ def _keep_head_runner(
     [
         (True, "1000000\n", False),  # only main moved, base 1000 s old: keep the head
         (False, "1000000\n", True),  # the sync files differ: push
-        (True, str(999000 + 12 * 3600 + 1) + "\n", True),  # base older than the lag limit
+        (
+            True,
+            str(999000 + 12 * 3600 + 1) + "\n",
+            True,
+        ),  # base older than the lag limit
         (True, "not-a-number\n", True),  # unreadable time: the old behavior
     ],
 )
