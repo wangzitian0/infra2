@@ -83,7 +83,7 @@ vault operator unseal <key3>
 `role_id` + `secret_id`，并注入 Dokploy env `VAULT_ROLE_ID`/`VAULT_SECRET_ID`。
 
 ```bash
-export VAULT_ROOT_TOKEN=$(op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
+export VAULT_ROOT_TOKEN=$(op read 'op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
 # 全部服务（按 deploy.py 注册派生），先在 staging 执行
 DEPLOY_ENV=staging invoke vault.setup-approle --deploy
 # 单个服务 / staging 修复

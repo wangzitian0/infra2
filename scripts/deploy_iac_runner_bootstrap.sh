@@ -90,6 +90,7 @@ dokploy_update_output="$(
   -e "INFRA2_DATA_PATH=$data_path" \
   -e "INFRA2_SUBDOMAIN=$subdomain" \
   -e "IAC_RUNNER_VAULT_POLICY_B64=${IAC_RUNNER_VAULT_POLICY_B64:-}" \
+  -e "INFRA2_OP_VAULT_ID=${INFRA2_OP_VAULT_ID:-}" \
   -i "$control_container" \
   sh -lc 'if [ -f /secrets/.env ]; then set -a; . /secrets/.env; set +a; fi; python -' <<'PY'
 import base64
@@ -221,9 +222,12 @@ def get_env_value(env_text, key):
 
 def runner_vault_env(vault_details):
     """VAULT_ADDR and a root-token env for syncing the runner's Vault policy/AppRole."""
+    op_vault_id = os.environ.get("INFRA2_OP_VAULT_ID", "").strip()
+    if not op_vault_id:
+        raise SystemExit("INFRA2_OP_VAULT_ID is required (scripts/ci/bootstrap_remote.sh sets it)")
     item = json.loads(
         subprocess.check_output(
-            ["op", "item", "get", "bootstrap/vault/Root Token", "--vault=Infra2", "--format=json"],
+            ["op", "item", "get", "bootstrap/vault/Root Token", f"--vault={op_vault_id}", "--format=json"],
             text=True,
             timeout=30,
         )

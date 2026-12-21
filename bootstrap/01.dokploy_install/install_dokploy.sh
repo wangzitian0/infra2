@@ -19,7 +19,8 @@
 set -e
 
 # 配置
-OP_VAULT="Infra2"
+# One source of the vault id: OP_VAULT_ID in common/security/backends.py.
+OP_VAULT="$(cd "$(dirname "$0")/../.." && python3 -c 'from common.security.backends import OP_VAULT_ID; print(OP_VAULT_ID)')"
 # 1Password Item: "init/env_vars" (使用 ID 以确保唯一性)
 OP_ITEM_ID="haih7qcpar5o2hxwllrpua7f2e"
 

@@ -9,6 +9,7 @@ import sys
 import time
 from invoke import task
 from common.core.environ import get_env
+from common.security.backends import OP_VAULT_ID
 from common.console import (
     header,
     success,
@@ -49,7 +50,7 @@ class OnePasswordDeployer(Deployer):
         ssh_user = e.get("VPS_SSH_USER") or "root"
         header("1Password credentials", "Uploading from 1Password CLI")
         cmd = (
-            f"op document get {json.dumps(CONNECT_CREDENTIALS_ITEM)} --vault Infra2 "
+            f"op document get {json.dumps(CONNECT_CREDENTIALS_ITEM)} --vault {OP_VAULT_ID} "
             f"| ssh {ssh_user}@{e['VPS_HOST']} "
             f"'cat > {cls.data_path}/1password-credentials.json && chown {cls.uid}:{cls.gid} {cls.data_path}/1password-credentials.json'"
         )
@@ -78,7 +79,7 @@ class OnePasswordDeployer(Deployer):
         return c.run(
             "op item get "
             f"'{cls.connect_token_item}' "
-            "--vault Infra2 --fields label=credential --reveal "
+            f"--vault {OP_VAULT_ID} --fields label=credential --reveal "
             f"| ssh {ssh_user}@{e['VPS_HOST']} {json.dumps(remote)}",
             hide=True,
             warn=True,

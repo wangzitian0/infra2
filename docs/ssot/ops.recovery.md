@@ -73,7 +73,7 @@ Run `uv run python tools/backup_verification.py --manifest <manifest> --json`. T
 - Behavior, failure rules, environment and manual runs: the header of `tools/host_backup.sh`. Retention: its section `Remote Retention`.
 - The script's service list must equal the `BackupFacet` inventory. `common/tests/test_host_backup_script.py` checks both directions.
 - The rclone credentials are in 1Password item `bootstrap/gdrive` (field `rclone_conf`). Do not commit them. On a fresh host:
-  `op item get "bootstrap/gdrive" --vault "Infra2" --fields "rclone_conf" > ~/.config/rclone/rclone.conf`.
+  `op item get "bootstrap/gdrive" --vault "$OP_VAULT_ID" --fields "rclone_conf" > ~/.config/rclone/rclone.conf`.
 
 The host runs the script from the `/opt/infra2` checkout through a symlink:
 `/usr/local/sbin/infra2-host-backup.sh -> /opt/infra2/tools/host_backup.sh`. The

@@ -72,7 +72,7 @@ Vault path (read only from here): `secret/data/bootstrap/production/iac_runner`
 ### 2. Provision the AppRole credentials
 
 ```bash
-export VAULT_ROOT_TOKEN=$(op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
+export VAULT_ROOT_TOKEN=$(op read 'op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
 invoke vault.setup-approle
 ```
 
@@ -269,7 +269,7 @@ RUN apt-get update && apt-get install -y \
 **Solution**:
 ```bash
 # Recreate the AppRole (policy + role_id/secret_id) and reinject into Dokploy
-export VAULT_ROOT_TOKEN=$(op read 'op://Infra2/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
+export VAULT_ROOT_TOKEN=$(op read 'op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
 invoke vault.setup-approle --project=bootstrap --service=iac_runner
 
 # Restart container
