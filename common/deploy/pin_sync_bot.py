@@ -47,6 +47,13 @@ from common.deploy.stage_record_reader import open_url, read_preview_ancestor_re
 
 PREVIEW_STAGE_ENV = "preview.runtime"
 
+#: The sync pull request keeps its head while its own files are unchanged and its base is at
+#: most this old behind ``main``. Every push replaces the head: its checks run again and the
+#: merge gate's quiet period starts again, so a sync run every 15 minutes must not push only
+#: because ``main`` moved. Half of ``PR_BEHIND_MAX_AGE_SECONDS`` of the gate
+#: (``common/gate/evaluator.py``): the base is renewed before the gate would ask for it.
+KEEP_HEAD_MAX_BASE_LAG_SECONDS = 12 * 60 * 60
+
 
 #: The subject of a revert commit (``tools/revert_red_app.py``). A hold on a reverted release
 #: reads each such commit, whatever its age.
@@ -339,6 +346,45 @@ def _sdk_lock_section(
     return lines
 
 
+def _keeps_remote_head(
+    repo_root: Path,
+    *,
+    pr_branch: str,
+    paths_to_add: Sequence[str],
+    main_head: str,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """True when ``origin/<pr_branch>`` already holds the files of this sync and a fresh base.
+
+    The tree of the local commit is ``main`` plus the sync files, so it differs from the
+    remote tree whenever ``main`` moved. What the pull request must carry is the sync files:
+    when they are equal and the remote base is at most ``KEEP_HEAD_MAX_BASE_LAG_SECONDS``
+    older than ``main_head``, the push would only reset the checks and the quiet period of
+    the gate. An unreadable fact keeps the old behavior: push.
+    """
+
+    def _git(*args: str) -> subprocess.CompletedProcess:
+        return runner(
+            ["git", *args], cwd=repo_root, capture_output=True, text=True
+        )
+
+    same = _git("diff", "--quiet", f"origin/{pr_branch}", "HEAD", "--", *paths_to_add)
+    if getattr(same, "returncode", 1) != 0:
+        return False
+    base = _git("merge-base", f"origin/{pr_branch}", main_head)
+    base_sha = (getattr(base, "stdout", "") or "").strip()
+    if getattr(base, "returncode", 1) != 0 or not base_sha:
+        return False
+    try:
+        stamps = [
+            int((_git("show", "-s", "--format=%ct", sha).stdout or "").strip())
+            for sha in (main_head, base_sha)
+        ]
+    except ValueError:
+        return False
+    return 0 <= stamps[0] - stamps[1] <= KEEP_HEAD_MAX_BASE_LAG_SECONDS
+
+
 def _open_or_update_pr(
     repo_root: Path,
     *,
@@ -417,6 +463,14 @@ def _open_or_update_pr(
         if getattr(tree_proc, "returncode", 1) == 0:
             remote_tree = (tree_proc.stdout or "").strip()
     pushed = not (local_tree and remote_tree and local_tree == remote_tree)
+    if pushed and remote_tree and _keeps_remote_head(
+        repo_root,
+        pr_branch=pr_branch,
+        paths_to_add=paths_to_add,
+        main_head=orig_head,
+        runner=runner,
+    ):
+        pushed = False
     if pushed:
         runner(
             [
