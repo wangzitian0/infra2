@@ -684,6 +684,251 @@ def test_no_earlier_release_tag_gives_no_served_release(monkeypatch) -> None:
     assert reconcile.staging_served_pins("v0.0.1", ROOT, {"a/app": "v1"}) is None
 
 
+# --- production_served_pins: what production runs after a run that left no marker (#2520) ---
+
+_PROD_PINS = {
+    "v4.10.53": "v0.3.63",  # production marker
+    "v4.10.54": "v0.3.67",  # deployed by production run 50725941054, no marker written
+    "v4.10.55": "v0.3.63",  # pinned back to the marker's release
+}
+
+
+def _production_fixture(monkeypatch, records, *, pre=None, token="tok", pins=None):
+    """``records`` maps a tag to its production ``operation`` ``deploy_outcomes``
+    ("unreadable": exit 4); ``pre`` maps a tag to ``True`` (passed) or ``False`` (refused).
+    A tag in neither never ran. Returns the list of ``env:phase:tag`` reads."""
+    from common.deploy.stage_record_reader import (
+        EXIT_REFUSED,
+        EXIT_UNREADABLE,
+        Reading,
+    )
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    else:
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+    pins = dict(pins or _PROD_PINS)
+    monkeypatch.setattr(
+        reconcile, "prior_release_tags", lambda *_a: ["v4.10.54", "v4.10.53"]
+    )
+    monkeypatch.setattr(
+        reconcile,
+        "load_app_release_tags",
+        lambda _root, *, rev=None, **_kw: {"finance_report/app": pins[rev]},
+    )
+    reads: list[str] = []
+
+    def fake_read(_repo, _token, *, env, subject, phase, **_kw):
+        tag = subject.removeprefix("tag:")
+        reads.append(f"{env}:{phase}:{tag}")
+        if phase == "pre":
+            if tag not in (pre or {}):
+                return Reading(EXIT_REFUSED, "no artifact of that name")
+            return Reading(
+                0 if pre[tag] else EXIT_REFUSED, "pre", {"checks": [{"ok": pre[tag]}]}
+            )
+        outcomes = records.get(tag)
+        if outcomes == "unreadable":
+            return Reading(EXIT_UNREADABLE, f"{tag} cannot read")
+        if outcomes is None:
+            return Reading(EXIT_REFUSED, "no artifact of that name")
+        return Reading(
+            EXIT_REFUSED, "failed check", {"checks": [], "deploy_outcomes": outcomes}
+        )
+
+    monkeypatch.setattr(reconcile, "read_record", fake_read)
+    return reads
+
+
+def test_a_production_run_that_deployed_and_left_no_marker_is_what_production_runs(
+    monkeypatch,
+) -> None:
+    """Replay of production run 50725941054: v4.10.54 deployed every unit, ``prod_gate`` failed
+    and no marker was written. v4.10.55 pins the App back to the marker's release, so the
+    marker says nothing changed, yet production runs the v4.10.54 release."""
+    reads = _production_fixture(
+        monkeypatch, {"v4.10.54": {"finance_report/app": "deployed"}}
+    )
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served == {"finance_report/app": ("v0.3.67", "applied by tag:v4.10.54")}
+    assert reads == ["prod.release_integrity:operation:v4.10.54"]
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"finance_report/app": "v0.3.63"},
+        production_served=served,
+    )
+    assert list(plan.selected) == ["finance_report/app"]
+    assert (
+        "v0.3.67 -> v0.3.63, applied by tag:v4.10.54"
+        in plan.selected["finance_report/app"]
+    )
+    # Staging runs this pin already; only production runs another release.
+    assert plan.prod_services == ["finance_report/app"]
+    assert plan.staging_services == []
+
+
+def test_a_tag_that_never_ran_in_production_leaves_the_marker_release(
+    monkeypatch,
+) -> None:
+    _production_fixture(monkeypatch, {})
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served["finance_report/app"][0] == "v0.3.63"
+    assert "production tag:v4.10.53" in served["finance_report/app"][1]
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"finance_report/app": "v0.3.63"},
+        production_served=served,
+    )
+    assert plan.selected == {}
+
+
+def test_a_refused_production_pre_record_deployed_nothing(monkeypatch) -> None:
+    _production_fixture(monkeypatch, {}, pre={"v4.10.54": False})
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served["finance_report/app"][0] == "v0.3.63"
+
+
+@pytest.mark.parametrize(
+    ("records", "pre", "token", "why"),
+    [
+        ({"v4.10.54": "unreadable"}, None, "tok", "cannot read"),
+        (
+            {"v4.10.54": {"finance_report/app": "failed"}},
+            None,
+            "tok",
+            "deploy of finance_report/app failed in tag:v4.10.54",
+        ),
+        # the run began (pre passed) and left no operation record: a deploy may have run
+        ({}, {"v4.10.54": True}, "tok", "tag:v4.10.54 has no operation record"),
+        ({}, None, "", "no GitHub token"),
+    ],
+)
+def test_a_production_release_that_cannot_be_told_is_unknown_and_selects_the_app(
+    monkeypatch, records, pre, token, why
+) -> None:
+    _production_fixture(monkeypatch, records, pre=pre, token=token)
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    release, how = served["finance_report/app"]
+    assert release == "" and why in how
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"finance_report/app": "v0.3.63"},
+        production_served=served,
+    )
+    assert list(plan.selected) == ["finance_report/app"]
+    assert "Production's release is unknown" in plan.selected["finance_report/app"]
+    assert plan.prod_services == ["finance_report/app"]
+
+
+def test_an_app_with_one_pin_since_the_production_marker_needs_no_read(
+    monkeypatch,
+) -> None:
+    reads = _production_fixture(
+        monkeypatch, {}, token="", pins={tag: "v0.3.63" for tag in _PROD_PINS}
+    )
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served == {
+        "finance_report/app": ("v0.3.63", "unchanged since production tag:v4.10.53")
+    }
+    assert reads == []
+
+
+def test_no_tag_between_the_marker_and_the_release_gives_no_production_scan(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(reconcile, "prior_release_tags", lambda *_a: ["v4.10.53"])
+
+    assert (
+        reconcile.production_served_pins("v4.10.54", "v4.10.53", ROOT, {"a/app": "v1"})
+        is None
+    )
+    # a first production run has no marker; a dry run has no release tag
+    assert (
+        reconcile.production_served_pins("v4.10.54", "", ROOT, {"a/app": "v1"}) is None
+    )
+    assert (
+        reconcile.production_served_pins("HEAD", "v4.10.53", ROOT, {"a/app": "v1"})
+        is None
+    )
+
+
+def test_the_production_scan_does_not_read_for_an_app_with_no_production_deployment_yet(
+    monkeypatch,
+) -> None:
+    reads = _production_fixture(monkeypatch, {})
+    monkeypatch.setattr(
+        reconcile,
+        "_not_yet_in_production",
+        lambda svc: svc == "finance_report/app",
+    )
+
+    served = reconcile.production_served_pins(
+        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+    )
+
+    assert served == {}
+    assert reads == []
+
+
+def test_an_app_with_no_production_deployment_yet_is_not_selected_by_the_production_scan() -> (
+    None
+):
+    plan = build_plan(
+        ["README.md"],
+        app_release_tags={"todo_v4_18/app": "v4.18.0"},
+        production_served={"todo_v4_18/app": ("", "no pin at the marker")},
+    )
+
+    assert plan.selected == {}
+
+
+@pytest.mark.parametrize(
+    ("promote_prod", "changed_file", "expect_scan"),
+    [(True, [], True), (False, [], False), (True, ["README.md"], False)],
+)
+def test_the_production_scan_runs_for_a_production_promotion_only(
+    monkeypatch, promote_prod, changed_file, expect_scan
+) -> None:
+    monkeypatch.setattr(
+        reconcile,
+        "production_served_pins",
+        lambda *_a: {"finance_report/app": ("v0.3.67", "x")},
+    )
+    args = argparse.Namespace(after="v4.10.55", changed_file=changed_file)
+
+    served = reconcile._production_served(
+        args,
+        ROOT,
+        {"finance_report/app": "v0.3.63"},
+        before="v4.10.53",
+        promote_prod=promote_prod,
+    )
+
+    assert (served is not None) is expect_scan
+
+
 def test_post_checks_and_staging_before_tag_selection(monkeypatch, tmp_path) -> None:
     """post_checks([]) reports post_plan; _staging_before_tag skips failed prior staging tags."""
     from common.deploy.stage_record_reader import Reading
