@@ -269,7 +269,14 @@ class S3Deployer(Deployer):
         try:
             # Check if item exists
             check_result = subprocess.run(
-                ["op", "item", "get", op_item, f"--vault={OP_VAULT_ID}", "--format=json"],
+                [
+                    "op",
+                    "item",
+                    "get",
+                    op_item,
+                    f"--vault={OP_VAULT_ID}",
+                    "--format=json",
+                ],
                 capture_output=True,
                 text=True,
             )

@@ -3135,7 +3135,9 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
         server.server_close()
 
     assert py_proc.returncode == 0, py_proc.stderr
-    assert f"--vault={OP_VAULT_ID}" in (tmp_path / "op_calls.txt").read_text(encoding="utf-8")
+    assert f"--vault={OP_VAULT_ID}" in (tmp_path / "op_calls.txt").read_text(
+        encoding="utf-8"
+    )
     role = f"bootstrap-{target_env}-iac_runner"
     calls = vault_calls.read_text(encoding="utf-8").splitlines()
     assert f"policy write {role} -" in calls
