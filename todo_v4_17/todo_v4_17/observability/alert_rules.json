@@ -6,7 +6,6 @@
     {
       "signal": "metrics",
       "alert_name": "TodoV417AppTelemetryAbsent",
-      "environments": ["staging"],
       "service_name": "todo-v4-17-app",
       "severity": "error",
       "threshold": 0,
