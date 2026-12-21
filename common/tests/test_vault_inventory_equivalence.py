@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #: The allow-list of the services that a Deployer holds out of production
 #: (`not_yet_in_production`). A service that starts in Staging only is added here by
 #: hand, and removed at its promotion. A flag on another service fails the test below.
-STAGING_ONLY_SERVICES: frozenset[str] = frozenset({"todo_v4_17/app"})
+STAGING_ONLY_SERVICES: frozenset[str] = frozenset()
 
 
 def test_absorbed_constants_equivalence() -> None:
@@ -73,6 +73,8 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
     # todo_v4_16 graduated to production alongside truealpha.
     assert "todo_v4_16/app" not in excluded
     assert "todo_v4_16/preview" not in excluded
+    # todo_v4_17 graduated to production after its Staging line proved SDK 4.17.3.
+    assert "todo_v4_17/app" not in excluded
     # flip property 1: an app without the Deployer flag is not in the set, and its
     # on-behalf preview surface is not in the set, with no audit-side change
     assert "truealpha/app" not in excluded

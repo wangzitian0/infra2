@@ -8279,12 +8279,12 @@ def test_public_edge_public_ingress_and_prod_health_read_each_canary_line(
         if line.service in _canary_services(production=True)
     ]
     prod_hosts = {line.host("production") for line in prod_lines}
-    assert "todo-v4-16.zitian.party" in prod_hosts
+    assert {"todo-v4-16.zitian.party", "todo-v4-17.zitian.party"} <= prod_hosts
     assert prod_hosts <= set(ingress_hosts)
     # A line that its Deployer keeps out of production (a new line, until it is promoted)
-    # is not probed there, whereas Staging reads it.
+    # is not probed there, whereas Staging reads it. The table may hold none: the filter
+    # itself is proven on fake rows in test_promotion_guard_records.py.
     staged_only = [line for line in canary_lines(ROOT) if line not in prod_lines]
-    assert staged_only, "the App table holds a Canary line that is Staging only"
     staged_hosts = {line.host("production") for line in staged_only}
     assert not staged_hosts & set(ingress_hosts)
 
