@@ -743,5 +743,9 @@ def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> No
     assert "python -m tools.pr_merge_gate" in run
     assert "--policy either --merge" in run
     assert "--head chore/sync-app-releases" in run
+    assert (
+        "isCrossRepository" in run
+    )  # a fork PR of the same branch name is not picked up
+    assert "--json" in run and ".outcome" in run  # a crash is not read as a wait
     assert "gh pr merge" not in _text(job)
     assert _secrets(steps[0]) == {"INFRA2_RELEASE_BOT_TOKEN"}

@@ -225,13 +225,19 @@ jobs:
           set -uo pipefail
           [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::INFRA2_RELEASE_BOT_TOKEN is not set; the sync pull request is not merged here"; exit 0; }
           export GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"
-          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number --jq '.[0].number // empty')"
+          # A pull request from a fork with the same branch name is not the bot's.
+          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
           [[ -n "$number" ]] || { echo "no open sync pull request"; exit 0; }
+          verdict="$(mktemp)"
           rc=0
-          python -m tools.pr_merge_gate "$number" --policy either --merge || rc=$?
-          echo "merge gate for sync pull request #$number: exit $rc"
-          if [[ "$rc" -gt 1 ]]; then
-            echo "::warning::the merge gate does not pass sync pull request #$number (exit $rc); it stays open for a person"
+          python -m tools.pr_merge_gate "$number" --policy either --merge --json > "$verdict" || rc=$?
+          cat "$verdict"
+          outcome="$(jq -r '.outcome // "none"' "$verdict" 2>/dev/null || echo none)"
+          echo "merge gate for sync pull request #$number: exit $rc, outcome $outcome"
+          # Only a plain wait (a check or the quiet period is pending) is silent: any other
+          # non-zero exit, including a crash or a merge that failed after a ready verdict, is shown.
+          if [[ "$rc" -ne 0 && "$outcome" != "wait" ]]; then
+            echo "::warning::the merge gate does not pass sync pull request #$number (exit $rc, outcome $outcome); it stays open for a person"
           fi
 
   operation:
