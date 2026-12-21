@@ -181,6 +181,42 @@ def _deploy(
     )
 
 
+@pytest.mark.parametrize(
+    ("template", "deploy_type", "verified"),
+    [
+        (None, "staging", True),
+        # An empty value is no template: it does not stand for a verification (#2519 G7).
+        ("", "staging", True),
+        ("", "prod", True),
+        ("Sy0x", "staging", False),
+        ("Sy0x", "prod", False),
+    ],
+)
+def test_the_manifests_are_verified_unless_a_caller_passed_the_verified_template(
+    monkeypatch, calls, template, deploy_type, verified
+):
+    """The variable is set to the rendered template by the process that verified the manifests,
+    for the nested call. An external empty string skipped the verification before."""
+    seen: list[str] = []
+    monkeypatch.setattr(
+        dv2, "verify_app_manifests", lambda *a, **kw: seen.append("verify") or {}
+    )
+    if template is None:
+        monkeypatch.delenv("VAULT_SECRETS_TEMPLATE", raising=False)
+    else:
+        monkeypatch.setenv("VAULT_SECRETS_TEMPLATE", template)
+
+    _deploy(
+        deploy_type=deploy_type,
+        version_ref="v0.0.3",
+        options=DeployOptions(
+            verify_manifests=True, staging_validated=True, code_reviewed=True
+        ),
+    )
+
+    assert (seen == ["verify"]) is verified
+
+
 # --- per-service source repo resolution (truealpha's first-ever v0.0.3 staging deploy
 # resolved its tag against finance_report's repo — the sole hardcoded default — colliding
 # with finance_report's own unrelated, ancient v0.0.3 tag) ------------------
