@@ -7507,6 +7507,44 @@ def test_run_canary_reality_gate_blocks_prod_marker_and_fails_staging(
     assert seen == [production] * n_prod_lines
 
 
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        lambda *_a: "",
+        lambda *_a: (_ for _ in ()).throw(OSError("registry unreachable")),
+    ],
+    ids=["empty-answer", "raises"],
+)
+def test_a_canary_line_with_an_unread_image_digest_is_not_verified(
+    monkeypatch, lookup
+) -> None:
+    """The digest check was dropped when the lookup raised or answered nothing, and the line
+    passed without it (#2519 R3). Now the line is not evaluated and ``verify_canary`` is not
+    called."""
+    import common.observability.canary_verify as cv
+
+    monkeypatch.setattr(
+        "common.deploy.steps.app_rollout.resolve_service_image_digest", lookup
+    )
+    monkeypatch.setattr(
+        cv,
+        "verify_canary",
+        lambda *_a, **_k: pytest.fail("verify_canary ran without a digest"),
+    )
+
+    ok, detail = reconcile.run_canary_reality_gate(
+        target_env="staging",
+        after="HEAD",
+        repo_root=ROOT,
+        line=canary_lines()[0],
+        sleep_fn=lambda _s: None,
+    )
+
+    assert ok is False
+    assert detail.startswith("canary_verify not evaluated (staging, line ")
+    assert "image digest of" in detail and "is unread" in detail
+
+
 def test_canary_gate_tries_a_red_llm_once_more(monkeypatch) -> None:
     """#2181: a provider error can pass, so a red LLM gets one more try, and not four."""
     import common.observability.canary_verify as cv
@@ -8781,6 +8819,10 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
         )
 
     monkeypatch.setattr(canary_verify, "verify_canary", fake_verify)
+    monkeypatch.setattr(
+        "common.deploy.steps.app_rollout.resolve_service_image_digest",
+        lambda *_a: "sha256:" + "a" * 64,
+    )
     ok, _ = reconcile.run_canary_reality_gate(
         target_env="staging",
         after="v3.99.0",
@@ -8798,6 +8840,7 @@ def test_canary_app_releases_parse_skip_sdk_self_proof_and_gate_expected_version
     )
     assert ok is True
     assert seen_kw["expected_version"] == "v9.8.7"
+    assert seen_kw["expected_digest"] == "sha256:" + "a" * 64
     assert seen_kw["expected_sdk"] == "9.8.7"
 
     # Promotion guard: App-path Canary emits line-tagged staging_gate mapped to its app_release_tags value.
