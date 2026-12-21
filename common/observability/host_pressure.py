@@ -231,7 +231,9 @@ def _add_facts(
         elif container and key in _IO_METRICS:
             env.add("sum", _IO_METRICS[key], "By", _point(extra, now_ns, value))
         elif container and key == "memory_current_bytes":
-            env.add("gauge", "container.memory.current", "By", _point(extra, now_ns, value))
+            env.add(
+                "gauge", "container.memory.current", "By", _point(extra, now_ns, value)
+            )
 
 
 def environment_of(container_name: str) -> str:
@@ -317,7 +319,9 @@ def push_pressure(
 
 
 def _metrics_url(environ: Mapping[str, str]) -> str:
-    url = (environ.get("SIGNOZ_OTLP_METRICS_URL") or DEFAULT_OTLP_METRICS_URL).rstrip("/")
+    url = (environ.get("SIGNOZ_OTLP_METRICS_URL") or DEFAULT_OTLP_METRICS_URL).rstrip(
+        "/"
+    )
     return url if url.endswith("/v1/metrics") else f"{url}/v1/metrics"
 
 

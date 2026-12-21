@@ -2981,7 +2981,9 @@ def test_host_cpu_honors_elevated_failure_threshold_while_other_probes_keep_defa
     assert _firing_names(posted[1]) == ["host-cpu", "host-mem"]
 
 
-def test_collect_host_facts_reads_pressure_of_cpu_io_memory_and_zombies(tmp_path) -> None:
+def test_collect_host_facts_reads_pressure_of_cpu_io_memory_and_zombies(
+    tmp_path,
+) -> None:
     from common.observability.probes import collect_host_facts
 
     psi = tmp_path / "pressure"
@@ -3039,4 +3041,6 @@ def test_run_once_sends_pressure_facts_only_on_a_real_production_round(
     monkeypatch.delenv("INFRA_PROBE_DRY_RUN")
     monkeypatch.setenv("ENV", "staging")
     runner.run_once(state_path=tmp_path / "state3.json", failure_threshold=3)
-    assert runner.pressure_calls == [facts]  # a report-only environment reads no host facts
+    assert runner.pressure_calls == [
+        facts
+    ]  # a report-only environment reads no host facts
