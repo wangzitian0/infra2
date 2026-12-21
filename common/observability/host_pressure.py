@@ -43,6 +43,8 @@ _IO_METRICS = {
     "io_read_bytes": "container.io.read_bytes",
     "io_write_bytes": "container.io.write_bytes",
 }
+# The start time of every cumulative sum is the start of this process. A recreated container
+# resets its own counters while this stays: a reader treats the decrease as a reset.
 _START_NS = time.time_ns()
 
 
@@ -110,7 +112,11 @@ def container_ids(sock: str = DEFAULT_DOCKER_SOCK) -> dict[str, str]:
     with httpx.Client(transport=transport, base_url="http://docker", timeout=5.0) as c:
         response = c.get("/containers/json")
         response.raise_for_status()
-        rows = response.json()
+        return ids_from_rows(response.json())
+
+
+def ids_from_rows(rows: list[dict]) -> dict[str, str]:
+    """``{name: id}`` of the named Postgres containers in a Docker ``/containers/json`` reply."""
     ids: dict[str, str] = {}
     for row in rows:
         for name in row.get("Names", []):
@@ -304,8 +310,26 @@ def push_pressure(
 
     Never raises: a fact that cannot be read or sent is named in the fragment, not paged."""
     environ = os.environ if env is None else env
+    try:
+        return _push(host_facts, environ, ids_fn, post_fn, now_fn)
+    except Exception as exc:  # noqa: BLE001 - facts must not sink the probe round.
+        return f"pressure NOT sent ({type(exc).__name__})"
+
+
+def _metrics_url(environ: Mapping[str, str]) -> str:
+    url = (environ.get("SIGNOZ_OTLP_METRICS_URL") or DEFAULT_OTLP_METRICS_URL).rstrip("/")
+    return url if url.endswith("/v1/metrics") else f"{url}/v1/metrics"
+
+
+def _push(
+    host_facts: Mapping[str, float | int],
+    environ: Mapping[str, str],
+    ids_fn: Callable[[], dict[str, str]] | None,
+    post_fn: Callable[[str, dict], None],
+    now_fn: Callable[[], float],
+) -> str:
     cgroup_root = Path(environ.get("INFRA_HOST_CGROUP_ROOT", DEFAULT_CGROUP_ROOT))
-    url = environ.get("SIGNOZ_OTLP_METRICS_URL") or DEFAULT_OTLP_METRICS_URL
+    url = _metrics_url(environ)
     unreadable: list[str] = []
     containers: dict[str, dict[str, float | int]] = {}
     try:

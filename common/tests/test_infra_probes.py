@@ -117,6 +117,14 @@ def _scripted_runner(monkeypatch, *, env: str | None = "production", clock=None)
     monkeypatch.setattr(runner, "post_alert_bridge_payload", fake_post)
     monkeypatch.setattr(runner, "run_probes", fake_run_probes)
     monkeypatch.setattr(runner, "urlopen", fake_urlopen)
+    # No test here reads the Docker socket or posts to a collector.
+    pressure_calls: list[dict] = []
+    monkeypatch.setattr(
+        runner,
+        "push_pressure",
+        lambda facts, **_k: pressure_calls.append(dict(facts)) or "pressure fake",
+    )
+    runner.pressure_calls = pressure_calls
     if clock is not None:
         monkeypatch.setattr(runner.time, "time", clock)
     return runner, posted, beats, script, bridge
@@ -3010,3 +3018,25 @@ def test_collect_host_facts_reads_pressure_of_cpu_io_memory_and_zombies(tmp_path
         "io_psi_full_total": 6000,
         "zombie_count": 2,
     }
+
+
+def test_run_once_sends_pressure_facts_only_on_a_real_production_round(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    runner, _posted, beats, _script, _bridge = _scripted_runner(monkeypatch)
+    facts = {"cpu_psi_some_avg60": 4.0, "zombie_count": 0}
+    monkeypatch.setattr(runner, "collect_host_facts", lambda: dict(facts))
+
+    runner.run_once(state_path=tmp_path / "state.json", failure_threshold=3)
+    assert runner.pressure_calls == [facts]
+    assert "pressure fake" in capsys.readouterr().out
+    assert all("host_facts" not in beat for beat in beats)
+
+    monkeypatch.setenv("INFRA_PROBE_DRY_RUN", "1")
+    runner.run_once(state_path=tmp_path / "state2.json", failure_threshold=3)
+    assert runner.pressure_calls == [facts]  # a dry run sends nothing
+
+    monkeypatch.delenv("INFRA_PROBE_DRY_RUN")
+    monkeypatch.setenv("ENV", "staging")
+    runner.run_once(state_path=tmp_path / "state3.json", failure_threshold=3)
+    assert runner.pressure_calls == [facts]  # a report-only environment reads no host facts

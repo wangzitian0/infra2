@@ -165,3 +165,21 @@ def test_push_pressure_never_raises_and_says_when_nothing_was_read_or_sent(tmp_p
 def test_the_alerting_compose_mounts_the_host_cgroup_read_only_for_the_probe_runner() -> None:
     text = (Path(__file__).resolve().parents[2] / "platform/12.alerting/compose.yaml").read_text()
     assert "/sys/fs/cgroup/system.slice:/host-cgroup:ro" in text
+
+
+def test_container_ids_matches_docker_names_with_the_leading_slash() -> None:
+    rows = [
+        {"Id": "aaa", "Names": ["/platform-postgres"]},
+        {"Id": "bbb", "Names": ["/truealpha-postgres-staging"]},
+        {"Id": "ccc", "Names": ["/signoz-clickhouse"]},
+    ]
+    assert hp.ids_from_rows(rows) == {
+        "platform-postgres": "aaa",
+        "truealpha-postgres-staging": "bbb",
+    }
+
+
+def test_the_metrics_url_gets_its_path_when_the_variable_holds_a_base_url() -> None:
+    assert hp._metrics_url({"SIGNOZ_OTLP_METRICS_URL": "http://c:4318/"}) == "http://c:4318/v1/metrics"
+    assert hp._metrics_url({"SIGNOZ_OTLP_METRICS_URL": "http://c:4318/v1/metrics"}) == "http://c:4318/v1/metrics"
+    assert hp._metrics_url({}) == hp.DEFAULT_OTLP_METRICS_URL
