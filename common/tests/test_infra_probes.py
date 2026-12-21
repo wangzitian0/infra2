@@ -35,9 +35,17 @@ def _production_probe_environment(monkeypatch):
 
 
 def _load_probe_runner():
-    return load_repo_module(
+    runner = load_repo_module(
         "common/observability/infra_probe_runner.py", "infra_probe_runner_under_test"
     )
+    # No test reads the Docker socket or posts to a collector: the module is fresh per
+    # test, so the stub records the calls on it.
+    pressure_calls: list[dict] = []
+    runner.push_pressure = lambda facts, **_k: (
+        pressure_calls.append(dict(facts)) or "pressure fake"
+    )
+    runner.pressure_calls = pressure_calls
+    return runner
 
 
 class FakeResponse:
@@ -2973,7 +2981,9 @@ def test_host_cpu_honors_elevated_failure_threshold_while_other_probes_keep_defa
     assert _firing_names(posted[1]) == ["host-cpu", "host-mem"]
 
 
-def test_collect_host_facts_reads_cpu_psi_and_zombies(tmp_path) -> None:
+def test_collect_host_facts_reads_pressure_of_cpu_io_memory_and_zombies(
+    tmp_path,
+) -> None:
     from common.observability.probes import collect_host_facts
 
     psi = tmp_path / "pressure"
@@ -2983,6 +2993,12 @@ def test_collect_host_facts_reads_cpu_psi_and_zombies(tmp_path) -> None:
         "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
         encoding="utf-8",
     )
+    (psi / "io").write_text(
+        "some avg10=1.00 avg60=2.50 avg300=3.50 total=7000\n"
+        "full avg10=0.50 avg60=1.50 avg300=2.50 total=6000\n",
+        encoding="utf-8",
+    )
+    # memory is absent on a kernel without PSI for it: no key, no crash.
     for pid, state in (("101", "S"), ("102", "Z"), ("103", "Z")):
         pdir = tmp_path / pid
         pdir.mkdir()
@@ -2990,7 +3006,41 @@ def test_collect_host_facts_reads_cpu_psi_and_zombies(tmp_path) -> None:
 
     facts = collect_host_facts(tmp_path)
     assert facts == {
-        "cpu_psi_avg60": 18.25,
-        "cpu_psi_avg300": 22.1,
+        "cpu_psi_some_avg60": 18.25,
+        "cpu_psi_some_avg300": 22.1,
+        "cpu_psi_some_total": 100,
+        "cpu_psi_full_avg60": 0.0,
+        "cpu_psi_full_avg300": 0.0,
+        "cpu_psi_full_total": 0,
+        "io_psi_some_avg60": 2.5,
+        "io_psi_some_avg300": 3.5,
+        "io_psi_some_total": 7000,
+        "io_psi_full_avg60": 1.5,
+        "io_psi_full_avg300": 2.5,
+        "io_psi_full_total": 6000,
         "zombie_count": 2,
     }
+
+
+def test_run_once_sends_pressure_facts_only_on_a_real_production_round(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    runner, _posted, beats, _script, _bridge = _scripted_runner(monkeypatch)
+    facts = {"cpu_psi_some_avg60": 4.0, "zombie_count": 0}
+    monkeypatch.setattr(runner, "collect_host_facts", lambda: dict(facts))
+
+    runner.run_once(state_path=tmp_path / "state.json", failure_threshold=3)
+    assert runner.pressure_calls == [facts]
+    assert "pressure fake" in capsys.readouterr().out
+    assert all("host_facts" not in beat for beat in beats)
+
+    monkeypatch.setenv("INFRA_PROBE_DRY_RUN", "1")
+    runner.run_once(state_path=tmp_path / "state2.json", failure_threshold=3)
+    assert runner.pressure_calls == [facts]  # a dry run sends nothing
+
+    monkeypatch.delenv("INFRA_PROBE_DRY_RUN")
+    monkeypatch.setenv("ENV", "staging")
+    runner.run_once(state_path=tmp_path / "state3.json", failure_threshold=3)
+    assert runner.pressure_calls == [
+        facts
+    ]  # a report-only environment reads no host facts
