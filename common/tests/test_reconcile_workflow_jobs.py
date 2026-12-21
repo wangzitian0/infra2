@@ -749,3 +749,6 @@ def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> No
     assert "--json" in run and ".outcome" in run  # a crash is not read as a wait
     assert "gh pr merge" not in _text(job)
     assert _secrets(steps[0]) == {"INFRA2_RELEASE_BOT_TOKEN"}
+    # No checkout (a rejected token) skips the step; the file it names must exist.
+    assert "hashFiles('tools/pr_merge_gate.py')" in steps[0]["if"]
+    assert (ROOT / "tools" / "pr_merge_gate.py").is_file()
