@@ -4897,21 +4897,29 @@ def run_canary_reality_gate(
 
     env_name = _env_name(target_env)
 
-    expected_digest: str | None = None
+    expected_digest = ""
     from common.deploy.steps.app_rollout import (
         resolve_service_image_digest,
         service_exposes_health_digest,
     )
 
     if service_exposes_health_digest(line.service):
+        # The digest that the health body must report is the evidence that this deploy runs
+        # this release. A lookup that fails or answers nothing leaves it unproven: the line
+        # is not evaluated, never verified without the check (#2519 R3).
         try:
-            resolved_digest = resolve_service_image_digest(
+            expected_digest = resolve_service_image_digest(
                 line.service, f"v{line.version}"
             )
-            if resolved_digest:
-                expected_digest = resolved_digest
-        except Exception:  # noqa: BLE001
-            expected_digest = None
+            why = "" if expected_digest else "the registry gave no digest"
+        except Exception as exc:  # noqa: BLE001
+            why = f"{type(exc).__name__}: {str(exc)[:120]}"
+        if why:
+            return (
+                False,
+                f"canary_verify not evaluated ({env_name}, line {line.line}): the image "
+                f"digest of {line.service} v{line.version} is unread ({why})",
+            )
 
     max_attempts = 4
     report = None
@@ -4934,7 +4942,7 @@ def run_canary_reality_gate(
                 "slot": line.instance,
                 "release_ref": after,
             }
-            if expected_digest is not None:
+            if expected_digest:
                 verify_kwargs["expected_digest"] = expected_digest
             if llm_call is not None:
                 # Read the evidence of that call again; make no new LLM call.
