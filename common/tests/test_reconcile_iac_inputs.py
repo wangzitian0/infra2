@@ -118,6 +118,17 @@ def _record_manifest_writes(monkeypatch) -> list[dict[str, object]]:
 
 
 @pytest.fixture(autouse=True)
+def _stub_canary_image_digest(monkeypatch) -> None:
+    """The Canary gate reads the image digest of a line from the registry and stops the line
+    when it cannot (#2519 R3). Offline tests give it one; the tests of the unread case set
+    their own lookup."""
+    monkeypatch.setattr(
+        "common.deploy.steps.app_rollout.resolve_service_image_digest",
+        lambda *_a, **_kw: "sha256:" + "b" * 64,
+    )
+
+
+@pytest.fixture(autouse=True)
 def _stub_app_version_ref_on_main(monkeypatch) -> None:
     """Stub the #1500 GitHub compare API guard in offline reconcile unit tests;
     dedicated tests below verify the guard is invoked and fails closed on off-main tags."""
