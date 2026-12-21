@@ -35,8 +35,6 @@ class AppDeployer(Deployer):
     service_name = "app"
     telemetry_service_name = "todo-v4-18-app"
     health_path = "/health"
-    # A new Canary line starts in Staging only, until its promotion (onboarding SOP).
-    not_yet_in_production = True
 
     probes = (
         ProbeFacet(
