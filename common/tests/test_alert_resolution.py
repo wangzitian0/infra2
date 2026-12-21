@@ -820,3 +820,63 @@ def test_an_unreadable_state_marker_is_not_resolved_by_a_green_run(
     w.step(NAME, JOB, RESOLVE, ok=True, event="push", **DEPLOY)
     assert all(not t.startswith("✅") for t in w.titles())
     assert w.api.open_titles()
+
+
+SYNC_ALERT, SYNC_RESOLVE = "Alert on failure", "Resolve the sync failure alert"
+SYNC = {"RECONCILE_PHASE": "sync-app-releases"}
+
+
+def test_a_stuck_sync_pages_once_and_the_first_green_tick_resolves_it(
+    monkeypatch, tmp_path
+) -> None:
+    """#2613 replay of 2026-12-21 07:26Z-08:20Z: the release bot token was rejected, every
+    15-minute tick failed in `sync-inputs`, and nobody was paged. One page, the repeats are
+    reports, the first green tick resolves it, a second green tick sends nothing; an open
+    Staging failure is neither paged nor closed by the sync state."""
+    w = World(monkeypatch, tmp_path)
+    red = {"FAILED_JOB": "sync-inputs", **SYNC}
+
+    # a Staging failure is open before the outage
+    w.step(
+        NAME,
+        JOB,
+        ALERT,
+        ok=False,
+        event="push",
+        RECONCILE_PHASE="reconcile-deploy",
+        GITHUB_REF="refs/tags/v9.9.9",
+    )
+    staging_cards = len(w.cards)
+    assert staging_cards == 1 and len(w.api.open_titles()) == 1
+
+    for tick in range(4):  # 07:31Z, 07:40Z, 07:52Z, 08:07Z: the same failure
+        assert w.step(
+            NAME, JOB, SYNC_ALERT, ok=False, GITHUB_RUN_ID=str(100 + tick), **red
+        )
+    assert len(w.cards) == staging_cards + 1  # one page for four red ticks
+    assert w.cards[-1]["header"]["template"] == "red"
+    assert len(w.api.open_titles()) == 2  # the Staging state and the sync state
+
+    green = {"FAILED_JOB": "", "SYNC_INPUTS_RESULT": "success", **SYNC}
+    assert w.step(NAME, JOB, SYNC_RESOLVE, ok=True, **green)  # 08:22Z
+    assert w.titles()[-1].startswith("✅ [已恢复]")
+    assert len(w.cards) == staging_cards + 2
+    assert len(w.api.open_titles()) == 1  # the Staging state stays open
+
+    assert w.step(NAME, JOB, SYNC_RESOLVE, ok=True, **green)  # the next green tick
+    assert len(w.cards) == staging_cards + 2  # nothing more
+
+
+def test_the_sync_resolve_step_runs_only_for_a_green_sync_tick(
+    monkeypatch, tmp_path
+) -> None:
+    """#2613: a red sync tick, a tick whose operation failed, a deploy run and a dry run
+    never run the sync resolve step."""
+    step = _step(NAME, JOB, SYNC_RESOLVE)
+    base = {"FAILED_JOB": "", "SYNC_INPUTS_RESULT": "success", **SYNC}
+    assert _runs(step, ok=True, env=base)
+    assert not _runs(step, ok=True, env={**base, "FAILED_JOB": "sync-inputs"})
+    assert not _runs(step, ok=True, env={**base, "FAILED_JOB": "operation"})
+    assert not _runs(step, ok=True, env={**base, "SYNC_INPUTS_RESULT": "skipped"})
+    assert not _runs(step, ok=True, env={**base, "RECONCILE_PHASE": "reconcile-deploy"})
+    assert not _runs(step, ok=True, env=base, event="workflow_dispatch", dry=True)

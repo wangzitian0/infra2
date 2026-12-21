@@ -293,15 +293,23 @@ def test_phase_pre_runs_the_guards_and_nothing_else() -> None:
     assert not _runs(_if("post"), needs={"operation": "success"}, **only_pre)
 
 
-def test_alert_skips_green_schedule_or_sync_runs_and_runs_otherwise() -> None:
+def test_alert_runs_for_a_green_sync_tick_only_to_resolve_the_sync_page() -> None:
+    """#2613: a green schedule or sync run starts the alert job so that its one resolve step
+    can close the sync page; nothing else of the job acts (its other steps need a failure)."""
     alert_if = _if("alert")
     for event, inputs in (
         ("schedule", {}),
         ("workflow_dispatch", {"sync_app_releases": True}),
     ):
-        assert not _runs(
+        assert _runs(
             alert_if,
             needs={"operation": "skipped", "sync-inputs": "success"},
+            event=event,
+            inputs=inputs,
+        )
+        assert not _runs(
+            alert_if,
+            needs={"operation": "skipped", "sync-inputs": "skipped"},
             event=event,
             inputs=inputs,
         )

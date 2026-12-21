@@ -1244,6 +1244,15 @@ def hook_findings_from_stage_records(
     return sorted(red_by_key.items()), green_only
 
 
+#: The state issue of the scheduled App release sync (#2613): its own job name, so a stuck
+#: sync never shares an issue with a Staging or production reconcile failure.
+SYNC_FAILURE_JOB = "reconcile-iac-inputs-sync"
+SYNC_FAILURE_KEY = "sync-app-releases"
+SYNC_FAILURE_HEAD = (
+    "🛑 App release sync FAILED (the sync-inputs job of the scheduled reconcile)."
+)
+
+
 def resolve_stage_failure_alert(
     records: Sequence[StageRecord],
     *,
@@ -1255,6 +1264,20 @@ def resolve_stage_failure_alert(
 ) -> tuple[str | None, str | None]:
     """Resolve ``(alert_text, skip_notice)`` from ``StageRecord`` artifacts (#2193)."""
     if reconcile_phase == "sync-app-releases" and not records:
+        if failed_job == "sync-inputs":
+            # A sync tick writes no stage record. The page has one fixed first line and one
+            # fixed key (``SYNC_FAILURE_KEY``): a stuck token pages once, not once per tick.
+            return (
+                "\n".join(
+                    [
+                        SYNC_FAILURE_HEAD,
+                        "No App release pull request, release tag or pin update came from this tick;"
+                        " the next tick repeats it. This page is sent once until a tick is green.",
+                        f"Run: {run_url}",
+                    ]
+                ),
+                None,
+            )
         return (
             None,
             "::warning::App release PR sync failed before reconcile-deploy phase; skipping deploy-outage Feishu alert.",
@@ -1623,6 +1646,7 @@ def main(
     p_sa.add_argument("--reconcile-phase", default=None)
     p_sa.add_argument("--failed-job", default=None)
     p_sa.add_argument("--label", default="IaC 输入对账")
+    p_sa.add_argument("--sync-label", default="App 发布同步")
 
     p_sr = sub.add_parser(
         "stage-resolve", help="resolve reconcile alert state from StageRecords"
@@ -1776,6 +1800,22 @@ def main(
             return 0
         assert alert_text is not None
         phase = reconcile_phase or "reconcile"
+        if (
+            reconcile_phase == "sync-app-releases"
+            and failed_job == "sync-inputs"
+            and not records
+        ):
+            outcome = dedup_page(
+                eff_env,
+                job=SYNC_FAILURE_JOB,
+                label=args.sync_label,
+                findings=[(SYNC_FAILURE_KEY, alert_text.splitlines()[0])],
+                detail=alert_text,
+                page_message=alert_text,
+                deliver_page=_alert_delivery.deliver_out_of_band_alert,
+                mode=mode,
+            )
+            return outcome.exit_code
         red_hooks, green_hooks = hook_findings_from_stage_records(records)
         findings_list: list[tuple[str, str]] = red_hooks or [
             (phase, alert_text.splitlines()[0])
