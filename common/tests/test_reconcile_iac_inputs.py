@@ -1229,6 +1229,38 @@ def test_deploy_commands_use_deploy_v2_and_prod_review_signals() -> None:
     assert all("--code-reviewed" in canary.argv for canary in prod[1:])
 
 
+def test_no_train_deploy_command_carries_a_bypass_flag() -> None:
+    """#2519 R4: ``--break-glass`` and ``--force-promote`` skip the staging-first rule and the
+    schema and health gates, and leave only an ``[AUDIT]`` line on stderr. A train never
+    passes them: its record is the proof of what was applied, so a bypass must come from
+    a code change that the merge gate reads, not from a plan."""
+    paths = [
+        "platform/12.alerting/compose.yaml",
+        "platform/23.prefect/compose.yaml",
+        "harness/repos.yaml",
+        "common/deploy/v2.py",
+    ]
+    commands = [
+        command
+        for path in paths
+        for command in build_deploy_commands(
+            build_plan([path]), iac_ref=SHA, domain="zitian.party", timeout=600
+        )
+    ]
+    assert commands
+    for command in commands:
+        assert "--break-glass" not in command.argv, command.argv
+        assert "--force-promote" not in command.argv, command.argv
+    # The flags are not in the code that builds a train command, nor in a workflow.
+    sources = [
+        ROOT / "common/deploy/reconcile_iac_inputs.py",
+        *sorted((ROOT / ".github/workflows").glob("*.yml")),
+    ]
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        assert "--break-glass" not in text and "--force-promote" not in text, source
+
+
 def test_deploy_commands_batch_services_by_environment() -> None:
     plan = build_plan(
         [
