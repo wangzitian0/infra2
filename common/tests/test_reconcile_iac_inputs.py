@@ -9023,7 +9023,7 @@ def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs
 
 
 def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """#2500: Co-change exemption passes ONLY when base fails contract, main checkout passes,
     and no executed failed preview_gate exists."""
@@ -9062,6 +9062,19 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
     reconcile.assert_app_preview_verified(
         [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
     )
+    out = capsys.readouterr().out
+    assert "Preview not evaluated, waived by the contract co-change exemption" in out
+
+    # 1b) The release runs in production: waived, and the log says it was not evaluated.
+    monkeypatch.setattr(reconcile, "_is_production_pin", lambda *_a, **_k: True)
+    reconcile.assert_app_preview_verified(
+        [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+    )
+    assert (
+        "Preview not evaluated, waived because the release runs in production"
+        in capsys.readouterr().out
+    )
+    monkeypatch.setattr(reconcile, "_is_production_pin", lambda *_a, **_k: False)
 
     # 2) Executed failed preview_gate -> NEVER exempt even with base/main delta!
     monkeypatch.setattr(

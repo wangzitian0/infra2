@@ -1135,7 +1135,14 @@ def assert_app_preview_verified(
             artifacts_cache=artifacts_cache,
         )
         if reading.exit_code == EXIT_REFUSED:
+            # A waiver is not a pass: the log says that the Preview record was not evaluated.
+            # The detail comes from a record: one line, so it cannot start a workflow command.
+            detail = " ".join(str(reading.detail).split())
             if _is_production_pin(svc, tag, repo_root=repo_root, runner=cmd_runner):
+                print(
+                    f"::notice::{svc}@{tag} ({sha[:12]}): Preview not evaluated, waived "
+                    f"because the release runs in production ({detail})"
+                )
                 continue
             if _cochange_contract_exempt(
                 svc,
@@ -1145,6 +1152,10 @@ def assert_app_preview_verified(
                 repo_root=repo_root,
                 runner=cmd_runner,
             ):
+                print(
+                    f"::notice::{svc}@{tag} ({sha[:12]}): Preview not evaluated, waived by "
+                    f"the contract co-change exemption ({detail})"
+                )
                 continue
             raise UnverifiedPreviewError(f"{svc}@{tag} ({sha[:12]}): {reading.detail}")
         if not reading.ok:
