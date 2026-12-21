@@ -33,7 +33,7 @@ compose through `iac_runner` (`invoke ta-app.sync`).
 ## Deploy
 
 ```bash
-export VAULT_ROOT_TOKEN=$(op read 'op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/Root Token') # item: bootstrap/vault/Root Token
+export VAULT_ROOT_TOKEN=$(op read "op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/Root Token") # item: bootstrap/vault/Root Token
 DEPLOY_ENV=<env> invoke vault.setup-approle --project=truealpha --service=app
 python -m tools.deploy_v2 --service truealpha/app --type staging --iac-ref vX.Y.Z --domain zitian.party
 invoke ta-app.status

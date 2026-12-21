@@ -20,7 +20,8 @@ set -e
 
 # 配置
 # One source of the vault id: OP_VAULT_ID in common/security/backends.py.
-OP_VAULT="$(cd "$(dirname "$0")/../.." && python3 -c 'from common.security.backends import OP_VAULT_ID; print(OP_VAULT_ID)')"
+OP_VAULT="$(sed -n 's/^OP_VAULT_ID = "\([a-z0-9]\{26\}\)"$/\1/p' "$(dirname "$0")/../../common/security/backends.py")"
+[ -n "$OP_VAULT" ] || { echo "OP_VAULT_ID not found in common/security/backends.py" >&2; exit 1; }
 # 1Password Item: "init/env_vars" (使用 ID 以确保唯一性)
 OP_ITEM_ID="haih7qcpar5o2hxwllrpua7f2e"
 

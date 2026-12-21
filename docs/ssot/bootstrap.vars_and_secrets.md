@@ -31,7 +31,7 @@
 
 ## 2. 1Password Vault 结构
 
-- The 1Password vault is named by its id, `OP_VAULT_ID` in `common/security/backends.py`; the owner may rename the vault, the id does not change. A shell command in a README uses `$OP_VAULT_ID`: `export OP_VAULT_ID=$(python3 -c 'from common.security.backends import OP_VAULT_ID; print(OP_VAULT_ID)')`. Then run `invoke local.bootstrap`. It checks `init/env_vars`, and prints the command that makes the item if it is missing.
+- The 1Password vault is named by its id, `OP_VAULT_ID` in `common/security/backends.py`; the owner may rename the vault, the id does not change. A shell command in a README uses `$OP_VAULT_ID`: `export OP_VAULT_ID=$(sed -n 's/^OP_VAULT_ID = "\(.*\)"$/\1/p' common/security/backends.py)`. Then run `invoke local.bootstrap`. It checks `init/env_vars`, and prints the command that makes the item if it is missing.
 - Code names these items: `init/env_vars` (`common/core/local_init.py`), `bootstrap/cloudflare` (`bootstrap/02.dns_and_cert/tasks.py`), the Connect files (`bootstrap/04.1password/tasks.py`), `bootstrap/vault/Root Token` and `bootstrap/vault/Unseal Keys` (`bootstrap/05.vault/tasks.py`), and the service items (`common.security.backends.op_item`).
 - No code names these items:
 

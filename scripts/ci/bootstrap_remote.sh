@@ -47,8 +47,16 @@ if [[ -n "${RUNNER_INPUT_SHA256:-}" ]]; then
   remote_env="${remote_env} RUNNER_INPUT_SHA256='${RUNNER_INPUT_SHA256}'"
 fi
 # The 1Password vault id has one source: OP_VAULT_ID in common/security/backends.py.
-op_vault_id="$(cd "$repo_root" && python3 -c 'from common.security.backends import OP_VAULT_ID; print(OP_VAULT_ID)')"
-remote_env="${remote_env} INFRA2_OP_VAULT_ID='${op_vault_id}'"
+# Read it as text: this job has no Python environment with the package's dependencies.
+backends_file="${repo_root}/common/security/backends.py"
+if [[ -f "$backends_file" ]]; then
+  op_vault_id="$(sed -n 's/^OP_VAULT_ID = "\([a-z0-9]\{26\}\)"$/\1/p' "$backends_file")"
+  if [[ -z "$op_vault_id" ]]; then
+    echo "OP_VAULT_ID not found in common/security/backends.py" >&2
+    exit 1
+  fi
+  remote_env="${remote_env} INFRA2_OP_VAULT_ID='${op_vault_id}'"
+fi
 policy_file="${repo_root}/bootstrap/06.iac_runner/vault-policy.hcl"
 if [[ -f "$policy_file" ]]; then
   policy_b64="$(base64 < "$policy_file" | tr -d '\n')"

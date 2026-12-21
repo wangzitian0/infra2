@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from common.security.backends import OP_VAULT_ID
+
 
 ROOT = Path(__file__).resolve().parents[2]
 IAC_RUNNER = ROOT / "bootstrap/06.iac_runner"
@@ -2976,6 +2978,11 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
         IAC_RUNNER / "vault-policy.hcl",
         fake_repo / "bootstrap/06.iac_runner/vault-policy.hcl",
     )
+    (fake_repo / "common" / "security").mkdir(parents=True)
+    shutil.copy2(
+        ROOT / "common/security/backends.py",
+        fake_repo / "common/security/backends.py",
+    )
     (fake_repo / "scripts/deploy_iac_runner_bootstrap.sh").write_text(
         "echo stub\n", encoding="utf-8"
     )
@@ -3017,6 +3024,7 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
     assert proc.returncode == 0, proc.stderr
     captured_cmd = ssh_args_log.read_text(encoding="utf-8")
     assert "IAC_RUNNER_VAULT_POLICY_B64='" in captured_cmd
+    assert f"INFRA2_OP_VAULT_ID='{OP_VAULT_ID}'" in captured_cmd
     encoded_b64 = captured_cmd.split("IAC_RUNNER_VAULT_POLICY_B64='", 1)[1].split(
         "'", 1
     )[0]
@@ -3029,7 +3037,8 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
     vault_calls = tmp_path / "vault_calls.log"
     written_policy = tmp_path / "written_policy.hcl"
     (bin_dir / "op").write_text(
-        '#!/bin/sh\nprintf \'{"fields":[{"label":"Root Token","value":"root-tok"}]}\'\n',
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path / "op_calls.txt"}"\n'
+        'printf \'{"fields":[{"label":"Root Token","value":"root-tok"}]}\'\n',
         encoding="utf-8",
     )
     (bin_dir / "vault").write_text(
@@ -3109,6 +3118,7 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
             "INFRA2_DATA_PATH": "/data/bootstrap/iac-runner",
             "INFRA2_SUBDOMAIN": "iac",
             "IAC_RUNNER_VAULT_POLICY_B64": encoded_b64,
+            "INFRA2_OP_VAULT_ID": OP_VAULT_ID,
             "DOKPLOY_API_KEY": "test-key",
             "INTERNAL_DOMAIN": "zitian.party",
         }
@@ -3125,6 +3135,7 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
         server.server_close()
 
     assert py_proc.returncode == 0, py_proc.stderr
+    assert f"--vault={OP_VAULT_ID}" in (tmp_path / "op_calls.txt").read_text(encoding="utf-8")
     role = f"bootstrap-{target_env}-iac_runner"
     calls = vault_calls.read_text(encoding="utf-8").splitlines()
     assert f"policy write {role} -" in calls
