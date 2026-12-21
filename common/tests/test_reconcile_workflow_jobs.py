@@ -730,3 +730,18 @@ def test_concurrency_routing_and_hook_slot_before_wave0() -> None:
     assert script.index("--run-hook-slot") < script.index(
         "# IaC Runner Bootstrap Update"
     )
+
+
+def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> None:
+    """#2613 slice S3: one merge step, the gate decides, the bot token is its only secret."""
+    job = _load()["jobs"]["sync-inputs"]
+    steps = [
+        s for s in job["steps"] if "Merge the sync pull request" in s.get("name", "")
+    ]
+    assert len(steps) == 1
+    run = steps[0]["run"]
+    assert "python -m tools.pr_merge_gate" in run
+    assert "--policy either --merge" in run
+    assert "--head chore/sync-app-releases" in run
+    assert "gh pr merge" not in _text(job)
+    assert _secrets(steps[0]) == {"INFRA2_RELEASE_BOT_TOKEN"}
