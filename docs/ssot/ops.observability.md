@@ -93,6 +93,14 @@ This domain is the one public surface of the collector. It has no bearer token. 
 - Round-trip probes: `common/observability/observability_roundtrip_probe.py`. The canary log takes its resource from `common.observability.observability_roundtrip_probe._canary_resource`.
 - Failure lanes and the never-green escalation: `common/observability/infra_probe_runner.py`.
 
+### 4.5b Host and container pressure metrics (15 s)
+
+- Reader: `tools/host_pressure_metrics.py`, a systemd service (`bootstrap/01.dokploy_install/host_guard/infra2-host-pressure.service`, installer `install_host_pressure.sh`). It reads the kernel pressure files of the host and of each container cgroup and sends OTLP metrics to the loopback port of the one shared collector (`127.0.0.1:14318`), as `auth_log_alert.sh` does for logs. Staging and production share that collector and that host; the resource attribute `deployment.environment.name` is `staging`, `production` (every container name without `-staging`, shared platform services included) or `host`.
+- Series: `pressure.stall.total` (cumulative microseconds) and `pressure.stall.avg10` (percent) with `pressure.scope`, `pressure.resource` (`cpu`, `io`, `memory`), `pressure.kind` (`some`, `full`) and `container.name`; `container.cpu.usage` (cumulative microseconds) for every container. The six Postgres containers (`POSTGRES_CONTAINERS` in the reader: finance_report, truealpha and platform, each with its `-staging` twin) also carry io and memory pressure, `container.io.read_bytes`, `container.io.write_bytes` and `container.memory.current`.
+- Question it answers: was the host or a Postgres container under CPU or IO pressure in a window. In `signoz_metrics`, read `pressure.stall.avg10` between the window's start and end (one point per 15 s per series); `pressure.stall.total` differences give the exact stalled microseconds. The reader prints the names it cannot read to the journal (`journalctl -u infra2-host-pressure`).
+- Cost: about 600 data points per cycle on this host (measured with `--print`, nothing sent), none from an App.
+- Apply: a host change, so an owner step with the reviewed head SHA (`host_guard/README.md`, section "Host pressure reader").
+
 ### 4.6 告警/仪表盘 config-as-code(#373 / #1389)
 
 - Rule and dashboard files: the lists of §1. Each rule file holds the threshold, window, severity and no-data decision of each of its rules.
