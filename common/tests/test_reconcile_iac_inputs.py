@@ -1388,10 +1388,10 @@ _APP_DEPLOY_FINAL_STDERR = (
 
 
 def test_failure_alert_scrubs_a_secret_value_in_the_runner_summary(monkeypatch) -> None:
-    monkeypatch.setenv("DOKPLOY_API_KEY", "s3cr3t-value-123")
+    monkeypatch.setenv("DOKPLOY_API_KEY", "dummy-value-for-test")
     stderr = _APP_DEPLOY_FINAL_STDERR.replace(
         "Dokploy has 0 composes",
-        "key s3cr3t-value-123 rejected; Dokploy has 0 composes",
+        "key dummy-value-for-test rejected; Dokploy has 0 composes",
     )
 
     text = reconcile.failure_alert_text(
@@ -1410,7 +1410,7 @@ def test_failure_alert_scrubs_a_secret_value_in_the_runner_summary(monkeypatch) 
 
     assert (
         text is not None
-        and "s3cr3t-value-123" not in text
+        and "dummy-value-for-test" not in text
         and "key *** rejected" in text
     )
 
