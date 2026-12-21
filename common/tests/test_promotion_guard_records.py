@@ -506,6 +506,27 @@ def test_an_app_unit_left_uncovered_by_a_red_prover_is_not_accepted(
         _pre_with_staging_post(world, monkeypatch, record)
 
 
+def test_a_not_evaluated_check_refuses_even_beside_a_green_gate_of_the_unit(
+    world, monkeypatch
+) -> None:
+    """#2519 R1, the stronger case: the record holds a green ``staging_gate`` of the unit AND
+    a skipped red ``<unit>:post`` check. The record as a whole is not green, so the soak
+    reading refuses; a green gate does not buy the skipped check off."""
+    record = _app_post(TAG, "v0.2.61")
+    record["checks"].append(
+        {
+            "name": "finance_report/app:post",
+            "ok": False,
+            "skipped": True,
+            "detail": "not evaluated: its prover is red",
+            "seconds": 0.0,
+        }
+    )
+    record["uncovered"] = ["finance_report/app"]
+    with pytest.raises(SystemExit, match="staging soak"):
+        _pre_with_staging_post(world, monkeypatch, record)
+
+
 def test_pre_refuses_a_red_staging_gate_of_an_app_release_at_that_version(
     world,
 ) -> None:
