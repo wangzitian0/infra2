@@ -221,15 +221,19 @@ jobs:
       # request open for a person. A merge with the bot token starts the workflows of a push to
       # main; a merge with github.token starts none.
       - name: Merge the sync pull request when the merge gate passes
-        if: ${{ !cancelled() && !inputs.dry_run }}
+        # No checkout (a rejected token fails it) means no gate code to run.
+        if: ${{ !cancelled() && !inputs.dry_run && hashFiles('tools/pr_merge_gate.py') != '' }}
         env:
           SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
         run: |
-          set -uo pipefail
+          # The runner starts bash with -e: a rejected token must warn here, not end the step.
+          set +e
+          set -u -o pipefail
           [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::INFRA2_RELEASE_BOT_TOKEN is not set; the sync pull request is not merged here"; exit 0; }
           export GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"
           # A pull request from a fork with the same branch name is not the bot's.
-          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" \
+            || { echo "::warning::the sync pull request could not be listed (bad token or API error)"; exit 0; }
           [[ -n "$number" ]] || { echo "no open sync pull request"; exit 0; }
           verdict="$(mktemp)"
           rc=0
