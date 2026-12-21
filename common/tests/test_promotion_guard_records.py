@@ -428,6 +428,84 @@ def test_pre_passes_when_the_app_release_has_a_green_staging_gate(
     )
 
 
+def _pre_with_staging_post(world, monkeypatch, record: dict):
+    """`require_upstream_post` for the release that carries finance_report v0.2.61, with
+    ``record`` as the Staging ``post`` record of the tag."""
+    world.add(record, run=1)
+    _staging_digests(world, world.repo, monkeypatch)
+    world.add(
+        _record(env=writer.CI_ENV, subject=f"sha:{world.commit}", run=2),
+        run=2,
+        path=CI,
+        event="push",
+    )
+    _git(world.repo, "tag", "v3.1.22", "HEAD")
+    return reconcile.main(
+        [
+            "--repo-root",
+            str(world.repo),
+            "--phase",
+            "pre",
+            "--before",
+            "v3.1.22",
+            "--after",
+            TAG,
+            "--promote-prod",
+            "--changed-file",
+            "harness/repos.yaml",
+        ]  # fmt: skip
+    )
+
+
+def test_a_post_record_with_no_unit_is_not_the_proof_of_an_app_release(
+    world, monkeypatch
+) -> None:
+    """#2519 G2: a train that applies nothing writes a green ``post`` record with one
+    ``post_plan`` check and no unit. The required-unit check of the production `pre` does not
+    take it for the ``staging_gate`` of a unit that the promotion carries."""
+    empty = writer.write_stage_record(
+        env=writer.STAGING_ENV,
+        phase="post",
+        subject=f"tag:{TAG}",
+        ref=f"refs/tags/{TAG}",
+        event="push",
+        run_url="https://github.com/o/r/actions/runs/1",
+        started_at="2026-11-01T00:00:00Z",
+        checks=reconcile.post_checks(()),
+        units=(),
+        persist=False,
+    ).to_dict()
+    assert not empty.get("units")
+    assert [c["name"] for c in empty["checks"]] == ["post_plan"]
+    assert all(c["ok"] for c in empty["checks"])
+    with pytest.raises(SystemExit, match="missing staging_gate for finance_report/app"):
+        _pre_with_staging_post(world, monkeypatch, empty)
+
+
+def test_an_app_unit_left_uncovered_by_a_red_prover_is_not_accepted(
+    world, monkeypatch
+) -> None:
+    """#2519 R1: a unit whose prover is red gets the not-evaluated check ``<unit>:post`` and
+    stays in ``uncovered``. The production `pre` reads the record as a whole: that check is
+    not ok, so the promotion is refused; it also holds no ``staging_gate`` of the unit."""
+    record = _app_post(TAG, "v0.2.61")
+    record["checks"] = [
+        c for c in record["checks"] if c["name"] != "finance_report/app:staging_gate"
+    ]
+    record["checks"].append(
+        {
+            "name": "finance_report/app:post",
+            "ok": False,
+            "skipped": True,
+            "detail": "not evaluated: its prover is red",
+            "seconds": 0.0,
+        }
+    )
+    record["uncovered"] = ["finance_report/app"]
+    with pytest.raises(SystemExit, match="staging soak"):
+        _pre_with_staging_post(world, monkeypatch, record)
+
+
 def test_pre_refuses_a_red_staging_gate_of_an_app_release_at_that_version(
     world,
 ) -> None:

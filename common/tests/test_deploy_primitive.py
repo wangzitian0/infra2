@@ -1360,11 +1360,15 @@ def test_deploy_proceeds_when_secret_provisioning_has_no_vault_access(monkeypatc
     assert client.deployed  # the deploy still happened
 
 
-def test_real_truealpha_app_deployer_degrades_without_vault_token(monkeypatch):
-    """Real AppDeployer._ensure_vault_secret must propagate VaultAuthError (#2093)."""
+def test_real_truealpha_app_deployer_degrades_without_vault_token(monkeypatch, capsys):
+    """Real AppDeployer._ensure_vault_secret must propagate VaultAuthError (#2093). The
+    rollout goes on, and says that the self-heal was skipped (#2519 G8: an intended degrade
+    that is not silent)."""
     monkeypatch.delenv("VAULT_TOKEN", raising=False)
     monkeypatch.delenv("VAULT_ROOT_TOKEN", raising=False)
     _real_ensure_generated_secrets("truealpha/app", "staging")  # must not raise
+    out = capsys.readouterr()
+    assert "Vault self-heal skipped: truealpha/app env 'staging'" in out.out + out.err
 
 
 # --- bash-parity: post-deploy effective-config verify ----------------------------
