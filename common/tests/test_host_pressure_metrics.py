@@ -174,4 +174,105 @@ def test_cycle_skips_a_container_without_a_cgroup(tmp_path: Path) -> None:
         list_fn=lambda: {"gone-app": "nope"},
         now_fn=lambda: 1.0,
     )
-    assert "gone-app" in missing
+    assert "gone-app:cgroup" in missing
+
+
+def test_sum_metrics_are_cumulative_monotonic_with_a_start_time_and_keep_avg10_and_total_apart(
+    tmp_path: Path,
+) -> None:
+    containers = {"finance_report-postgres-staging": "idpg"}
+    proc, cgroup = _fake_host(tmp_path, containers)
+    payload, _ = hpm.run_cycle(
+        url=None,
+        proc_pressure=proc,
+        cgroup_root=cgroup,
+        start_ns=77,
+        list_fn=lambda: containers,
+        now_fn=lambda: 5.0,
+    )
+    sums = [
+        metric["sum"]
+        for resource in payload["resourceMetrics"]
+        for metric in resource["scopeMetrics"][0]["metrics"]
+        if "sum" in metric
+    ]
+    assert sums
+    for body in sums:
+        assert body["aggregationTemporality"] == 2 and body["isMonotonic"] is True
+        assert all(point["startTimeUnixNano"] == "77" for point in body["dataPoints"])
+    host_cpu_total = [
+        p
+        for p in _points(payload, "host", "pressure.stall.total")
+        if p["pressure.resource"] == "cpu"
+    ]
+    host_cpu_avg = [
+        p
+        for p in _points(payload, "host", "pressure.stall.avg10")
+        if p["pressure.resource"] == "cpu"
+    ]
+    # The fake host file has cpu: some avg10=1.50 total=1000, full total=0.
+    assert {(p["pressure.kind"], p["_value"]) for p in host_cpu_total} == {
+        ("some", "1000"),
+        ("full", "0"),
+    }
+    assert {(p["pressure.kind"], p["_value"]) for p in host_cpu_avg} == {
+        ("some", 1.5),
+        ("full", 0.0),
+    }
+    attrs = {
+        a["key"]: a["value"]["stringValue"]
+        for a in payload["resourceMetrics"][0]["resource"]["attributes"]
+    }
+    assert attrs["service.name"] == hpm.SERVICE_NAME and "host.name" in attrs
+
+
+def test_a_postgres_container_without_io_stat_or_memory_current_is_named(
+    tmp_path: Path,
+) -> None:
+    containers = {name: f"id{n}" for n, name in enumerate(hpm.POSTGRES_CONTAINERS)}
+    proc, cgroup = _fake_host(tmp_path, containers)
+    scope = cgroup / "system.slice" / "docker-id2.scope"
+    (scope / "io.stat").unlink()
+    (scope / "memory.current").unlink()
+
+    _, missing = hpm.run_cycle(
+        url=None,
+        proc_pressure=proc,
+        cgroup_root=cgroup,
+        start_ns=1,
+        list_fn=lambda: containers,
+        now_fn=lambda: 1.0,
+    )
+
+    assert missing == [
+        "truealpha-postgres:io.stat",
+        "truealpha-postgres:memory.current",
+    ]
+    assert hpm.postgres_problems(missing + ["gone-app:cgroup", "host:io"]) == missing
+
+
+def test_unreadable_names_are_reported_before_the_send_even_when_the_send_fails(
+    tmp_path: Path,
+) -> None:
+    containers = {"gone-app": "nope"}
+    proc, cgroup = _fake_host(tmp_path, {})
+    warned: list[list[str]] = []
+
+    def failing_post(url: str, body: dict) -> None:
+        raise OSError("collector down")
+
+    try:
+        hpm.run_cycle(
+            url="http://127.0.0.1:14318/v1/metrics",
+            proc_pressure=proc,
+            cgroup_root=cgroup,
+            start_ns=1,
+            list_fn=lambda: containers,
+            now_fn=lambda: 1.0,
+            post_fn=failing_post,
+            warn_fn=warned.append,
+        )
+    except OSError:
+        pass
+
+    assert warned and "gone-app:cgroup" in warned[0]

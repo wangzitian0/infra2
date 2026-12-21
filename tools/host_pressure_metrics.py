@@ -26,6 +26,7 @@ among them) and ``host`` for the host.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import socket
@@ -53,8 +54,6 @@ POSTGRES_CONTAINERS: tuple[str, ...] = (
 )
 ALL_RESOURCES = ("cpu", "io", "memory")
 CPU_ONLY = ("cpu",)
-
-AttrList = list[dict]
 
 
 def parse_pressure(text: str) -> dict[str, tuple[float, int]]:
@@ -129,7 +128,7 @@ def container_cgroup(cgroup_root: Path, container_id: str) -> Path:
     return cgroup_root / "system.slice" / f"docker-{container_id}.scope"
 
 
-def _attrs(**values: str) -> AttrList:
+def _attrs(**values: str) -> list[dict]:
     return [
         {"key": key.replace("_", "."), "value": {"stringValue": value}}
         for key, value in values.items()
@@ -207,7 +206,7 @@ def collect(
         is_postgres = name in POSTGRES_CONTAINERS
         usage = parse_cpu_usage_us(_read(scope / "cpu.stat") or "")
         if usage is None:
-            missing.append(name)
+            missing.append(f"{name}:cgroup")
             continue
         env.add_sum(
             "container.cpu.usage",
@@ -249,8 +248,12 @@ def collect(
                             }
                         ],
                     )
+            else:
+                missing.append(f"{name}:io.stat")
             memory = _read(scope / "memory.current")
-            if memory is not None and memory.strip().isdigit():
+            if memory is None or not memory.strip().isdigit():
+                missing.append(f"{name}:memory.current")
+            else:
                 env.add_gauge(
                     "container.memory.current",
                     "By",
@@ -327,8 +330,12 @@ def run_cycle(
     list_fn: Callable[[], dict[str, str]] = list_containers,
     now_fn: Callable[[], float] = time.time,
     post_fn: Callable[[str, dict], None] = post,
+    warn_fn: Callable[[list[str]], None] | None = None,
 ) -> tuple[dict, list[str]]:
-    """Collect once and send when ``url`` is set. Returns the payload and the unreadable names."""
+    """Collect once and send when ``url`` is set. Returns the payload and the unreadable names.
+
+    ``warn_fn`` gets the unreadable names before the send, so a failed send does not hide them.
+    """
     containers = list_fn()
     by_env, missing = collect(
         proc_pressure=proc_pressure,
@@ -340,9 +347,16 @@ def run_cycle(
         if name not in containers:
             missing.append(f"{name}:not-running")
     payload = build_payload(by_env, host_name=socket.gethostname(), start_ns=start_ns)
+    if missing and warn_fn:
+        warn_fn(missing)
     if url:
         post_fn(url, payload)
     return payload, missing
+
+
+def postgres_problems(missing: list[str]) -> list[str]:
+    """The unreadable entries that belong to one of the named Postgres containers."""
+    return [item for item in missing if item.partition(":")[0] in POSTGRES_CONTAINERS]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -354,6 +368,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print one cycle as JSON, send nothing",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="read every source once, send nothing, exit 1 when a named Postgres container is not fully readable",
+    )
     args = parser.parse_args(argv)
 
     url = os.environ.get("INFRA2_OTEL_METRICS_URL", DEFAULT_OTLP_URL)
@@ -363,6 +382,21 @@ def main(argv: list[str] | None = None) -> int:
     proc_pressure = Path(os.environ.get("INFRA2_PROC_PRESSURE", "/proc/pressure"))
     cgroup_root = Path(os.environ.get("INFRA2_CGROUP_ROOT", "/sys/fs/cgroup"))
     start_ns = int(time.time() * 1_000_000_000)
+
+    if args.check:
+        _, missing = run_cycle(
+            url=None,
+            proc_pressure=proc_pressure,
+            cgroup_root=cgroup_root,
+            start_ns=start_ns,
+        )
+        host_missing = [item for item in missing if item.startswith("host:")]
+        problems = postgres_problems(missing) + host_missing
+        if problems:
+            print("unreadable: " + ", ".join(problems), file=sys.stderr)
+            return 1
+        print("host pressure reader can read the host and the Postgres containers")
+        return 0
 
     if args.print_only:
         payload, missing = run_cycle(
@@ -380,23 +414,24 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         started = time.monotonic()
         try:
-            _, missing = run_cycle(
+            run_cycle(
                 url=url,
                 proc_pressure=proc_pressure,
                 cgroup_root=cgroup_root,
                 start_ns=start_ns,
-            )
-            failures = 0
-            if missing:
-                print(
-                    "host_pressure: unreadable: " + ", ".join(missing),
+                warn_fn=lambda names: print(
+                    "host_pressure: unreadable: " + ", ".join(names),
                     file=sys.stderr,
                     flush=True,
-                )
+                ),
+            )
+            failures = 0
         except (
             urllib.error.URLError,
+            http.client.HTTPException,
             OSError,
             RuntimeError,
+            ValueError,
             subprocess.TimeoutExpired,
         ) as exc:
             failures += 1

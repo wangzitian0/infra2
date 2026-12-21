@@ -10,19 +10,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 READER="${REPO_ROOT}/tools/host_pressure_metrics.py"
 
-python3 -m py_compile "${READER}"
-# One read of every source, nothing sent: the six Postgres containers must be readable.
-output="$(python3 "${READER}" --print 2>&1 >/dev/null || true)"
-if [[ "${output}" == *"not-running"* || "${output}" == *"postgres"*":io"* || "${output}" == *"postgres"*":memory"* ]]; then
-  echo "host pressure reader cannot read a Postgres container: ${output}" >&2
-  exit 1
-fi
-if ! python3 "${READER}" --print 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["resourceMetrics"] else 1)'; then
-  echo "host pressure reader produced no metric" >&2
-  exit 1
-fi
+# One read of every source, nothing sent: the host and the six Postgres containers must be fully readable.
+python3 "${READER}" --check
 if [[ "${MODE}" == "--check" ]]; then
-  echo "Host pressure reader can read the host and the Postgres containers"
+  echo "Host pressure reader check passed"
   exit 0
 fi
 if [[ "${EUID}" -ne 0 ]]; then
