@@ -45,6 +45,11 @@ repositories:
         health:
           staging: https://todo-v4-17-staging.zitian.party/api/health
           production: https://todo-v4-17.zitian.party/api/health
+      todo_v4_18/app:
+        release_tag: v4.18.0
+        health:
+          staging: https://todo-v4-18-staging.zitian.party/api/health
+          production: https://todo-v4-18.zitian.party/api/health
 
   - id: finance-report
     checkout: remote

@@ -19,6 +19,7 @@
   "platform/signoz": "platform/signoz",
   "todo_v4_16/app": "todo_v4_16/app",
   "todo_v4_17/app": "todo_v4_17/app",
+  "todo_v4_18/app": "todo_v4_18/app",
   "truealpha/app": "truealpha/app",
   "truealpha/data_engine": "truealpha/data_engine",
   "truealpha/postgres": "truealpha/postgres"
