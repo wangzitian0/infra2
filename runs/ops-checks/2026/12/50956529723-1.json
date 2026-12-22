@@ -1,0 +1,524 @@
+{
+ "conclusion": "success",
+ "event": "schedule",
+ "finished_at": "2026-12-22T03:28:11Z",
+ "head_branch": "main",
+ "head_sha": "5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Plan scheduled App runtime audit segments",
+   "queue_seconds": 2.0,
+   "seconds": 24.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (finance_report/app 4)",
+   "queue_seconds": 905.0,
+   "seconds": 1343.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (todo_v4_16/app 1)",
+   "queue_seconds": 2433.0,
+   "seconds": 31.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (finance_report/app 1)",
+   "queue_seconds": 2.0,
+   "seconds": 398.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (finance_report/app 3)",
+   "queue_seconds": 860.0,
+   "seconds": 43.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (finance_report/app 2)",
+   "queue_seconds": 402.0,
+   "seconds": 457.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (finance_report/app 5)",
+   "queue_seconds": 2249.0,
+   "seconds": 182.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (truealpha/app 2)",
+   "queue_seconds": 2565.0,
+   "seconds": 35.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (truealpha/app 1)",
+   "queue_seconds": 2530.0,
+   "seconds": 33.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (todo_v4_18/app 1)",
+   "queue_seconds": 2503.0,
+   "seconds": 26.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (todo_v4_17/app 1)",
+   "queue_seconds": 2466.0,
+   "seconds": 35.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Report scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 61.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 5.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:financial_scenario_benchmark",
+      "ok": true,
+      "seconds": 158.28143472,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:24:08Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:21:23Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.17.3]",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:health",
+      "ok": true,
+      "seconds": 1.3041577920000051,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.17.3]",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:scheduled_audit",
+      "ok": true,
+      "seconds": 0.9064072279999991,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.17.3]",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:sso",
+      "ok": true,
+      "seconds": 1.536475142999997,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:25:15Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:25:07Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.73]",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": true,
+      "seconds": 1.068383274999995,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:26:54Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:26:48Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.16.10]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:health",
+      "ok": true,
+      "seconds": 1.3195795900000036,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.10]",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:scheduled_audit",
+      "ok": true,
+      "seconds": 1.5054370700000064,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:24:42Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:24:34Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.73]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 6.998155973999985,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:26:20Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:26:08Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:pdf_corpus_oracle",
+      "ok": true,
+      "seconds": 1308.5712739169999,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:21:02Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T02:59:06Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.18.1]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:health",
+      "ok": true,
+      "seconds": 1.2526706650000037,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.1]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:scheduled_audit",
+      "ok": true,
+      "seconds": 0.35127651300000196,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.1]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:sso",
+      "ok": true,
+      "seconds": 0.7018092699999983,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T03:25:45Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T03:25:39Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:health",
+      "ok": true,
+      "seconds": 2.037677790999851,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:ai_provider_connectivity",
+      "ok": true,
+      "seconds": 6.5736857210001745,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_ai_ocr",
+      "ok": true,
+      "seconds": 345.81252896,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T02:50:14Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T02:44:12Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:audit_replay",
+      "ok": true,
+      "seconds": 431.34728746700006,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T02:57:55Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T02:50:38Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.69]",
+      "failure_domain": "",
+      "name": "finance_report/app:market_data_e2e",
+      "ok": true,
+      "seconds": 7.770774898000013,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-22T02:58:36Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723",
+    "schema": 1,
+    "started_at": "2026-12-22T02:58:23Z",
+    "subject": "sha:5cb0d9c68409f03ebde596c0050c00edd588a3dd",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.1"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-22T02:43:14Z",
+ "run_id": 50956529723,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/50956529723/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-22T02:43:14Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}
