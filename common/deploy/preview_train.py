@@ -281,6 +281,17 @@ def started_at(repo: str, sha: str, token: str, opener: Opener) -> datetime | No
     return _when(str(rows[0]["created_at"])) if rows else None
 
 
+def _ci_runs(
+    workflow_runs: Mapping[str, Any], ci_workflow: str
+) -> list[Mapping[str, Any]]:
+    """The runs of the App CI in the listing, or all of them when none has its path."""
+    runs = workflow_runs.get("workflow_runs") or []
+    of_ci = [
+        run for run in runs if str(run.get("path", "")).split("@")[0] == ci_workflow
+    ]
+    return of_ci or runs
+
+
 def ci_red(workflow_runs: Mapping[str, Any], ci_workflow: str = "") -> str:
     """The run of an App commit's CI that ended without success, or ``""``.
 
@@ -290,35 +301,49 @@ def ci_red(workflow_runs: Mapping[str, Any], ci_workflow: str = "") -> str:
     not read as green. A run that is still open has no conclusion and is not red;
     ``ci_ready`` waits for it.
     """
-    runs = workflow_runs.get("workflow_runs") or []
-    of_ci = [
-        run for run in runs if str(run.get("path", "")).split("@")[0] == ci_workflow
-    ]
-    for run in of_ci or runs:
+    for run in _ci_runs(workflow_runs, ci_workflow):
         if run.get("status") == "completed" and run.get("conclusion") not in _GREEN:
             return f"{run.get('name')}: {run.get('conclusion')}"
     return ""
+
+
+def push_runs(
+    repository: str, sha: str, token: str, opener: Opener
+) -> Mapping[str, Any]:
+    """The Actions listing of the ``push`` runs of one commit."""
+    return get_json(
+        f"/repos/{repository}/actions/runs?head_sha={sha}&event=push&per_page=100",
+        token,
+        opener,
+        AGENT,
+    )
 
 
 def tip_ci_red(
     service: str, repository: str, sha: str, token: str, opener: Opener
 ) -> str:
     """Why the CI of one App commit is red, or ``""``."""
-    runs = get_json(
-        f"/repos/{repository}/actions/runs?head_sha={sha}&event=push&per_page=100",
-        token,
-        opener,
-        AGENT,
-    )
+    runs = push_runs(repository, sha, token, opener)
     return ci_red(runs, APP_CI_WORKFLOWS.get(service, ""))
 
 
 def ci_ready(
-    check_runs: Mapping[str, Any], committed_at: datetime, now: datetime
+    check_runs: Mapping[str, Any],
+    workflow_runs: Mapping[str, Any],
+    ci_workflow: str,
+    committed_at: datetime,
+    now: datetime,
 ) -> bool:
-    """No App CI run of the commit is open, and one ran (or the grace time passed)."""
+    """No App CI of the commit is open, and one ran (or the grace time passed).
+
+    A finished list of check runs is not a finished CI: a job that waits for another one has
+    no check run yet. The workflow run stays open until the last job ends.
+    """
     runs = check_runs.get("check_runs") or []
     if any(run.get("status") != "completed" for run in runs):
+        return False
+    of_ci = _ci_runs(workflow_runs, ci_workflow)
+    if any(run.get("status") != "completed" for run in of_ci):
         return False
     return bool(runs) or now - committed_at >= NO_CI_GRACE
 
@@ -463,7 +488,13 @@ def plan(
             opener,
             AGENT,
         )
-        if ci_ready(runs, candidate.committed_at, now):
+        if ci_ready(
+            runs,
+            push_runs(candidate.repository, candidate.sha, token, opener),
+            APP_CI_WORKFLOWS.get(candidate.service, ""),
+            candidate.committed_at,
+            now,
+        ):
             picked = f"{candidate.service} {candidate.sha[:7]}"
             return candidate, "; ".join([picked, *reds])
         reasons.append(f"{candidate.service} {candidate.sha[:7]}: App CI runs")

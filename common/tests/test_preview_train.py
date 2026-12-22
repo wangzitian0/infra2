@@ -158,12 +158,31 @@ def test_preview_train_and_deploy_check_workflow_wiring():
 
 def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():
     committed = NOW - timedelta(minutes=10)
-    assert not train.ci_ready(
-        {"check_runs": [{"status": "in_progress"}]}, committed, NOW
-    )
-    assert train.ci_ready({"check_runs": [{"status": "completed"}]}, committed, NOW)
-    assert not train.ci_ready({"check_runs": []}, committed, NOW)
-    assert train.ci_ready({"check_runs": []}, NOW - train.NO_CI_GRACE, NOW)
+
+    def ready(checks, committed_at=committed, runs=()) -> bool:
+        return train.ci_ready(
+            {"check_runs": [{"status": status} for status in checks]},
+            {
+                "workflow_runs": [
+                    {"path": path, "status": status} for path, status in runs
+                ]
+            },
+            ".github/workflows/ci.yml",
+            committed_at,
+            NOW,
+        )
+
+    ci, docs = ".github/workflows/ci.yml@refs/heads/main", ".github/workflows/docs.yml"
+    assert not ready(["in_progress"])
+    assert ready(["completed"])
+    assert ready(["completed"], runs=[(ci, "completed")])
+    assert not ready(["completed"], runs=[(ci, "queued")])
+    # An open docs deploy of the same commit does not hold a commit whose CI is over.
+    assert ready(["completed"], runs=[(docs, "in_progress"), (ci, "completed")])
+    # A renamed CI: each push run is judged, as for a red commit.
+    assert not ready(["completed"], runs=[(docs, "in_progress")])
+    assert not ready([])
+    assert ready([], committed_at=NOW - train.NO_CI_GRACE)
 
 
 def test_candidates_pass_over_a_red_commit_and_take_the_next() -> None:
@@ -317,6 +336,45 @@ def test_plan_passes_over_a_red_tip_without_a_record_and_says_so(monkeypatch) ->
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert picked is None
     assert "ddddddd" in reason and "ccccccc" in reason
+
+
+def test_plan_waits_while_the_ci_workflow_runs_though_each_check_run_is_done(
+    monkeypatch,
+) -> None:
+    """A job that waits for another one has no check run yet, so a finished list of check
+    runs is not a finished CI. The App publishes its image in such a job."""
+    commits = {
+        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+    }
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
+    )
+
+    def get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
+        if "/actions/artifacts" in path:
+            return {"total_count": 0, "artifacts": []}
+        if "/actions/runs?head_sha=" in path:
+            open_run = path.split("head_sha=")[1][0] == "d"
+            run = {
+                "name": "CI",
+                "path": ".github/workflows/ci.yml",
+                "status": "in_progress" if open_run else "completed",
+                "conclusion": None if open_run else "success",
+            }
+            return {"workflow_runs": [run]}
+        if "/check-runs" in path:
+            return {"check_runs": [{"status": "completed"}]}
+        if "/tags" in path:
+            return []
+        return commits["finance_report/app"][1]
+
+    monkeypatch.setattr(train, "get_json", get_json)
+
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None
+    assert reason == f"finance_report/app {'d' * 7}: App CI runs"
 
 
 @pytest.mark.parametrize("deploy_code", [0, 1])
