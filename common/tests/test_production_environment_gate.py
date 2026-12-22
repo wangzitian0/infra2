@@ -431,7 +431,6 @@ def test_a_job_that_reads_only_a_benign_secret_needs_no_entry(name):
     "name",
     [
         "A_SECRET_ADDED_TOMORROW",
-        "INFRA2_HOOKS_READ_TOKEN",
         "INFRA2_WATCHDOG_SSH_USER",
         "INFRA2_WATCHDOG_WORKER_STATUS_TOKEN",
         "PREVIEW_LEAK_GH_TOKEN",

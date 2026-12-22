@@ -232,7 +232,6 @@
   "common/tests/test_watchdog_signal_entries.py": 0.18,
   "common/tests/test_watchdog_signals_registry.py": 0.08,
   "common/tests/test_watchdog_weekly_digest.py": 0.18,
-  "common/tests/test_webhook_delivery_audit.py": 0.03,
   "common/tests/test_workflow_concurrency_deadlock.py": 0.61,
   "common/tests/test_workflow_duplicate_keys.py": 0.26,
   "common/tests/test_workflow_environment_contract.py": 1.26,
