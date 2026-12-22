@@ -69,6 +69,99 @@ def test_local_init_collects_cli_status(monkeypatch) -> None:
     assert any(name == "vault" and ok is False for name, ok, _docs in results)
 
 
+def test_required_uv_reads_the_pin_and_fails_soft(tmp_path) -> None:
+    pin = tmp_path / "pyproject.toml"
+    pin.write_text('[tool.uv]\nrequired-version = " ==1.2.3 "\n', encoding="utf-8")
+    assert local_init._required_uv(pin) == "==1.2.3"
+
+    pin.write_text('[tool.uv]\nfoo = "bar"\n', encoding="utf-8")
+    assert local_init._required_uv(pin) is None
+    pin.write_text("[tool.uv\n", encoding="utf-8")
+    assert local_init._required_uv(pin) is None
+    assert local_init._required_uv(tmp_path / "missing.toml") is None
+    # The repository's own pyproject.toml declares one.
+    assert (local_init._required_uv() or "").startswith("==")
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "expected"),
+    [
+        ("uv 0.9.18\n", 0, "0.9.18"),
+        ("uv 0.11.32 (a1b2c3d4e 2026-07-23 x86_64-unknown-linux-gnu)\n", 0, "0.11.32"),
+        ("uv 0.9.18\n", 2, None),
+        ("something else\n", 0, None),
+    ],
+)
+def test_installed_uv_parses_the_version_output(
+    monkeypatch, stdout: str, returncode: int, expected: str | None
+) -> None:
+    monkeypatch.setattr(
+        local_init.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout=stdout, returncode=returncode),
+    )
+    assert local_init._installed_uv() == expected
+
+
+def test_installed_uv_is_none_when_uv_cannot_run(monkeypatch) -> None:
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("uv")
+
+    monkeypatch.setattr(local_init.subprocess, "run", missing)
+    assert local_init._installed_uv() is None
+
+
+def test_uv_status_ok_when_the_installed_uv_is_the_pinned_one() -> None:
+    level, lines = local_init._uv_status("==1.2.3", "1.2.3")
+    assert level == "ok"
+    assert len(lines) == 1
+
+
+def test_uv_status_names_the_pinned_install_when_the_version_differs() -> None:
+    """`uv` on PATH is not enough: another version is refused by uv itself."""
+    for installed in ("1.2.4", "0.11.32", None):
+        level, lines = local_init._uv_status("==1.2.3", installed)
+        text = "\n".join(lines)
+        assert level == "warn"
+        # The commands come from the pin, so a bump of the pin cannot leave them stale.
+        assert 'pip install "uv==1.2.3"' in text
+        assert "uv self update 1.2.3" in text
+        assert "astral.sh/uv/install.sh" not in text
+
+
+def test_uv_status_leaves_a_range_pin_to_uv() -> None:
+    level, lines = local_init._uv_status(">=1.2,<1.3", "1.2.9")
+    assert level == "info"
+    assert "uv self update" not in "\n".join(lines)
+    level, lines = local_init._uv_status(">=1.2,<1.3", None)
+    assert level == "warn"
+    assert 'pip install "uv>=1.2,<1.3"' in "\n".join(lines)
+
+
+def test_uv_status_warns_when_there_is_no_pin_to_compare() -> None:
+    level, lines = local_init._uv_status(None, "1.2.3")
+    assert level == "warn"
+    assert "required-version" in lines[0]
+
+
+def test_local_init_prints_the_uv_check_with_its_brackets(monkeypatch, capsys) -> None:
+    """What `init` shows: Rich reads `[tool.uv]` as a style tag and would drop it from the text."""
+    monkeypatch.setattr(local_init, "_check_command", lambda cmd: True)
+    monkeypatch.setattr(local_init, "_collect_cli_status", lambda: [])
+    monkeypatch.setattr(local_init, "_print_cli_status", lambda results: True)
+    monkeypatch.setattr(local_init, "_required_uv", lambda *a: "==1.2.3")
+
+    monkeypatch.setattr(local_init, "_installed_uv", lambda: "0.11.32")
+    local_init.init.body(None)
+    out = capsys.readouterr().out
+    assert "uv 0.11.32 installed but pyproject.toml requires uv==1.2.3" in out
+    assert 'pip install "uv==1.2.3"' in out
+
+    monkeypatch.setattr(local_init, "_installed_uv", lambda: "1.2.3")
+    local_init.init.body(None)
+    assert "matches [tool.uv] required-version ==1.2.3" in capsys.readouterr().out
+
+
 def test_local_init_status_reads_vault_root_token_item(monkeypatch) -> None:
     calls: list[tuple[str | None, str]] = []
 

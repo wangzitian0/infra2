@@ -1,16 +1,25 @@
 """Local environment initialization and CLI dependency check
 
 Usage:
-    invoke local.init       # Check and install all dependencies
+    invoke local.init       # Check and install all dependencies (uv included)
     invoke local.check      # Check dependencies only
+
+uv is checked against `[tool.uv] required-version` of pyproject.toml, the uv that the
+runner image installs. uv itself refuses any other version, so "uv is on PATH" is not enough.
 """
 
 from __future__ import annotations
 from invoke import task
+from rich.markup import escape
+import re
 import subprocess
-import shutil
 import shlex
+import tomllib
+from pathlib import Path
 from common.console import console, success, error, warning, info, header
+from common.core.constants import REPO_ROOT
+
+PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 
 CLI_DEPS = {
@@ -85,6 +94,64 @@ def _get_platform() -> str:
     return "unknown"
 
 
+def _required_uv(pyproject: Path = PYPROJECT) -> str | None:
+    """`[tool.uv] required-version` of pyproject.toml; None when it is absent or unreadable."""
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    spec = data.get("tool", {}).get("uv", {}).get("required-version")
+    return spec.strip() if isinstance(spec, str) and spec.strip() else None
+
+
+def _installed_uv() -> str | None:
+    """The version that `uv --version` prints; None when uv is missing or prints no version."""
+    try:
+        result = subprocess.run(
+            ["uv", "--version"], capture_output=True, text=True, timeout=10
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None
+    match = re.match(r"uv (\d+(?:\.\d+)+)", getattr(result, "stdout", "") or "")
+    return match[1] if result.returncode == 0 and match else None
+
+
+def _uv_status(required: str | None, installed: str | None) -> tuple[str, list[str]]:
+    """Compare the installed uv with the pinned one: (level, lines), level in ok/info/warn.
+
+    The pin is an exact `==X.Y.Z` (a test holds it equal to the Dockerfile of the runner
+    image), so only that form is compared here. Any other specifier is left to uv, which
+    enforces it on every command. The install command is built from the pin, never copied.
+    """
+    if required is None:
+        return "warn", [
+            "No [tool.uv] required-version in pyproject.toml - cannot check the uv version"
+        ]
+    exact = re.fullmatch(r"==\s*(\d+(?:\.\d+)+)", required)
+    install = [f'  pip install "uv{required}"']
+    if exact:
+        install.append(
+            f"  or, if uv came from the standalone installer: uv self update {exact[1]}"
+        )
+    if installed is None:
+        return "warn", [
+            f"uv not found (pyproject.toml requires uv{required}) - install it with:",
+            *install,
+        ]
+    if not exact:
+        return "info", [
+            f"uv {installed} installed; pyproject.toml requires uv{required}"
+            " (not an exact pin, uv checks it itself)"
+        ]
+    if installed == exact[1]:
+        return "ok", [f"uv {installed} matches [tool.uv] required-version {required}"]
+    return "warn", [
+        f"uv {installed} installed but pyproject.toml requires uv{required};"
+        " uv refuses to run at any other version. Install the pinned one:",
+        *install,
+    ]
+
+
 @task
 def check(c):
     """Check CLI dependencies"""
@@ -130,14 +197,14 @@ def init(c):
                 console.print(f"  {dep['install']}")
             info(f"Docs: {dep['docs']}")
 
-    # Check uv
+    # Check uv: the version of pyproject.toml, not just "on PATH"
     console.print()
-    if shutil.which("uv"):
-        success("uv is installed")
-    else:
-        warning(
-            "uv not found - install with: curl -LsSf https://astral.sh/uv/install.sh | sh"
-        )
+    level, lines = _uv_status(_required_uv(), _installed_uv())
+    report = {"ok": success, "info": info, "warn": warning}[level]
+    # escape(): Rich reads `[tool.uv]` as a style tag and would drop it from the text
+    report(escape(lines[0]))
+    for line in lines[1:]:
+        console.print(escape(line))
 
     # Check 1Password signin
     console.print()
