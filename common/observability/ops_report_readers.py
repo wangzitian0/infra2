@@ -27,7 +27,6 @@ DEPLOY_GUARD_REPORT_ENV = "DEPLOY_GUARD_AUDIT_REPORT"
 DEPLOY_GUARD_DEFAULT_REPORT_PATH = "deploy-guard-audit-report.json"
 STATIC_GUARD_KEYS = (
     "guard:fanout-sufficiency",
-    "guard:webhook-delivery",
     "guard:production-marker-lag",
     "guard:app-hooks-manifest",
     "guard:dokploy-autodeploy",

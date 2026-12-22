@@ -121,9 +121,7 @@ UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
     ("reconcile-iac-inputs.yml", "alert"): _ALERT_SECRETS,
     ("ghcr-retention.yml", "retention"): frozenset({"GHCR_RETENTION_TOKEN"}),
     ("delivery-ledger.yml", "harvest"): frozenset({"INFRA2_RELEASE_BOT_TOKEN"}),
-    ("ops-checks.yml", "audit"): (
-        frozenset({"DOKPLOY_API_KEY", "INFRA2_HOOKS_READ_TOKEN"}) | _ALERT_SECRETS
-    ),
+    ("ops-checks.yml", "audit"): frozenset({"DOKPLOY_API_KEY"}) | _ALERT_SECRETS,
     ("ops-checks.yml", "scheduled-app-audit"): _TA_HOOK_SECRETS,
     ("ops-checks.yml", "scheduled-app-audit-report"): (
         _ALERT_SECRETS | _WATCHDOG_SSH_SECRETS
