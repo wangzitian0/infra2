@@ -377,6 +377,74 @@ def test_plan_waits_while_the_ci_workflow_runs_though_each_check_run_is_done(
     assert reason == f"finance_report/app {'d' * 7}: App CI runs"
 
 
+def _plan_two_commits(monkeypatch, listing) -> None:
+    """finance_report commits d (tip) and c; ``listing(sha_letter)`` gives the push runs."""
+    commits = {
+        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+    }
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
+    )
+
+    def get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
+        if "/actions/artifacts" in path:
+            return {"total_count": 0, "artifacts": []}
+        if "/actions/runs?head_sha=" in path:
+            return {"workflow_runs": [listing(path.split("head_sha=")[1][0])]}
+        if "/check-runs" in path:
+            return {"check_runs": [{"status": "completed"}]}
+        if "/tags" in path:
+            return []
+        return commits["finance_report/app"][1]
+
+    monkeypatch.setattr(train, "get_json", get_json)
+
+
+def _ci_run(status: str, conclusion: str | None, started: datetime = NOW) -> dict:
+    return {
+        "name": "CI",
+        "path": ".github/workflows/ci.yml",
+        "status": status,
+        "conclusion": conclusion,
+        "run_started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def test_plan_passes_over_a_ci_run_that_is_stuck(monkeypatch) -> None:
+    """GitHub leaves some runs queued for ever. Such a commit must not hold its App."""
+    old = NOW - train.CI_RUN_HOLD - timedelta(minutes=1)
+    _plan_two_commits(
+        monkeypatch,
+        lambda sha: (
+            _ci_run("queued", None, old)
+            if sha == "d"
+            else _ci_run("completed", "success")
+        ),
+    )
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is not None and picked.sha[0] == "c"
+    assert "ddddddd is not checked: App CI CI: not completed after 2 h" in reason
+
+
+def test_plan_does_not_take_a_commit_that_turns_red_between_two_reads(
+    monkeypatch,
+) -> None:
+    seen: list[str] = []
+
+    def listing(sha: str) -> dict:
+        seen.append(sha)
+        if seen.count(sha) == 1:
+            return _ci_run("in_progress", None)
+        return _ci_run("completed", "failure")
+
+    _plan_two_commits(monkeypatch, listing)
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None
+    assert reason == f"finance_report/app {'d' * 7}: App CI runs"
+
+
 @pytest.mark.parametrize("deploy_code", [0, 1])
 def test_check_tears_down_and_records_whatever_the_deploy_gives(
     monkeypatch, tmp_path, deploy_code
