@@ -63,6 +63,8 @@ START_PREFIX = "preview-start-"
 STARTED_HOLD = timedelta(minutes=30)
 #: A commit with no App CI run is ready after this time ([skip ci], or a CI that never ran).
 NO_CI_GRACE = timedelta(hours=1)
+#: The conclusions of a workflow run that do not make an App commit red.
+_GREEN = frozenset({"success", "neutral", "skipped"})
 #: Seconds for each step of ``check``. Their sum and the job setup stay under the 25 minutes of
 #: job ``deploy``. Measured on 2026-12-09: a Preview deploy 187-327 s, a ``preview_gate`` run
 #: 1.9-3.4 min with its job setup.
@@ -195,6 +197,7 @@ def candidates(
     *,
     release_shas: Mapping[str, Collection[str]] | None = None,
     attempted: Callable[[str], bool] | None = None,
+    red: Callable[[str, str], bool] | None = None,
 ) -> list[Candidate]:
     """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
@@ -207,28 +210,45 @@ def candidates(
     that was attempted is not taken again before a newer commit while its start marker lives
     (``retention-days`` of ``deploy.yml``, one day), so a check that writes no record holds the
     tip of its App for that day at most, and is tried once a day after it. Without
-    ``attempted``, ``recorded`` answers."""
+    ``attempted``, ``recorded`` answers.
+
+    ``red(repository, sha)`` is ``True`` when the App's own CI of the commit ended without
+    success. Such a commit is passed over with no record (a record is a Preview verdict, and
+    there is none), and the next one by the same order is taken, so a red commit never holds
+    the Preview of its App. It is asked only for a commit that would be picked."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
             (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
         )
-        pending = rows[:last] if last is not None else rows
+        pending = list(rows[:last] if last is not None else rows)
         tagged = (release_shas.get(service) if release_shas else None) or ()
-        picked_row = next((row for row in pending if str(row["sha"]) in tagged), None)
-        oldest = pending[-1] if pending else None
-        if picked_row is None and last is not None:
-            release = next(
-                (row for row in rows[last:] if str(row["sha"]) in tagged), None
+        passed_over: set[str] = set()
+        while True:
+            picked_row = next(
+                (row for row in pending if str(row["sha"]) in tagged), None
             )
-            if (
-                release is not None
-                and release is not rows[last]
-                and not (attempted or recorded)(str(release["sha"]))
-            ):
-                picked_row = oldest = release
-        if picked_row is None and pending:
-            picked_row = pending[0]
+            oldest = pending[-1] if pending else None
+            if picked_row is None and last is not None:
+                release = next(
+                    (row for row in rows[last:] if str(row["sha"]) in tagged), None
+                )
+                if (
+                    release is not None
+                    and release is not rows[last]
+                    and str(release["sha"]) not in passed_over
+                    and not (attempted or recorded)(str(release["sha"]))
+                ):
+                    picked_row = oldest = release
+            if picked_row is None and pending:
+                picked_row = pending[0]
+            if picked_row is None or red is None:
+                break
+            sha = str(picked_row["sha"])
+            if not red(repository, sha):
+                break
+            passed_over.add(sha)
+            pending = [row for row in pending if str(row["sha"]) != sha]
         if picked_row is not None and oldest is not None:
             found.append(
                 Candidate(
@@ -250,6 +270,19 @@ def started_at(repo: str, sha: str, token: str, opener: Opener) -> datetime | No
     )
     rows = data.get("artifacts") or []
     return _when(str(rows[0]["created_at"])) if rows else None
+
+
+def ci_red(workflow_runs: Mapping[str, Any]) -> str:
+    """The first push run of an App commit that ended without success, or ``""``.
+
+    ``workflow_runs`` is the Actions listing of the commit's ``push`` runs: a scheduled audit
+    on the same commit is not its CI. A run that is still open has no conclusion and is not
+    red; ``ci_ready`` waits for it.
+    """
+    for run in workflow_runs.get("workflow_runs") or []:
+        if run.get("status") == "completed" and run.get("conclusion") not in _GREEN:
+            return f"{run.get('name')}: {run.get('conclusion')}"
+    return ""
 
 
 def ci_ready(
@@ -369,9 +402,28 @@ def plan(
             or started_at(repo, sha, token, opener) is not None
         )
 
+    reds: list[str] = []
+
+    def _red(repository: str, sha: str) -> bool:
+        why = ci_red(
+            get_json(
+                f"/repos/{repository}/actions/runs?head_sha={sha}&event=push&per_page=100",
+                token,
+                opener,
+                AGENT,
+            )
+        )
+        if why:
+            reds.append(f"{repository} {sha[:7]} is not checked: App CI {why}")
+        return bool(why)
+
     reasons = []
     for candidate in candidates(
-        commits, _recorded, release_shas=release_shas, attempted=_attempted
+        commits,
+        _recorded,
+        release_shas=release_shas,
+        attempted=_attempted,
+        red=_red,
     ):
         start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
         started = (
@@ -391,9 +443,10 @@ def plan(
             AGENT,
         )
         if ci_ready(runs, candidate.committed_at, now):
-            return candidate, f"{candidate.service} {candidate.sha[:7]}"
+            picked = f"{candidate.service} {candidate.sha[:7]}"
+            return candidate, "; ".join([picked, *reds])
         reasons.append(f"{candidate.service} {candidate.sha[:7]}: App CI runs")
-    return None, "; ".join(reasons) or "no new App main commit"
+    return None, "; ".join([*reasons, *reds]) or "no new App main commit"
 
 
 CAUSE_CHARS = 300
