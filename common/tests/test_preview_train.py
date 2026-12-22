@@ -78,6 +78,8 @@ def test_plan_skips_a_commit_whose_check_started_inside_the_hold(monkeypatch):
             }
         if "/check-runs" in path:
             return {"check_runs": [{"status": "completed"}]}
+        if "/actions/runs?head_sha=" in path:
+            return {"workflow_runs": []}
         return next(rows for _, (r, rows) in commits.items() if f"/repos/{r}/" in path)
 
     monkeypatch.setattr(train, "get_json", get_json)
@@ -162,6 +164,159 @@ def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():
     assert train.ci_ready({"check_runs": [{"status": "completed"}]}, committed, NOW)
     assert not train.ci_ready({"check_runs": []}, committed, NOW)
     assert train.ci_ready({"check_runs": []}, NOW - train.NO_CI_GRACE, NOW)
+
+
+def test_candidates_pass_over_a_red_commit_and_take_the_next() -> None:
+    commits = {
+        "finance_report/app": (
+            "o/fr",
+            _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
+        ),
+    }
+    asked: list[str] = []
+
+    def pick(red_shas: set[str], *, tagged: str = "", done: str = "a"):
+        def red(service: str, repository: str, sha: str) -> bool:
+            assert (service, repository) == ("finance_report/app", "o/fr")
+            asked.append(sha[0])
+            # A commit is passed over once: more questions than commits is a loop.
+            assert len(asked) < 20
+            return sha[0] in red_shas
+
+        return [
+            (c.sha[0], c.waiting_since.hour)
+            for c in train.candidates(
+                commits,
+                {done * 40}.__contains__,
+                release_shas={"finance_report/app": {tagged * 40}} if tagged else {},
+                red=red,
+            )
+        ]
+
+    # Only the commit that would be picked is asked about.
+    assert pick(set()) == [("d", 10)] and asked == ["d"]
+    assert pick({"d"}) == [("c", 10)]
+    # A red release tag does not hold the App: before the fix it would be picked forever.
+    assert pick({"c"}, tagged="c") == [("d", 10)]
+    # Behind a checked commit, a red release is left alone and the tip is taken.
+    assert pick({"b"}, tagged="b", done="c") == [("d", 12)]
+    # Every unchecked commit is red: nothing to check.
+    assert pick({"b", "c", "d"}) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "red"),
+    [
+        ("completed", "success", False),
+        ("completed", "skipped", False),
+        ("completed", "neutral", False),
+        ("completed", "failure", True),
+        ("completed", "cancelled", True),
+        ("completed", "timed_out", True),
+        ("completed", "startup_failure", True),
+        ("completed", None, True),
+        ("in_progress", None, False),
+    ],
+)
+def test_ci_red_is_any_push_run_that_ended_without_success(
+    status, conclusion, red
+) -> None:
+    runs = {
+        "workflow_runs": [
+            {"name": "docs", "status": "completed", "conclusion": "success"},
+            {"name": "CI", "status": status, "conclusion": conclusion},
+        ]
+    }
+    assert train.ci_red(runs) == (f"CI: {conclusion}" if red else "")
+
+
+def test_only_the_ci_workflow_of_the_app_makes_a_commit_red() -> None:
+    ci = ".github/workflows/ci.yml"
+
+    def run(path: str, conclusion: str) -> dict:
+        return {
+            "name": path.rsplit("/", 1)[1],
+            "path": path,
+            "status": "completed",
+            "conclusion": conclusion,
+        }
+
+    docs = ".github/workflows/docs.yml"
+    # A failed docs deploy beside a green CI is not a red commit (finance_report fa8666a).
+    both = {"workflow_runs": [run(docs, "failure"), run(ci, "success")]}
+    assert train.ci_red(both, ci) == ""
+    assert (
+        train.ci_red({"workflow_runs": [run(docs, "success"), run(ci, "failure")]}, ci)
+        == "ci.yml: failure"
+    )
+    assert train.ci_red(
+        {"workflow_runs": [run(f"{ci}@refs/heads/main", "failure")]}, ci
+    )
+    # The declared workflow is not among the runs (renamed): each push run counts, never
+    # "green".
+    assert train.ci_red({"workflow_runs": [run(docs, "failure")]}, ci) == (
+        "docs.yml: failure"
+    )
+
+
+def test_each_preview_app_declares_its_ci_workflow() -> None:
+    assert set(train.APP_CI_WORKFLOWS) == set(train.preview_apps())
+
+
+def test_plan_passes_over_a_red_tip_without_a_record_and_says_so(monkeypatch) -> None:
+    commits = {
+        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+    }
+    monkeypatch.setattr(
+        train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
+    )
+    asked: list[str] = []
+    red: set[str] = {"d"}
+
+    def get_json(path, *a):
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
+        if "/actions/artifacts" in path:
+            return {"total_count": 0, "artifacts": []}
+        if "/actions/runs?head_sha=" in path:
+            asked.append(path)
+            sha = path.split("head_sha=")[1][0]
+            conclusion = "failure" if sha in red else "success"
+            run = {
+                "name": "CI",
+                "path": ".github/workflows/ci.yml",
+                "status": "completed",
+                "conclusion": conclusion,
+            }
+            # A failed docs deploy of the same commit is not its CI.
+            docs = {
+                **run,
+                "name": "docs",
+                "path": ".github/workflows/docs.yml",
+                "conclusion": "failure",
+            }
+            return {"workflow_runs": [docs, run]}
+        if "/check-runs" in path:
+            return {"check_runs": [{"status": "completed"}]}
+        if "/tags" in path:
+            return []
+        return commits["finance_report/app"][1]
+
+    monkeypatch.setattr(train, "get_json", get_json)
+
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked.sha[0] == "c"
+    assert "finance_report/app ddddddd is not checked: App CI CI: failure" in reason
+    # The push runs only: a scheduled run on the same commit is not its CI.
+    assert (
+        asked[0]
+        == f"/repos/o/fr/actions/runs?head_sha={'d' * 40}&event=push&per_page=100"
+    )
+
+    red.add("c")
+    picked, reason = train.plan("o/infra2", "t", now=NOW)
+    assert picked is None
+    assert "ddddddd" in reason and "ccccccc" in reason
 
 
 @pytest.mark.parametrize("deploy_code", [0, 1])
@@ -620,6 +775,8 @@ def _plan_world(
             }
         if "/check-runs" in path:
             return {"check_runs": [{"status": "completed"}]}
+        if "/actions/runs?head_sha=" in path:
+            return {"workflow_runs": []}
         return commits["truealpha/app"][1]
 
     monkeypatch.setattr(train, "get_json", get_json)
@@ -679,7 +836,9 @@ def test_audit_tips_reports_failing_latest_recorded_tip_and_passes_when_green(
         train,
         "get_json",
         lambda path, *a: (
-            _commits(("b", "11:00"), ("a", "10:00"))
+            {"workflow_runs": []}
+            if "/actions/runs?head_sha=" in path
+            else _commits(("b", "11:00"), ("a", "10:00"))
             if "/repos/o/ta/" in path
             else {
                 "total_count": 1,
@@ -753,7 +912,9 @@ def test_audit_tips_reads_with_no_redirect_opener_and_reports_an_unreadable_newe
         train,
         "get_json",
         lambda path, *a: (
-            _commits(("b", "11:00"), ("a", "10:00"))
+            {"workflow_runs": []}
+            if "/actions/runs?head_sha=" in path
+            else _commits(("b", "11:00"), ("a", "10:00"))
             if "/repos/o/ta/" in path
             else {"total_count": 2, "artifacts": artifacts}
         ),
@@ -776,6 +937,38 @@ def test_audit_tips_reads_with_no_redirect_opener_and_reports_an_unreadable_newe
     assert openers == [stage_record_reader.open_url]
 
 
+def test_audit_tips_reports_a_red_tip_that_has_no_record(monkeypatch, tmp_path) -> None:
+    """A red tip gets no Preview record. An older green record must not answer for it."""
+    monkeypatch.setenv("RECORDED_CHECK_FINDINGS", str(tmp_path / "findings.json"))
+    monkeypatch.setattr(train, "preview_apps", lambda: {"truealpha/app": "o/ta"})
+    run = {
+        "name": "ci-required",
+        "path": ".github/workflows/ci-required.yml",
+        "status": "completed",
+        "conclusion": "failure",
+    }
+    monkeypatch.setattr(
+        train,
+        "get_json",
+        lambda path, *a: (
+            {"workflow_runs": [run]}
+            if f"head_sha={'b' * 40}" in path
+            else _commits(("b", "11:00"), ("a", "10:00"))
+            if "/repos/o/ta/" in path
+            else {"total_count": 0, "artifacts": []}
+        ),
+    )
+
+    rc, findings = train.audit_tips("o/infra2", "t")
+
+    assert rc == 1
+    assert findings == {
+        "preview-tip-ci:truealpha/app": (
+            "truealpha/app bbbbbbb gets no Preview: App CI ci-required: failure"
+        )
+    }
+
+
 def test_audit_tips_says_not_evaluated_for_an_app_with_no_record_in_the_window(
     monkeypatch, tmp_path, capsys
 ) -> None:
@@ -786,7 +979,9 @@ def test_audit_tips_says_not_evaluated_for_an_app_with_no_record_in_the_window(
         train,
         "get_json",
         lambda path, *a: (
-            _commits(("b", "11:00"), ("a", "10:00"))
+            {"workflow_runs": []}
+            if "/actions/runs?head_sha=" in path
+            else _commits(("b", "11:00"), ("a", "10:00"))
             if "/repos/o/ta/" in path
             else {"total_count": 0, "artifacts": []}
         ),

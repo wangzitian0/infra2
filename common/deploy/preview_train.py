@@ -13,7 +13,10 @@ of the commit as the expected version. Then it tears the slot down. It writes on
 ``preview_gate``. A failed teardown fails the run, not the record.
 
 The record is the one fact of a checked commit. Cadence: Standing decisions D3 (Workspace
-tier). ``plan`` takes the newest main commit of each App when that commit has no record. The commits between the newest checked
+tier). ``plan`` takes the newest main commit of each App when that commit has no record. A commit
+whose App CI (``APP_CI_WORKFLOWS``) ended without success is passed over with no record, and the
+next one by the same order is taken; ``audit-tips`` reports an App whose tip is such a commit.
+The commits between the newest checked
 commit and the tip ride the check of the tip. A release commit rides no other check: ``plan``
 takes the newest ``vX.Y.Z`` commit first when no check of it left a record or a live start
 marker (a marker lives one day), also when a newer commit has a record, because a release pin is
@@ -63,6 +66,14 @@ START_PREFIX = "preview-start-"
 STARTED_HOLD = timedelta(minutes=30)
 #: A commit with no App CI run is ready after this time ([skip ci], or a CI that never ran).
 NO_CI_GRACE = timedelta(hours=1)
+#: The conclusions of a workflow run that do not make an App commit red.
+_GREEN = frozenset({"success", "neutral", "skipped"})
+#: The workflow that is the CI of each App. Another ``push`` workflow of the commit (a docs
+#: deploy) says nothing about the commit. A test holds that each Preview App has a row.
+APP_CI_WORKFLOWS = {
+    "finance_report/app": ".github/workflows/ci.yml",
+    "truealpha/app": ".github/workflows/ci-required.yml",
+}
 #: Seconds for each step of ``check``. Their sum and the job setup stay under the 25 minutes of
 #: job ``deploy``. Measured on 2026-12-09: a Preview deploy 187-327 s, a ``preview_gate`` run
 #: 1.9-3.4 min with its job setup.
@@ -195,6 +206,7 @@ def candidates(
     *,
     release_shas: Mapping[str, Collection[str]] | None = None,
     attempted: Callable[[str], bool] | None = None,
+    red: Callable[[str, str, str], bool] | None = None,
 ) -> list[Candidate]:
     """The newest unchecked commit (prioritizing unrecorded release tags) of each App.
 
@@ -207,28 +219,45 @@ def candidates(
     that was attempted is not taken again before a newer commit while its start marker lives
     (``retention-days`` of ``deploy.yml``, one day), so a check that writes no record holds the
     tip of its App for that day at most, and is tried once a day after it. Without
-    ``attempted``, ``recorded`` answers."""
+    ``attempted``, ``recorded`` answers.
+
+    ``red(service, repository, sha)`` is ``True`` when the App's own CI of the commit ended without
+    success. Such a commit is passed over with no record (a record is a Preview verdict, and
+    there is none), and the next one by the same order is taken, so a red commit never holds
+    the Preview of its App. It is asked only for a commit that would be picked."""
     found = []
     for service, (repository, rows) in commits.items():
         last = next(
             (i for i, row in enumerate(rows) if recorded(str(row["sha"]))), None
         )
-        pending = rows[:last] if last is not None else rows
+        pending = list(rows[:last] if last is not None else rows)
         tagged = (release_shas.get(service) if release_shas else None) or ()
-        picked_row = next((row for row in pending if str(row["sha"]) in tagged), None)
-        oldest = pending[-1] if pending else None
-        if picked_row is None and last is not None:
-            release = next(
-                (row for row in rows[last:] if str(row["sha"]) in tagged), None
+        passed_over: set[str] = set()
+        while True:
+            picked_row = next(
+                (row for row in pending if str(row["sha"]) in tagged), None
             )
-            if (
-                release is not None
-                and release is not rows[last]
-                and not (attempted or recorded)(str(release["sha"]))
-            ):
-                picked_row = oldest = release
-        if picked_row is None and pending:
-            picked_row = pending[0]
+            oldest = pending[-1] if pending else None
+            if picked_row is None and last is not None:
+                release = next(
+                    (row for row in rows[last:] if str(row["sha"]) in tagged), None
+                )
+                if (
+                    release is not None
+                    and release is not rows[last]
+                    and str(release["sha"]) not in passed_over
+                    and not (attempted or recorded)(str(release["sha"]))
+                ):
+                    picked_row = oldest = release
+            if picked_row is None and pending:
+                picked_row = pending[0]
+            if picked_row is None or red is None:
+                break
+            sha = str(picked_row["sha"])
+            if not red(service, repository, sha):
+                break
+            passed_over.add(sha)
+            pending = [row for row in pending if str(row["sha"]) != sha]
         if picked_row is not None and oldest is not None:
             found.append(
                 Candidate(
@@ -250,6 +279,38 @@ def started_at(repo: str, sha: str, token: str, opener: Opener) -> datetime | No
     )
     rows = data.get("artifacts") or []
     return _when(str(rows[0]["created_at"])) if rows else None
+
+
+def ci_red(workflow_runs: Mapping[str, Any], ci_workflow: str = "") -> str:
+    """The run of an App commit's CI that ended without success, or ``""``.
+
+    ``workflow_runs`` is the Actions listing of the commit's ``push`` runs: a scheduled audit
+    on the same commit is not its CI. ``ci_workflow`` is the path of the CI of the App. When
+    no run has that path (it was renamed), each push run is judged: not knowing the CI must
+    not read as green. A run that is still open has no conclusion and is not red;
+    ``ci_ready`` waits for it.
+    """
+    runs = workflow_runs.get("workflow_runs") or []
+    of_ci = [
+        run for run in runs if str(run.get("path", "")).split("@")[0] == ci_workflow
+    ]
+    for run in of_ci or runs:
+        if run.get("status") == "completed" and run.get("conclusion") not in _GREEN:
+            return f"{run.get('name')}: {run.get('conclusion')}"
+    return ""
+
+
+def tip_ci_red(
+    service: str, repository: str, sha: str, token: str, opener: Opener
+) -> str:
+    """Why the CI of one App commit is red, or ``""``."""
+    runs = get_json(
+        f"/repos/{repository}/actions/runs?head_sha={sha}&event=push&per_page=100",
+        token,
+        opener,
+        AGENT,
+    )
+    return ci_red(runs, APP_CI_WORKFLOWS.get(service, ""))
 
 
 def ci_ready(
@@ -369,9 +430,21 @@ def plan(
             or started_at(repo, sha, token, opener) is not None
         )
 
+    reds: list[str] = []
+
+    def _red(service: str, repository: str, sha: str) -> bool:
+        why = tip_ci_red(service, repository, sha, token, opener)
+        if why:
+            reds.append(f"{service} {sha[:7]} is not checked: App CI {why}")
+        return bool(why)
+
     reasons = []
     for candidate in candidates(
-        commits, _recorded, release_shas=release_shas, attempted=_attempted
+        commits,
+        _recorded,
+        release_shas=release_shas,
+        attempted=_attempted,
+        red=_red,
     ):
         start_rows = by_name.get(f"{START_PREFIX}{candidate.sha}")
         started = (
@@ -391,9 +464,10 @@ def plan(
             AGENT,
         )
         if ci_ready(runs, candidate.committed_at, now):
-            return candidate, f"{candidate.service} {candidate.sha[:7]}"
+            picked = f"{candidate.service} {candidate.sha[:7]}"
+            return candidate, "; ".join([picked, *reds])
         reasons.append(f"{candidate.service} {candidate.sha[:7]}: App CI runs")
-    return None, "; ".join(reasons) or "no new App main commit"
+    return None, "; ".join([*reasons, *reds]) or "no new App main commit"
 
 
 CAUSE_CHARS = 300
@@ -768,7 +842,14 @@ def audit_tips(
 
     findings: dict[str, str] = {}
     recorded: list[str] = []
-    for service, (_, rows) in sorted(commits.items()):
+    for service, (repository, rows) in sorted(commits.items()):
+        # A red tip gets no Preview record: without this line the older record would answer
+        # and a red main would go quiet.
+        tip = str(rows[0].get("sha") or "") if rows else ""
+        if tip and (why := tip_ci_red(service, repository, tip, token, opener)):
+            findings[f"preview-tip-ci:{service}"] = (
+                f"{service} {tip[:7]} gets no Preview: App CI {why}"
+            )
         for row in rows:
             sha = str(row.get("sha") or "")
             if not sha:
