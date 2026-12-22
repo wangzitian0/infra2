@@ -54,6 +54,7 @@ IGNORED_TOP_LEVEL_DIRS = {
 # references to INFRA2's workflows going stale.
 FOREIGN_APP_WORKFLOWS = {
     ".github/workflows/ci-required.yml",  # truealpha (source build)
+    ".github/workflows/ci.yml",  # finance_report (CI; preview_train.APP_CI_WORKFLOWS)
     ".github/workflows/deploy-release.yml",  # truealpha (staging deploy)
 }
 

@@ -252,9 +252,11 @@ def test_only_the_ci_workflow_of_the_app_makes_a_commit_red() -> None:
     assert train.ci_red(
         {"workflow_runs": [run(f"{ci}@refs/heads/main", "failure")]}, ci
     )
-    # The declared workflow is not there: each push run counts, never "green".
-    renamed = {"workflow_runs": [run(".github/workflows/new-ci.yml", "failure")]}
-    assert train.ci_red(renamed, ci) == "new-ci.yml: failure"
+    # The declared workflow is not among the runs (renamed): each push run counts, never
+    # "green".
+    assert train.ci_red({"workflow_runs": [run(docs, "failure")]}, ci) == (
+        "docs.yml: failure"
+    )
 
 
 def test_each_preview_app_declares_its_ci_workflow() -> None:
