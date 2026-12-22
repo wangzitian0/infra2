@@ -174,7 +174,45 @@ jobs:
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"
 
+      # wangzitian0/infra2#2613 slice S3. Nothing merged the sync pull request but a person or an
+      # agent session: 3 to 7 min at p50, but 4.4 h to 20.7 h for four of the last six
+      # (2026-12-18 and 2026-12-19). The merge gate decides and merges, with the criteria of every
+      # merge: exit 0 merges; exit 1 (a check or the quiet period is pending) is read again by the
+      # next tick; exit 2, 3 or 4 (an owner path, a review set, an unreadable fact) leaves the pull
+      # request open for a person. A merge with the bot token starts the workflows of a push to
+      # main; a merge with github.token starts none.
+      - name: Merge the sync pull request when the merge gate passes
+        # No checkout (a rejected token fails it) means no gate code to run.
+        if: ${{ !cancelled() && !inputs.dry_run && hashFiles('tools/pr_merge_gate.py') != '' }}
+        env:
+          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+        run: |
+          # The runner starts bash with -e: a rejected token must warn here, not end the step.
+          set +e
+          set -u -o pipefail
+          [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::INFRA2_RELEASE_BOT_TOKEN is not set; the sync pull request is not merged here"; exit 0; }
+          export GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"
+          # A pull request from a fork with the same branch name is not the bot's.
+          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" \
+            || { echo "::warning::the sync pull request could not be listed (bad token or API error)"; exit 0; }
+          [[ -n "$number" ]] || { echo "no open sync pull request"; exit 0; }
+          verdict="$(mktemp)"
+          rc=0
+          python -m tools.pr_merge_gate "$number" --policy either --merge --json > "$verdict" || rc=$?
+          cat "$verdict"
+          outcome="$(jq -r '.outcome // "none"' "$verdict" 2>/dev/null || echo none)"
+          echo "merge gate for sync pull request #$number: exit $rc, outcome $outcome"
+          # Only a plain wait (a check or the quiet period is pending) is silent: any other
+          # non-zero exit, including a crash or a merge that failed after a ready verdict, is shown.
+          if [[ "$rc" -ne 0 && "$outcome" != "wait" ]]; then
+            echo "::warning::the merge gate does not pass sync pull request #$number (exit $rc, outcome $outcome); it stays open for a person"
+          fi
+
       # Standing decisions D3: the tool cuts a Staging release tag only at a D3 trigger (#2188).
+      # It runs after the merge step above, so a sync pull request that the gate merged in this tick
+      # rides this tick's tag; before #2613 it waited one more tick (15 min nominal, measured
+      # 2026-12-21: merge 08:41:20Z, tag 08:56:37Z). `release_tag.py` reads the head of origin/main
+      # itself (`git ls-remote`), not the checkout, so the merge is seen.
       # The checkout pushes with the release bot token: a tag pushed with github.token starts no train.
       - name: Cut the Staging release tag at a D3 trigger
         env:
@@ -212,40 +250,6 @@ jobs:
             revert_args+=(--create-pr)
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m tools.revert_red_app "${revert_args[@]}"
-
-      # wangzitian0/infra2#2613 slice S3. Nothing merged the sync pull request but a person or an
-      # agent session: 3 to 7 min at p50, but 4.4 h to 20.7 h for four of the last six
-      # (2026-12-18 and 2026-12-19). The merge gate decides and merges, with the criteria of every
-      # merge: exit 0 merges; exit 1 (a check or the quiet period is pending) is read again by the
-      # next tick; exit 2, 3 or 4 (an owner path, a review set, an unreadable fact) leaves the pull
-      # request open for a person. A merge with the bot token starts the workflows of a push to
-      # main; a merge with github.token starts none.
-      - name: Merge the sync pull request when the merge gate passes
-        # No checkout (a rejected token fails it) means no gate code to run.
-        if: ${{ !cancelled() && !inputs.dry_run && hashFiles('tools/pr_merge_gate.py') != '' }}
-        env:
-          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
-        run: |
-          # The runner starts bash with -e: a rejected token must warn here, not end the step.
-          set +e
-          set -u -o pipefail
-          [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::INFRA2_RELEASE_BOT_TOKEN is not set; the sync pull request is not merged here"; exit 0; }
-          export GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"
-          # A pull request from a fork with the same branch name is not the bot's.
-          number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" \
-            || { echo "::warning::the sync pull request could not be listed (bad token or API error)"; exit 0; }
-          [[ -n "$number" ]] || { echo "no open sync pull request"; exit 0; }
-          verdict="$(mktemp)"
-          rc=0
-          python -m tools.pr_merge_gate "$number" --policy either --merge --json > "$verdict" || rc=$?
-          cat "$verdict"
-          outcome="$(jq -r '.outcome // "none"' "$verdict" 2>/dev/null || echo none)"
-          echo "merge gate for sync pull request #$number: exit $rc, outcome $outcome"
-          # Only a plain wait (a check or the quiet period is pending) is silent: any other
-          # non-zero exit, including a crash or a merge that failed after a ready verdict, is shown.
-          if [[ "$rc" -ne 0 && "$outcome" != "wait" ]]; then
-            echo "::warning::the merge gate does not pass sync pull request #$number (exit $rc, outcome $outcome); it stays open for a person"
-          fi
 
   operation:
     # alert-delivery-exempt: event-driven tag/prod deploy failure alert (not a scheduled check); review=2027-05-01

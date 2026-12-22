@@ -760,3 +760,21 @@ def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> No
     # No checkout (a rejected token) skips the step; the file it names must exist.
     assert "hashFiles('tools/pr_merge_gate.py')" in steps[0]["if"]
     assert (ROOT / "tools" / "pr_merge_gate.py").is_file()
+
+
+def test_sync_inputs_cuts_the_tag_after_the_merge_step_in_the_same_tick() -> None:
+    """#2613: a sync pull request that the gate merges in a tick rides that tick's Staging tag
+    (2026-12-21: merge 08:41:20Z, tag 08:56:37Z, one tick later). `release_tag.py` reads
+    `origin/main` by `git ls-remote`, not the checkout, so it sees the merge. The order is
+    sync, merge, tag, revert; the tag step stays gated by the production queue."""
+    job = _load()["jobs"]["sync-inputs"]
+    names = [s.get("name", "") for s in job["steps"]]
+    sync = names.index("Sync App releases and SDK pins")
+    merge = names.index("Merge the sync pull request when the merge gate passes")
+    tag = names.index("Cut the Staging release tag at a D3 trigger")
+    revert = names.index("Revert a red App release to its last Staging-green release")
+    assert sync < merge < tag < revert
+    assert "--skip-if-prod-active" in job["steps"][tag]["run"]
+    assert "ls-remote" in (ROOT / "common/deploy/release_tag.py").read_text(
+        encoding="utf-8"
+    )
