@@ -213,9 +213,22 @@ def run_cell(
                 f"{unknown} are not checks of cell {cid} of {manifest.service}"
             )
         active = [c for c in active if c.id in only]
+    # ``report_only`` as in ``infra2_sdk.delivery run``: only in a cell that blocks, and an
+    # expired one blocks again. Such a check does not fail the cell, also not by a variable
+    # that it lacks.
+    report_ids = {
+        r.id
+        for r in active
+        if p.enforcement == "blocks"
+        and r.report_only is not None
+        and r.report_only.is_active()
+    }
     req_env = tuple(
         dict.fromkeys(
-            [*manifest.required_env, *(e for r in active for e in r.required_env)]
+            [
+                *manifest.required_env,
+                *(e for r in active if r.id not in report_ids for e in r.required_env),
+            ]
         )
     )
     opt_env = tuple(
@@ -224,6 +237,7 @@ def run_cell(
             for e in [
                 *manifest.optional_env,
                 *(e for r in active for e in r.optional_env),
+                *(e for r in active if r.id in report_ids for e in r.required_env),
             ]
             if e not in req_env
         )
@@ -299,7 +313,16 @@ def run_cell(
             policy_version=POLICY_VERSION,
         )
         return _finish_hook_run(res, checks_file, result_path)
+    # A check that lacks a variable does not run: it must not pass without its input.
+    not_run = {
+        r.id: f"not run: missing required hook env: {', '.join(lacking)}"
+        for r in active
+        if r.id in report_ids
+        and (lacking := [e for e in r.required_env if not clean_env.get(e, "").strip()])
+    }
     return _execute_cell_steps(
+        report_ids=report_ids,
+        not_run=not_run,
         service=manifest.service,
         slot=slot,
         cid=cid,

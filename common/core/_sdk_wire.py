@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -719,6 +719,19 @@ def _finish_hook_run(
     return res
 
 
+#: The ``severity`` of the verdict of a report-only check. It does not fail the cell, so
+#: its ``ok`` is True; ``detail`` says what it found.
+REPORT_ONLY_SEVERITY = "report_only"
+
+
+def _report_only_verdict(check_id: str, finding: str, seconds: float) -> CheckVerdict:
+    text = f"report only, failed (does not block): {finding}"
+    print(f"::warning::{check_id}: {text}", file=sys.stderr, flush=True)
+    return CheckVerdict(
+        check_id, True, text[:300], REPORT_ONLY_SEVERITY, seconds=seconds
+    )
+
+
 def _execute_cell_steps(
     *,
     service: str,
@@ -742,6 +755,8 @@ def _execute_cell_steps(
     stall_timeout_seconds: float,
     policy_version: int,
     start: float,
+    report_ids: Collection[str] = (),
+    not_run: Mapping[str, str] = MappingProxyType({}),
 ) -> HookRunResult:
     done: list[CheckVerdict] = []
     boot_s = 0.0
@@ -771,6 +786,10 @@ def _execute_cell_steps(
             policy_version=policy_version,
         )
         return _finish_hook_run(res, checks_file, result_path)
+
+    if report_ids and all(r.id in report_ids for r in active):
+        msg = f"every check of {cid} is report_only: none blocks"
+        return done_res("fail", 1, "run", msg)
 
     venv_dir = (cwd or Path()) / hook_venv_dir if sdk_requirement else None
     steps, stamp, clean_env = (
@@ -812,29 +831,43 @@ def _execute_cell_steps(
         ):
             (venv_dir / HOOK_VENV_STAMP).write_text(stamp, encoding="utf-8")
     end, first_fail = time.monotonic() + budget, None
-    for r in active:
+    # The report-only checks run last: they take no time from a check that blocks.
+    for r in sorted(active, key=lambda row: row.id in report_ids):
+        reports = r.id in report_ids
+        if r.id in not_run:
+            done.append(_report_only_verdict(r.id, not_run[r.id], 0.0))
+            continue
         rem = max(end - time.monotonic(), 0.001)
         t_lbl = (
             f"after {r.timeout_seconds}s (check timeout {r.timeout_seconds}s)"
             if r.timeout_seconds < budget and r.timeout_seconds <= rem
             else f"after {budget}s (cell budget {budget}s)"
         )
-        ok, code, fstep, tail, dur, msg = _run_hook_step(
-            r.argv,
-            "run",
-            r.id,
-            min(r.timeout_seconds, rem),
-            stall_timeout_seconds,
-            clean_env,
-            cwd,
-            runner,
-            hook_process_fn,
-            slot,
-            done,
-            checks_file,
-            t_lbl,
-        )
-        if not ok:
+        began = time.monotonic()
+        try:
+            ok, code, fstep, tail, dur, msg = _run_hook_step(
+                r.argv,
+                "run",
+                r.id,
+                min(r.timeout_seconds, rem),
+                stall_timeout_seconds,
+                clean_env,
+                cwd,
+                runner,
+                hook_process_fn,
+                slot,
+                done,
+                checks_file,
+                t_lbl,
+            )
+        except Exception:
+            # ``_run_hook_step`` recorded the red verdict before it raised.
+            if not reports:
+                raise
+            ok, dur = False, time.monotonic() - began
+        if not ok and reports:
+            done[-1] = _report_only_verdict(r.id, done[-1].detail, dur)
+        elif not ok:
             if first_fail is None:
                 first_fail = (code, fstep, msg, tail)
             if stop_on_fail or (fstep == "timeout" and end - time.monotonic() <= 0):
