@@ -393,30 +393,22 @@ def test_report_only_has_no_effect_on_a_cell_that_reports(tmp_path: Path) -> Non
     assert res.checks[0].ok is False
 
 
-def test_report_only_is_honoured_on_staging(tmp_path: Path) -> None:
-    res = _run_rows(
-        tmp_path,
-        _row("wiring", _PASS, cells=["staging.post"]),
-        _row("model", _FAIL, report_only=_REPORT, cells=["staging.post"]),
-        slot="staging_gate",
-    )
-
-    assert res.status == "pass"
-    assert (res.checks[1].ok, res.checks[1].severity) == (True, "report_only")
-
-
 @pytest.mark.parametrize(
     ("slot", "environment"),
     [
         ("prod_gate", "production"),
         ("prod_gate", "staging"),
+        # The production promotion guard reads the Staging record: ``ok`` there is a pass.
+        ("staging_gate", "staging"),
+        ("staging_gate", "preview"),
         # A dispatch with ``promote_prod`` runs every slot as production.
         ("staging_gate", "production"),
         ("preview_gate", "production"),
+        ("preview_gate", "staging"),
     ],
 )
 @pytest.mark.parametrize("lacks_variable", [False, True], ids=["exit-code", "variable"])
-def test_report_only_never_passes_a_production_failure(
+def test_report_only_is_honoured_nowhere_but_preview(
     tmp_path: Path, slot: str, environment: str, lacks_variable: bool
 ) -> None:
     cell = {"prod_gate": "prod.post", "staging_gate": "staging.post"}.get(

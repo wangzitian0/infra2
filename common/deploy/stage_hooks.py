@@ -72,9 +72,6 @@ def _plan(st: str) -> StageHookPlan:
     )
 
 
-#: The stages, and the environments of a run, in which a ``report_only`` check reports only.
-_REPORT_ONLY_STAGES = frozenset({"preview", "staging"})
-
 STAGE_HOOK_PLANS: Mapping[str, StageHookPlan] = MappingProxyType(
     {st: _plan(st) for st in ("preview", "staging", "prod", "schedule")}
 )
@@ -217,13 +214,13 @@ def run_cell(
             )
         active = [c for c in active if c.id in only]
     # An active ``report_only`` check does not fail the cell, also not by a variable that it
-    # lacks. Only Preview and Staging honour it: both the cell and the run must be one of
-    # them, so no production run records a failure as ``ok`` (a dispatch with
-    # ``promote_prod`` runs every slot as ``production``).
+    # lacks. Only Preview honours it: both the cell and the run must be Preview. A Staging
+    # record feeds the production promotion guard, which reads ``ok`` as a pass, and a
+    # dispatch with ``promote_prod`` runs every slot as ``production``.
     honours_report_only = (
         p.enforcement == "blocks"
-        and p.stage in _REPORT_ONLY_STAGES
-        and environment.strip().lower() in _REPORT_ONLY_STAGES
+        and p.stage == "preview"
+        and environment.strip().lower() == "preview"
     )
     report_ids = {
         r.id
