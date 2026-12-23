@@ -72,6 +72,9 @@ def _plan(st: str) -> StageHookPlan:
     )
 
 
+#: The stages, and the environments of a run, in which a ``report_only`` check reports only.
+_REPORT_ONLY_STAGES = frozenset({"preview", "staging"})
+
 STAGE_HOOK_PLANS: Mapping[str, StageHookPlan] = MappingProxyType(
     {st: _plan(st) for st in ("preview", "staging", "prod", "schedule")}
 )
@@ -213,13 +216,19 @@ def run_cell(
                 f"{unknown} are not checks of cell {cid} of {manifest.service}"
             )
         active = [c for c in active if c.id in only]
-    # ``report_only`` as in ``infra2_sdk.delivery run``: only in a cell that blocks, and an
-    # expired one blocks again. Such a check does not fail the cell, also not by a variable
-    # that it lacks.
+    # An active ``report_only`` check does not fail the cell, also not by a variable that it
+    # lacks. Only Preview and Staging honour it: both the cell and the run must be one of
+    # them, so no production run records a failure as ``ok`` (a dispatch with
+    # ``promote_prod`` runs every slot as ``production``).
+    honours_report_only = (
+        p.enforcement == "blocks"
+        and p.stage in _REPORT_ONLY_STAGES
+        and environment.strip().lower() in _REPORT_ONLY_STAGES
+    )
     report_ids = {
         r.id
         for r in active
-        if p.enforcement == "blocks"
+        if honours_report_only
         and r.report_only is not None
         and r.report_only.is_active()
     }

@@ -272,7 +272,12 @@ def _row(check_id: str, script: str, **extra: object) -> dict[str, object]:
     }
 
 
-def _run_rows(tmp_path: Path, *rows: dict[str, object], slot: str = "preview_gate"):
+def _run_rows(
+    tmp_path: Path,
+    *rows: dict[str, object],
+    slot: str = "preview_gate",
+    environment: str = "",
+):
     manifest = parse_hooks_manifest(
         {"schema_version": 3, "service": "todo_v4_16/app", "checks": list(rows)}
     )
@@ -280,7 +285,7 @@ def _run_rows(tmp_path: Path, *rows: dict[str, object], slot: str = "preview_gat
         manifest,
         slot,
         app_url="https://todo-preview.zitian.party",
-        environment="preview" if slot == "preview_gate" else "staging",
+        environment=environment or ("preview" if slot == "preview_gate" else "staging"),
         version_ref="v3.2.100",
         cwd=tmp_path,
     )
@@ -386,3 +391,49 @@ def test_report_only_has_no_effect_on_a_cell_that_reports(tmp_path: Path) -> Non
 
     assert res.status == "fail"
     assert res.checks[0].ok is False
+
+
+def test_report_only_is_honoured_on_staging(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS, cells=["staging.post"]),
+        _row("model", _FAIL, report_only=_REPORT, cells=["staging.post"]),
+        slot="staging_gate",
+    )
+
+    assert res.status == "pass"
+    assert (res.checks[1].ok, res.checks[1].severity) == (True, "report_only")
+
+
+@pytest.mark.parametrize(
+    ("slot", "environment"),
+    [
+        ("prod_gate", "production"),
+        ("prod_gate", "staging"),
+        # A dispatch with ``promote_prod`` runs every slot as production.
+        ("staging_gate", "production"),
+        ("preview_gate", "production"),
+    ],
+)
+@pytest.mark.parametrize("lacks_variable", [False, True], ids=["exit-code", "variable"])
+def test_report_only_never_passes_a_production_failure(
+    tmp_path: Path, slot: str, environment: str, lacks_variable: bool
+) -> None:
+    cell = {"prod_gate": "prod.post", "staging_gate": "staging.post"}.get(
+        slot, "preview.post"
+    )
+    extra: dict[str, object] = {"report_only": _REPORT, "cells": [cell]}
+    if lacks_variable:
+        extra["required_env"] = ["TODO_REPORT_ONLY_INPUT"]
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS, cells=[cell]),
+        _row("model", _FAIL, **extra),
+        slot=slot,
+        environment=environment,
+    )
+
+    assert res.status == "fail"
+    assert not [c for c in res.checks if c.severity == "report_only"]
+    assert not [c for c in res.checks if c.name == "model" and c.ok]
+    assert [c.ok for c in res.checks][-1] is False
