@@ -861,12 +861,13 @@ def test_the_ledger_workflow_is_dispatched_and_runs_on_main_only() -> None:
     assert job["if"] == "${{ github.ref == 'refs/heads/main' }}"
     assert "permissions" not in job and "environment" not in job and "needs" not in job
 
-    checkout, setup, wait, harvest = job["steps"]
-    # The default branch and the bot token.
+    _, mint, checkout, setup, wait, harvest = job["steps"]
+    # The default branch and the App token, minted by the step before.
+    assert mint["id"] == "bot"
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {
         "filter": "blob:none",
-        "token": "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}",
+        "token": "${{ steps.bot.outputs.token }}",
     }
     # The harvest imports the standard library only: no action that installs dependencies.
     assert setup["uses"].startswith("actions/setup-python@")

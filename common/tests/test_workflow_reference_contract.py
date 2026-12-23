@@ -21,6 +21,7 @@ ACTION_VERSION_RE = re.compile(r"v(\d+)(?:\.\d+\.\d+)?")
 # deliberate; every workflow is scanned so newly added files cannot bypass it.
 MINIMUM_OFFICIAL_ACTION_MAJORS = {
     "actions/checkout": 7,
+    "actions/create-github-app-token": 3,
     "actions/deploy-pages": 5,
     "actions/download-artifact": 8,
     "actions/setup-go": 6,

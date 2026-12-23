@@ -1,0 +1,148 @@
+name: Release bot self-check
+
+# Manual. Reports what the installation tokens of the release bot GitHub App can do, one row for
+# each capability in the job summary. It mints the two narrowed tokens that the real steps use:
+# the one of `sync-inputs` and the one of the production marker. It deploys nothing and changes
+# no production state: its only writes are tags under `bot-selfcheck/`, which it deletes again
+# and which do not match the release tag trigger `v*.*.*` of reconcile-iac-inputs.yml. This
+# repository and the App repositories are public, so a passing read does not show a grant: the
+# mint steps do, because a mint fails when the App lacks a permission that it asks for.
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selfcheck:
+    name: selfcheck (release bot token)
+    # A dispatch from another ref would run that ref's code with the App private key.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require the release bot App configuration
+        env:
+          PRIVATE_KEY_SET: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY != '' }}
+        run: |
+          [[ "$PRIVATE_KEY_SET" == "true" ]] || { echo "::error::Actions secret INFRA2_RELEASE_BOT_PRIVATE_KEY is not set (release bot GitHub App)"; exit 1; }
+
+      - name: Mint the release bot token
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-actions: read
+          permission-checks: read
+          permission-statuses: read
+          permission-issues: read
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ steps.bot.outputs.token }}
+
+      - name: Set up the train
+        uses: ./.github/actions/train-setup
+
+      - name: Mint the release bot token of the production marker
+        id: marker
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Report the capabilities of the token
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          MARKER_TOKEN: ${{ steps.marker.outputs.token }}
+        run: |
+          set +e
+          set -u -o pipefail
+          row() { printf '| %s | %s |\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"; }
+          printf '| capability | result |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          # An empty token would let a later check run as another identity.
+          failed=0
+          for mint in "sync:$GH_TOKEN" "marker:$MARKER_TOKEN"; do
+            if [[ -n "${mint#*:}" ]]; then
+              row "mint the ${mint%%:*} token" PASS
+            else
+              row "mint the ${mint%%:*} token" FAIL
+              failed=1
+            fi
+          done
+          [[ "$failed" -eq 0 ]] || exit 1
+          check() {
+            local name="$1"
+            shift
+            if "$@"; then row "$name" PASS; else row "$name" FAIL; failed=1; fi
+          }
+          repo="repos/$GITHUB_REPOSITORY"
+
+          # The merge gate's own read of the `production` environment and its branch policies.
+          production_lock() {
+            python - <<'PY'
+          import os, sys
+          from common.gate.production_lock import lock_failures, read_lock_facts
+
+          failures = lock_failures(read_lock_facts(os.environ["GITHUB_REPOSITORY"]))
+          print("; ".join(failures) or "production lock verified")
+          sys.exit(1 if failures else 0)
+          PY
+          }
+
+          # The production marker fallback: a ref at a commit whose workflow files differ from
+          # main. `$1` creates the tag and the marker token deletes it. Exit 1: not created.
+          # Exit 2: created and not deleted.
+          tag_round_trip() {
+            local changed old tag differ
+            changed="$(git log -1 --format=%H origin/main -- .github/workflows)" || return 1
+            old="$(git rev-parse "${changed}^")" || return 1
+            git diff --quiet "$old" origin/main -- .github/workflows
+            differ=$?
+            [[ "$differ" -eq 1 ]] || { echo "::error::no older commit with other workflow files (git diff exit $differ)"; return 1; }
+            tag="bot-selfcheck/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$2"
+            GH_TOKEN="$1" gh api --method POST "$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$old" --jq .ref || return 1
+            GH_TOKEN="$MARKER_TOKEN" gh api --method DELETE "$repo/git/refs/tags/$tag" || { echo "::error::the tag $tag was not deleted; delete it by hand"; return 2; }
+          }
+
+          pull_requests() {
+            local number
+            number="$(gh pr list --state all --limit 1 --json number --jq '.[0].number')" || return 1
+            gh pr view "$number" --json author,commits,reviews,statusCheckRollup --jq .author.login
+          }
+
+          app_repositories() {
+            local app
+            for app in finance_report truealpha infra2-sdk; do
+              git ls-remote --exit-code "https://github.com/wangzitian0/$app" refs/heads/main || return 1
+              gh api "repos/wangzitian0/$app/commits/main/check-runs?per_page=1" --jq .total_count || return 1
+            done
+          }
+
+          check "read the repository" gh api "$repo" --jq .full_name
+          check "read the production environment and its deployment branch policies" production_lock
+          check "create and delete a tag as the production marker does" tag_round_trip "$MARKER_TOKEN" marker
+          # A finding, not a check: whether the marker needs `workflows: write` at all.
+          tag_round_trip "$GH_TOKEN" no-workflows
+          case $? in
+            0) row "the same without the workflows permission" "accepted: not needed" ;;
+            1) row "the same without the workflows permission" "refused: see the log" ;;
+            *) row "the same without the workflows permission" FAIL; failed=1 ;;
+          esac
+          check "list pull requests and read one with its checks" pull_requests
+          check "read check runs" gh api "$repo/commits/$GITHUB_SHA/check-runs?per_page=1" --jq .total_count
+          check "read commit statuses" gh api "$repo/commits/$GITHUB_SHA/status" --jq .state
+          check "read workflow runs" gh api "$repo/actions/runs?per_page=1" --jq .total_count
+          check "read issues" gh api "$repo/issues?per_page=1" --jq length
+          check "read the App repositories" app_repositories
+          exit "$failed"

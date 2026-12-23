@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from common.gate.evaluator import _opened_by_bot
 from common.gate.inventory import _required_check_workflows
 from common.gate.types import _normalized_path
 from common.gate import pr_merge_gate as gate
@@ -278,6 +279,27 @@ def test_either_takes_the_review_early_and_keeps_the_clock_as_the_bound():
     assert gate.evaluate(
         unreviewed, now=NOW + 60, policy="either"
     ).ready  # the clock bound
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ("harness/repos.yaml",),  # the release sync pull request
+        ("common/gate/evaluator.py",),  # a file that waits in the settling window
+    ],
+)
+def test_either_merges_an_app_authored_pr_without_review_after_the_quiet_period(files):
+    """The release bot is a GitHub App, so its sync pull request is bot-authored (#1075).
+    Under `either` it must not need a review or a verification comment to merge."""
+    facts = _facts(
+        files=files,
+        proven_tighter=files,
+        author=("Bot", "infra-flash"),
+        last_push_at=NOW - 13 * 60,
+    )
+    assert _opened_by_bot(facts)
+    verdict = gate.evaluate(facts, now=NOW, policy="either")
+    assert verdict.ready and verdict.exit_code == 0, verdict.reasons
 
 
 def test_a_review_without_a_submission_time_is_not_a_submitted_review():
