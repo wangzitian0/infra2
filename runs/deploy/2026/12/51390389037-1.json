@@ -1,0 +1,91 @@
+{
+ "conclusion": "success",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-23T17:10:46Z",
+ "head_branch": "main",
+ "head_sha": "84cb979da1c13c57f634455672a8b43fb4f5db67",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "deploy_v2 preview",
+   "queue_seconds": 2.0,
+   "seconds": 129.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "update iac_runner bootstrap",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 4.0
+  }
+ ],
+ "queue_seconds": 4.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "image b575d5e",
+      "failure_domain": "",
+      "name": "deploy",
+      "ok": true,
+      "seconds": 82.8,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "pass at https://report-branch-main.zitian.party",
+      "failure_domain": "",
+      "name": "preview_gate",
+      "ok": true,
+      "seconds": 6.2,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "ok",
+      "failure_domain": "",
+      "name": "teardown",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "preview.runtime",
+    "event": "dispatch",
+    "finished_at": "2026-12-23T17:10:37Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51390389037",
+    "schema": 1,
+    "started_at": "2026-12-23T17:08:57Z",
+    "subject": "sha:b575d5ee2d163f21568a1a57ce397cf8878c2bb7",
+    "uncovered": [],
+    "units": [
+     "app:finance_report@b575d5ee2d163f21568a1a57ce397cf8878c2bb7",
+     "sdk:4.18.2"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-23T17:08:27Z",
+ "run_id": 51390389037,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51390389037/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-23T17:08:27Z",
+ "title": "Preview check finance_report/app b575d5ee2d163f21568a1a57ce397cf8878c2bb7",
+ "workflow": "deploy.yml"
+}
