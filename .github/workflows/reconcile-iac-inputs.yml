@@ -149,19 +149,41 @@ jobs:
       actions: read
       pull-requests: write
     steps:
+      # The release bot is a GitHub App. Each token covers this repository only and asks only for
+      # the permissions named at its mint; without them it would get all the App's permissions.
+      # An installation token lives 60 minutes; this job ends within 15.
+      - name: Require the release bot App configuration
+        env:
+          PRIVATE_KEY_SET: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY != '' }}
+        run: |
+          [[ "$PRIVATE_KEY_SET" == "true" ]] || { echo "::error::Actions secret INFRA2_RELEASE_BOT_PRIVATE_KEY is not set (release bot GitHub App)"; exit 1; }
+
+      - name: Mint the release bot token
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-actions: read
+          permission-checks: read
+          permission-statuses: read
+          permission-issues: read
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
-          token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN || github.token }}
+          token: ${{ steps.bot.outputs.token }}
 
       - name: Set up the train
         uses: ./.github/actions/train-setup
 
       - name: Sync App releases and SDK pins
         env:
-          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          SYNC_PR_TOKEN: ${{ steps.bot.outputs.token }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
@@ -169,7 +191,7 @@ jobs:
           if [[ "$INPUT_DRY_RUN" == "true" ]]; then
             sync_args+=(--dry-run)
           else
-            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to create sync PRs"; exit 1; }
+            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::a release bot App token is required to create sync PRs (secret INFRA2_RELEASE_BOT_PRIVATE_KEY)"; exit 1; }
             sync_args+=(--create-pr)
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m common.deploy.pin_sync_bot "${sync_args[@]}"
@@ -185,12 +207,12 @@ jobs:
         # No checkout (a rejected token fails it) means no gate code to run.
         if: ${{ !cancelled() && !inputs.dry_run && hashFiles('tools/pr_merge_gate.py') != '' }}
         env:
-          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          SYNC_PR_TOKEN: ${{ steps.bot.outputs.token }}
         run: |
           # The runner starts bash with -e: a rejected token must warn here, not end the step.
           set +e
           set -u -o pipefail
-          [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::INFRA2_RELEASE_BOT_TOKEN is not set; the sync pull request is not merged here"; exit 0; }
+          [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::warning::no release bot App token (secret INFRA2_RELEASE_BOT_PRIVATE_KEY); the sync pull request is not merged here"; exit 0; }
           export GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"
           # A pull request from a fork with the same branch name is not the bot's.
           number="$(gh pr list --head chore/sync-app-releases --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" \
@@ -217,13 +239,13 @@ jobs:
       - name: Cut the Staging release tag at a D3 trigger
         env:
           GH_TOKEN: ${{ github.token }}
-          BOT_TOKEN_SET: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN != '' }}
+          BOT_TOKEN_SET: ${{ steps.bot.outputs.token != '' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
           tag_args=()
           if [[ "$INPUT_DRY_RUN" != "true" ]]; then
-            [[ "$BOT_TOKEN_SET" == "true" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to push a release tag"; exit 1; }
+            [[ "$BOT_TOKEN_SET" == "true" ]] || { echo "::error::a release bot App token is required to push a release tag (secret INFRA2_RELEASE_BOT_PRIVATE_KEY)"; exit 1; }
             tag_args+=(--push)
           fi
           git config user.name "github-actions[bot]"
@@ -240,13 +262,13 @@ jobs:
       - name: Revert a red App release to its last Staging-green release
         if: ${{ !inputs.promote_prod }}
         env:
-          SYNC_PR_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          SYNC_PR_TOKEN: ${{ steps.bot.outputs.token }}
           INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
           revert_args=()
           if [[ "$INPUT_DRY_RUN" != "true" ]]; then
-            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::INFRA2_RELEASE_BOT_TOKEN is required to create revert PRs"; exit 1; }
+            [[ -n "$SYNC_PR_TOKEN" ]] || { echo "::error::a release bot App token is required to create revert PRs (secret INFRA2_RELEASE_BOT_PRIVATE_KEY)"; exit 1; }
             revert_args+=(--create-pr)
           fi
           GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN" python -m tools.revert_red_app "${revert_args[@]}"
@@ -335,21 +357,37 @@ jobs:
           key-name: infra2_schema_gate
           private-key: ${{ env.INFRA2_WATCHDOG_SSH_PRIVATE_KEY }}
 
+      - name: Require the release bot App configuration
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot }}
+        env:
+          PRIVATE_KEY_SET: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY != '' }}
+        run: |
+          [[ "$PRIVATE_KEY_SET" == "true" ]] || { echo "::error::Actions secret INFRA2_RELEASE_BOT_PRIVATE_KEY is not set (release bot GitHub App)"; exit 1; }
+
+      - name: Mint the release bot token for the push check
+        id: bot-push-check
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Verify production marker push permission
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot }}
         env:
           REF_NAME: ${{ github.ref_name }}
           INPUT_AFTER: ${{ inputs.after || '' }}
-          INFRA2_RELEASE_BOT_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          INFRA2_RELEASE_BOT_APP_TOKEN: ${{ steps.bot-push-check.outputs.token }}
         run: |
           set -euo pipefail
           after="${INPUT_AFTER:-$REF_NAME}"
-          if [[ -z "${INFRA2_RELEASE_BOT_TOKEN:-}" ]]; then
-            echo "::error::INFRA2_RELEASE_BOT_TOKEN is required for production promotion."
+          if [[ -z "${INFRA2_RELEASE_BOT_APP_TOKEN:-}" ]]; then
+            echo "::error::a release bot App token is required for production promotion (secret INFRA2_RELEASE_BOT_PRIVATE_KEY)."
             exit 1
           fi
           deploy_sha="$(git rev-parse "${after}^{commit}")"
-          auth_b64="$(printf 'x-access-token:%s' "$INFRA2_RELEASE_BOT_TOKEN" | base64 -w0)"
+          auth_b64="$(printf 'x-access-token:%s' "$INFRA2_RELEASE_BOT_APP_TOKEN" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=" \
             -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
             push --dry-run origin "${deploy_sha}:refs/tags/production/${after}"
@@ -518,11 +556,21 @@ jobs:
             uv run --locked --no-sync python -m invoke fr-observability.shared.apply-dashboard
           fi
 
+      - name: Mint the release bot token for the production marker
+        id: bot-marker
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot && (steps.signoz.outcome == 'success' || steps.signoz.outcome == 'failure') }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Record production marker and stage records
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.promote_prod && !inputs.dry_run && !inputs.sync_app_releases && !inputs.run_hook_slot && (steps.signoz.outcome == 'success' || steps.signoz.outcome == 'failure') }}
         env:
           SIGNOZ_OUTCOME: ${{ steps.signoz.outcome }}
-          INFRA2_RELEASE_BOT_TOKEN: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          INFRA2_RELEASE_BOT_APP_TOKEN: ${{ steps.bot-marker.outputs.token }}
         run: |
           set -euo pipefail
           marker_args=(--record-production-marker --after "$RECONCILE_AFTER" --promote-prod --domain "$INTERNAL_DOMAIN")

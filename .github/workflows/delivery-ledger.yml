@@ -20,7 +20,7 @@ run-name: Delivery ledger (${{ inputs.run_id || 'manual' }})
 #
 # The job runs the code of `main` only, so a dispatch from another ref never pushes with the bot
 # token. It has no `needs`, no environment and no deploy step; its one push, with the release bot
-# token of the checkout, is to the branch `delivery-ledger`. The run id is read from the
+# App token of the checkout, is to the branch `delivery-ledger`. The run id is read from the
 # environment only, never put into a script.
 
 "on":
@@ -50,6 +50,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Require the release bot App configuration
+        env:
+          PRIVATE_KEY_SET: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY != '' }}
+        run: |
+          [[ "$PRIVATE_KEY_SET" == "true" ]] || { echo "::error::Actions secret INFRA2_RELEASE_BOT_PRIVATE_KEY is not set (release bot GitHub App)"; exit 1; }
+
+      - name: Mint the release bot token
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.INFRA2_RELEASE_BOT_CLIENT_ID || 'Iv23lipvDVD1TF5ZypmE' }}
+          private-key: ${{ secrets.INFRA2_RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -57,7 +71,7 @@ jobs:
           # reads the blobs that it needs. A full fetch would grow with the ledger.
           filter: blob:none
           # The push of the ledger branch uses the credentials of the checkout.
-          token: ${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}
+          token: ${{ steps.bot.outputs.token }}
 
       # The harvest imports the standard library only: no dependency install, no SDK wheel.
       - name: Set up Python

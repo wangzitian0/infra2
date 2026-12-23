@@ -835,11 +835,11 @@ def record_production_marker(
         detail = pushed.stderr.strip()
         # Measured in #1511: the Actions token cannot create a ref at a commit whose
         # workflow files differ from main via git push; fall back to Git Data API
-        # using INFRA2_RELEASE_BOT_TOKEN when present (#2294).
+        # using the release bot App token when present (#2294).
         if "refusing to allow a GitHub App" in pushed.stderr:
             print(f"::warning::cannot push production marker {marker}: {detail}")
             token = (
-                os.environ.get("INFRA2_RELEASE_BOT_TOKEN")
+                os.environ.get("INFRA2_RELEASE_BOT_APP_TOKEN")
                 or os.environ.get("GITHUB_TOKEN")
                 or os.environ.get("GH_TOKEN")
                 or ""

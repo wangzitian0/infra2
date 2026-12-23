@@ -756,7 +756,7 @@ def test_the_sync_job_runs_the_revert_after_the_tag_step_with_the_bot_token() ->
         "Cut the Staging release tag at a D3 trigger"
     )
     assert step["if"] == "${{ !inputs.promote_prod }}"
-    assert step["env"]["SYNC_PR_TOKEN"] == "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+    assert step["env"]["SYNC_PR_TOKEN"] == "${{ steps.bot.outputs.token }}"
     assert 'GITHUB_TOKEN="$SYNC_PR_TOKEN" GH_TOKEN="$SYNC_PR_TOKEN"' in step["run"]
     assert "python -m tools.revert_red_app" in step["run"]
 
