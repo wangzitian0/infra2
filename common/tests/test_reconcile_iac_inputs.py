@@ -2800,8 +2800,8 @@ def _run_promotion_main(monkeypatch, capsys, record, returncode=0, extra_args=()
 def test_production_marker_api_fallback_prefers_release_bot_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2294: API fallback prefers INFRA2_RELEASE_BOT_TOKEN over GITHUB_TOKEN."""
-    monkeypatch.setenv("INFRA2_RELEASE_BOT_TOKEN", "bot_pat_token")
+    """#2294: API fallback prefers the release bot App token over GITHUB_TOKEN."""
+    monkeypatch.setenv("INFRA2_RELEASE_BOT_APP_TOKEN", "bot_app_token")
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_app_token")
     monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra2")
     auth_headers: list[str] = []
@@ -2823,7 +2823,7 @@ def test_production_marker_api_fallback_prefers_release_bot_token(
         "v1.2.3", ROOT, runner=_marker_runner(1, APP_REJECTION), opener=opener
     )
     assert marker == "production/v1.2.3"
-    assert auth_headers == ["Bearer bot_pat_token", "Bearer bot_pat_token"]
+    assert auth_headers == ["Bearer bot_app_token", "Bearer bot_app_token"]
 
 
 def test_main_fails_closed_when_github_rejects_marker_push(monkeypatch, capsys) -> None:
@@ -9383,7 +9383,7 @@ def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs
     None
 ):
     """#2464: Operation job verifies release tag push permission before Operation phase cleanly
-    (without exposing INFRA2_RELEASE_BOT_TOKEN to Operation phase), deploy.py triggers SigNoz,
+    (without exposing the release bot App token to Operation phase), deploy.py triggers SigNoz,
     and apply-alerts prunes."""
     workflow_text = WORKFLOW.read_text(encoding="utf-8")
     op_steps = yaml.safe_load(workflow_text)["jobs"]["operation"]["steps"]
@@ -9392,14 +9392,14 @@ def test_reconcile_workflow_has_early_prod_push_dry_run_and_prune_and_deploy_obs
     op_idx = step_names.index("Operation phase")
     assert verify_idx < op_idx
     verify_step = op_steps[verify_idx]
-    assert "INFRA2_RELEASE_BOT_TOKEN" in verify_step["env"]
+    assert "INFRA2_RELEASE_BOT_APP_TOKEN" in verify_step["env"]
     assert "push --dry-run origin" in verify_step["run"]
     reset_idx = verify_step["run"].index('-c "http.https://github.com/.extraheader="')
     auth_idx = verify_step["run"].index(
         '-c "http.https://github.com/.extraheader=AUTHORIZATION: basic'
     )
     assert reset_idx < auth_idx
-    assert "INFRA2_RELEASE_BOT_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
+    assert "INFRA2_RELEASE_BOT_APP_TOKEN" not in yaml.safe_dump(op_steps[op_idx])
     assert "|*/*/10.app/deploy.py|" in workflow_text
     assert "fr-observability.shared.apply-alerts --prune" in workflow_text
 

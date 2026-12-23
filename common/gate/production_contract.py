@@ -60,6 +60,10 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
         "scheduled-app-audit-report",
     ): "merges the scheduled App audit segments, runs the Canary staging reality check and pages (#1877, #2545)",
     (
+        "release-bot-selfcheck.yml",
+        "selfcheck",
+    ): "manual check of the release bot App token on main; it deploys nothing, and its one write is a bot-selfcheck/ tag that it deletes",
+    (
         "reconcile-iac-inputs.yml",
         "sync-inputs",
     ): "scheduled and manual PR sync for App release tags and SDK pins (#1877), and the Staging release tag at a D3 trigger (#2188)",
@@ -105,6 +109,7 @@ _REPORTS_FEISHU_SECRETS: frozenset[str] = frozenset(
     }
 )
 _ALERT_SECRETS: frozenset[str] = _OOB_ALERT_SECRETS | _REPORTS_FEISHU_SECRETS
+_RELEASE_BOT_SECRETS: frozenset[str] = frozenset({"INFRA2_RELEASE_BOT_PRIVATE_KEY"})
 _WATCHDOG_SSH_SECRETS: frozenset[str] = frozenset(
     {
         "INFRA2_WATCHDOG_SSH_HOST",
@@ -114,13 +119,12 @@ _WATCHDOG_SSH_SECRETS: frozenset[str] = frozenset(
 )
 
 UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
-    ("reconcile-iac-inputs.yml", "sync-inputs"): frozenset(
-        {"INFRA2_RELEASE_BOT_TOKEN"}
-    ),
+    ("reconcile-iac-inputs.yml", "sync-inputs"): _RELEASE_BOT_SECRETS,
     ("reconcile-iac-inputs.yml", "post"): _TA_HOOK_SECRETS,
     ("reconcile-iac-inputs.yml", "alert"): _ALERT_SECRETS,
     ("ghcr-retention.yml", "retention"): frozenset({"GHCR_RETENTION_TOKEN"}),
-    ("delivery-ledger.yml", "harvest"): frozenset({"INFRA2_RELEASE_BOT_TOKEN"}),
+    ("delivery-ledger.yml", "harvest"): _RELEASE_BOT_SECRETS,
+    ("release-bot-selfcheck.yml", "selfcheck"): _RELEASE_BOT_SECRETS,
     ("ops-checks.yml", "audit"): frozenset({"DOKPLOY_API_KEY"}) | _ALERT_SECRETS,
     ("ops-checks.yml", "scheduled-app-audit"): _TA_HOOK_SECRETS,
     ("ops-checks.yml", "scheduled-app-audit-report"): (

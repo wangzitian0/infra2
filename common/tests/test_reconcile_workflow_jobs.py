@@ -379,7 +379,7 @@ DEPLOY_SECRETS = frozenset(
         "SIGNOZ_API_KEY",
     }
 )
-ALLOWED_POST_SPLIT_OPERATION_SECRETS = frozenset({"INFRA2_RELEASE_BOT_TOKEN"})
+ALLOWED_POST_SPLIT_OPERATION_SECRETS = frozenset({"INFRA2_RELEASE_BOT_PRIVATE_KEY"})
 ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS = frozenset(
     {"PROD_SMOKE_EMAIL", "PROD_SMOKE_PASSWORD"}
 )
@@ -565,21 +565,16 @@ def test_show_stage_card_receives_reports_feishu_env() -> None:
         assert effective_env.get(key) == f"${{{{ secrets.{key} }}}}"
 
 
-_EXPECTED_CHECKOUT_TOKEN_EXPR = (
-    "${{ secrets.INFRA2_RELEASE_BOT_TOKEN || github.token }}"
-)
-_EXPECTED_SYNC_PR_TOKEN_EXPR = "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+_EXPECTED_SYNC_PR_TOKEN_EXPR = "${{ steps.bot.outputs.token }}"
 
 
 def _sync_token_violations(workflow: dict) -> list[str]:
-    """Verify sync-inputs uses INFRA2_RELEASE_BOT_TOKEN for push & PR (#1791)."""
+    """Verify sync-inputs uses the release bot App token for push & PR (#1791)."""
     found: list[str] = []
     sync_job = workflow["jobs"]["sync-inputs"]
     checkout = next(s for s in sync_job["steps"] if s.get("name") == "Checkout")
-    if (checkout.get("with") or {}).get("token") != _EXPECTED_CHECKOUT_TOKEN_EXPR:
-        found.append(
-            "sync-inputs Checkout token must select INFRA2_RELEASE_BOT_TOKEN on sync runs"
-        )
+    if (checkout.get("with") or {}).get("token") != _EXPECTED_SYNC_PR_TOKEN_EXPR:
+        found.append("sync-inputs Checkout token must be the release bot App token")
 
     sync_step = next(
         s
@@ -590,12 +585,12 @@ def _sync_token_violations(workflow: dict) -> list[str]:
         "SYNC_PR_TOKEN"
     ) != _EXPECTED_SYNC_PR_TOKEN_EXPR:
         found.append(
-            "Sync App releases and SDK pins env SYNC_PR_TOKEN must select INFRA2_RELEASE_BOT_TOKEN"
+            "Sync App releases and SDK pins env SYNC_PR_TOKEN must be the release bot App token"
         )
     run_script = str(sync_step.get("run") or "")
     if '[[ -n "$SYNC_PR_TOKEN" ]]' not in run_script:
         found.append(
-            "Sync App releases and SDK pins must fail closed when INFRA2_RELEASE_BOT_TOKEN is empty"
+            "Sync App releases and SDK pins must fail closed when the release bot App token is empty"
         )
     expected_call = (
         'GITHUB_TOKEN="$SYNC_PR_TOKEN" '
@@ -608,19 +603,19 @@ def _sync_token_violations(workflow: dict) -> list[str]:
         )
     op = workflow["jobs"]["operation"]
     step_names = [str(s.get("name") or "") for s in op["steps"]]
-    allowed_bot_token_steps = (
-        "Verify production marker push permission",
-        "Record production marker and stage records",
-    )
-    for step_name in allowed_bot_token_steps:
+    allowed_bot_token_steps = {
+        "Verify production marker push permission": "bot-push-check",
+        "Record production marker and stage records": "bot-marker",
+    }
+    for step_name, mint_id in allowed_bot_token_steps.items():
         step = next((s for s in op["steps"] if s.get("name") == step_name), None)
         if (
             step is None
-            or (step.get("env") or {}).get("INFRA2_RELEASE_BOT_TOKEN")
-            != "${{ secrets.INFRA2_RELEASE_BOT_TOKEN }}"
+            or (step.get("env") or {}).get("INFRA2_RELEASE_BOT_APP_TOKEN")
+            != f"${{{{ steps.{mint_id}.outputs.token }}}}"
         ):
             found.append(
-                f"operation step {step_name!r} must read INFRA2_RELEASE_BOT_TOKEN (#2294, #2464)"
+                f"operation step {step_name!r} must read the release bot App token (#2294, #2464)"
             )
     if (
         "Verify production marker push permission" in step_names
@@ -634,19 +629,25 @@ def _sync_token_violations(workflow: dict) -> list[str]:
     other_op_steps = [
         s for s in op["steps"] if s.get("name") not in allowed_bot_token_steps
     ]
-    if "INFRA2_RELEASE_BOT_TOKEN" in yaml.safe_dump(other_op_steps):
+    if "INFRA2_RELEASE_BOT_APP_TOKEN" in yaml.safe_dump(other_op_steps):
         found.append(
-            "operation steps other than marker steps must not read INFRA2_RELEASE_BOT_TOKEN"
+            "operation steps other than marker steps must not read the release bot App token"
         )
     return found
 
 
 def test_sync_app_releases_uses_bot_token_for_checkout_and_pr_creation() -> None:
-    """#1791: checkout push credentials and gh PR calls prefer INFRA2_RELEASE_BOT_TOKEN on sync runs."""
+    """#1791: checkout push credentials and gh PR calls use the release bot App token."""
     assert _sync_token_violations(_load()) == []
 
+    checkout_idx = next(
+        i
+        for i, s in enumerate(_load()["jobs"]["sync-inputs"]["steps"])
+        if s.get("name") == "Checkout"
+    )
     no_checkout_token = _mutate(
-        ["jobs", "sync-inputs", "steps", 0, "with", "token"], "${{ github.token }}"
+        ["jobs", "sync-inputs", "steps", checkout_idx, "with", "token"],
+        "${{ github.token }}",
     )
     assert _sync_token_violations(no_checkout_token)
 
@@ -741,7 +742,7 @@ def test_concurrency_routing_and_hook_slot_before_wave0() -> None:
 
 
 def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> None:
-    """#2613 slice S3: one merge step, the gate decides, the bot token is its only secret."""
+    """#2613 slice S3: one merge step, the gate decides, with the release bot App token."""
     job = _load()["jobs"]["sync-inputs"]
     steps = [
         s for s in job["steps"] if "Merge the sync pull request" in s.get("name", "")
@@ -756,7 +757,8 @@ def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> No
     )  # a fork PR of the same branch name is not picked up
     assert "--json" in run and ".outcome" in run  # a crash is not read as a wait
     assert "gh pr merge" not in _text(job)
-    assert _secrets(steps[0]) == {"INFRA2_RELEASE_BOT_TOKEN"}
+    assert _secrets(steps[0]) == set()
+    assert steps[0]["env"] == {"SYNC_PR_TOKEN": "${{ steps.bot.outputs.token }}"}
     # No checkout (a rejected token) skips the step; the file it names must exist.
     assert "hashFiles('tools/pr_merge_gate.py')" in steps[0]["if"]
     assert (ROOT / "tools" / "pr_merge_gate.py").is_file()
