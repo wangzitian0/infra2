@@ -258,3 +258,174 @@ def test_run_cell_only_refuses_a_name_that_is_not_a_check_of_the_cell(
             only=("first", "gone"),
         )
     assert not ran.exists()
+
+
+def _row(check_id: str, script: str, **extra: object) -> dict[str, object]:
+    return {
+        "id": check_id,
+        "argv": [sys.executable, "-c", script],
+        "needs": ["running_service"],
+        "writes": False,
+        "accepts_scale": False,
+        "timeout_seconds": 10,
+        **extra,
+    }
+
+
+def _run_rows(
+    tmp_path: Path,
+    *rows: dict[str, object],
+    slot: str = "preview_gate",
+    environment: str = "",
+):
+    manifest = parse_hooks_manifest(
+        {"schema_version": 3, "service": "todo_v4_16/app", "checks": list(rows)}
+    )
+    return run_cell(
+        manifest,
+        slot,
+        app_url="https://todo-preview.zitian.party",
+        environment=environment or ("preview" if slot == "preview_gate" else "staging"),
+        version_ref="v3.2.100",
+        cwd=tmp_path,
+    )
+
+
+_REPORT = {"reason": "new real-model check"}
+_FAIL = "import sys; print('model refused', file=sys.stderr); sys.exit(1)"
+_PASS = "print('ok')"
+
+
+def test_report_only_failure_is_recorded_and_does_not_block(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("model", _FAIL, report_only=_REPORT),
+        _row("wiring", _PASS),
+    )
+
+    assert (res.status, res.exit_code, res.failed_step) == ("pass", 0, "")
+    # The blocking checks run first, whatever the manifest order.
+    assert [c.name for c in res.checks] == ["wiring", "model"]
+    model = res.checks[1]
+    assert (model.ok, model.severity) == (True, "report_only")
+    assert model.detail.startswith("report only, failed (does not block): ")
+    assert "model refused" in model.detail
+
+
+def test_blocking_failure_stays_red_beside_a_report_only_check(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _FAIL),
+        _row("model", _PASS, report_only=_REPORT),
+    )
+
+    assert res.status == "fail"
+    assert [(c.name, c.ok) for c in res.checks] == [("wiring", False), ("model", True)]
+
+
+def test_expired_report_only_blocks_again(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS),
+        _row(
+            "model",
+            _FAIL,
+            report_only={**_REPORT, "expires_at": "2020-01-01T00:00:00Z"},
+        ),
+    )
+
+    assert res.status == "fail"
+    assert [(c.name, c.ok) for c in res.checks] == [("wiring", True), ("model", False)]
+
+
+def test_cell_with_only_report_only_checks_is_red(tmp_path: Path) -> None:
+    res = _run_rows(tmp_path, _row("model", _PASS, report_only=_REPORT))
+
+    assert res.status == "fail"
+    assert "every check of preview.post is report_only" in res.summary
+
+
+def test_report_only_check_without_its_variable_is_not_run(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS),
+        _row(
+            "model",
+            f"open({str(marker)!r}, 'w').close()",
+            report_only=_REPORT,
+            required_env=["TODO_REPORT_ONLY_INPUT"],
+        ),
+    )
+
+    assert res.status == "pass"
+    assert not marker.exists()
+    model = res.checks[-1]
+    assert (model.name, model.severity) == ("model", "report_only")
+    assert "not run: missing required hook env: TODO_REPORT_ONLY_INPUT" in model.detail
+
+
+def test_report_only_timeout_does_not_block(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS),
+        _row(
+            "model",
+            "import time; time.sleep(30)",
+            report_only=_REPORT,
+            timeout_seconds=1,
+        ),
+    )
+
+    assert res.status == "pass"
+    assert "timed out" in res.checks[-1].detail
+    assert res.checks[-1].severity == "report_only"
+
+
+def test_report_only_has_no_effect_on_a_cell_that_reports(tmp_path: Path) -> None:
+    res = _run_rows(
+        tmp_path,
+        _row("model", _FAIL, report_only=_REPORT, cells=["scheduled_audit"]),
+        slot="scheduled_audit",
+    )
+
+    assert res.status == "fail"
+    assert res.checks[0].ok is False
+
+
+@pytest.mark.parametrize(
+    ("slot", "environment"),
+    [
+        ("prod_gate", "production"),
+        ("prod_gate", "staging"),
+        # The production promotion guard reads the Staging record: ``ok`` there is a pass.
+        ("staging_gate", "staging"),
+        ("staging_gate", "preview"),
+        # A dispatch with ``promote_prod`` runs every slot as production.
+        ("staging_gate", "production"),
+        ("preview_gate", "production"),
+        ("preview_gate", "staging"),
+    ],
+)
+@pytest.mark.parametrize("lacks_variable", [False, True], ids=["exit-code", "variable"])
+def test_report_only_is_honoured_nowhere_but_preview(
+    tmp_path: Path, slot: str, environment: str, lacks_variable: bool
+) -> None:
+    cell = {"prod_gate": "prod.post", "staging_gate": "staging.post"}.get(
+        slot, "preview.post"
+    )
+    extra: dict[str, object] = {"report_only": _REPORT, "cells": [cell]}
+    if lacks_variable:
+        extra["required_env"] = ["TODO_REPORT_ONLY_INPUT"]
+    res = _run_rows(
+        tmp_path,
+        _row("wiring", _PASS, cells=[cell]),
+        _row("model", _FAIL, **extra),
+        slot=slot,
+        environment=environment,
+    )
+
+    assert res.status == "fail"
+    assert not [c for c in res.checks if c.severity == "report_only"]
+    assert not [c for c in res.checks if c.name == "model" and c.ok]
+    assert [c.ok for c in res.checks][-1] is False

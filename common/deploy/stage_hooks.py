@@ -213,9 +213,31 @@ def run_cell(
                 f"{unknown} are not checks of cell {cid} of {manifest.service}"
             )
         active = [c for c in active if c.id in only]
+    # An active ``report_only`` check does not fail the cell. Only Preview honours it: both
+    # the cell and the run must be Preview. A Staging record feeds the production promotion
+    # guard, which reads ``ok`` as a pass, and a dispatch with ``promote_prod`` runs every
+    # slot as ``production``.
+    # This does not cover its variables on a deploy: ``execute_app_hook_slot`` requires those
+    # of every check of the slot before it calls this function, so one that is missing fails
+    # the whole slot and no check runs. A direct call records such a check as not run.
+    honours_report_only = (
+        p.enforcement == "blocks"
+        and p.stage == "preview"
+        and environment.strip().lower() == "preview"
+    )
+    report_ids = {
+        r.id
+        for r in active
+        if honours_report_only
+        and r.report_only is not None
+        and r.report_only.is_active()
+    }
     req_env = tuple(
         dict.fromkeys(
-            [*manifest.required_env, *(e for r in active for e in r.required_env)]
+            [
+                *manifest.required_env,
+                *(e for r in active if r.id not in report_ids for e in r.required_env),
+            ]
         )
     )
     opt_env = tuple(
@@ -224,6 +246,7 @@ def run_cell(
             for e in [
                 *manifest.optional_env,
                 *(e for r in active for e in r.optional_env),
+                *(e for r in active if r.id in report_ids for e in r.required_env),
             ]
             if e not in req_env
         )
@@ -299,7 +322,16 @@ def run_cell(
             policy_version=POLICY_VERSION,
         )
         return _finish_hook_run(res, checks_file, result_path)
+    # A check that lacks a variable does not run: it must not pass without its input.
+    not_run = {
+        r.id: f"not run: missing required hook env: {', '.join(lacking)}"
+        for r in active
+        if r.id in report_ids
+        and (lacking := [e for e in r.required_env if not clean_env.get(e, "").strip()])
+    }
     return _execute_cell_steps(
+        report_ids=report_ids,
+        not_run=not_run,
         service=manifest.service,
         slot=slot,
         cid=cid,

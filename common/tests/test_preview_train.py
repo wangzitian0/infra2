@@ -1435,3 +1435,110 @@ def test_teardown_detail_names_a_timeout_and_a_printed_cause():
     )
     assert train._teardown_detail(1, "deploy_v2 failed: boom") == "exit 1: boom"
     assert train._teardown_detail(1, "") == "exit 1"
+
+
+def _hook_row(check_id: str, script: str, **extra: object) -> dict[str, object]:
+    return {
+        "id": check_id,
+        "argv": [sys.executable, "-c", script],
+        "needs": ["running_service"],
+        "writes": False,
+        "accepts_scale": False,
+        "timeout_seconds": 30,
+        "cells": ["preview.post"],
+        **extra,
+    }
+
+
+def _preview_gate_command(tmp_path, monkeypatch, *rows: dict[str, object]) -> int:
+    """The command that ``_gate`` runs, on a manifest with ``rows``, in this process."""
+    from common.deploy import reconcile_iac_inputs as reconcile
+
+    manifest = tmp_path / "runtime-hooks.manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {"schema_version": 3, "service": "todo_v4_16/app", "checks": list(rows)}
+        )
+    )
+    monkeypatch.delenv("HOST_ADMISSION", raising=False)
+    return reconcile.main(
+        [
+            "--run-hook-slot", "preview_gate",
+            "--env", "preview",
+            "--domain", "example.invalid",
+            "--hooks-manifest", str(manifest),
+            "--repo-root", str(tmp_path),
+            "--hook-service", "finance_report/app",
+            "--target-url", "https://report-preview.example.invalid",
+            "--version-ref", "abcdef1",
+        ]
+    )  # fmt: skip
+
+
+def test_preview_record_names_each_report_only_check_that_failed(
+    monkeypatch, tmp_path, capsys
+):
+    report = {"reason": "new real-model check"}
+    code = _preview_gate_command(
+        tmp_path,
+        monkeypatch,
+        _hook_row("wiring", "print('ok')"),
+        _hook_row("model", "raise SystemExit(1)", report_only=report),
+        _hook_row("healthy", "print('ok')", report_only=report),
+        _hook_row("photo", "raise SystemExit(1)", report_only=report),
+    )
+    gate_out = capsys.readouterr().out
+    assert code == 0
+
+    def fake_run(argv, _seconds, **_):
+        if "--run-hook-slot" in argv:
+            return code, gate_out, 1.0
+        return 0, json.dumps({"detail": {"image_ref": "abcdef1"}}), 1.0
+
+    monkeypatch.setattr(train, "_run", fake_run)
+    monkeypatch.setattr(train, "has_passing_record", lambda *a: False)
+    monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_RUN_ID", "12")
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+
+    assert (
+        train.check(
+            "finance_report/app",
+            "1" * 40,
+            domain="example.org",
+            repo="o/r",
+            token="t",
+        )
+        == 0
+    )
+
+    record = json.loads(next((tmp_path / "records").glob("*.json")).read_text())
+    gate = next(c for c in record["checks"] if c["name"] == "preview_gate")
+    assert gate["ok"] is True
+    assert gate["detail"].startswith("pass at https://")
+    assert gate["detail"].endswith("; report only, failed: model, photo")
+
+
+def test_preview_gate_fails_closed_when_a_report_only_check_lacks_a_variable(
+    monkeypatch, tmp_path, capsys
+):
+    """``execute_app_hook_slot`` asks for every variable of the slot before any check runs."""
+    ran = tmp_path / "ran"
+    monkeypatch.delenv("TODO_REPORT_ONLY_INPUT", raising=False)
+
+    with pytest.raises(ValueError, match="missing required hook env: TODO_REPORT_ONLY"):
+        _preview_gate_command(
+            tmp_path,
+            monkeypatch,
+            _hook_row("wiring", f"open({str(ran)!r}, 'w').close()"),
+            _hook_row(
+                "model",
+                "print('ok')",
+                report_only={"reason": "new real-model check"},
+                required_env=["TODO_REPORT_ONLY_INPUT"],
+            ),
+        )
+
+    assert not ran.exists()
+    assert capsys.readouterr().out == ""
