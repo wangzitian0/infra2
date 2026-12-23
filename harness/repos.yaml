@@ -46,7 +46,7 @@ repositories:
           staging: https://todo-v4-17-staging.zitian.party/api/health
           production: https://todo-v4-17.zitian.party/api/health
       todo_v4_18/app:
-        release_tag: v4.18.1
+        release_tag: v4.18.2
         health:
           staging: https://todo-v4-18-staging.zitian.party/api/health
           production: https://todo-v4-18.zitian.party/api/health
@@ -58,7 +58,7 @@ repositories:
     contract: snapshot
     source: https://github.com/wangzitian0/finance_report
     release_identity: app-image-ref-or-digest
-    release_tag: v0.3.77
+    release_tag: v0.3.81
     sdk_lock: apps/backend/uv.lock
     # Public health endpoints. `harness status --online` reads the served release from
     # `version`, else `git_sha`, of each JSON body. Keys: staging, production.
@@ -78,7 +78,7 @@ repositories:
     contract: snapshot
     source: https://github.com/wangzitian0/truealpha
     release_identity: app-image-ref-or-digest
-    release_tag: v0.3.80
+    release_tag: v0.3.81
     sdk_lock: uv.lock
     # The production host is the bare product domain (Deployer.domain of truealpha/app).
     health:
