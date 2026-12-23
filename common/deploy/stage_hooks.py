@@ -213,10 +213,13 @@ def run_cell(
                 f"{unknown} are not checks of cell {cid} of {manifest.service}"
             )
         active = [c for c in active if c.id in only]
-    # An active ``report_only`` check does not fail the cell, also not by a variable that it
-    # lacks. Only Preview honours it: both the cell and the run must be Preview. A Staging
-    # record feeds the production promotion guard, which reads ``ok`` as a pass, and a
-    # dispatch with ``promote_prod`` runs every slot as ``production``.
+    # An active ``report_only`` check does not fail the cell. Only Preview honours it: both
+    # the cell and the run must be Preview. A Staging record feeds the production promotion
+    # guard, which reads ``ok`` as a pass, and a dispatch with ``promote_prod`` runs every
+    # slot as ``production``.
+    # This does not cover its variables on a deploy: ``execute_app_hook_slot`` requires those
+    # of every check of the slot before it calls this function, so one that is missing fails
+    # the whole slot and no check runs. A direct call records such a check as not run.
     honours_report_only = (
         p.enforcement == "blocks"
         and p.stage == "preview"

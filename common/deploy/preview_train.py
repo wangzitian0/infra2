@@ -700,6 +700,23 @@ def _last_json(text: str) -> dict[str, Any]:
     return {}
 
 
+def _gate_detail(out: str, url: str) -> str:
+    """The detail of the ``preview_gate`` check: the status, the URL, and the report-only
+    checks that failed. Such a check does not change the status, so only its name here puts
+    its failure on the record.
+    """
+    from common.core._sdk_wire import REPORT_ONLY_SEVERITY
+
+    result = _last_json(out)
+    detail = f"{result.get('status', 'no result')} at {url}"
+    failed = [
+        str(check.get("name"))
+        for check in result.get("checks") or ()
+        if isinstance(check, Mapping) and check.get("severity") == REPORT_ONLY_SEVERITY
+    ]
+    return f"{detail}; report only, failed: {', '.join(failed)}" if failed else detail
+
+
 def walk_accounts() -> dict[str, str]:
     """New walk account values for one check; the App writes them only in tier preview."""
     return {
@@ -729,7 +746,7 @@ def _gate(service: str, sha: str, image: str, domain: str) -> tuple[int, str, fl
         ],
         GATE_SECONDS,
     )  # fmt: skip
-    return code, f"{_last_json(out).get('status', 'no result')} at {url}", seconds
+    return code, _gate_detail(out, url), seconds
 
 
 def check(
