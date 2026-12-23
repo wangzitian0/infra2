@@ -64,6 +64,9 @@ WINDOW = 30
 START_PREFIX = "preview-start-"
 #: Longer than the 25 minutes of job ``deploy``: a younger marker can belong to a running check.
 STARTED_HOLD = timedelta(minutes=30)
+#: An App CI run that is still open this long after its start is stuck (GitHub leaves some
+#: runs ``queued`` for ever). Its commit is passed over, as a red one, until the run ends.
+CI_RUN_HOLD = timedelta(hours=2)
 #: A commit with no App CI run is ready after this time ([skip ci], or a CI that never ran).
 NO_CI_GRACE = timedelta(hours=1)
 #: The conclusions of a workflow run that do not make an App commit red.
@@ -281,44 +284,83 @@ def started_at(repo: str, sha: str, token: str, opener: Opener) -> datetime | No
     return _when(str(rows[0]["created_at"])) if rows else None
 
 
-def ci_red(workflow_runs: Mapping[str, Any], ci_workflow: str = "") -> str:
-    """The run of an App commit's CI that ended without success, or ``""``.
+def _ci_runs(
+    workflow_runs: Mapping[str, Any], ci_workflow: str
+) -> list[Mapping[str, Any]]:
+    """The runs of the App CI in the listing, or all of them when none has its path."""
+    runs = workflow_runs.get("workflow_runs") or []
+    of_ci = [
+        run for run in runs if str(run.get("path", "")).split("@")[0] == ci_workflow
+    ]
+    return of_ci or runs
+
+
+def ci_red(
+    workflow_runs: Mapping[str, Any],
+    ci_workflow: str = "",
+    now: datetime | None = None,
+) -> str:
+    """The run of an App commit's CI that ended without success or is stuck, or ``""``.
 
     ``workflow_runs`` is the Actions listing of the commit's ``push`` runs: a scheduled audit
     on the same commit is not its CI. ``ci_workflow`` is the path of the CI of the App. When
     no run has that path (it was renamed), each push run is judged: not knowing the CI must
     not read as green. A run that is still open has no conclusion and is not red;
-    ``ci_ready`` waits for it.
+    ``ci_ready`` waits for it, unless it started more than ``CI_RUN_HOLD`` ago.
     """
-    runs = workflow_runs.get("workflow_runs") or []
-    of_ci = [
-        run for run in runs if str(run.get("path", "")).split("@")[0] == ci_workflow
-    ]
-    for run in of_ci or runs:
+    for run in _ci_runs(workflow_runs, ci_workflow):
+        if now is not None and run.get("status") != "completed":
+            started = run.get("run_started_at") or run.get("created_at")
+            if started and now - _when(str(started)) > CI_RUN_HOLD:
+                hours = int(CI_RUN_HOLD.total_seconds() // 3600)
+                return f"{run.get('name')}: not completed after {hours} h"
         if run.get("status") == "completed" and run.get("conclusion") not in _GREEN:
             return f"{run.get('name')}: {run.get('conclusion')}"
     return ""
 
 
-def tip_ci_red(
-    service: str, repository: str, sha: str, token: str, opener: Opener
-) -> str:
-    """Why the CI of one App commit is red, or ``""``."""
-    runs = get_json(
+def push_runs(
+    repository: str, sha: str, token: str, opener: Opener
+) -> Mapping[str, Any]:
+    """The Actions listing of the ``push`` runs of one commit."""
+    return get_json(
         f"/repos/{repository}/actions/runs?head_sha={sha}&event=push&per_page=100",
         token,
         opener,
         AGENT,
     )
-    return ci_red(runs, APP_CI_WORKFLOWS.get(service, ""))
+
+
+def tip_ci_red(
+    service: str,
+    repository: str,
+    sha: str,
+    token: str,
+    opener: Opener,
+    now: datetime,
+) -> str:
+    """Why the CI of one App commit is red, or ``""``."""
+    runs = push_runs(repository, sha, token, opener)
+    return ci_red(runs, APP_CI_WORKFLOWS.get(service, ""), now)
 
 
 def ci_ready(
-    check_runs: Mapping[str, Any], committed_at: datetime, now: datetime
+    check_runs: Mapping[str, Any],
+    workflow_runs: Mapping[str, Any],
+    ci_workflow: str,
+    committed_at: datetime,
+    now: datetime,
 ) -> bool:
-    """No App CI run of the commit is open, and one ran (or the grace time passed)."""
+    """No App CI of the commit is open, and one ran (or the grace time passed).
+
+    A finished list of check runs is not a finished CI: a job that waits for another one has
+    no check run yet. The workflow run stays open until the last job ends.
+    """
     runs = check_runs.get("check_runs") or []
     if any(run.get("status") != "completed" for run in runs):
+        return False
+    of_ci = _ci_runs(workflow_runs, ci_workflow)
+    if any(run.get("status") != "completed" for run in of_ci):
         return False
     return bool(runs) or now - committed_at >= NO_CI_GRACE
 
@@ -431,9 +473,16 @@ def plan(
         )
 
     reds: list[str] = []
+    listings: dict[str, Mapping[str, Any]] = {}
+
+    def _listing(repository: str, sha: str) -> Mapping[str, Any]:
+        """One read per commit: red and ready are judged on the same listing."""
+        if sha not in listings:
+            listings[sha] = push_runs(repository, sha, token, opener)
+        return listings[sha]
 
     def _red(service: str, repository: str, sha: str) -> bool:
-        why = tip_ci_red(service, repository, sha, token, opener)
+        why = ci_red(_listing(repository, sha), APP_CI_WORKFLOWS.get(service, ""), now)
         if why:
             reds.append(f"{service} {sha[:7]} is not checked: App CI {why}")
         return bool(why)
@@ -463,7 +512,13 @@ def plan(
             opener,
             AGENT,
         )
-        if ci_ready(runs, candidate.committed_at, now):
+        if ci_ready(
+            runs,
+            _listing(candidate.repository, candidate.sha),
+            APP_CI_WORKFLOWS.get(candidate.service, ""),
+            candidate.committed_at,
+            now,
+        ):
             picked = f"{candidate.service} {candidate.sha[:7]}"
             return candidate, "; ".join([picked, *reds])
         reasons.append(f"{candidate.service} {candidate.sha[:7]}: App CI runs")
@@ -846,7 +901,11 @@ def audit_tips(
         # A red tip gets no Preview record: without this line the older record would answer
         # and a red main would go quiet.
         tip = str(rows[0].get("sha") or "") if rows else ""
-        if tip and (why := tip_ci_red(service, repository, tip, token, opener)):
+        if tip and (
+            why := tip_ci_red(
+                service, repository, tip, token, opener, datetime.now(timezone.utc)
+            )
+        ):
             findings[f"preview-tip-ci:{service}"] = (
                 f"{service} {tip[:7]} gets no Preview: App CI {why}"
             )
