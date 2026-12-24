@@ -1,0 +1,97 @@
+{
+ "conclusion": "failure",
+ "event": "schedule",
+ "finished_at": "2026-12-24T05:17:50Z",
+ "head_branch": "main",
+ "head_sha": "c3bd506c3153e96c9df3eec614f54d20bff12855",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": 2.0,
+   "seconds": 77.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Plan scheduled App runtime audit segments",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Report scheduled App runtime audits and Canary verification",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (${{ matrix.segment.label }})",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 1.0,
+   "seconds": 6.0
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-24T05:16:24Z",
+ "run_id": 51516207037,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51516207037/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-24T05:16:24Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}
