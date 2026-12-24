@@ -1,0 +1,337 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-24T11:28:45Z",
+ "head_branch": "v4.10.79",
+ "head_sha": "a0b4da0b1d75fc375afaf8bf5657d381fe332f4a",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 1.0,
+   "seconds": 30.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 306.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 526.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 14.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 5.0
+  }
+ ],
+ "queue_seconds": 2.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.034,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.646,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-18-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-17-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-16-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 6.387,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 4.083,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "observability_dry_run",
+      "ok": true,
+      "seconds": 0.056,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-24T11:14:22Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.79",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51573124843",
+    "schema": 1,
+    "started_at": "2026-12-24T11:14:02Z",
+    "subject": "tag:v4.10.79",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "clear: waited 3 s; clear (no active production operation)",
+      "failure_domain": "",
+      "name": "host_admission",
+      "ok": true,
+      "seconds": 3.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 0.637,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v4.10.79 uv.lock (infra2-sdk 4.18.2)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 0.389,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "finance_report/app: compose and AppRole credentials",
+      "failure_domain": "",
+      "name": "app_provisioned",
+      "ok": true,
+      "seconds": 2.103,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:finance_report/app",
+      "ok": true,
+      "seconds": 178.426,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "sha256:8002d10e77f738abe332085dc64dd53199ef57d7de3340d4ee82c63d46228916",
+      "failure_domain": "",
+      "name": "digest:finance_report/app:ghcr.io/wangzitian0/finance_report-backend",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "sha256:e527b28f0aa285c05edcb41ce52d7d13b54388cc8c5ffe6e90a4d653a6e22675",
+      "failure_domain": "",
+      "name": "digest:finance_report/app:ghcr.io/wangzitian0/finance_report-frontend",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v0.3.96] smoke passed",
+      "failure_domain": "",
+      "name": "finance_report/app:smoke",
+      "ok": true,
+      "seconds": 1.845,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.18, sdk=4.18.2, attempt 1 of 4); LLM summary passed (stream ok, spans=1, cost_spans=1, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:canary_verify#4.18.2",
+      "ok": true,
+      "seconds": 29.29,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.17, sdk=4.17.3, attempt 1 of 4); LLM summary passed (stream ok, spans=1, cost_spans=1, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:canary_verify#4.17.3",
+      "ok": true,
+      "seconds": 30.231,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.16, sdk=4.16.10, attempt 1 of 4); LLM summary passed (stream ok, spans=1, cost_spans=1, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:canary_verify#4.16.10",
+      "ok": true,
+      "seconds": 18.221,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-18-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4); todo-v4-17-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4); todo-v4-16-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:public_ingress",
+      "ok": true,
+      "seconds": 4.999,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "finance_report/app": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-24T11:19:28Z",
+    "phase": "operation",
+    "ref": "refs/tags/v4.10.79",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51573124843",
+    "schema": 1,
+    "started_at": "2026-12-24T11:15:00Z",
+    "subject": "tag:v4.10.79",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\u26a0\ufe0f Post-deploy hook FAILED for v4.10.79 (staging soak; container deploys succeeded): hook failed.\n- finance_report/app [staging_gate @ v0.3.96]: failed=[staging_core_e2e]; E   AssertionError: Locator expected to be enabled\nRun: https://github.com/wangzitian0/infra2/actions/runs/51573124843",
+    "checks": [
+     {
+      "detail": "[v0.3.96] failed=[staging_core_e2e]; E   AssertionError: Locator expected to be enabled",
+      "failure_domain": "",
+      "name": "finance_report/app:staging_gate",
+      "ok": false,
+      "seconds": 477.444,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.16.10] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:staging_gate#4.16.10",
+      "ok": true,
+      "seconds": 5.605,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.17.3] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:staging_gate#4.17.3",
+      "ok": true,
+      "seconds": 6.489,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.2] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:staging_gate#4.18.2",
+      "ok": true,
+      "seconds": 7.662,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-24T11:28:20Z",
+    "phase": "post",
+    "ref": "refs/tags/v4.10.79",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51573124843",
+    "schema": 1,
+    "started_at": "2026-12-24T11:19:59Z",
+    "subject": "tag:v4.10.79",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-24T11:13:52Z",
+ "run_id": 51573124843,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51573124843/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-24T11:13:52Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.79)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
