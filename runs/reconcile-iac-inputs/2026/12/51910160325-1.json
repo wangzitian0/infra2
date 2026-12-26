@@ -1,0 +1,238 @@
+{
+ "conclusion": "failure",
+ "event": "push",
+ "finished_at": "2026-12-26T06:39:59Z",
+ "head_branch": "v4.10.90",
+ "head_sha": "7aa3a67dba8502df19e40afdd2b0b0e5f9c2d82b",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 58.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 3.0,
+   "seconds": 62.0
+  },
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 35.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 20.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 6.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.227,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.23,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-18-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-17-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-16-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 2.378,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 6.082,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "observability_dry_run",
+      "ok": true,
+      "seconds": 0.039,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-26T06:37:42Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.90",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51910160325",
+    "schema": 1,
+    "started_at": "2026-12-26T06:37:03Z",
+    "subject": "tag:v4.10.90",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\udea8 IaC reconcile FAILED for v4.10.90 (staging soak): deploy failed.\n- hook_env: ::error::app hook env check failed: finance_report/app: failed to fetch hooks manifest runtime-hooks.manifest.json from https://raw.githubusercontent.com/wangzitian0/finance_report/0af78c4e3545e35cdeb\nRun: https://github.com/wangzitian0/infra2/actions/runs/51910160325",
+    "checks": [
+     {
+      "detail": "clear: waited 2 s; clear (no active production operation)",
+      "failure_domain": "",
+      "name": "host_admission",
+      "ok": true,
+      "seconds": 2.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::app hook env check failed: finance_report/app: failed to fetch hooks manifest runtime-hooks.manifest.json from https://raw.githubusercontent.com/wangzitian0/finance_report/0af78c4e3545e35cdeb77394fb9770e46c8e8124/runtime-hooks.manifest.json: fetching https://raw.githubusercontent.com/wangzi",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": false,
+      "seconds": 8.737,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-26T06:38:47Z",
+    "phase": "operation",
+    "ref": "refs/tags/v4.10.90",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51910160325",
+    "schema": 1,
+    "started_at": "2026-12-26T06:38:39Z",
+    "subject": "tag:v4.10.90",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "fail"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\udea8 IaC reconcile FAILED for v4.10.90 (staging soak): hook failed.\n- finance_report/app:post: not evaluated: the train stopped before any deploy: hook_env\n- todo_v4_16/app:post: not evaluated: the train stopped before any deploy: hook_env\n- todo_v4_17/app:post: not evaluated: the train stopped before any deploy: hook_env\n- todo_v4_18/app:post: not evaluated: the train stopped before any deploy: hook_env\nRun: https://github.com/wangzitian0/infra2/actions/runs/51910160325",
+    "checks": [
+     {
+      "detail": "not evaluated: the train stopped before any deploy: hook_env",
+      "failure_domain": "",
+      "name": "finance_report/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the train stopped before any deploy: hook_env",
+      "failure_domain": "",
+      "name": "todo_v4_16/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the train stopped before any deploy: hook_env",
+      "failure_domain": "",
+      "name": "todo_v4_17/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     },
+     {
+      "detail": "not evaluated: the train stopped before any deploy: hook_env",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:post",
+      "ok": false,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": true
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2026-12-26T06:39:27Z",
+    "phase": "post",
+    "ref": "refs/tags/v4.10.90",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51910160325",
+    "schema": 1,
+    "started_at": "2026-12-26T06:39:27Z",
+    "subject": "tag:v4.10.90",
+    "uncovered": [
+     "app:finance_report/app"
+    ],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-26T06:36:46Z",
+ "run_id": 51910160325,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/51910160325/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-26T06:36:46Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.90)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
