@@ -1,0 +1,139 @@
+{
+ "conclusion": "failure",
+ "event": "workflow_dispatch",
+ "finished_at": "2026-12-27T21:38:58Z",
+ "head_branch": "main",
+ "head_sha": "9da1735684b4f2bec2dcdcbf0c18c376456a1474",
+ "jobs": [
+  {
+   "conclusion": "failure",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 26.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": null
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 2.0,
+   "seconds": 21.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 3.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "alert_text": "\ud83d\uded1 IaC reconcile REFUSED for v4.10.92 (PRODUCTION promotion): refused; nothing was deployed.\n- upstream_post: ::error::upstream_post refused: main CI: github_ci.merge_authority sha:9da1735684b4f2bec2dcdcbf0c18c376456a1474 post: failed check harness-check (https://github.com/wangzitian0/infra2/actions/runs/520\nRun: https://github.com/wangzitian0/infra2/actions/runs/52175298288",
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 0.006,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.004,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 1.138,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-18.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-17.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-16.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 2.94,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.632,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "::error::upstream_post refused: main CI: github_ci.merge_authority sha:9da1735684b4f2bec2dcdcbf0c18c376456a1474 post: failed check harness-check (https://github.com/wangzitian0/infra2/actions/runs/52055609054)",
+      "failure_domain": "",
+      "name": "upstream_post",
+      "ok": false,
+      "seconds": 6.367,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "prod.release_integrity",
+    "event": "dispatch",
+    "finished_at": "2026-12-27T21:38:26Z",
+    "phase": "pre",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52175298288",
+    "schema": 1,
+    "started_at": "2026-12-27T21:38:15Z",
+    "subject": "tag:v4.10.92",
+    "uncovered": [],
+    "units": [
+     "app:finance_report/app"
+    ],
+    "verdict": "fail"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-27T21:38:01Z",
+ "run_id": 52175298288,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52175298288/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-27T21:38:01Z",
+ "title": "Reconcile IaC Inputs (PROD v4.10.92)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
