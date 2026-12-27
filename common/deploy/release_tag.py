@@ -1,4 +1,4 @@
-"""Cut the next infra2 release tag on ``origin/main`` at a D3 Staging trigger (#2188, #1644 Q3).
+"""Cut the next infra2 release tag on ``origin/main`` at a D3 Staging trigger or a Canary pin change.
 
 A release tag starts the Staging train. On 2026-11-27 the repository got 23 release tags in
 9.5 hours, one tag after each fix. Tag v3.2.60 was made 4 minutes after v3.2.59, waited
@@ -6,7 +6,8 @@ behind it, and was refused for the red Canary check of v3.2.59. This tool cuts n
 
 * when the newest release tag is the head of ``origin/main``;
 * within ``MIN_INTERVAL`` after the newest release tag was made;
-* while no Staging trigger of Standing decisions D3 (Workspace tier) holds (``hold``).
+* while no Staging trigger of Standing decisions D3 (Workspace tier) holds and no Canary pin
+  changed (``hold``).
 
 The D3 Staging trigger: ``STAGING_TAG_PRS`` merged pull requests wait after the newest release
 tag, or the oldest of them waited ``STAGING_TAG_AGE_HOURS`` (``common/core/constants.py``). The
@@ -15,6 +16,11 @@ merge is one commit), plus the commits of each App repository between the two Ap
 those commits pin in ``harness/repos.yaml``. The age is the time since the oldest commit of
 this repository reached ``origin/main``: an App pull request waits for this train only from
 the merge of its pin.
+
+A Canary pin that changed since the newest release tag cuts the tag after ``MIN_INTERVAL``,
+whatever the count and the age: the business Apps wait for the Canary proof of that infra2-sdk
+version (``canary_lines.sdk_pin_verdicts``). The Canaries are the rows of ``harness/apps.yaml``
+with a ``release_line``; their pins are in ``harness/repos.yaml``.
 
 The longest tag train of that day took 26 minutes (v3.2.62). A train that takes more than
 ``MIN_INTERVAL`` makes the next tag wait behind it in the concurrency group of the train
@@ -51,6 +57,7 @@ from common.core.constants import (
     parse_repos_yaml_release_tags,
 )
 from common.core.harness.prod_queue import has_active_production_operation
+from common.deploy.canary_lines import canary_lines
 from common.deploy.release_markers import RELEASE_TAG_RE, version_key
 from common.deploy.train_queue import compare_commits_gh, summarize_queue
 
@@ -84,11 +91,15 @@ class Tag:
 
 @dataclass(frozen=True)
 class Waiting:
-    """The merged pull requests that ride the next tag, and when the oldest reached ``main``."""
+    """The merged pull requests that ride the next tag, and when the oldest reached ``main``.
+
+    ``canary`` names the Canary pins that changed since the newest release tag.
+    """
 
     prs: int
     oldest: datetime | None
     detail: str
+    canary: str = ""
 
 
 def _utc(moment: datetime) -> str:
@@ -136,7 +147,9 @@ def decide(
         f"{batch.prs} merged PRs wait after {newest} (trigger {STAGING_TAG_PRS}), "
         f"the oldest {hours:.1f} h (trigger {STAGING_TAG_AGE_HOURS:g} h): {batch.detail}"
     )
-    if batch.prs < STAGING_TAG_PRS and hours < STAGING_TAG_AGE_HOURS:
+    if batch.canary:
+        counts = f"a Canary pin changed after {newest}: {batch.canary}; {counts}"
+    elif batch.prs < STAGING_TAG_PRS and hours < STAGING_TAG_AGE_HOURS:
         return Decision("hold", counts)
     major, minor, patch = version_key(newest)
     return Decision(
@@ -194,15 +207,26 @@ def waiting_prs(
     prs, times = _compare(runner, root, "{owner}/{repo}", base, main_sha)
     _git(runner, root, "fetch", "--quiet", "--no-tags", ORIGIN, main_sha)
     pinned = _app_pins(runner, root, base)
+    current = _app_pins(runner, root, main_sha)
     parts = [f"infra2 {prs}"]
-    for service, tag in sorted(_app_pins(runner, root, main_sha).items()):
+    for service, tag in sorted(current.items()):
         old = pinned.get(service)
         if old and old != tag and service in APP_SOURCES:
             count, _ = _compare(runner, root, APP_SOURCES[service], old, tag)
             prs += count
             parts.append(f"{service} {old}..{tag} {count}")
+    canary = []
+    try:
+        canary = [
+            f"{line.service} {pinned.get(line.service, '(new)')}..{current[line.service]}"
+            for line in canary_lines(root, ref=main_sha)
+            if pinned.get(line.service) != current[line.service]
+        ]
+    # The count and age triggers must not depend on this table.
+    except Exception as error:  # noqa: BLE001
+        print(f"release tag: Canary pins not read: {error}", file=sys.stderr)
     summary = summarize_queue(times, now=datetime.now(timezone.utc))
-    return Waiting(prs, summary.oldest_at, ", ".join(parts))
+    return Waiting(prs, summary.oldest_at, ", ".join(parts), ", ".join(canary))
 
 
 def _header_time(text: str, key: str) -> datetime | None:
