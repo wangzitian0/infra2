@@ -163,6 +163,39 @@ def test_a_changed_canary_pin_is_a_staging_trigger(
     assert early.action == "wait"
 
 
+def test_an_unreadable_canary_table_leaves_the_count_and_age_triggers(tmp_path) -> None:
+    """A broken ``harness/apps.yaml`` at the head must not hold a batch that is due."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    pins = {"todo_v9_1": "v9.1.4", "truealpha": "v0.3.48"}
+    base = _commit_pins(tmp_path, pins)
+    (tmp_path / "harness/apps.yaml").write_text("not a mapping", encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for argv in (["add", "harness"], ["commit", "--no-gpg-sign", "-qm", "broken"]):
+        subprocess.run([*git, *argv], cwd=tmp_path, check=True)
+
+    def runner(argv, **kwargs):
+        if argv[0] == "gh":
+            out = '[9, ["2026-11-27T08:30:00Z"]]'
+        elif argv[1] == "fetch":  # the test repository has no origin
+            out = ""
+        else:
+            return subprocess.run(argv, check=False, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert base != head
+    batch = release_tag.waiting_prs(base, head, tmp_path, runner)
+    assert batch.canary == ""
+    decision = release_tag.decide(head, TAGS, _made, LATER, lambda _name: batch)
+    assert decision.action == "cut"
+
+
 def test_no_tag_and_no_time_read_when_the_newest_tag_is_the_head_of_main() -> None:
     def unread(_name: str):
         raise AssertionError("the tag time is not needed")

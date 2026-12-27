@@ -215,11 +215,16 @@ def waiting_prs(
             count, _ = _compare(runner, root, APP_SOURCES[service], old, tag)
             prs += count
             parts.append(f"{service} {old}..{tag} {count}")
-    canary = [
-        f"{line.service} {pinned.get(line.service, '(new)')}..{current[line.service]}"
-        for line in canary_lines(root, ref=main_sha)
-        if pinned.get(line.service) != current[line.service]
-    ]
+    canary = []
+    try:
+        canary = [
+            f"{line.service} {pinned.get(line.service, '(new)')}..{current[line.service]}"
+            for line in canary_lines(root, ref=main_sha)
+            if pinned.get(line.service) != current[line.service]
+        ]
+    # The count and age triggers must not depend on this table.
+    except Exception as error:  # noqa: BLE001
+        print(f"release tag: Canary pins not read: {error}", file=sys.stderr)
     summary = summarize_queue(times, now=datetime.now(timezone.utc))
     return Waiting(prs, summary.oldest_at, ", ".join(parts), ", ".join(canary))
 
