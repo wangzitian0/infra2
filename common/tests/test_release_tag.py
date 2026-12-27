@@ -59,8 +59,11 @@ def test_a_tag_is_cut_only_at_a_d3_staging_trigger(prs, oldest, action) -> None:
     )
 
 
-def test_the_waiting_prs_add_the_app_commits_of_each_changed_pin(tmp_path) -> None:
+def test_the_waiting_prs_add_the_app_commits_of_each_changed_pin(
+    tmp_path, monkeypatch
+) -> None:
     """An App pin that moves adds the App commits between its two release tags."""
+    monkeypatch.setattr(release_tag, "canary_lines", lambda *_args, **_kwargs: ())
     pins = {
         "BASE": "  - id: truealpha\n    role: external-application\n    release_tag: v0.3.48\n",
         MAIN: "  - id: truealpha\n    role: external-application\n    release_tag: v0.3.50\n",
@@ -93,6 +96,71 @@ def test_the_waiting_prs_add_the_app_commits_of_each_changed_pin(tmp_path) -> No
 
     with pytest.raises(RuntimeError, match="git show failed"):
         release_tag.waiting_prs("BASE", MAIN, tmp_path, unreadable)
+
+
+def _commit_pins(root, pins: dict[str, str]) -> str:
+    """Commit the App table and the release pins of ``pins`` in ``root``; return the commit."""
+    rows, releases = "apps:\n", ""
+    for app, tag in pins.items():
+        if app != "truealpha":
+            rows += (
+                f"  - id: {app}\n    repository: infra2-sdk\n    path: canary/todo\n"
+                "    stores: {postgres: shared, redis: shared}\n"
+                f"    images: [infra2-canary-todo]\n    release_line: v{tag[1:].rsplit('.', 1)[0]}\n"
+            )
+            releases += f"      {app}/app:\n        release_tag: {tag}\n"
+    repos = (
+        f"repositories:\n  - id: infra2-sdk\n    app_releases:\n{releases}"
+        "  - id: truealpha\n    role: external-application\n"
+        f"    release_tag: {pins['truealpha']}\n"
+    )
+    (root / "harness").mkdir(exist_ok=True)
+    (root / "harness/apps.yaml").write_text(rows, encoding="utf-8")
+    (root / "harness/repos.yaml").write_text(repos, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for argv in (["add", "harness"], ["commit", "--no-gpg-sign", "-qm", "pins"]):
+        subprocess.run([*git, *argv], cwd=root, check=True)
+    head = ["git", "rev-parse", "HEAD"]
+    return subprocess.run(
+        head, cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("moved", "action", "named"),
+    [
+        ({"todo_v9_1": "v9.1.5"}, "cut", "todo_v9_1/app v9.1.4..v9.1.5"),
+        ({"todo_v9_2": "v9.2.0"}, "cut", "todo_v9_2/app (new)..v9.2.0"),
+        ({"truealpha": "v0.3.50"}, "hold", ""),
+    ],
+)
+def test_a_changed_canary_pin_is_a_staging_trigger(
+    tmp_path, moved, action, named
+) -> None:
+    """The business Apps wait for the Canary proof of a new infra2-sdk version, not 4 hours."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    before = {"todo_v9_1": "v9.1.4", "truealpha": "v0.3.48"}
+    base = _commit_pins(tmp_path, before)
+    head = _commit_pins(tmp_path, before | moved)
+
+    def runner(argv, **kwargs):
+        if argv[0] == "gh":
+            out = '[1, ["2026-11-27T08:30:00Z"]]'
+        elif argv[1] == "fetch":  # the test repository has no origin
+            out = ""
+        else:
+            return subprocess.run(argv, check=False, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def waiting(_name: str) -> Waiting:
+        return release_tag.waiting_prs(base, head, tmp_path, runner)
+
+    decision = release_tag.decide(head, TAGS, _made, LATER, waiting)
+    assert decision.action == action
+    assert named in decision.reason
+    assert ("a Canary pin changed" in decision.reason) is bool(named)
+    early = release_tag.decide(head, TAGS, _made, NOW, waiting)
+    assert early.action == "wait"
 
 
 def test_no_tag_and_no_time_read_when_the_newest_tag_is_the_head_of_main() -> None:

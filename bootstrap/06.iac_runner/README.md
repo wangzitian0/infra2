@@ -139,7 +139,7 @@ authoritative version of all three.
 2. **Cut a release tag** (the `sync-inputs` job of `reconcile-iac-inputs.yml` also runs the tool on its schedule):
    ```bash
    # The tool tags the head of origin/main with the next patch version (here v1.2.4).
-   # It prints `wait` or `hold` until a D3 Staging trigger holds (`decide` in common/deploy/release_tag.py).
+   # It prints `wait` or `hold` until a D3 Staging trigger or a Canary pin change (`decide` in common/deploy/release_tag.py).
    uv run python tools/release_tag.py --push -m "postgres config"
    ```
    `reconcile-iac-inputs.yml` diffs `v1.2.3..v1.2.4`, fans the changed services out
