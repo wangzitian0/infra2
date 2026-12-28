@@ -199,10 +199,12 @@ jobs:
       # wangzitian0/infra2#2613 slice S3. Nothing merged the sync pull request but a person or an
       # agent session: 3 to 7 min at p50, but 4.4 h to 20.7 h for four of the last six
       # (2026-12-18 and 2026-12-19). The merge gate decides and merges, with the criteria of every
-      # merge: exit 0 merges; exit 1 (a check or the quiet period is pending) is read again by the
-      # next tick; exit 2, 3 or 4 (an owner path, a review set, an unreadable fact) leaves the pull
-      # request open for a person. A merge with the bot token starts the workflows of a push to
-      # main; a merge with github.token starts none.
+      # merge: exit 0 merges; exit 1 (a check or the quiet period is pending) is read again every
+      # 30 s for 8 min, then by the next tick; exit 2, 3 or 4 (an owner path, a review set, an
+      # unreadable fact) leaves the pull request open for a person. A merge with the bot token
+      # starts the workflows of a push to main; a merge with github.token starts none.
+      # Why the run waits: the checks of a sync pull request take about 3 min and the next tick is
+      # 15 min away (measured 2026-12-27: a green pin pull request waited 12 min at the median).
       - name: Merge the sync pull request when the merge gate passes
         # No checkout (a rejected token fails it) means no gate code to run.
         if: ${{ !cancelled() && !inputs.dry_run && hashFiles('tools/pr_merge_gate.py') != '' }}
@@ -219,10 +221,15 @@ jobs:
             || { echo "::warning::the sync pull request could not be listed (bad token or API error)"; exit 0; }
           [[ -n "$number" ]] || { echo "no open sync pull request"; exit 0; }
           verdict="$(mktemp)"
-          rc=0
-          python -m tools.pr_merge_gate "$number" --policy either --merge --json > "$verdict" || rc=$?
+          deadline=$((SECONDS + ${MERGE_WAIT_SECONDS:-480}))
+          while :; do
+            rc=0
+            python -m tools.pr_merge_gate "$number" --policy either --merge --json > "$verdict" || rc=$?
+            outcome="$(jq -r '.outcome // "none"' "$verdict" 2>/dev/null || echo none)"
+            [[ "$rc" -eq 1 && "$outcome" == "wait" && "$SECONDS" -lt "$deadline" ]] || break
+            sleep 30
+          done
           cat "$verdict"
-          outcome="$(jq -r '.outcome // "none"' "$verdict" 2>/dev/null || echo none)"
           echo "merge gate for sync pull request #$number: exit $rc, outcome $outcome"
           # Only a plain wait (a check or the quiet period is pending) is silent: any other
           # non-zero exit, including a crash or a merge that failed after a ready verdict, is shown.

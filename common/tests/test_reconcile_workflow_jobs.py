@@ -9,7 +9,9 @@ state of the three. The rules below run on the real workflow and on mutated copi
 from __future__ import annotations
 
 import copy
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -762,6 +764,86 @@ def test_sync_inputs_merges_its_pull_request_only_through_the_merge_gate() -> No
     # No checkout (a rejected token) skips the step; the file it names must exist.
     assert "hashFiles('tools/pr_merge_gate.py')" in steps[0]["if"]
     assert (ROOT / "tools" / "pr_merge_gate.py").is_file()
+
+
+def _run_merge_step(
+    tmp_path: Path, gate_answers: list[tuple[int, str]], wait_seconds: int = 60
+) -> tuple[subprocess.CompletedProcess[str], int]:
+    """Run the merge step of the workflow with a stub `gh`, gate and `sleep`. The gate gives
+    ``gate_answers`` in turn and repeats the last one. Returns the process and the gate calls."""
+    step = next(
+        s
+        for s in _load()["jobs"]["sync-inputs"]["steps"]
+        if "Merge the sync pull request" in s.get("name", "")
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    answers = tmp_path / "answers"
+    answers.write_text("".join(f"{rc} {out}\n" for rc, out in gate_answers))
+    calls = tmp_path / "calls"
+    stubs = {
+        "gh": "echo 42\n",
+        "sleep": "exit 0\n",
+        "python": (
+            f'echo x >> "{calls}"\n'
+            f'n=$(wc -l < "{calls}")\n'
+            f'line=$(sed -n "${{n}}p" "{answers}"); [ -n "$line" ] || line=$(tail -n 1 "{answers}")\n'
+            'echo "{\\"outcome\\": \\"${line#* }\\"}"\n'
+            "exit ${line%% *}\n"
+        ),
+    }
+    for name, body in stubs.items():
+        path = bin_dir / name
+        path.write_text(f"#!/bin/sh\n{body}")
+        path.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "SYNC_PR_TOKEN": "t",
+        "MERGE_WAIT_SECONDS": str(wait_seconds),
+    }
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    made = len(calls.read_text().splitlines()) if calls.exists() else 0
+    return result, made
+
+
+def test_the_merge_step_waits_for_the_checks_in_the_run_that_opened_the_pull_request(
+    tmp_path,
+) -> None:
+    """Measured 2026-12-27: a green pin pull request waited 12 min at the median for the next
+    tick. A plain wait is asked again in the same run until the gate merges."""
+    result, calls = _run_merge_step(tmp_path, [(1, "wait"), (1, "wait"), (0, "merged")])
+    assert result.returncode == 0, result.stderr
+    assert calls == 3
+    assert "exit 0, outcome merged" in result.stdout
+    assert "::warning::" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(2, "needs_owner"), (3, "action_required"), (4, "unevaluable"), (1, "none")],
+)
+def test_the_merge_step_does_not_wait_for_what_time_cannot_fix(
+    tmp_path, answer
+) -> None:
+    result, calls = _run_merge_step(tmp_path, [answer, (0, "merged")])
+    assert result.returncode == 0, result.stderr
+    assert calls == 1
+    assert "::warning::the merge gate does not pass" in result.stdout
+
+
+def test_the_merge_step_leaves_a_long_wait_to_the_next_tick(tmp_path) -> None:
+    result, calls = _run_merge_step(tmp_path, [(1, "wait")], wait_seconds=0)
+    assert result.returncode == 0, result.stderr
+    assert calls == 1
+    assert "exit 1, outcome wait" in result.stdout
+    assert "::warning::" not in result.stdout
 
 
 def test_sync_inputs_cuts_the_tag_after_the_merge_step_in_the_same_tick() -> None:
