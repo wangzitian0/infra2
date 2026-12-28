@@ -112,11 +112,11 @@ jobs:
       - name: Audit deploy fan-out coverage (sufficiency)
         run: python tools/deploy_guard_audit.py
 
-      - name: Report CI-gate inventory vs live ruleset drift (Fact)
-        continue-on-error: true
+      - name: Audit CI-gate inventory against the live ruleset (#504)
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -m tools.ci_gate_ruleset_audit || true
+        run: python tools/deploy_guard_audit.py --record-check guard:ruleset-drift "ruleset drift" -- python -m tools.ci_gate_ruleset_audit --enforce
 
       - name: Report the production marker lag (#650)
         # Delivered every run, not only on failure (#425): the line names both
