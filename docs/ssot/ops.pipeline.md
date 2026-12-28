@@ -66,7 +66,7 @@ This section is the one definition of the delivery model: one input, seven rules
 | `staging.provider_regression` (`scheduled_audit`): a flow, not a stage | The state of the long-lived environments now | — | — | App check list `scheduled_audit`, run by `ops-checks.yml` | A report and a page issue. The audit stops no run by itself; what `prod.pre` reads in place of this report: G10 | Clock |
 
 - Each phase writes one record (`common.deploy.stage_record.StageRecord`). A missing, expired or unreadable record is not a pass. Whether the checks after a red one still run is `stop_on_fail` of the cell.
-- One owner approval covers one job. On a production promotion, `reconcile-iac-inputs.yml` skips its separate `post` job: the owner-approved `operation` job runs `smoke`, `prod_gate`, the upload of the `post (prod)` record and the push of the marker. `--phase post --promote-prod` replays the read-only `prod_gate` checks; it changes nothing in production and pushes no marker.
+- One owner approval covers one job. On a production promotion, `reconcile-iac-inputs.yml` skips its separate `post` job: the owner-approved `operation` job runs `smoke`, `prod_gate`, the upload of the `post (prod)` record and the push of the marker. `--phase post --promote-prod` replays the read-only `prod_gate` checks; it changes nothing in production and pushes no marker. The `pre` job of a promotion shows the approver the last nightly audit and e2e smoke results (`tools/nightly_results.py`); it gates nothing.
 - A production promotion takes a verified tag as it is: it does not rebuild it and does not promote a part of a red tag.
 
 #### List 2, goal layer: what each stage adds and judges

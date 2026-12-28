@@ -1,12 +1,13 @@
-"""Host and Postgres-container pressure facts as OTLP metrics (#2545)."""
+"""Host and container pressure facts as OTLP metrics (#2545)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from common.observability import host_pressure as hp
 
-PG = hp.POSTGRES_CONTAINERS
+PG = hp.MEASURED_CONTAINERS
 
 
 def _scope(
@@ -118,7 +119,7 @@ def test_sums_are_cumulative_monotonic_with_a_start_time() -> None:
     assert all(p["startTimeUnixNano"] == "3" for s in sums for p in s["dataPoints"])
 
 
-def test_the_six_postgres_containers_are_read_and_split_by_environment(
+def test_the_measured_containers_are_read_and_split_by_environment(
     tmp_path: Path,
 ) -> None:
     ids = {name: f"id{n}" for n, name in enumerate(PG)}
@@ -163,8 +164,8 @@ def test_the_six_postgres_containers_are_read_and_split_by_environment(
     } == {"5000"}
 
 
-def test_unreadable_postgres_containers_and_files_are_named(tmp_path: Path) -> None:
-    ids = {PG[0]: "a", PG[2]: "c", PG[3]: "d"}  # PG[1], PG[4], PG[5] are not running
+def test_unreadable_containers_and_files_are_named(tmp_path: Path) -> None:
+    ids = {PG[0]: "a", PG[2]: "c", PG[3]: "d"}  # every other container is not running
     _scope(tmp_path, "a")
     _scope(tmp_path, "c", io=False, memory=False)
     # "d" has no cgroup directory at all (the mount is wrong).
@@ -177,8 +178,7 @@ def test_unreadable_postgres_containers_and_files_are_named(tmp_path: Path) -> N
         f"{PG[2]}:io.stat",
         f"{PG[2]}:memory.current",
         f"{PG[3]}:cgroup",
-        f"{PG[4]}:not-running",
-        f"{PG[5]}:not-running",
+        *(f"{name}:not-running" for name in PG[4:]),
     ]
 
 
@@ -202,7 +202,7 @@ def test_push_pressure_sends_once_and_reports_what_it_sent(tmp_path: Path) -> No
     assert [url for url, _ in sent] == ["http://collector/v1/metrics"]
     assert (
         note.startswith("pressure sent, ")
-        and "postgres 6/6" in note
+        and f"containers {len(PG)}/{len(PG)}" in note
         and "unreadable" not in note
     )
 
@@ -225,7 +225,7 @@ def test_push_pressure_never_raises_and_says_when_nothing_was_read_or_sent(
 
     assert (
         "NOT sent (OSError)" in note
-        and "postgres 0/6" in note
+        and f"containers 0/{len(PG)}" in note
         and "containers:OSError" in note
     )
 
@@ -261,3 +261,22 @@ def test_the_metrics_url_gets_its_path_when_the_variable_holds_a_base_url() -> N
         == "http://c:4318/v1/metrics"
     )
     assert hp._metrics_url({}) == hp.DEFAULT_OTLP_METRICS_URL
+
+
+def test_every_app_container_is_measured_and_every_measured_one_exists() -> None:
+    root = Path(__file__).resolve().parents[2]
+
+    def declared(pattern: str) -> set[str]:
+        return {
+            name
+            for path in root.glob(pattern)
+            for name in re.findall(
+                r"container_name:\s*(\S+?)\$\{ENV_SUFFIX\}", path.read_text()
+            )
+        }
+
+    measured = {name.removesuffix("-staging") for name in PG}
+    apps = declared("finance_report/*/*/compose.yaml") | declared(
+        "truealpha/*/*/compose.yaml"
+    )
+    assert apps and apps <= measured <= apps | declared("platform/*/compose.yaml")

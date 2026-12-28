@@ -108,6 +108,13 @@ jobs:
       - name: Set up the train
         uses: ./.github/actions/train-setup
 
+      # For the approver of a promotion: a report that gates nothing.
+      - name: Show the last nightly production results
+        if: ${{ inputs.promote_prod }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python -m tools.nightly_results
+
       # Release-tag guards, in tools/reconcile_iac_inputs.py: the tag form (#1628), the tag on
       # origin/main (Infra-011), the App pins, and for a production promotion the upstream
       # record check. 2026-09-07 incident (#635 / #712): an unattended promote_prod picked up
