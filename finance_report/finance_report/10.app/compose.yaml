@@ -99,6 +99,9 @@ services:
       CORS_ORIGINS: https://report${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://report${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}}
       API_RATE_LIMIT_REQUESTS: ${API_RATE_LIMIT_REQUESTS:-300}
+      # The rate limits count by Cloudflare's CF-Connecting-IP header. A client that can reach
+      # Traefik without the CDN could set it: the host firewall admits web traffic from the CDN only.
+      TRUST_PROXY: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://platform-signoz-otel-collector:4318
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-finance-report-backend}
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
@@ -179,20 +182,19 @@ services:
       - secrets:/secrets:ro
     networks:
       - dokploy-network
-    # Override the backend image's baked-in HEALTHCHECK (curls :8000, the
-    # API's own port) — this container runs no HTTP server, so that probe
-    # always fails and the platform's breakdown-watch alerting pages
-    # "critical" every cycle on a container that is actually fine (found via
-    # a live Feishu alert flood, 2026-07-15). Probe the actual worker process
-    # (PID 1 after the entrypoint's `exec`) instead.
+    # Override the backend image's baked-in HEALTHCHECK (curls :8000, the API's own port,
+    # which this container does not serve). Ask the worker's own health server
+    # (`prefect worker start --with-healthcheck`): 503 once the worker stops polling, so a
+    # hung worker is unhealthy. An image whose entrypoint has no such flag serves nothing
+    # there and passes, so a rollback does not fail a deploy.
     healthcheck:
       test:
         - CMD-SHELL
         - |
-          for f in /proc/[0-9]*/cmdline; do tr '\0' ' ' < "$$f" 2>/dev/null | grep -q 'prefect worker start' && exit 0; done; exit 1
+          grep -qs -- --with-healthcheck scripts/prefect_worker_entrypoint.sh || exit 0; curl -fsS -m 4 http://127.0.0.1:8080/health >/dev/null
       start_period: 60s
       interval: 30s
-      retries: 3
+      retries: 10
       timeout: 5s
 
   frontend:
