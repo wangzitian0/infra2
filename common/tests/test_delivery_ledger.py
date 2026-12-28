@@ -953,9 +953,10 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
     None
 ):
     """``ledger`` is the last job of the three files of ``WORKFLOWS``: it needs every other
-    job, runs whatever they ended with, and its step never changes the verdict of the run. It is
+    job, runs whatever they ended with, and its steps never change the verdict of the run. It is
     the one job whose token can dispatch (``actions: write``): a job that deploys or holds a
-    secret never gets it. The step is the same text in the three files."""
+    secret never gets it. The ledger step is the same text in the three files; two of them
+    start the next release steps from the same job, so that no other job needs that token."""
     workflows = ROOT / ".github" / "workflows"
     step = {
         "name": "Dispatch the delivery ledger",
@@ -965,6 +966,21 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
         "run": (
             'gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" '
             '--ref main -f run_id="$GITHUB_RUN_ID"'
+        ),
+    }
+    dispatch = 'gh workflow run {} --repo "$GITHUB_REPOSITORY" --ref main'
+    sync = dispatch.format("reconcile-iac-inputs.yml") + " -f sync_app_releases=true"
+    preview = dispatch.format("preview-train.yml")
+    # file -> (when, what). Nothing that a dispatched run does dispatches itself again: a
+    # Preview check hands on only when it is green, and a sync run hands on nothing.
+    hand_offs = {
+        "deploy.yml": (
+            "${{ inputs.check && needs.deploy.result == 'success' }}",
+            f"{sync}\n{preview}\n",
+        ),
+        "reconcile-iac-inputs.yml": (
+            "${{ github.event_name != 'schedule' && !inputs.sync_app_releases }}",
+            preview,
         ),
     }
     for file in dl.WORKFLOWS:
@@ -992,7 +1008,15 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
         }, file
         assert job["runs-on"] == "ubuntu-24.04", file
         assert "environment" not in job and "secrets." not in json.dumps(job), file
-        assert job["steps"] == [step], file
+        assert job["steps"][0] == step, file
+        extra = job["steps"][1:]
+        assert [(s["if"], s["run"]) for s in extra] == (
+            [hand_offs[file]] if file in hand_offs else []
+        ), file
+        for added in extra:
+            assert added["continue-on-error"] is True, file
+            assert added["timeout-minutes"] == 1, file
+            assert added["env"] == {"GH_TOKEN": "${{ github.token }}"}, file
         # Nothing else of the file can dispatch or names the ledger.
         assert text.count("delivery-ledger.yml") == 1, file
         assert (document.get("permissions") or {}).get("actions") != "write", file

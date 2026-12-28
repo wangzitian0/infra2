@@ -7,7 +7,8 @@ name: Preview train
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
+  # Also dispatched when a Preview check or a train run ends (their `ledger` jobs).
   workflow_dispatch:
 
 permissions:

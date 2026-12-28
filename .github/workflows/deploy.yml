@@ -265,6 +265,9 @@ jobs:
   # run for Preview checks 50247424404 and 50249642843 (cause not proven); a dispatch with the
   # token of the run is the documented way for a workflow to start another. The token of this
   # job can only dispatch and read workflows.
+  # It also starts the next release steps after a green Preview check, which would otherwise
+  # wait for their cron ticks: the sync job (the pin pull request) and the Preview train. A
+  # red or broken check starts neither, so a check that fails at once cannot re-dispatch itself.
   ledger:
     name: ledger (ask for a harvest of this run)
     needs: [deploy, bootstrap]
@@ -281,3 +284,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"
+
+      - name: Start the next release steps
+        if: ${{ inputs.check && needs.deploy.result == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run reconcile-iac-inputs.yml --repo "$GITHUB_REPOSITORY" --ref main -f sync_app_releases=true
+          gh workflow run preview-train.yml --repo "$GITHUB_REPOSITORY" --ref main

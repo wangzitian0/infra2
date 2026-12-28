@@ -18,9 +18,10 @@ run-name: Reconcile IaC Inputs (${{ inputs.promote_prod && 'PROD' || 'staging' }
   push:
     tags: ["v*.*.*"]
   schedule:
-    # Every 15 minutes, off the :00/:15 minutes of the App `release-tag` workflows and the Preview
-    # train, so an App tag that a green Preview just released waits at most 15 minutes for its pin
-    # pull request (measured 2026-12-21, wangzitian0/infra2#2613: 0 to 4 h with a 4-hour tick).
+    # Every 15 minutes (measured 2026-12-21, wangzitian0/infra2#2613: 0 to 4 h with a 4-hour
+    # tick). A green Preview check also dispatches this job (the `ledger` job of `deploy.yml`);
+    # the tick stays for what no Preview check ends: the SDK pin pull request, a sync pull request
+    # that still waits for its checks, a D3 tag for infra2 merges, the revert and the alert.
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
@@ -837,6 +838,8 @@ jobs:
   # run for Preview checks 50247424404 and 50249642843 (cause not proven); a dispatch with the
   # token of the run is the documented way for a workflow to start another. The token of this
   # job can only dispatch and read workflows.
+  # After a train run it also starts the Preview train, which yields while a train holds the
+  # host. A sync run (cron or dispatch) starts nothing, so sync and Preview cannot loop.
   ledger:
     name: ledger (ask for a harvest of this run)
     needs: [pre, sync-inputs, operation, post, alert]
@@ -853,3 +856,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run delivery-ledger.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"
+
+      - name: Start the Preview train, which waited for this train
+        if: ${{ github.event_name != 'schedule' && !inputs.sync_app_releases }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run preview-train.yml --repo "$GITHUB_REPOSITORY" --ref main
