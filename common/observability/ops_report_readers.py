@@ -31,6 +31,7 @@ STATIC_GUARD_KEYS = (
     "guard:app-hooks-manifest",
     "guard:dokploy-autodeploy",
     "guard:preview-tips",
+    "guard:ruleset-drift",
 )
 RUNTIME_GUARD_KEYS = ("guard:canary-verify-staging",)
 ALL_GUARD_KEYS = (*STATIC_GUARD_KEYS, *RUNTIME_GUARD_KEYS)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import math
 import os
@@ -213,23 +212,15 @@ def parse_http_targets(raw: str) -> list[HttpTarget]:
     return targets
 
 
-def parse_ssh_targets(raw: str) -> list[SshTarget]:
-    """Parse newline-separated `name|command|expected_text` bridge checks."""
-    target_by_name: dict[str, SshTarget] = {}
-    ordered_names: list[str] = []
-    lines = _effective_lines(DEFAULT_SSH_TARGETS)
-    if raw:
-        lines.extend(_effective_lines(raw))
-    for line in lines:
-        parts = [part.strip() for part in line.split("|", 2)]
-        if len(parts) != 3:
-            raise ValueError(f"Invalid SSH target: {line}")
-        if parts[0] not in target_by_name:
-            ordered_names.append(parts[0])
-        target_by_name[parts[0]] = SshTarget(
-            name=parts[0], command=parts[1], expected_text=parts[2]
-        )
-    return [target_by_name[name] for name in ordered_names]
+def parse_ssh_targets() -> list[SshTarget]:
+    """The `name|command|expected_text` checks of `DEFAULT_SSH_TARGETS`.
+
+    No input reaches them: these commands run on the host.
+    """
+    return [
+        SshTarget(*(part.strip() for part in line.split("|", 2)))
+        for line in _effective_lines(DEFAULT_SSH_TARGETS)
+    ]
 
 
 def run_http_checks(
@@ -540,7 +531,7 @@ def run_ssh_checks(
 
     results: list[CheckResult] = []
     for target in targets:
-        command = _ssh_argv(config, _decode_ssh_command(target.command))
+        command = _ssh_argv(config, target.command)
         try:
             completed = subprocess.run(
                 command,
@@ -1821,21 +1812,13 @@ def _process_watchdog_routing(
                 severity=_severity_for(SIGNAL_REGISTRY_CHECK, "configuration"),
             )
         )
-    if (
-        registered is not None
-        and current_env.get("INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN") != "1"
-    ):
+    if registered is not None:
         configured_targets = [
             target.name
             for target in parse_http_targets(
                 current_env.get("INFRA2_WATCHDOG_HTTP_TARGETS", "")
             )
-        ] + [
-            target.name
-            for target in parse_ssh_targets(
-                current_env.get("INFRA2_WATCHDOG_SSH_TARGETS", "")
-            )
-        ]
+        ] + [target.name for target in parse_ssh_targets()]
         unregistered = [name for name in configured_targets if name not in registered]
         if unregistered:
             results.append(
@@ -1999,7 +1982,7 @@ def main(env: Mapping[str, str] | None = None) -> int:
     http_targets = parse_http_targets(
         current_env.get("INFRA2_WATCHDOG_HTTP_TARGETS", "")
     )
-    ssh_targets = parse_ssh_targets(current_env.get("INFRA2_WATCHDOG_SSH_TARGETS", ""))
+    ssh_targets = parse_ssh_targets()
     timeout = _env_float(current_env, "INFRA2_WATCHDOG_HTTP_TIMEOUT", 10.0)
     retry_max_attempts = _env_int(current_env, "INFRA2_WATCHDOG_RETRY_MAX_ATTEMPTS", 2)
     retry_delay_seconds = _env_float(
@@ -2393,12 +2376,6 @@ def _parse_statuses(raw: str) -> set[int]:
     if not statuses:
         raise ValueError("At least one expected HTTP status is required")
     return statuses
-
-
-def _decode_ssh_command(command: str) -> str:
-    if not command.startswith("base64:"):
-        return command
-    return base64.b64decode(command.removeprefix("base64:")).decode("utf-8")
 
 
 def _github_run_url(env: Mapping[str, str]) -> str:

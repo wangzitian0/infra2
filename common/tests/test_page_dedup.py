@@ -1255,20 +1255,6 @@ def test_a_dry_run_delivers_nothing_and_touches_no_issue(capsys) -> None:
     assert "PAGE: details of today" in capsys.readouterr().out  # shown, not sent
 
 
-def test_manual_ssh_diagnostics_do_not_use_or_write_state() -> None:
-    """issue_trail_mode is OFF for them: page as before, no state, no RESOLVED."""
-    api, ch = FakeIssues(), Channels()
-    run_day(api, ch, 1, keys=["A"])
-    env = {**SCHEDULED, "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1"}
-    writes = list(api.writes)
-
-    paged = run_day(api, ch, 2, keys=["A"], env=env)
-    silent = run_day(api, ch, 3, keys=[], env=env)
-
-    assert paged.action == PAGE and silent.action == NONE
-    assert api.writes == writes and api.open_titles() != []
-
-
 def test_a_drill_pages_but_records_nothing_so_the_next_scheduled_run_pages() -> None:
     """A drill's identity must not become what a scheduled run trusts: the real
     first page of that identity would otherwise read as "still unresolved"."""
@@ -2344,7 +2330,7 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
     )
     assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
 
-    # 3. Bound-cap or SSH-override on tag dispatch also stays non-FULL.
+    # 3. Bound-cap on tag dispatch also stays non-FULL.
     assert (
         page_dedup.main(
             ["stage-resolve", "--records-dir", str(records_dir)],
@@ -2358,15 +2344,12 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
     )
     assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
 
-    assert (
-        page_dedup.main(
-            ["stage-resolve", "--records-dir", str(records_dir)],
-            env={**tag_dispatch_env, "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1"},
-        )
-        == 0
-    )
-    assert "dedup is off for this run" in capsys.readouterr().out
-    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+    # 4. A dry run on the same tag dispatch is not FULL either. A dry run also delivers
+    # and writes nothing in any mode, so only the mode itself can show this.
+    records = page_dedup.load_stage_records(records_dir, env_prefix="staging")
+    assert page_dedup._stage_dedup_mode(tag_dispatch_env, records) == page_dedup.FULL
+    dry_run_env = {**tag_dispatch_env, "WATCHDOG_DRY_RUN": "1"}
+    assert page_dedup._stage_dedup_mode(dry_run_env, records) is None
 
 
 def test_dedup_run_mode_stays_open_only_for_ops_checks_tag_dispatch() -> None:

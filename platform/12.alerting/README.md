@@ -362,7 +362,6 @@ Optional repository variables:
   (replaces the defaults; a target the registry does not mark `type: report` pages)
 - `INFRA2_WATCHDOG_WORKER_STATUS_URL`: defaults to the deployed Worker
   `/status` endpoint.
-- `INFRA2_WATCHDOG_SSH_TARGETS`: newline-separated `name|command|expected_text`
 - `INFRA2_WATCHDOG_SSH_PORT`: defaults to `22`
 - `INFRA2_WATCHDOG_ENABLE_FALLBACK_ISSUE`: defaults to `1`; when Feishu delivery fails, create a fallback GitHub issue
 - `INFRA2_WATCHDOG_FALLBACK_ISSUE_LABEL`: defaults to `watchdog-alert-fallback`
@@ -379,7 +378,7 @@ longer reports is closed once every step recorded completely, #908), titled exac
 a red run opens it or comments on the open one, and the next green scheduled run
 (or a plain `workflow_dispatch` on `main`) comments and closes it. A step that
 recorded no verdict is itself red. Drills and branch dispatches open/comment but
-never close; `dry_run` and `ssh_targets_override` runs write nothing.
+never close; `dry_run` runs write nothing.
 
 The job also checks every scheduled workflow of the estate repositories
 (`estate-scheduler-liveness`, #1432; truealpha's own `scheduler-liveness` workflow

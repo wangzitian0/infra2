@@ -492,14 +492,6 @@ def test_a_missing_file_is_every_step_red(tmp_path: Path) -> None:
             },
             OFF,
         ),
-        (
-            {
-                "GITHUB_EVENT_NAME": "workflow_dispatch",
-                "GITHUB_REF": "refs/heads/main",
-                "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1",
-            },
-            OFF,
-        ),
         ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/heads/main"}, OFF),
         ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, OFF),
         ({}, OFF),
@@ -508,15 +500,7 @@ def test_a_missing_file_is_every_step_red(tmp_path: Path) -> None:
 def test_the_run_kind_decides_what_may_be_written(env, mode) -> None:
     expected = (OFF, False) if mode == OFF else (FULL, mode == FULL)
     assert trail_tool._run_policy(env) == expected
-    sdk_mode = (
-        OFF
-        if mode == OFF
-        and (
-            env.get("WATCHDOG_DRY_RUN") == "1"
-            or env.get("INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN") == "1"
-        )
-        else FULL
-    )
+    sdk_mode = OFF if mode == OFF and env.get("WATCHDOG_DRY_RUN") == "1" else FULL
     assert issue_trail_mode(env) == sdk_mode
 
 

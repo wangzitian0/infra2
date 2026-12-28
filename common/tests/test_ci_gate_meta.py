@@ -609,6 +609,55 @@ def test_an_unreachable_rules_api_is_undetermined_not_empty() -> None:
     assert _live_required_contexts("o/r", "main", "t", opener=opener) is None
 
 
+_DECLARED = sorted(
+    cgra._job_display_name(g["workflow"], g["job"]) for g in cgra._blocking_gates()
+)
+
+
+@pytest.mark.parametrize(
+    ("live", "expected"),
+    [
+        (
+            ({*_DECLARED[1:], "Ghost check"}, {1}),
+            f"drift: not required by the ruleset: {_DECLARED[0]}; "
+            "required but not declared: Ghost check",
+        ),
+        (
+            None,
+            "not read, drift unknown: undetermined (could not reach GitHub rules API)",
+        ),
+    ],
+)
+def test_the_ruleset_drift_page_names_what_drifted(
+    monkeypatch, tmp_path, capsys, live, expected
+) -> None:
+    """The recorder keeps the last output line of the audit: it must say what is wrong, and
+    a ruleset that could not be read is not a drift."""
+    from common.deploy import deploy_guard_audit as dga
+    from common.observability import ops_report_readers as readers
+
+    monkeypatch.setattr(cgra, "_live_required_contexts", lambda *_a: live)
+    monkeypatch.setattr(
+        cgra,
+        "_ruleset_posture",
+        lambda *_a: {"rulesets": [], "inactive": [], "bypassable": []},
+    )
+
+    def run_audit(argv, **_kw):
+        capsys.readouterr()
+        code = cgra.main(["--enforce", "--token", "t"])
+        out, err = capsys.readouterr()
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+    env = {readers.DEPLOY_GUARD_REPORT_ENV: str(tmp_path / "report.json")}
+    key = "guard:ruleset-drift"
+    dga.run_recorded_check(key, "branch ruleset", ["audit"], env=env, runner=run_audit)
+    pairs = readers.deploy_guard_confirmed_finding_pairs(
+        env, keys=(key,), include_hooks=False
+    )
+    assert pairs == [(key, f"- {key}: branch ruleset: {expected}")]
+
+
 # ========== defanging ==========
 
 
