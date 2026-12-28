@@ -124,9 +124,12 @@ def test_finance_report_worker_probe_and_iac_runner_init() -> None:
     worker_hc = " ".join(
         compiled_fr["services"]["prefect-worker"]["healthcheck"]["test"]
     )
-    assert "/proc/1/cmdline" not in worker_hc
-    assert "/proc/[0-9]*/cmdline" in worker_hc
-    assert '"$$f"' in worker_hc
+    # The worker's health server says whether it still polls; a process scan cannot.
+    assert "/proc/" not in worker_hc
+    assert "curl -fsS -m 4 http://127.0.0.1:8080/health" in worker_hc
+    # An image without the flag serves nothing there: the probe passes it.
+    assert "grep -qs -- --with-healthcheck " in worker_hc and "|| exit 0;" in worker_hc
+    assert compiled_fr["services"]["prefect-worker"]["healthcheck"]["retries"] == 10
     assert compiled_fr["services"]["prefect-worker"]["init"] is True
 
     iac_doc = yaml.safe_load(

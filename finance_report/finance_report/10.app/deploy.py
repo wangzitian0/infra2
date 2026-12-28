@@ -121,7 +121,7 @@ class AppDeployer(Deployer):
     # Minute-tier internal probes, the layer the public routes cannot give: an edge
     # failure and an app failure read the same from outside. Both containers sit on
     # dokploy-network and answer from the runner (checked live 2026-09-15); the
-    # prefect worker exposes no HTTP and is covered by its own healthcheck.
+    # prefect worker is covered by its own healthcheck.
     probes = (
         ProbeFacet(
             name="finance-report-backend-http",
