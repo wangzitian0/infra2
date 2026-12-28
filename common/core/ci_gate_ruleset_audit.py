@@ -214,6 +214,30 @@ def audit(
     return result
 
 
+_DRIFT_FIELDS = (
+    ("missing_from_ruleset", "not required by the ruleset"),
+    ("extra_in_ruleset", "required but not declared"),
+    ("self_contradicting_gates", "cannot fail"),
+    ("unresolvable_gates", "no such job"),
+    ("inactive_rulesets", "not enforced"),
+    ("bypassable_rulesets", "bypassable"),
+)
+
+
+def summary_line(result: dict) -> str:
+    """One line for the page of `guard:ruleset-drift`, which shows the last output line."""
+    status = result["status"]
+    if status == "in_sync":
+        return "in sync"
+    if status.startswith("undetermined"):
+        return f"not read, drift unknown: {status}"
+    return "drift: " + "; ".join(
+        f"{label}: {', '.join(result[field])}"
+        for field, label in _DRIFT_FIELDS
+        if result.get(field)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -254,12 +278,11 @@ def main(argv: list[str] | None = None) -> int:
         result = audit(repository=args.repository, branch=args.branch, token=args.token)
 
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    line = summary_line(result)
+    print(line)
 
     if args.enforce and result["status"] != "in_sync":
-        print(
-            "::error::ci-gate-inventory.yaml is out of sync with the live ruleset",
-            file=sys.stderr,
-        )
+        print(f"::error::{line}", file=sys.stderr)
         return 1
     return 0
 

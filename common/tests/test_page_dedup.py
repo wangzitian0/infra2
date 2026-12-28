@@ -2330,7 +2330,7 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
     )
     assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
 
-    # 3. Bound-cap or SSH-override on tag dispatch also stays non-FULL.
+    # 3. Bound-cap on tag dispatch also stays non-FULL.
     assert (
         page_dedup.main(
             ["stage-resolve", "--records-dir", str(records_dir)],
@@ -2343,6 +2343,13 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
         in capsys.readouterr().out
     )
     assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
+
+    # 4. A dry run on the same tag dispatch is not FULL either. A dry run also delivers
+    # and writes nothing in any mode, so only the mode itself can show this.
+    records = page_dedup.load_stage_records(records_dir, env_prefix="staging")
+    assert page_dedup._stage_dedup_mode(tag_dispatch_env, records) == page_dedup.FULL
+    dry_run_env = {**tag_dispatch_env, "WATCHDOG_DRY_RUN": "1"}
+    assert page_dedup._stage_dedup_mode(dry_run_env, records) is None
 
 
 def test_dedup_run_mode_stays_open_only_for_ops_checks_tag_dispatch() -> None:

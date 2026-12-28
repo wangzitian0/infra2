@@ -116,7 +116,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/deploy_guard_audit.py --record-check guard:ruleset-drift "ruleset drift" -- python -m tools.ci_gate_ruleset_audit --enforce
+        run: python tools/deploy_guard_audit.py --record-check guard:ruleset-drift "branch ruleset" -- python -m tools.ci_gate_ruleset_audit --enforce
 
       - name: Report the production marker lag (#650)
         # Delivered every run, not only on failure (#425): the line names both
