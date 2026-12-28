@@ -54,6 +54,8 @@ def test_create_app_bucket_defaults_to_no_encryption(_mock_alias, _mock_env) -> 
 
     # Verify mc encrypt was NOT invoked
     assert not any("mc encrypt" in cmd for cmd in ctx.command_history)
+    # Nor an expiry rule: a bucket keeps its objects unless a caller asks otherwise.
+    assert not any("mc ilm" in cmd for cmd in ctx.command_history)
 
 
 @patch.object(s3_shared, "get_env", return_value={"ENV": "production"})
