@@ -33,7 +33,7 @@ Markers and their meaning: `markers` in `e2e_regressions/pytest.ini`. CI runs on
 
 ### SOP-001: 添加新测试
 
-Add a test only where Standing decisions D7 (Workspace tier) keeps one. Put it under `e2e_regressions/tests/`. List it in the `proofs` of its key in [`MANIFEST.yaml`](MANIFEST.yaml).
+Add a test only where Standing decisions D7 (shared rules) keeps one. Put it under `e2e_regressions/tests/`. List it in the `proofs` of its key in [`MANIFEST.yaml`](MANIFEST.yaml).
 
 ## 5. 验证与测试 (The Proof)
 

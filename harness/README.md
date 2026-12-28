@@ -8,7 +8,7 @@ their ownership models.
 - `infra2` is the infrastructure implementation and deployment control plane.
 - `infra2-sdk` owns versioned contracts and explicitly invoked protocol adapters;
   importing it remains free of network and global-provider side effects.
-- Workspace rules, collaboration procedures, and flow skills live in `dev_env` (not duplicated in `infra2`).
+- Shared rules, collaboration procedures, and flow skills live in `cornerstone` (not duplicated in `infra2`).
 - `finance_report` and `truealpha` are autonomous application repositories (`checkout: remote`). Their
   local agent, architecture, CI, and release rules remain authoritative.
 
@@ -56,7 +56,7 @@ the requirement. Neither App imports SDK source from the workspace checkout.
 | Environment tiers, runtime identity, dependency validation, HTTP/S3/Postgres/OTel adapters | Install a released `infra2-sdk` artifact; start from its standalone readiness example |
 | Business dependency names, required tiers, domain rules, routes and models | Define them in the app's own contracts and tests |
 | Infrastructure provisioning, secret delivery, deployment and promotion | Use infra2's published deployment interfaces and onboarding paths |
-| Coding-agent rules and Skills | Edit host/workspace rules and common skills in `dev_env`; edit repository `AGENTS.md` and `.agents/skills/` (mirrored to `.claude/skills/`) directly in each repository |
+| Coding-agent rules and Skills | Edit shared rules and common skills in `cornerstone` (machine rules stay on the machine); edit repository `AGENTS.md` and `.agents/skills/` (mirrored to `.claude/skills/`) directly in each repository |
 
 Reuse a released contract where it removes duplicate semantics. Keep compatibility
 wrappers when an app's public API differs, and prove their behavior before replacement.
@@ -69,7 +69,7 @@ Reviewed snapshot and acceptance evidence live in
 
 ## Repository Skills (`.agents/skills/` & `.claude/skills/`)
 
-Repo-owned operational skills live in `.agents/skills/<name>/SKILL.md` with byte-identical copies in `.claude/skills/<name>/SKILL.md` (enforced by `common/tests/test_skills_mirror_parity.py`) so both Codex/Antigravity and Claude Code load them identically. Cross-repo shared rules, collaboration procedures, and flow skills live in `dev_env` (`docs/ssot/core.harness.md` §5.1).
+Repo-owned operational skills live in `.agents/skills/<name>/SKILL.md` with byte-identical copies in `.claude/skills/<name>/SKILL.md` (enforced by `common/tests/test_skills_mirror_parity.py`) so both Codex/Antigravity and Claude Code load them identically. Cross-repo shared rules, collaboration procedures, and flow skills live in `cornerstone` (`docs/ssot/core.harness.md` §5.1).
 
 ## Ownership Boundary
 

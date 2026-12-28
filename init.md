@@ -26,7 +26,7 @@
 |---|---|
 | Charter, SDK Canary role, layer boundaries | `init.md` |
 | Always-loaded decision invariants and merge gate rules | `AGENTS.md` |
-| Standing decisions D1-D7 | Workspace tier, section `Authority & Standing decisions (D1–D7)` |
+| Standing decisions D1-D7 | D2 and D7: shared rules; the others: Workspace tier, section `Authority & Standing decisions (D1–D7)` |
 | What code does | The code; module maps in the layer `README.md` files |
 | Facts that no other place holds | `docs/ssot/MANIFEST.yaml` and `docs/ssot/*.md` |
 | Workspace inventory | `harness/repos.yaml` |
