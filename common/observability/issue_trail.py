@@ -22,7 +22,6 @@ from common.core.http_transport import _github_api_url, _github_headers, _urlope
 _API_TIMEOUT_SECONDS = 20.0
 _TITLE_PREFIX = "ops-checks watchdog is red: "
 _ISSUE_LABELS = ("incident",)
-_SSH_OVERRIDE_ENV = "_".join(("INFRA2", "WATCHDOG", "SSH", "TARGETS", "OVERRIDDEN"))
 _DRY_RUN_ENV = "_".join(("WATCHDOG", "DRY", "RUN"))
 _EXPECTED_SOURCES = ("out-of-band-watchdog", "iac-runner-health")
 _FULL, _OFF = "full", "off"
@@ -154,11 +153,7 @@ def load_trail(
 
 
 def issue_trail_mode(env: Mapping[str, str]) -> str:
-    return (
-        _OFF
-        if env.get(_DRY_RUN_ENV) == "1" or env.get(_SSH_OVERRIDE_ENV) == "1"
-        else _FULL
-    )
+    return _OFF if env.get(_DRY_RUN_ENV) == "1" else _FULL
 
 
 class ListingFailed(RuntimeError):

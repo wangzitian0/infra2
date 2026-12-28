@@ -624,7 +624,7 @@ def _worker_keys() -> tuple[
 def _github_signal_names() -> set[str]:
     module = _load_module("out_of_band_watchdog", OUT_OF_BAND)
     http_targets = module.parse_http_targets("")
-    ssh_targets = module.parse_ssh_targets("")
+    ssh_targets = module.parse_ssh_targets()
     names = {target.name for target in http_targets}
     names.update(target.name for target in ssh_targets)
     names.add(module.WORKER_STATUS_CHECK)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import importlib.util
 import json
 import re
@@ -99,7 +98,6 @@ def test_workflow_runs_daily_and_can_be_dispatched() -> None:
         "out-of-band-watchdog"
         in wd_workflow["on"]["workflow_dispatch"]["inputs"]["task"]["options"]
     )
-    assert "ssh_targets_override" in wd_workflow["on"]["workflow_dispatch"]["inputs"]
     # issues: per job, never workflow-wide: each job gets only the scopes it uses.
     assert wd_workflow["permissions"] == {"contents": "read", "actions": "read"}
     assert ops_workflow["permissions"] == {"contents": "read", "actions": "read"}
@@ -143,7 +141,6 @@ def test_workflow_alerts_directly_and_does_not_call_the_bridge() -> None:
     assert "http://platform-alerting" not in text
     assert "/signoz/webhook" not in text
     assert "tools/out_of_band_watchdog.py" in text
-    assert "inputs.ssh_targets_override" in text
 
 
 def test_default_targets_cover_public_host_and_bridge_health() -> None:
@@ -155,7 +152,7 @@ def test_default_targets_cover_public_host_and_bridge_health() -> None:
     assert [target.name for target in http_targets] == ["infra2-public-entrypoint"]
     assert http_targets[0].url == "https://cloud.zitian.party"
 
-    ssh_targets = watchdog.parse_ssh_targets("")
+    ssh_targets = watchdog.parse_ssh_targets()
     assert [target.name for target in ssh_targets] == [
         "infra2-ssh",
         "infra2-docker",
@@ -184,7 +181,7 @@ def test_ssh_checks_report_missing_configuration_as_configuration_failure() -> N
     """Infra-011.9: missing SSH config should not masquerade as host downtime."""
     watchdog = _load_watchdog()
 
-    results = watchdog.run_ssh_checks(None, watchdog.parse_ssh_targets(""))
+    results = watchdog.run_ssh_checks(None, watchdog.parse_ssh_targets())
 
     assert results == [
         watchdog.CheckResult(
@@ -443,33 +440,13 @@ def test_an_unreadable_worker_bound_is_a_red_configuration_failure(
     assert "WATCHDOG_STATUS_MAX_AGE_SECONDS" in result.detail
 
 
-def test_custom_ssh_targets_preserve_mandatory_docker_health() -> None:
-    """Infra-011.2: GitHub variable drift must not remove Docker health checks."""
-    watchdog = _load_watchdog()
-
-    ssh_targets = watchdog.parse_ssh_targets("infra2-custom|echo custom-ok|custom-ok")
-    names = [target.name for target in ssh_targets]
-
-    assert "infra2-docker-health" in names
-    assert "infra2-custom" in names
-
-
-def test_base64_ssh_target_commands_support_manual_diagnostics() -> None:
-    """Infra-011.9: Manual SSH diagnostics can include shell separators safely."""
-    watchdog = _load_watchdog()
-    command = "echo dokploy; docker logs --tail 20 dokploy 2>&1 | tail -20"
-    encoded = base64.b64encode(command.encode("utf-8")).decode("ascii")
-
-    assert watchdog._decode_ssh_command(f"base64:{encoded}") == command
-
-
 def test_iac_runner_is_not_a_default_whole_host_health_check() -> None:
     """Infra-007.2: IaC Runner is service-level, not whole-host health."""
     watchdog = _load_watchdog()
 
     default_targets = "\n".join(
         [target.url for target in watchdog.parse_http_targets("")]
-        + [target.command for target in watchdog.parse_ssh_targets("")]
+        + [target.command for target in watchdog.parse_ssh_targets()]
     )
 
     assert "iac.zitian.party" not in default_targets
@@ -1443,7 +1420,7 @@ def test_docker_health_command_covers_created_and_exited_containers() -> None:
 
     docker_health = next(
         target
-        for target in watchdog.parse_ssh_targets("")
+        for target in watchdog.parse_ssh_targets()
         if target.name == "infra2-docker-health"
     )
 
@@ -2641,10 +2618,6 @@ def test_workflow_records_the_watchdog_verdicts_as_issues() -> None:
     assert job["env"]["INFRA2_WATCHDOG_VERDICTS_PATH"].endswith(
         "watchdog-verdicts.jsonl"
     )
-    assert (
-        "inputs.ssh_targets_override"
-        in job["env"]["INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN"]
-    )
     health = job["steps"][
         names.index(
             "Runner health — 1Password service account and deploy prerequisites"
@@ -2672,7 +2645,6 @@ def test_the_drill_input_reaches_the_tool_only_through_env() -> None:
     for body in workflow["jobs"].values():
         for step in body["steps"]:
             assert "peer_liveness_bound_cap_hours" not in step.get("run", "")
-            assert "inputs.ssh_targets_override" not in step.get("run", "")
 
 
 # ---- the pager layout (#905) ---------------------------------------------------------
@@ -3037,26 +3009,13 @@ def test_unregistered_target_in_vars_flags_signal_registry_configuration_error(
         tmp_path,
         worker_last_run=FRESH_CLEAN_RUN,
         env_extra={
-            "INFRA2_WATCHDOG_SSH_TARGETS": "unregistered-probe|echo ok|ok",
+            "INFRA2_WATCHDOG_HTTP_TARGETS": "unregistered-probe|http://127.0.0.1:9|200",
         },
     )
     assert code == 1
     assert _failure_names(pages[0]) == {"watchdog-signal-registry"}
     assert "unregistered GitHub watchdog target(s): unregistered-probe" in pages[0]
     assert set(trail.failing) == {"out-of-band-watchdog"}
-
-    # When INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN == "1" (manual drill/diagnostic), no registry error is raised
-    code_override, pages_override, *_ = _run_day(
-        monkeypatch,
-        tmp_path,
-        worker_last_run=FRESH_CLEAN_RUN,
-        env_extra={
-            "INFRA2_WATCHDOG_SSH_TARGETS": "unregistered-probe|echo ok|ok",
-            "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1",
-        },
-    )
-    assert code_override == 0
-    assert pages_override == []
 
 
 def test_estate_check_pages_again_when_a_second_workflow_stops_not_on_a_new_reading(

@@ -1255,20 +1255,6 @@ def test_a_dry_run_delivers_nothing_and_touches_no_issue(capsys) -> None:
     assert "PAGE: details of today" in capsys.readouterr().out  # shown, not sent
 
 
-def test_manual_ssh_diagnostics_do_not_use_or_write_state() -> None:
-    """issue_trail_mode is OFF for them: page as before, no state, no RESOLVED."""
-    api, ch = FakeIssues(), Channels()
-    run_day(api, ch, 1, keys=["A"])
-    env = {**SCHEDULED, "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1"}
-    writes = list(api.writes)
-
-    paged = run_day(api, ch, 2, keys=["A"], env=env)
-    silent = run_day(api, ch, 3, keys=[], env=env)
-
-    assert paged.action == PAGE and silent.action == NONE
-    assert api.writes == writes and api.open_titles() != []
-
-
 def test_a_drill_pages_but_records_nothing_so_the_next_scheduled_run_pages() -> None:
     """A drill's identity must not become what a scheduled run trusts: the real
     first page of that identity would otherwise read as "still unresolved"."""
@@ -2356,16 +2342,6 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
         "open-only run (drill or branch dispatch) never resolves"
         in capsys.readouterr().out
     )
-    assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
-
-    assert (
-        page_dedup.main(
-            ["stage-resolve", "--records-dir", str(records_dir)],
-            env={**tag_dispatch_env, "INFRA2_WATCHDOG_SSH_TARGETS_OVERRIDDEN": "1"},
-        )
-        == 0
-    )
-    assert "dedup is off for this run" in capsys.readouterr().out
     assert api.open_titles() == ["ops-checks paged: reconcile-iac-inputs-staging"]
 
 
