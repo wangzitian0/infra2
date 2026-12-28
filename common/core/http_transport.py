@@ -136,7 +136,7 @@ def urllib_transport(*, timeout: float = 30.0) -> HttpTransport:
 
 def http_get(
     url: str,
-    retries: int = 2,
+    retries: int = 5,
     sleep: Callable[[float], object] = time.sleep,
     opener: Callable[..., object] = urllib.request.urlopen,
 ) -> bytes:
