@@ -5682,6 +5682,38 @@ def test_run_hook_slot_passes_the_release_tag_only_for_the_audit_slot(
     assert seen == [("finance_report/app", expected)]
 
 
+@pytest.mark.parametrize("with_source_sha", [True, False])
+def test_run_hook_slot_passes_the_commit_sha_not_the_release_tag(
+    monkeypatch, tmp_path, with_source_sha
+) -> None:
+    """#2664: a single-gate run gives APP_COMMIT_SHA the commit, as the train does. With
+    an empty value the runner falls back to the release tag, and a check that expects a
+    SHA is red for a reason that is not the release."""
+    _record_hook_checkouts(monkeypatch, tmp_path)
+    record = reconcile.execute_app_hook_slot
+    seen: list[str] = []
+
+    def _capture(*args, commit_sha: str = "", **kwargs):
+        seen.append(commit_sha)
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(reconcile, "execute_app_hook_slot", _capture)
+    argv = [
+        "--repo-root",
+        str(tmp_path),
+        "--run-hook-slot",
+        "staging_gate",
+        "--hook-service",
+        "truealpha/app",
+        "--target-url",
+        "https://truealpha-staging.example",
+    ]
+    if with_source_sha:
+        argv += ["--hook-source-sha", SHA]
+    assert main(argv) == 0
+    assert seen == [SHA]
+
+
 def test_scheduled_audit_function_asks_for_no_tag_for_another_slot(
     monkeypatch, tmp_path
 ) -> None:

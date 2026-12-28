@@ -6616,6 +6616,7 @@ def main(argv: list[str] | None = None) -> int:
         app_url = explicit_url or f"https://{args.domain}"
         hook_cwd = repo_root
         tmp_checkout = None
+        commit_sha = args.hook_source_sha or ""
         local_manifests = _discover_local_service_hook_manifests(repo_root)
         rel_local = (
             (
@@ -6689,6 +6690,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             version_ref = args.version_ref or resolved_ver
             app_url = explicit_url or resolved_url
+            commit_sha = resolved_sha
             manifest_or_path = fetch_hooks_manifest(args.hook_service, resolved_sha)
             hook_cwd, tmp_checkout = resolve_app_hook_cwd(
                 args.hook_service,
@@ -6723,10 +6725,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         manual_commit_sha = (
-            args.hook_source_sha
-            if args.hook_source_sha
-            and re.fullmatch(r"[0-9a-fA-F]{40}", args.hook_source_sha)
-            else ""
+            commit_sha if re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha) else ""
         )
         try:
             hook_res = execute_app_hook_slot(
