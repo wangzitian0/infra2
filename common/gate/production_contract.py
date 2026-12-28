@@ -76,10 +76,6 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
         "alert",
     ): "failure alert and stage card of a release run: reads only the Feishu delivery secrets (#1646)",
     (
-        "ghcr-retention.yml",
-        "retention",
-    ): "scheduled deletion of old App image versions; it keeps every release tag and every image of the last 30 days (#2000)",
-    (
         "delivery-ledger.yml",
         "harvest",
     ): "adds finished run attempts to the branch delivery-ledger; it runs on main only, checks out the default branch and reads the run that ended through the API only. The contract limits the secret name, not what the code pushes, as for sync-inputs (#2518)",
@@ -122,7 +118,6 @@ UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
     ("reconcile-iac-inputs.yml", "sync-inputs"): _RELEASE_BOT_SECRETS,
     ("reconcile-iac-inputs.yml", "post"): _TA_HOOK_SECRETS,
     ("reconcile-iac-inputs.yml", "alert"): _ALERT_SECRETS,
-    ("ghcr-retention.yml", "retention"): frozenset({"GHCR_RETENTION_TOKEN"}),
     ("delivery-ledger.yml", "harvest"): _RELEASE_BOT_SECRETS,
     ("release-bot-selfcheck.yml", "selfcheck"): _RELEASE_BOT_SECRETS,
     ("ops-checks.yml", "audit"): frozenset({"DOKPLOY_API_KEY"}) | _ALERT_SECRETS,
