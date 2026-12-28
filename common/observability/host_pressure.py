@@ -1,8 +1,8 @@
-"""Host and Postgres-container pressure facts, sent to SigNoz as OTLP metrics (#2545).
+"""Host and container pressure facts, sent to SigNoz as OTLP metrics (#2545).
 
 The production probe runner reads them once per round (60 s) on the path it already
 has: the kernel pressure files (`/proc/pressure/*`, one set for the whole host),
-the cgroup files of the six Postgres containers, and the OTLP/HTTP metrics port of
+the cgroup files of the containers in ``MEASURED_CONTAINERS``, and the OTLP/HTTP metrics port of
 the shared collector. They are facts, not alerts (ops.observability.md section 4.5b):
 a failed read or a failed send never fails a probe round and pages nobody.
 
@@ -29,13 +29,23 @@ SCOPE_NAME = "infra2.host_pressure"
 
 PSI_RESOURCES = ("cpu", "io", "memory")
 #: The containers that get a per-container series. Every other container stays unread.
-POSTGRES_CONTAINERS: tuple[str, ...] = (
-    "finance_report-postgres",
-    "finance_report-postgres-staging",
-    "truealpha-postgres",
-    "truealpha-postgres-staging",
-    "platform-postgres",
-    "platform-postgres-staging",
+#: The two App stacks and the shared Postgres, each with its ``-staging`` twin.
+MEASURED_CONTAINERS: tuple[str, ...] = tuple(
+    f"{name}{suffix}"
+    for name in (
+        "finance_report-backend",
+        "finance_report-frontend",
+        "finance_report-prefect-worker",
+        "finance_report-postgres",
+        "finance_report-redis",
+        "truealpha-web",
+        "truealpha-llm",
+        "truealpha-dagster-code-server",
+        "truealpha-dagster-daemon",
+        "truealpha-postgres",
+        "platform-postgres",
+    )
+    for suffix in ("", "-staging")
 )
 
 _PSI_KEY = re.compile(r"^(cpu|io|memory)_psi_(some|full)_(avg60|avg300|total)$")
@@ -105,7 +115,7 @@ def _io_bytes(text: str) -> tuple[int, int]:
 
 
 def container_ids(sock: str = DEFAULT_DOCKER_SOCK) -> dict[str, str]:
-    """``{name: full id}`` of the running Postgres containers, from the read-only socket."""
+    """``{name: full id}`` of the running measured containers, from the read-only socket."""
     import httpx
 
     transport = httpx.HTTPTransport(uds=sock)
@@ -116,11 +126,11 @@ def container_ids(sock: str = DEFAULT_DOCKER_SOCK) -> dict[str, str]:
 
 
 def ids_from_rows(rows: list[dict]) -> dict[str, str]:
-    """``{name: id}`` of the named Postgres containers in a Docker ``/containers/json`` reply."""
+    """``{name: id}`` of the measured containers in a Docker ``/containers/json`` reply."""
     ids: dict[str, str] = {}
     for row in rows:
         for name in row.get("Names", []):
-            if name.lstrip("/") in POSTGRES_CONTAINERS:
+            if name.lstrip("/") in MEASURED_CONTAINERS:
                 ids[name.lstrip("/")] = row["Id"]
     return ids
 
@@ -128,13 +138,13 @@ def ids_from_rows(rows: list[dict]) -> dict[str, str]:
 def read_container_facts(
     cgroup_root: Path, ids: Mapping[str, str]
 ) -> tuple[dict[str, dict[str, float | int]], list[str]]:
-    """Facts of each named Postgres container, and the entries that could not be read.
+    """Facts of each measured container, and the entries that could not be read.
 
     An entry is ``<name>:not-running``, ``<name>:cgroup`` (no ``cpu.stat``) or
     ``<name>:<file>`` for one missing file of a container that is otherwise readable."""
     facts: dict[str, dict[str, float | int]] = {}
     unreadable: list[str] = []
-    for name in POSTGRES_CONTAINERS:
+    for name in MEASURED_CONTAINERS:
         container_id = ids.get(name)
         if container_id is None:
             unreadable.append(f"{name}:not-running")
@@ -308,7 +318,7 @@ def push_pressure(
     post_fn: Callable[[str, dict], None] = _post,
     now_fn: Callable[[], float] = time.time,
 ) -> str:
-    """Read the Postgres containers, send host and container facts, return one log fragment.
+    """Read the measured containers, send host and container facts, return one log fragment.
 
     Never raises: a fact that cannot be read or sent is named in the fragment, not paged."""
     environ = os.environ if env is None else env
@@ -356,7 +366,7 @@ def _push(
         for resource in payload["resourceMetrics"]
         for metric in resource["scopeMetrics"][0]["metrics"]
     )
-    note = f"pressure {sent}, {points} points, postgres {len(containers)}/{len(POSTGRES_CONTAINERS)}"
+    note = f"pressure {sent}, {points} points, containers {len(containers)}/{len(MEASURED_CONTAINERS)}"
     if unreadable:
         note += " unreadable: " + ", ".join(unreadable)
     return note

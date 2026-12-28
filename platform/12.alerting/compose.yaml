@@ -204,7 +204,7 @@ services:
       # (SSH keys/configs). Read-only. If /var is split out on some host, point
       # this at a path on the filesystem you want to watch.
       - /var/lib/infra2-disk-probe:/hostfs:ro
-      # Pressure facts of the Postgres containers (#2545): the cgroup files of the host's
+      # Pressure facts of the measured containers (#2545): the cgroup files of the host's
       # `system.slice` (docker-<id>.scope), read-only, read by common/observability/host_pressure.py.
       # Without this mount the runner still sends the host pressure and names the containers
       # it could not read in its log line.

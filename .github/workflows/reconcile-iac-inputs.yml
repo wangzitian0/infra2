@@ -114,6 +114,13 @@ jobs:
       # v1.1.61 whose own staging reconcile had FAILED. The guard reads stage records, not a
       # run listing, which was eventually consistent once (#970). A dispatch-triggered staging
       # run does not count; the remedy is a new tag.
+      # For the approver of a promotion: a report that gates nothing.
+      - name: Show the last nightly production results
+        if: ${{ inputs.promote_prod }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python -m tools.nightly_results
+
       - name: Pre phase
         env:
           INPUT_AFTER: ${{ inputs.after || github.ref_name }}
