@@ -10,7 +10,7 @@
 | Members, roles, governance, contract tiers, release identity | `harness/repos.yaml` |
 | App health URLs | current: `harness/repos.yaml`, key `health:`; target: the App's SDK manifest (Standing decisions D1, Workspace tier) |
 | The App table: the inputs of each App instance name | `harness/apps.yaml` (core.environments §4.8) |
-| Root and Workspace rules, collaboration procedures, and flow skills | `dev_env` (`workspace-iac`, `plugins/dev-env-flow`) |
+| Root rules, collaboration procedures, and flow skills | `cornerstone`; the Workspace tier is a file on each machine, in no repository |
 | SDK public contracts | the released `infra2-sdk` SemVer artifact |
 | App development and domain rules | each App's own `AGENTS.md`, architecture docs, code and CI |
 | Repository rules and skills | the repository's own `AGENTS.md` and `.agents/skills/` (mirrored to `.claude/skills/`) |
@@ -35,7 +35,7 @@ commit、tag 和兼容性证明独立发布。
 
 1. At the root, the root `AGENTS.md` and the infra SSOT apply to infra2 and harness changes.
 2. 进入嵌套仓库后，先读取该仓库本地 authority；本地规则覆盖 workspace 偏好。
-3. 跨仓库通用协作偏好由 `dev_env` 管理，不得绕过目标仓库的命令、gate 或审批。
+3. 跨仓库通用协作偏好由 `cornerstone` 管理，不得绕过目标仓库的命令、gate 或审批。
 4. App 规则与跨仓默认偏好冲突时，App 自治规则胜出；不通过修改 App 来消除差异。
 5. Entry points of each repository: [`harness/README.md`](../../harness/README.md#repository-entry-points).
 
@@ -49,8 +49,8 @@ commit、tag 和兼容性证明独立发布。
 
 ### 5.1 Harness 边界
 
-一条判据：**跨仓复用且与具体仓库无关的宿主规则与流程 skill 归 `dev_env`；各仓库自有的 `AGENTS.md`、仓级 skill 与契约只留在对应仓库内。**
-A checkout keeps no hand copy of a Root or Workspace rule. How `dev_env` renders rules to each host: `dev_env` `docs/harness-loading-matrix.md`.
+一条判据：**跨仓复用且与具体仓库无关的宿主规则与流程 skill 归 `cornerstone`；各仓库自有的 `AGENTS.md`、仓级 skill 与契约只留在对应仓库内。**
+A checkout keeps no hand copy of a Root or Workspace rule. How the rules reach each client: the `cornerstone` README.
 
 ### 5.2 Delivery lifecycle
 

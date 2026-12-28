@@ -62,7 +62,7 @@ entries:
     description: >-
       Workspace control-plane contract: infra2 and infra2-sdk are the harness focus;
       App repositories stay autonomous remote checkouts; cross-repo rules live in
-      dev_env. Harness commands: `python -m tools.harness --help` (code:
+      cornerstone. Harness commands: `python -m tools.harness --help` (code:
       common/core/harness/).
     proofs:
       - common/tests/test_harness_manifest.py
