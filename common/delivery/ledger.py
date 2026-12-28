@@ -74,9 +74,13 @@ LEDGER_ENVS = (
 WORKFLOWS: tuple[str, ...] = tuple(
     dict.fromkeys(PurePosixPath(WRITERS[env][0]).name for env in LEDGER_ENVS)
 )
-#: Events of a workflow that never run a stage: the scheduled run of the train only syncs pins.
+#: A run of the train that only syncs pins runs no stage. It is scheduled, or dispatched with
+#: ``sync_app_releases`` (a green Preview check does that), which its ``run-name`` says.
 SKIPPED_EVENTS: Mapping[str, frozenset[str]] = {
     "reconcile-iac-inputs.yml": frozenset({"schedule"})
+}
+SKIPPED_TITLES: Mapping[str, str] = {
+    "reconcile-iac-inputs.yml": "Reconcile IaC Inputs (sync "
 }
 #: A harvest reads the runs of this many days. The attempt artifact of the train lives as
 #: long (``retention-days`` of its upload step); a stage artifact lives longer.
@@ -265,6 +269,9 @@ def harvest(
     for workflow in WORKFLOWS:
         for run in _runs(repo, token, workflow, since, opener):
             if run.get("event") in SKIPPED_EVENTS.get(workflow, ()):
+                continue
+            prefix = SKIPPED_TITLES.get(workflow)
+            if prefix and str(run.get("display_title") or "").startswith(prefix):
                 continue
             if parse_iso_timestamp(run["created_at"]) < since:
                 continue

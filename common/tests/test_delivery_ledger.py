@@ -436,6 +436,28 @@ def test_a_run_that_is_not_finished_gives_only_its_finished_attempts() -> None:
     assert [entry["run_attempt"] for entry in entries.values()] == [1]
 
 
+def test_a_dispatched_sync_run_is_not_a_stage_run_and_each_train_dispatch_is() -> None:
+    sync, train, promotion = (
+        _run(
+            id=number,
+            run_attempt=1,
+            event="workflow_dispatch",
+            conclusion="failure",
+            display_title=f"Reconcile IaC Inputs ({title})",
+        )
+        for number, title in enumerate(
+            ("sync main", f"staging {TAG}", f"PROD {TAG}"), start=1
+        )
+    )
+    github = Github({TRAIN: [sync, train, promotion]}, {})
+    found = dl.harvest(REPO, "token", now=NOW, opener=github)
+    # The fake knows no jobs of these runs: a run that the harvest reads is skipped by name.
+    assert sorted(found.skipped) == [
+        f"runs/reconcile-iac-inputs/2026/12/{number}-1.json" for number in (2, 3)
+    ]
+    assert not [call for call in github.calls if "/runs/1/" in call]
+
+
 def test_a_scheduled_sync_run_and_an_old_run_are_not_stage_runs() -> None:
     runs = [
         _run(id=1, run_attempt=1, event="schedule"),
@@ -1014,6 +1036,14 @@ def test_each_workflow_that_writes_stage_records_ends_with_a_job_that_dispatches
             [hand_offs[file]] if file in hand_offs else []
         ), file
         for added in extra:
+            assert set(added) == {
+                "name",
+                "if",
+                "continue-on-error",
+                "timeout-minutes",
+                "env",
+                "run",
+            }, file
             assert added["continue-on-error"] is True, file
             assert added["timeout-minutes"] == 1, file
             assert added["env"] == {"GH_TOKEN": "${{ github.token }}"}, file

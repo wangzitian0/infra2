@@ -1829,7 +1829,7 @@ def test_reconcile_workflow_run_name_shows_the_release_tag() -> None:
     # Tag pushes and the 2-hour schedule have empty inputs, so the title falls back to the ref.
     assert run_name == (
         "Reconcile IaC Inputs "
-        "(${{ inputs.promote_prod && 'PROD' || 'staging' }} "
+        "(${{ inputs.sync_app_releases && 'sync' || inputs.promote_prod && 'PROD' || 'staging' }} "
         "${{ inputs.after || github.ref_name }})"
     )
 
