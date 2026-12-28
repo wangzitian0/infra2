@@ -332,22 +332,6 @@ def test_the_deploy_waits_for_the_commit_image_of_alerting_only() -> None:
     assert pi.commit_image_repositories("platform/s3") == ()
 
 
-def test_the_ghcr_retention_never_deletes_a_platform_image() -> None:
-    """A rollback to an older release pulls the commit tag of that release.
-
-    The retention keeps a main commit tag only in the `<7 hex>` form, so a platform
-    package in its list would lose each 40-hex tag after the window.
-    """
-    from common.deploy.ghcr_retention import PACKAGES
-
-    packages = {i.repository.rsplit("/", 1)[1] for i in pi.PLATFORM_IMAGES.values()}
-    assert packages == {"infra2-s3", "infra2-alerting"}
-    assert packages.isdisjoint(PACKAGES)
-
-
-# --- the config hash reads the image input files ---------------------------------------
-
-
 def test_the_config_hash_reads_the_inputs_of_a_pinned_platform_image(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -11,7 +11,7 @@
 # and are `out_of_scope_workflows` in the audit's JSON -- not backlog, just unable to gate. Add `pull_request:` to a
 # workflow and it becomes covered automatically; its jobs must be registered here or infra-ci.yml's `--enforce` fails.
 #
-# Non-PR scheduled operational jobs live across `.github/workflows/ops-checks.yml`, `watchdog.yml`, `ghcr-retention.yml`,
+# Non-PR scheduled operational jobs live across `.github/workflows/ops-checks.yml`, `watchdog.yml`,
 # `delivery-ledger.yml` and `warm-app-caches.yml` and are not listed here; only pull-request workflows belong in this merge-gate inventory.
 # Every non-ruleset gate below is `blocks_merge: false`: the set of `blocks_merge: true`
 # gates equals, exactly, the 7 required status checks in the live branch ruleset. Promoting

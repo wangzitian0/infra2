@@ -85,7 +85,6 @@
   "common/tests/test_gate_pipeline.py": 4.16,
   "common/tests/test_gate_self_governance.py": 2.55,
   "common/tests/test_gate_yaml_parse_cache.py": 0.08,
-  "common/tests/test_ghcr_retention.py": 0.08,
   "common/tests/test_harness_manifest.py": 0.26,
   "common/tests/test_harness_prod_queue.py": 0.14,
   "common/tests/test_harness_status.py": 0.42,

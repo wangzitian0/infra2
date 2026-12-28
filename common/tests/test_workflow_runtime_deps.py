@@ -23,7 +23,7 @@ Scope: jobs that run `python -m <module>` or `python <path>.py` directly. A step
 under `uv run` takes its dependencies from `pyproject.toml`, which is not a
 hand-written list and does not go stale the same way.
 
-#2165 added the path form. `ghcr-retention.yml` ran `python tools/ghcr_retention.py`
+#2165 added the path form. A scheduled workflow (since deleted) ran a tool by its path
 with `pip install httpx`; the tool gained an `infra2_sdk` import, and each scheduled
 run failed at import for four days while this file stayed green.
 
@@ -362,32 +362,32 @@ def _missing_import(declared: set[str], module: str) -> str | None:
 
 
 def test_a_script_run_by_path_is_an_entry_module() -> None:
-    """#2165: the job shape that failed in `ghcr-retention.yml` must fail this check."""
+    """#2165: the job shape that failed in a scheduled run must fail this check."""
     job = {
         "steps": [
             {"run": "python -m pip install --quiet httpx"},
-            {"run": "python tools/ghcr_retention.py --apply || exit 1"},
+            {"run": "python tools/preview_leak_check.py --apply || exit 1"},
         ]
     }
     declared = _declared_distributions(job)
 
     assert declared == {"httpx"}
-    assert "tools.ghcr_retention" in _entry_modules(job)
-    assert _missing_import(declared, "tools.ghcr_retention") == "infra2_sdk"
+    assert "tools.preview_leak_check" in _entry_modules(job)
+    assert _missing_import(declared, "tools.preview_leak_check") == "infra2_sdk"
 
 
 @pytest.mark.parametrize(
     "line",
     [
-        "python tools/ghcr_retention.py",
-        "python3 tools/ghcr_retention.py --apply || exit 1",
-        "python -u tools/ghcr_retention.py",
-        "python ./tools/ghcr_retention.py",
-        'python "tools/ghcr_retention.py"',
+        "python tools/preview_leak_check.py",
+        "python3 tools/preview_leak_check.py --apply || exit 1",
+        "python -u tools/preview_leak_check.py",
+        "python ./tools/preview_leak_check.py",
+        'python "tools/preview_leak_check.py"',
     ],
 )
 def test_each_form_of_a_script_path_is_an_entry_module(line: str) -> None:
-    assert _entry_modules({"steps": [{"run": line}]}) == {"tools.ghcr_retention"}
+    assert _entry_modules({"steps": [{"run": line}]}) == {"tools.preview_leak_check"}
 
 
 def test_a_job_is_read_with_the_steps_of_its_local_action() -> None:

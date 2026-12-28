@@ -212,7 +212,3 @@ Declaration: `bootstrap/01.dokploy_install/host_guard/` (`daemon.json`, `install
 ## 12. Config-drift T3 reconcile(prod ↔ production marker)
 
 Detector (read only, report only): `common/deploy/config_drift.py` (`python -m tools.dokploy_config_drift --help`). Daily report: job `facet-reconcile` of `ops-checks.yml`. A repair goes through the release train.
-
-## 13. GHCR image retention
-
-Policy and its keys (`PACKAGE_REPOS`, `KEEP_DAYS`, `BATCH`, `RESERVED_CALLS`): `common/deploy/ghcr_retention.py`. Runner: `tools/ghcr_retention.py`. Without `--apply` it prints the plan and deletes nothing. Schedule, manual replay and token: `.github/workflows/ghcr-retention.yml`. A deletion is permanent: run a fresh dry run before you merge a policy change.
