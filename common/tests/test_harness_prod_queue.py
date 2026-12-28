@@ -22,6 +22,7 @@ from common.core.harness.prod_queue import (
     render_queue_lines,
 )
 from common.core.harness.status import observe_online, render_online_table
+from common.delivery import ledger as dl
 from common.tests.test_harness_status import (
     BEHIND,
     BODIES,
@@ -141,11 +142,14 @@ def test_run_name_contract_matches_workflow_file() -> None:
     )
     template = workflow["run-name"]
 
-    def render(promote: bool, after: str) -> str:
+    def render(promote: bool, after: str, sync: bool = False) -> str:
         def substitute(match: re.Match) -> str:
             expression = match.group(1).strip()
-            if expression == "inputs.promote_prod && 'PROD' || 'staging'":
-                return "PROD" if promote else "staging"
+            if expression == (
+                "inputs.sync_app_releases && 'sync' || "
+                "inputs.promote_prod && 'PROD' || 'staging'"
+            ):
+                return "sync" if sync else "PROD" if promote else "staging"
             if expression == "inputs.after || github.ref_name":
                 return after or "refs"
             raise AssertionError(f"unhandled expression: {expression}")
@@ -155,6 +159,11 @@ def test_run_name_contract_matches_workflow_file() -> None:
     prod = PROD_TITLE.search(render(True, "v9.9.9"))
     assert prod is not None and prod.group("tag") == "v9.9.9"
     assert PROD_TITLE.search(render(False, "v9.9.9")) is None
+    # The ledger leaves out a sync run by its title, and no other run.
+    skipped = dl.SKIPPED_TITLES["reconcile-iac-inputs.yml"]
+    assert render(False, "", sync=True).startswith(skipped)
+    assert not render(True, "v9.9.9").startswith(skipped)
+    assert not render(False, "v9.9.9").startswith(skipped)
 
     operation = workflow["jobs"]["operation"]
     # Job-level concurrency must NOT sit on `operation` because it evaluates before
