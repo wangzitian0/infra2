@@ -17,7 +17,7 @@
 | **看板入口** | `platform/21.portal`; Applications group: `common/observability/portal_apps.py` |
 
 - App rules and dashboards: current: `common.observability_dashboards.ALERT_RULES_FILES` and `common.observability_dashboards.DASHBOARD_FILES` include App files that infra2 keeps; target: each App publishes them in its SDK manifest (Standing decisions D1, Workspace tier).
-- Division of work between infra2 and the Apps: Standing decisions D1. Weight of gates and checks: Standing decisions D7 (Workspace tier).
+- Division of work between infra2 and the Apps: Standing decisions D1. Weight of gates and checks: Standing decisions D7 (shared rules).
 - In-band 告警路径恒为:`component/app → OTLP Collector → SigNoz → platform/12.alerting → Feishu/Lark`。
 - Group each metric and alert rule by service and environment. Do not calculate a success rate over all services together. Show a muted alert as muted, not as healthy.
 

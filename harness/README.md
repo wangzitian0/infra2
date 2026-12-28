@@ -8,7 +8,7 @@ their ownership models.
 - `infra2` is the infrastructure implementation and deployment control plane.
 - `infra2-sdk` owns versioned contracts and explicitly invoked protocol adapters;
   importing it remains free of network and global-provider side effects.
-- Workspace rules, collaboration procedures, and flow skills live in `cornerstone` (not duplicated in `infra2`).
+- Shared rules, collaboration procedures, and flow skills live in `cornerstone` (not duplicated in `infra2`).
 - `finance_report` and `truealpha` are autonomous application repositories (`checkout: remote`). Their
   local agent, architecture, CI, and release rules remain authoritative.
 
