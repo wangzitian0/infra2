@@ -87,6 +87,10 @@ UNGATED_JOBS: dict[tuple[str, str], str] = {
 _TA_HOOK_SECRETS: frozenset[str] = frozenset(
     {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"}
 )
+#: The Staging account that the deploy gate's read-only walk signs in with.
+_STAGING_SMOKE_SECRETS: frozenset[str] = frozenset(
+    {"STAGING_SMOKE_EMAIL", "STAGING_SMOKE_PASSWORD"}
+)
 _OOB_ALERT_SECRETS: frozenset[str] = frozenset(
     {
         "INFRA2_OUT_OF_BAND_ALERT_DELIVERY_MODE",
@@ -116,7 +120,7 @@ _WATCHDOG_SSH_SECRETS: frozenset[str] = frozenset(
 
 UNGATED_SECRET_LIMITS: dict[tuple[str, str], frozenset[str]] = {
     ("reconcile-iac-inputs.yml", "sync-inputs"): _RELEASE_BOT_SECRETS,
-    ("reconcile-iac-inputs.yml", "post"): _TA_HOOK_SECRETS,
+    ("reconcile-iac-inputs.yml", "post"): _TA_HOOK_SECRETS | _STAGING_SMOKE_SECRETS,
     ("reconcile-iac-inputs.yml", "alert"): _ALERT_SECRETS,
     ("delivery-ledger.yml", "harvest"): _RELEASE_BOT_SECRETS,
     ("release-bot-selfcheck.yml", "selfcheck"): _RELEASE_BOT_SECRETS,

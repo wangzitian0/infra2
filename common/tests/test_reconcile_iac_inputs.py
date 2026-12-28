@@ -4096,11 +4096,20 @@ _HOOK_SLOT_FLAGS = (
 def _secret_name(value: object) -> str | None:
     """Return NAME when ``value`` is the expression ``${{ secrets.NAME }}``, or the form that
     the `post` job uses, ``${{ !inputs.promote_prod && secrets.NAME || '' }}``: a production
-    run passes no hook secret, because the owner approved `operation` alone (#1646)."""
+    run passes no hook secret, because the owner approved `operation` alone (#1646). The
+    `operation` form that picks a secret by the target gives ``PRODUCTION|STAGING``."""
+    text = str(value).strip()
+    by_target = re.fullmatch(
+        r"\$\{\{\s*inputs\.promote_prod\s*&&\s*secrets\.([A-Za-z0-9_]+)\s*\|\|\s*"
+        r"!inputs\.promote_prod\s*&&\s*secrets\.([A-Za-z0-9_]+)\s*\|\|\s*''\s*\}\}",
+        text,
+    )
+    if by_target:
+        return "|".join(by_target.groups())
     match = re.fullmatch(
         r"\$\{\{\s*(?:!inputs\.promote_prod\s*&&\s*)?secrets\.([A-Za-z0-9_]+)"
         r"(?:\s*\|\|\s*'')?\s*\}\}",
-        str(value).strip(),
+        text,
     )
     return match.group(1) if match else None
 
@@ -4182,15 +4191,20 @@ def _load_workflows() -> dict[str, dict]:
 
 def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> None:
     """#1529 / #2474: gated `operation` gets every HOOK_RUNNER_SECRET_NAMES secret, while
-    ungated `post` and `scheduled-app-audit` receive PREVIEW_WALK_SECRET_NAMES only and never
-    expose PROD_ONLY_HOOK_SECRET_NAMES."""
+    ungated `post` and `scheduled-app-audit` never read a PROD_ONLY_HOOK_SECRET_NAMES secret.
+    A Staging run gets the PROD_SMOKE_* env names from the STAGING_SMOKE_* secrets."""
     from common.deploy import app_contract
 
+    staging = {
+        name: name.replace("PROD_", "STAGING_")
+        for name in app_contract.PROD_ONLY_HOOK_SECRET_NAMES
+    }
     all_table = {name: name for name in app_contract.HOOK_RUNNER_SECRET_NAMES}
+    all_table |= {name: f"{name}|{other}" for name, other in staging.items()}
     ungated_table = {name: name for name in app_contract.PREVIEW_WALK_SECRET_NAMES}
     table_by_runner = {
         ("reconcile-iac-inputs.yml", "operation"): all_table,
-        ("reconcile-iac-inputs.yml", "post"): ungated_table,
+        ("reconcile-iac-inputs.yml", "post"): ungated_table | staging,
         ("ops-checks.yml", "scheduled-app-audit"): ungated_table,
     }
     workflows = _load_workflows()
@@ -4205,12 +4219,13 @@ def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> 
     for file_name, job_id, step_name, env in _hook_slot_steps(workflows):
         if (file_name, job_id) != ("reconcile-iac-inputs.yml", "operation"):
             for name in app_contract.PROD_ONLY_HOOK_SECRET_NAMES:
-                assert _secret_name(env.get(name, "")) is None, (
-                    file_name,
-                    job_id,
-                    step_name,
-                    name,
-                )
+                for value in env.values():
+                    assert f"secrets.{name}" not in str(value), (
+                        file_name,
+                        job_id,
+                        step_name,
+                        name,
+                    )
 
     # Mutation proof 1: a job env without the name fails, in each train job that runs hooks.
     for job in ("operation", "post"):
@@ -4258,7 +4273,11 @@ def test_workflow_hook_secret_names_equal_the_allow_list() -> None:
     steps = _hook_slot_steps(_load_workflows())
     assert steps
     for file_name, job_id, step_name, env in steps:
-        supplied = {name for name in required if _secret_name(env.get(name)) == name}
+        supplied = {
+            name
+            for name in required
+            if name in (_secret_name(env.get(name)) or "").split("|")
+        }
         expected = (
             set(app_contract.HOOK_RUNNER_SECRET_NAMES)
             if (file_name, job_id) == ("reconcile-iac-inputs.yml", "operation")
