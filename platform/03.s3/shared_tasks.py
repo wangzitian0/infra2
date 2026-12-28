@@ -368,7 +368,7 @@ def create_app_bucket(
     access_key=None,
     secret_key=None,
     enable_encryption=False,
-    lifecycle_days=90,
+    lifecycle_days=0,
     enable_versioning=False,
     public_download=False,
 ):

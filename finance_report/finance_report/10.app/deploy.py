@@ -147,7 +147,7 @@ class AppDeployer(Deployer):
     storage = (
         StorageFacet(
             bucket="statements",
-            lifecycle_days=90,
+            lifecycle_days=0,
             versioning=False,
             encryption=False,
         ),
@@ -297,7 +297,7 @@ class AppDeployer(Deployer):
             access_key=existing_access_key,
             secret_key=existing_secret_key,
             enable_encryption=False,
-            lifecycle_days=90,
+            lifecycle_days=0,
             enable_versioning=False,
             public_download=False,
         )

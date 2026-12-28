@@ -289,7 +289,7 @@ def test_redis_dependents_are_the_services_that_break_on_a_redis_recreate() -> N
     ("service_id", "bucket", "lifecycle_days", "encryption"),
     [
         ("truealpha/app", "truealpha-raw", 0, True),
-        ("finance_report/app", "statements", 90, False),
+        ("finance_report/app", "statements", 0, False),
     ],
 )
 def test_storage_facet_declared_on_apps(
