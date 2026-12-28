@@ -385,6 +385,10 @@ ALLOWED_POST_SPLIT_OPERATION_SECRETS = frozenset({"INFRA2_RELEASE_BOT_PRIVATE_KE
 ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS = frozenset(
     {"PROD_SMOKE_EMAIL", "PROD_SMOKE_PASSWORD"}
 )
+#: The Staging account of the deploy gate, read by `post` and by a single Staging gate.
+ALLOWED_STAGING_SMOKE_SECRETS = frozenset(
+    {"STAGING_SMOKE_EMAIL", "STAGING_SMOKE_PASSWORD"}
+)
 
 
 def test_the_contract_gates_a_production_run_through_the_same_single_job() -> None:
@@ -406,6 +410,7 @@ def test_the_contract_gates_a_production_run_through_the_same_single_job() -> No
         == set(BEFORE_SECRETS)
         | ALLOWED_POST_SPLIT_OPERATION_SECRETS
         | ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS
+        | ALLOWED_STAGING_SMOKE_SECRETS
     )
     assert reads["sync-inputs"] == ALLOWED_POST_SPLIT_OPERATION_SECRETS
     # every deploy secret and `contents: write` stay in the gated job
@@ -485,9 +490,14 @@ def test_a_production_run_passes_post_no_hook_secret() -> None:
     each hook secret of `post` is the empty string when `promote_prod` is true."""
     env = _load()["jobs"]["post"]["env"]
     hook = {k: v for k, v in env.items() if "secrets." in str(v)}
-    assert set(hook) == {"TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD"}
+    secret_of = {name: name for name in ("TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD")}
+    secret_of["PROD_SMOKE_EMAIL"] = "STAGING_SMOKE_EMAIL"
+    secret_of["PROD_SMOKE_PASSWORD"] = "STAGING_SMOKE_PASSWORD"
+    assert set(hook) == set(secret_of)
     for name, value in hook.items():
-        assert value == "${{ !inputs.promote_prod && secrets.%s || '' }}" % name
+        assert (
+            value == "${{ !inputs.promote_prod && secrets.%s || '' }}" % secret_of[name]
+        )
 
 
 def test_post_gates_bun_and_app_caches_on_post_plan_after_downloading_operation_record() -> (

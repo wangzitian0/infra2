@@ -81,6 +81,7 @@ PREVIEW_WALK_SECRET_NAMES: tuple[str, ...] = (
     "TA_MEMBER_EMAIL",
     "TA_PASSWORD",
 )
+#: Production's account. A Staging run gets the same env names from the STAGING_SMOKE_* secrets.
 PROD_ONLY_HOOK_SECRET_NAMES: tuple[str, ...] = (
     "PROD_SMOKE_EMAIL",
     "PROD_SMOKE_PASSWORD",
