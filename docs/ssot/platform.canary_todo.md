@@ -39,7 +39,11 @@ Service key, host, check names and the proof rule of an App SDK pin: `canary_lin
 
 ## 4. Credentials
 
-Secrets for each Canary row (`<id>/app`) follow the App Vault contract (`<id>/<id>/10.app/env.manifest.json` of each Canary row, and the `env.binding.json` next to each). The `Deployer` shared-store steps (`common/deploy/deployer.py`) provision the shared Postgres role and database (role `<id>_app`, database `<id>` for each Canary row) and the S3 bucket (`<id with dashes>` and `<id with dashes>-staging` for each Canary row); names: `common/deploy/instance_names.py`. Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=<line> --env=<env> --service=app --type=root_vars`.
+Secrets for each Canary row (`<id>/app`) follow the App Vault contract (`<id>/<id>/10.app/env.manifest.json` of each Canary row, and the `env.binding.json` next to each). The `Deployer` shared-store steps (`common/deploy/deployer.py`) provision the shared Postgres role and database (role `<id>_app`, database `<id>` for each Canary row) and the S3 bucket (`<id with dashes>` and `<id with dashes>-staging` for each Canary row); names: `common/deploy/instance_names.py`. 
+
+All lines share the values that a person enters: one 1Password item `todo/<env>/app` for each environment (`op_project` in `common/security/backends.py`). The Vault path, database, bucket and policy stay per line, so a new line needs no new item. Store `LLM_API_KEY` via `uv run invoke env.set LLM_API_KEY=<key> --project=todo --env=<env> --service=app --type=root_vars`; each line gets it at its next deploy.
+
+When the item or the key is missing, or the value is empty, the deploy does not fail and changes nothing: Vault keeps the key that it holds. A line whose Vault path holds no key deploys without one, and its Staging verification fails with `LLM summary unconfigured`.
 
 ## 5. Telemetry
 
