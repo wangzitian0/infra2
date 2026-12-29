@@ -294,6 +294,13 @@ def _parse_stream_summary(raw: str) -> dict[str, Any]:
     text = raw.strip()
     if not text:
         return {}
+    if text.startswith("{"):  # no stream: the probe script printed why
+        try:
+            said = json.loads(text)
+        except ValueError:
+            said = None
+        if isinstance(said, dict) and said.get("status") == "error":
+            return said
 
     events: list[tuple[str, dict[str, Any]]] = []
     current_event = ""
@@ -488,7 +495,9 @@ def _evaluate_llm_pillar(
     # (problem, True when it is evidence of the passed call that is not in yet)
     problems: list[tuple[str, bool]] = []
     if stream_data.get("status") != "pass":
-        problems.append((f"stream status={stream_data.get('status')!r}", False))
+        why = stream_data.get("detail")
+        said = f"stream status={stream_data.get('status')!r}"
+        problems.append((f"{said}: {why}" if why else said, False))
     if (
         int(stream_data.get("input_tokens", 0) or 0) <= 0
         or int(stream_data.get("output_tokens", 0) or 0) <= 0

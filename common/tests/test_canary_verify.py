@@ -32,6 +32,7 @@ from common.observability.canary_verify import (
     verify_canary,
     _openpanel_probe_command,
     _summary_probe_command,
+    _parse_stream_summary,
 )
 
 
@@ -3040,3 +3041,37 @@ def test_the_openpanel_probe_writes_nothing_in_production() -> None:
     stub.run(command)
 
     assert stub.paths() == ["GET /"]
+
+
+@pytest.mark.parametrize(
+    ("environment", "may_register"), [("staging", True), ("production", False)]
+)
+def test_only_staging_asks_for_probes_that_may_register(
+    monkeypatch, environment, may_register
+) -> None:
+    """The account is a write: the command of a production check must not make one."""
+    import common.observability.canary_verify as cv
+
+    asked: list[bool] = []
+    real = cv._summary_probe_command
+
+    def record(container, *, stream, may_register):
+        asked.append(may_register)
+        return real(container, stream=stream, may_register=may_register)
+
+    monkeypatch.setattr(cv, "_summary_probe_command", record)
+    monkeypatch.setattr(
+        cv, "_resolve_ssh_credentials", lambda: ("h", "u", "/tmp/k", 22)
+    )
+    _verify_with_canned_ssh(environment, "", require_llm=True)
+
+    assert asked == [may_register, may_register]
+
+
+def test_a_stream_probe_that_fails_says_why() -> None:
+    said = json.dumps(
+        {"status": "error", "detail": "the probe account was not deleted: HTTP 500"}
+    )
+
+    assert _parse_stream_summary(said)["detail"].endswith("HTTP 500")
+    assert _parse_stream_summary('{"status": "pass"}').get("status") is None
