@@ -18,13 +18,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _app_table_sources() -> dict[str, str]:
-    """``<id>/app`` -> repository slug: each App row with the ``source`` of its repository."""
+    """``<id>/app`` -> repository slug: each App row with the ``source`` of its repository.
+    A detached App has no repository row."""
     repos = yaml.safe_load((ROOT / "harness" / "repos.yaml").read_text("utf-8"))
     slug = {
         repo["id"]: repo["source"].removeprefix("https://github.com/")
         for repo in repos["repositories"]
     }
-    return {f"{row.id}/app": slug[row.repository] for row in load_app_rows()}
+    return {
+        f"{row.id}/app": slug[row.repository]
+        for row in load_app_rows()
+        if row.id not in constants.DETACHED_APPS
+    }
 
 
 def test_app_sources_derives_dynamically_from_repos_yaml(
@@ -34,13 +39,10 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     includes it automatically without editing common/core/constants.py."""
     # harness/repos.yaml gives the sources; they must cover each row of harness/apps.yaml.
     table_sources = _app_table_sources()
-    assert table_sources["finance_report/app"] == "wangzitian0/finance_report"
+    assert "finance_report/app" not in table_sources
     assert table_sources["truealpha/app"] == "wangzitian0/truealpha"
     assert constants.APP_SOURCES == table_sources
-    assert constants.APP_REPO_ID_TO_SERVICE == {
-        "finance-report": "finance_report/app",
-        "truealpha": "truealpha/app",
-    }
+    assert constants.APP_REPO_ID_TO_SERVICE == {"truealpha": "truealpha/app"}
 
     synthetic_repos_yaml = tmp_path / "repos.yaml"
     synthetic_repos_yaml.write_text(
@@ -55,7 +57,6 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     derived = constants._load_app_sources_from_repos_yaml(synthetic_repos_yaml)
     assert derived == {**table_sources, "alpha_lab/app": "wangzitian0/alpha_lab"}
     assert constants._load_app_repo_id_to_service(synthetic_repos_yaml) == {
-        "finance-report": "finance_report/app",
         "truealpha": "truealpha/app",
         "alpha-lab": "alpha_lab/app",
     }

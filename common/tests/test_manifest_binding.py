@@ -38,6 +38,9 @@ from common.security.manifest_model import (
     render_binding,
 )
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 PROJECTED = sync.projected_services()
 SHA = "a" * 40
 #: An infra2 release that is not ``main``: a read at another ref is then visible.

@@ -62,7 +62,7 @@ def test_committed_inventory_is_valid_and_apps_are_autonomous() -> None:
 
     assert result.ok, result.to_dict()
     assert not result.warnings, result.to_dict()
-    assert result.repository_count == 4
+    assert result.repository_count == 3
     assert manifest["workspace"]["focus"] == ["infra2", "infra2-sdk"]
     assert all(
         repo["checkout"] == "remote" and "path" not in repo
@@ -74,7 +74,7 @@ def test_committed_inventory_is_valid_and_apps_are_autonomous() -> None:
         for repo in manifest["repositories"]
         if repo["role"] == "external-application"
     ]
-    assert {repo["id"] for repo in apps} == {"finance-report", "truealpha"}
+    assert {repo["id"] for repo in apps} == {"truealpha"}
     assert {repo["governance"] for repo in apps} == {"autonomous"}
 
     # infra2-sdk carries its own Repo-layer AGENTS.md. A rules_layer: none
@@ -327,7 +327,6 @@ def test_committed_inventory_specifies_contract_tiering() -> None:
     expected = {
         "infra2": "pinned",
         "infra2-sdk": "pinned",
-        "finance-report": "snapshot",
         "truealpha": "snapshot",
     }
     actual = {repo["id"]: repo.get("contract") for repo in manifest["repositories"]}
@@ -385,7 +384,7 @@ def test_committed_health_urls_equal_the_registry_health_routes(monkeypatch) -> 
     from common.observability.probe_specs import render_public_route_spec_text
 
     monkeypatch.delenv("INTERNAL_DOMAIN", raising=False)
-    apps = {"finance-report": "finance_report/app", "truealpha": "truealpha/app"}
+    apps = {"truealpha": "truealpha/app"}
     repositories = load_manifest(ROOT / "harness" / "repos.yaml")["repositories"]
     health = {repo["id"]: repo["health"] for repo in repositories if "health" in repo}
     assert set(health) == set(apps)
@@ -448,8 +447,8 @@ def test_external_application_registry_and_health_route_binding(monkeypatch) -> 
 
     # 1. Drifted health URL for a registered external-application -> health-registry-drift
     drifted = yaml.safe_load(yaml.safe_dump(manifest))
-    fin = next(r for r in drifted["repositories"] if r["id"] == "finance-report")
-    fin["health"]["production"] = "https://wrong.example.test/api/health"
+    app_row = next(r for r in drifted["repositories"] if r["id"] == "truealpha")
+    app_row["health"]["production"] = "https://wrong.example.test/api/health"
     res_drift = validate_manifest(ROOT, drifted)
     assert [e.code for e in res_drift.errors] == ["health-registry-drift"]
 

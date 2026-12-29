@@ -886,6 +886,7 @@ def test_parse_manifest_rejects_retired_mirror_to_1password_and_registry_owns_mi
         )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_app_hook_sdk_requirement_reads_the_lock_of_the_checkout(
     tmp_path: Path,
 ) -> None:

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 import yaml
 
+from common.core.constants import DETACHED_APPS
 from common.core.environ import infra_domain
 from common.core.registry import all_services, domain_for_service
 from common.core.stack_preset_facts import preset_attrs
@@ -155,6 +156,18 @@ def _public_route_names(deploy_tree: ast.AST) -> list[str]:
     )
 
 
+#: What harness/repos.yaml said about a detached App until infra2 stopped reading its
+#: repository. The stack still serves these routes, so the derived hosts must still match.
+DETACHED_ROWS = {
+    "finance_report": {
+        "health": {
+            "staging": "https://report-staging.zitian.party/api/health",
+            "production": "https://report.zitian.party/api/health",
+        }
+    }
+}
+
+
 def live_mismatches() -> list[str]:
     """Each difference between a derived name and the value in a file that holds it."""
     out: list[str] = []
@@ -252,7 +265,7 @@ def live_mismatches() -> list[str]:
         )
 
         # Hosts.
-        repo_entry = repositories[row.repository]
+        repo_entry = repositories.get(row.repository) or DETACHED_ROWS[app]
         health = (repo_entry.get("app_releases") or {}).get(key, {}).get(
             "health"
         ) or repo_entry.get("health", {})
@@ -491,9 +504,17 @@ def test_each_exception_is_needed(
 
 def test_the_app_table_keeps_the_rules() -> None:
     data = yaml.safe_load(REPOS_YAML.read_text(encoding="utf-8"))
+    repositories = [entry["id"] for entry in data["repositories"]]
+    # Only a detached App may name a repository that has no row.
+    detached = {
+        row.id: row.repository
+        for row in load_app_rows()
+        if row.repository not in repositories
+    }
+    assert set(detached) == DETACHED_APPS == set(DETACHED_ROWS)
     problems = validate_rows(
         load_app_rows(),
-        repositories=[entry["id"] for entry in data["repositories"]],
+        repositories=[*repositories, *detached.values()],
         platform_labels=platform_host_labels(),
         platform_databases=platform_database_names(),
     )

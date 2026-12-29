@@ -6,10 +6,6 @@ inputs:
     description: "Install the tools on a cache miss and save the cache. Only a run on main saves a cache that a tag run can restore."
     required: false
     default: "false"
-  app:
-    description: "Optional app filter ('truealpha', 'finance_report'/'finance-report', or '' / 'all' for both)."
-    required: false
-    default: ""
 
 outputs:
   browsers-hit:
@@ -24,8 +20,6 @@ runs:
     - name: Fingerprint App lockfiles
       id: keys
       shell: bash
-      env:
-        APP_FILTER: ${{ inputs.app }}
       run: |
         set -uo pipefail
         resolve_ref() {
@@ -50,29 +44,11 @@ runs:
             echo "unknown-${GITHUB_RUN_ID}"
           fi
         }
-        want_ta=true
-        want_fr=true
-        case "${APP_FILTER:-}" in
-          truealpha) want_fr=false ;;
-          finance_report|finance-report) want_ta=false ;;
-        esac
-        ta_ref=""
-        fr_ref=""
-        ta_key="skipped"
-        fr_key="skipped"
-        if [[ "$want_ta" == "true" ]]; then
-          ta_ref="$(resolve_ref truealpha)"
-          ta_key="$(fp truealpha apps/app-web/bun.lock "$ta_ref")"
-        fi
-        if [[ "$want_fr" == "true" ]]; then
-          fr_ref="$(resolve_ref finance-report)"
-          fr_key="$(fp finance_report tests/e2e/requirements.txt "$fr_ref")"
-        fi
+        ta_ref="$(resolve_ref truealpha)"
+        ta_key="$(fp truealpha apps/app-web/bun.lock "$ta_ref")"
         {
           echo "ta_ref=${ta_ref}"
-          echo "fr_ref=${fr_ref}"
           echo "truealpha=${ta_key}"
-          echo "finance=${fr_key}"
         } >> "$GITHUB_OUTPUT"
 
     # Each action is fixed to a commit SHA because the job env of `post` holds secrets.
@@ -81,7 +57,7 @@ runs:
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}-fr-${{ steps.keys.outputs.finance }}
+        key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}
         restore-keys: |
           playwright-${{ runner.os }}-ta-
 
@@ -97,16 +73,14 @@ runs:
     # The same commands as the bootstrap of each App manifest, run in a scratch directory
     # that holds only the manifest and the lockfile.
     - name: Fill the caches
-      if: ${{ inputs.warm == 'true' && (steps.browsers.outputs.cache-hit != 'true' || steps.bun.outputs.cache-hit != 'true') && !startsWith(steps.keys.outputs.truealpha, 'unknown') && !startsWith(steps.keys.outputs.finance, 'unknown') }}
+      if: ${{ inputs.warm == 'true' && (steps.browsers.outputs.cache-hit != 'true' || steps.bun.outputs.cache-hit != 'true') && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
       shell: bash
       env:
         TA_REF: ${{ steps.keys.outputs.ta_ref }}
-        FR_REF: ${{ steps.keys.outputs.fr_ref }}
       run: |
         set -euo pipefail
         base="https://raw.githubusercontent.com/wangzitian0"
         ta_ref="${TA_REF}"
-        fr_ref="${FR_REF}"
         work="$(mktemp -d)"
         if [[ -n "$ta_ref" ]]; then
           mkdir -p "$work/ta"
@@ -114,23 +88,16 @@ runs:
           curl -fsSL --retry 3 -o "$work/ta/bun.lock" "$base/truealpha/${ta_ref}/apps/app-web/bun.lock"
           (cd "$work/ta" && bun install --frozen-lockfile && bunx playwright install --only-shell chromium)
         fi
-        if [[ -n "$fr_ref" ]]; then
-          mkdir -p "$work/fr"
-          curl -fsSL --retry 3 -o "$work/fr/requirements.txt" "$base/finance_report/${fr_ref}/tests/e2e/requirements.txt"
-          uv venv "$work/fr/venv" --quiet
-          scripts/ci_retry.sh uv pip install --python "$work/fr/venv/bin/python" --quiet -r "$work/fr/requirements.txt"
-          "$work/fr/venv/bin/playwright" install chromium
-        fi
 
     - name: Save Playwright browsers
-      if: ${{ inputs.warm == 'true' && steps.browsers.outputs.cache-hit != 'true' && !startsWith(steps.keys.outputs.truealpha, 'unknown') && !startsWith(steps.keys.outputs.finance, 'unknown') }}
+      if: ${{ inputs.warm == 'true' && steps.browsers.outputs.cache-hit != 'true' && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}-fr-${{ steps.keys.outputs.finance }}
+        key: playwright-${{ runner.os }}-ta-${{ steps.keys.outputs.truealpha }}
 
     - name: Save bun cache
-      if: ${{ inputs.warm == 'true' && steps.bun.outputs.cache-hit != 'true' && steps.keys.outputs.truealpha != 'skipped' && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
+      if: ${{ inputs.warm == 'true' && steps.bun.outputs.cache-hit != 'true' && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
       with:
         path: ~/.bun/install/cache

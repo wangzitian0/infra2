@@ -156,6 +156,7 @@ def _ok_get(url, timeout):
 _ALIASES = [("branch", "main")]
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 @pytest.mark.parametrize("kind,value", _ALIASES)
 def test_record_keyed_by_stable_name_while_dokploy_mangles_appname(kind, value):
     # AC #921.1: the Dokploy record is created under the stable `compose_name`, while the
@@ -179,6 +180,7 @@ def test_record_keyed_by_stable_name_while_dokploy_mangles_appname(kind, value):
     assert client.docker_projects == {rec["appName"]: rec["composeId"]}
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 @pytest.mark.parametrize("kind,value", _ALIASES)
 def test_down_leaves_zero_orphans_despite_appname_suffix(kind, value):
     # AC #921.2: down finds by the stable name -> composeId and deletes via Dokploy, which
@@ -198,6 +200,7 @@ def test_down_leaves_zero_orphans_despite_appname_suffix(kind, value):
     assert client.volumes == {}  # ephemeral DB volume gone (down passes delete_volumes)
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_teardown_is_composeid_based_not_name_based():
     # The guarantee is that teardown routes through composeId (appName-agnostic), NOT a
     # direct `docker -p <compose_name> down`. Prove the harness has teeth: a stray project
@@ -367,6 +370,7 @@ def test_down_cleans_orphan_preview_containers_via_ssh_with_strict_regex(monkeyp
     assert calls == []
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_up_precleans_orphans_on_new_compose_and_retries_rollout_error_with_cleanup(
     monkeypatch,
 ):

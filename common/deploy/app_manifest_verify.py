@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from common.core.constants import REPO_ROOT
+from common.core.constants import DETACHED_APPS, REPO_ROOT
 from common.core.http_transport import http_get
 from common.deploy.app_contract import verify_app_manifests
 from common.deploy.app_manifest_sync import app_service_for
@@ -31,10 +31,11 @@ from common.deploy.release_markers import PRODUCTION_MARKER_PREFIX
 
 
 def _verified_services(root: Path = REPO_ROOT) -> tuple[str, ...]:
-    """Derive verified App stacks from ``harness/apps.yaml``."""
+    """Derive verified App stacks from ``harness/apps.yaml``, less the detached Apps."""
     return tuple(
         f"{row.id}/{service}"
         for row in load_app_rows(root / "harness" / "apps.yaml")
+        if row.id not in DETACHED_APPS
         for service in row.services
     )
 

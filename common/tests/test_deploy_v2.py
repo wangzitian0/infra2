@@ -2769,6 +2769,7 @@ def test_cli_threads_force_promote_pause_rollback_and_max_rollback_attempts(
     assert payload["detail"]["max_rollback_attempts"] == 3
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_preview_and_promote_derive_repo_when_repo_is_none(monkeypatch):
     """#1416: preview_slot and app_rollout pass non-empty repo to resolve_to_sha."""
     import common.deploy.steps.app_rollout as promote_mod

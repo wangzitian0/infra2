@@ -12,6 +12,9 @@ import pytest
 
 from common.deploy import preview_train as train
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 

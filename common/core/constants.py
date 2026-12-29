@@ -59,16 +59,18 @@ GITHUB_OWNER = "wangzitian0"
 GITHUB_REPO = "infra2"
 GITHUB_BRANCH = "main"
 
+#: App ids of ``harness/apps.yaml`` that have no repository in ``harness/repos.yaml``: infra2
+#: does not read or release their repository. Their stacks, probes, alerts, backups and
+#: portal link stay as they are; to remove those is a retirement (``app_retire``).
+DETACHED_APPS: frozenset[str] = frozenset({"finance_report"})
+
 _DEFAULT_APP_SOURCES: dict[str, str] = {
-    "finance_report/app": "wangzitian0/finance_report",
     "truealpha/app": "wangzitian0/truealpha",
 }
 _DEFAULT_APP_REPO_ID_TO_SERVICE: dict[str, str] = {
-    "finance-report": "finance_report/app",
     "truealpha": "truealpha/app",
 }
 _DEFAULT_APP_SDK_LOCKS: dict[str, str] = {
-    "finance_report/app": "apps/backend/uv.lock",
     "truealpha/app": "uv.lock",
 }
 
@@ -348,6 +350,7 @@ __all__ = [
     "APP_REPO_ID_TO_SERVICE",
     "APP_SDK_LOCKS",
     "APP_SOURCES",
+    "DETACHED_APPS",
     "load_app_sdk_locks",
     "DEPLOYMENT_ENV_PREVIEW",
     "DEPLOYMENT_ENV_PRODUCTION",

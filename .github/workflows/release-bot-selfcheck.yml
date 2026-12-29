@@ -123,7 +123,7 @@ jobs:
 
           app_repositories() {
             local app
-            for app in finance_report truealpha infra2-sdk; do
+            for app in truealpha infra2-sdk; do
               git ls-remote --exit-code "https://github.com/wangzitian0/$app" refs/heads/main || return 1
               gh api "repos/wangzitian0/$app/commits/main/check-runs?per_page=1" --jq .total_count || return 1
             done

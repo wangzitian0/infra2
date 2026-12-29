@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from common.core.constants import DETACHED_APPS
 from common.deploy import app_manifest_verify as verify
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, service_stack_manifest
 from common.deploy.instance_names import load_app_rows
@@ -114,18 +115,18 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
         },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []
-    assert {"v0.2.95", "v0.2.139", "v4.16.9", "v0.2.80", "v0.2.120", "v4.16.8"} <= set(
-        seen
-    )
+    assert {"v0.2.139", "v4.16.9", "v0.2.120", "v4.16.8"} <= set(seen)
+    # A detached App: no source to verify against.
+    assert not {"v0.2.95", "v0.2.80"} & set(seen)
 
 
 def test_a_missing_tag_and_an_empty_render_are_problems() -> None:
     problems = verify.verify_all(
-        {"production": {"finance_report/app": "v0.2.80"}},
+        {"production": {"truealpha/app": "v0.2.80"}},
         verifier=lambda service, **kw: {},
         fetcher=_fetcher,
     )
-    assert "production truealpha/app: no App release tag" in problems
+    assert "production todo_v4_18/app: no App release tag" in problems
     assert any("the verifier rendered no template" in p for p in problems)
 
 
@@ -211,9 +212,13 @@ def test_the_check_derives_services_from_apps_yaml_and_covers_both_deploy_types(
     from common.deploy.instance_names import load_app_rows
 
     expected = tuple(
-        f"{row.id}/{service}" for row in load_app_rows() for service in row.services
+        f"{row.id}/{service}"
+        for row in load_app_rows()
+        if row.id not in DETACHED_APPS
+        for service in row.services
     )
     assert verify.VERIFIED_SERVICES == expected
+    assert DETACHED_APPS == {"finance_report"}
     assert "todo_v4_16/app" in verify.VERIFIED_SERVICES
     assert verify.VERIFIED_DEPLOY_TYPES == ("staging", "prod")
 

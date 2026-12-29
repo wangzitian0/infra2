@@ -51,26 +51,6 @@ repositories:
           staging: https://todo-v4-18-staging.zitian.party/api/health
           production: https://todo-v4-18.zitian.party/api/health
 
-  - id: finance-report
-    checkout: remote
-    role: external-application
-    governance: autonomous
-    contract: snapshot
-    source: https://github.com/wangzitian0/finance_report
-    release_identity: app-image-ref-or-digest
-    release_tag: v0.3.144
-    sdk_lock: apps/backend/uv.lock
-    # Public health endpoints. `harness status --online` reads the served release from
-    # `version`, else `git_sha`, of each JSON body. Keys: staging, production.
-    health:
-      staging: https://report-staging.zitian.party/api/health
-      production: https://report.zitian.party/api/health
-    authority:
-      - AGENTS.md
-      - README.md
-      - vision.md
-      - docs/agents/orchestration.md
-
   - id: truealpha
     checkout: remote
     role: external-application

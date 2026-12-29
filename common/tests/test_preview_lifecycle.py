@@ -20,6 +20,9 @@ from common.deploy.steps.preview_slot import (
 )
 from common.tests.compose_env import container_env
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 COMPOSE_PATH = (
     Path(__file__).resolve().parents[2]
     / "finance_report/finance_report/10.app/compose.yaml"

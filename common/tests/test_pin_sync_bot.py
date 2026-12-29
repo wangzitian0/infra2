@@ -15,6 +15,9 @@ import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy.dependencies import explain_fanout, load_dependency_manifest
 from common.deploy.reconcile_iac_inputs import MANIFEST_PATH
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 ROOT = Path(__file__).resolve().parents[2]
 
 

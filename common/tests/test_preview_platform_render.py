@@ -178,6 +178,7 @@ def test_two_renders_give_different_throwaway_values():
     )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_app_preview_still_reads_the_source_env_creds():
     # The other side of the branch: an App unit has no throwaway names.
     assert preview_service_config("finance_report/app").throwaway_secrets == ()

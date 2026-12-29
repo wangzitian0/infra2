@@ -141,7 +141,6 @@ def test_the_estate_names_every_repository_the_deleted_workflow_covered() -> Non
     assert set(est.ESTATE_REPOSITORIES) == {
         "wangzitian0/truealpha",
         "wangzitian0/infra2",
-        "wangzitian0/finance_report",
         "wangzitian0/infra2-sdk",
     }
 
