@@ -233,11 +233,11 @@ def _mutated(
 @pytest.mark.parametrize(
     ("service_id", "compose_service", "mutant"),
     [
-        ("todo_v4_16/app", "app", "unknown"),
+        ("todo_v4_18/app", "app", "unknown"),
         # Both containers of a todo drop the key: one setter left is no violation.
-        ("todo_v4_16/app", ("app", "worker"), None),
-        ("todo_v4_16/app", "app", "${INFRA_IAC_REF:-unknown}"),
-        ("todo_v4_16/app", "app", "${INFRA_IAC_REF}"),
+        ("todo_v4_18/app", ("app", "worker"), None),
+        ("todo_v4_18/app", "app", "${INFRA_IAC_REF:-unknown}"),
+        ("todo_v4_18/app", "app", "${INFRA_IAC_REF}"),
         ("platform/alerting", "feishu-alert-bridge", "unknown"),
         ("platform/alerting", "feishu-alert-bridge", None),
         ("platform/alerting", "feishu-alert-bridge", "${GIT_COMMIT_SHA:-unknown}"),

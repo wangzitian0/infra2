@@ -70,7 +70,7 @@ def test_inventory_covers_every_active_vault_agent_compose() -> None:
     """#166: every active vault-agent compose path must have an audit inventory row."""
     assert discover_vault_agent_compose_paths() == inventory_compose_paths()
     # The x-infra2 todo App has no `vault-agent:` text; the compiler adds the sidecar.
-    assert "todo_v4_16/todo_v4_16/10.app/compose.yaml" in inventory_compose_paths()
+    assert "todo_v4_18/todo_v4_18/10.app/compose.yaml" in inventory_compose_paths()
 
 
 def test_discovery_finds_an_x_infra2_sidecar_by_its_vault_block(tmp_path) -> None:
@@ -1085,7 +1085,7 @@ def test_audit_token_redacts_malformed_token_in_evidence() -> None:
 
 
 def test_diff_runner_vault_policy_detects_missing_and_mismatched_paths() -> None:
-    """#2314: detect missing todo_v4_16 or capability drift against vault-policy.hcl."""
+    """#2314: detect missing todo_v4_18 or capability drift against vault-policy.hcl."""
     template = vault_audit_module.RUNNER_POLICY_TEMPLATE_PATH.read_text(
         encoding="utf-8"
     )
@@ -1096,9 +1096,9 @@ def test_diff_runner_vault_policy_detects_missing_and_mismatched_paths() -> None
     assert clean["extra_paths"] == []
     assert clean["capability_mismatches"] == []
 
-    # Drop todo_v4_16 grant and downgrade truealpha patch capability -> must report both.
+    # Drop todo_v4_18 grant and downgrade truealpha patch capability -> must report both.
     drifted = rendered.replace(
-        'path "secret/data/todo_v4_16/production/*" {\n'
+        'path "secret/data/todo_v4_18/production/*" {\n'
         '  capabilities = ["create", "read", "update", "patch", "list"]\n'
         "}",
         "",
@@ -1109,7 +1109,7 @@ def test_diff_runner_vault_policy_detects_missing_and_mismatched_paths() -> None
     )
     bad = vault_audit_module.diff_runner_vault_policy(drifted, env="production")
     assert bad["ok"] is False
-    assert "secret/data/todo_v4_16/production/*" in bad["missing_paths"]
+    assert "secret/data/todo_v4_18/production/*" in bad["missing_paths"]
     assert bad["capability_mismatches"] == [
         {
             "path": "secret/data/truealpha/production/*",

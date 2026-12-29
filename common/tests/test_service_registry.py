@@ -36,7 +36,7 @@ def test_reader_extracts_known_deployer_facts() -> None:
 
     # a Canary has no dedicated domain — it stays on the shared INTERNAL_DOMAIN
     # a deploy request passes in, unlike truealpha below.
-    assert attrs["todo_v4_16/app"].domain is None
+    assert attrs["todo_v4_18/app"].domain is None
 
     truealpha_app = attrs["truealpha/app"]
     assert truealpha_app.telemetry_service_name == "truealpha-app"
@@ -47,7 +47,7 @@ def test_reader_extracts_known_deployer_facts() -> None:
 
 def test_domain_for_service_returns_override_or_none() -> None:
     assert reg.domain_for_service("truealpha/app") == "truealpha.club"
-    assert reg.domain_for_service("todo_v4_16/app") is None
+    assert reg.domain_for_service("todo_v4_18/app") is None
     assert reg.domain_for_service("platform/does-not-exist") is None
 
 

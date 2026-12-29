@@ -17,23 +17,16 @@ apps:
     host: {label: truealpha, domain: truealpha.club}
     task_prefix: ta-
 
-  - id: todo_v4_16
-    repository: infra2-sdk
-    path: canary/todo
-    stores: {postgres: shared, redis: shared}
-    images: [infra2-canary-todo]
-    release_line: v4.16
-
-  - id: todo_v4_17
-    repository: infra2-sdk
-    path: canary/todo
-    stores: {postgres: shared, redis: shared}
-    images: [infra2-canary-todo]
-    release_line: v4.17
-
   - id: todo_v4_18
     repository: infra2-sdk
     path: canary/todo
     stores: {postgres: shared, redis: shared}
     images: [infra2-canary-todo]
     release_line: v4.18
+
+  - id: todo_v4_19
+    repository: infra2-sdk
+    path: canary/todo
+    stores: {postgres: shared, redis: shared}
+    images: [infra2-canary-todo]
+    release_line: v4.19

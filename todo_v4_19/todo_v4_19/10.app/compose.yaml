@@ -1,21 +1,23 @@
 x-infra2:
   vault:
-    name: todo_v4_17-app
+    name: todo_v4_19-app
   preview:
-    db_container: todo_v4_17-preview-db${ENV_SUFFIX}
-    redis_container: todo_v4_17-preview-redis${ENV_SUFFIX}
+    db_container: todo_v4_19-preview-db${ENV_SUFFIX}
+    redis_container: todo_v4_19-preview-redis${ENV_SUFFIX}
 
 services:
   app:
     image: ghcr.io/wangzitian0/infra2-canary-todo:${IMAGE_TAG:?IMAGE_TAG must be set}
     pull_policy: always
-    container_name: todo_v4_17-app${ENV_SUFFIX}
+    container_name: todo_v4_19-app${ENV_SUFFIX}
     user: 65532:65532
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 256m
+    # The accounts of 4.19 hash passwords with argon2 (64 MiB each, two at once): a
+    # stand-in of the image was OOM-killed at 256 MiB and peaked at 281 MiB.
+    mem_limit: 384m
     cpus: 0.5
     cpu_shares: 512
     command:
@@ -30,19 +32,22 @@ services:
       s3:
         public: true
       otel:
-        service_name: todo-v4-17-app
+        service_name: todo-v4-19-app
       openpanel:
         script: true
       browser_otel: {}
     environment:
       PORT: "8000"
+      # No FORWARDED_ALLOW_IPS: the peer of each request is Traefik, so the sign-up and sign-in
+      # limits of the accounts count all callers together. Only the health paths are served
+      # without SSO, and trusting forwarded headers would let a caller name any address.
       ENVIRONMENT: ${ENV}
-      S3_BUCKET: ${S3_BUCKET:-todo-v4-17}
-      S3_KEY_PREFIX: todo_v4_17/
-      REDIS_KEY_PREFIX: "todo_v4_17:"
+      S3_BUCKET: ${S3_BUCKET:-todo-v4-19}
+      S3_KEY_PREFIX: todo_v4_19/
+      REDIS_KEY_PREFIX: "todo_v4_19:"
       INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
-      CANARY_SERVICE_NAME: todo-v4-17-app
-      CANARY_DOMAIN: todo-v4-17${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
+      CANARY_SERVICE_NAME: todo-v4-19-app
+      CANARY_DOMAIN: todo-v4-19${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
       OPENPANEL_HEALTH_URL: http://platform-openpanel-api:3000/healthcheck
       AUTHENTIK_ENDPOINT: ${AUTHENTIK_ENDPOINT:-http://platform-authentik-server${ENV_SUFFIX}:9000/-/health/live/}
@@ -63,24 +68,24 @@ services:
       retries: 2
       start_period: 45s
     x-routes:
-      service: todo-v4-17-app
+      service: todo-v4-19-app
       port: 8000
       routes:
-        - name: todo-v4-17-public
-          rule: Host(`todo-v4-17${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && (Path(`/health`) || Path(`/api/health`))
+        - name: todo-v4-19-public
+          rule: Host(`todo-v4-19${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`) && (Path(`/health`) || Path(`/api/health`))
           tls: true
           priority: 100
-        - name: todo-v4-17-app
-          rule: Host(`todo-v4-17${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
+        - name: todo-v4-19-app
+          rule: Host(`todo-v4-19${ENV_DOMAIN_SUFFIX}.${INTERNAL_DOMAIN}`)
           tls: true
           priority: 10
-          sso: todo-v4-17-auth
+          sso: todo-v4-19-auth
           preview: false
 
   worker:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.17.2@sha256:8458840af6a3b5140c03ea3f66efa33bfbd456ee0af574473ed8865364f7df4b
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.19.0@sha256:f44deb28384d669b108c99d42dc15c26863709213fdff7fe7a046a2be116dc33
     pull_policy: always
-    container_name: todo_v4_17-worker${ENV_SUFFIX}
+    container_name: todo_v4_19-worker${ENV_SUFFIX}
     user: 65532:65532
     cap_drop:
       - ALL
@@ -104,17 +109,17 @@ services:
       remove: true
     x-capabilities:
       otel:
-        service_name: todo-v4-17-worker
+        service_name: todo-v4-19-worker
         service_name_var: OTEL_WORKER_SERVICE_NAME
         attributes_var: OTEL_WORKER_RESOURCE_ATTRIBUTES
         export: when_issued
     environment:
       ENVIRONMENT: ${ENV}
-      S3_BUCKET: ${S3_BUCKET:-todo-v4-17}
-      S3_KEY_PREFIX: todo_v4_17/
-      REDIS_KEY_PREFIX: "todo_v4_17:"
+      S3_BUCKET: ${S3_BUCKET:-todo-v4-19}
+      S3_KEY_PREFIX: todo_v4_19/
+      REDIS_KEY_PREFIX: "todo_v4_19:"
       INFRA_SERVICE_ID: ${INFRA_SERVICE_ID}
-      CANARY_SERVICE_NAME: todo-v4-17-worker
+      CANARY_SERVICE_NAME: todo-v4-19-worker
       SIGNOZ_OTEL_COLLECTOR: http://platform-signoz-otel-collector:13133
       GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-unknown}
       IMAGE_DIGEST: ${IMAGE_DIGEST:-}

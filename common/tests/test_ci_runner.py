@@ -131,7 +131,7 @@ def test_ci_runner_compose_gate_validates_compiled_x_infra2_text(monkeypatch) ->
     monkeypatch.setattr(compose_validate.subprocess, "run", fake_run)
     assert run_compose(verbose=False) == 0
 
-    todo = "todo_v4_16/todo_v4_16/10.app/compose.yaml"
+    todo = "todo_v4_18/todo_v4_18/10.app/compose.yaml"
     by_rel: dict[str, tuple[list[str], str | None]] = {}
     for cmd, text in calls:
         rel = cmd[cmd.index("-f") + 1]
@@ -345,7 +345,7 @@ def test_run_unit_tests_runs_the_diff_targets_in_one_process(
 def test_select_changed_compose_targets_scopes_services_and_contracts() -> None:
     redis_compose = ROOT / "platform/02.redis/compose.yaml"
     ta_compose = ROOT / "truealpha/truealpha/20.data_engine/compose.yaml"
-    canary_compose = ROOT / "todo_v4_16/todo_v4_16/10.app/compose.yaml"
+    canary_compose = ROOT / "todo_v4_18/todo_v4_18/10.app/compose.yaml"
     all_compose = [redis_compose, ta_compose, canary_compose]
 
     assert _select_changed_compose_targets(
@@ -355,7 +355,7 @@ def test_select_changed_compose_targets_scopes_services_and_contracts() -> None:
         all_compose, ["truealpha/truealpha/20.data_engine/required-env.generated.json"]
     ) == [ta_compose]
     assert _select_changed_compose_targets(
-        all_compose, ["todo_v4_16/todo_v4_16/10.app/env.manifest.json"]
+        all_compose, ["todo_v4_18/todo_v4_18/10.app/env.manifest.json"]
     ) == [canary_compose]
     assert (
         _select_changed_compose_targets(all_compose, ["tools/ci_runner.py"])

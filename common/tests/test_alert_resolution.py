@@ -864,10 +864,10 @@ def test_each_red_unit_of_a_train_has_its_own_page_key_and_resolves_alone(
     run that never redeployed the unit. Now each unit has its own key, and only a run whose
     operation record shows that unit's deploy green resolves it."""
     w = World(monkeypatch, tmp_path)
-    todo = "app-hook:todo_v4_17/app:deploy:staging"
+    todo = "app-hook:todo_v4_19/app:deploy:staging"
     truealpha = "app-hook:truealpha/app:deploy:staging"
 
-    _write_operation(tmp_path, ("todo_v4_17/app", False), ("finance_report/app", True))
+    _write_operation(tmp_path, ("todo_v4_19/app", False), ("finance_report/app", True))
     assert w.step(
         NAME, JOB, ALERT, ok=False, event="push", FAILED_JOB="operation", **DEPLOY
     )
@@ -877,7 +877,7 @@ def test_each_red_unit_of_a_train_has_its_own_page_key_and_resolves_alone(
     # The next train: a second unit is red. It joins the page by its own key.
     _write_operation(
         tmp_path,
-        ("todo_v4_17/app", False),
+        ("todo_v4_19/app", False),
         ("truealpha/app", False),
         tag="v4.10.47",
     )
@@ -893,8 +893,8 @@ def test_each_red_unit_of_a_train_has_its_own_page_key_and_resolves_alone(
     assert todo in state["body"] and truealpha in state["body"]
     assert all(not t.startswith("✅") for t in w.titles())
 
-    # todo_v4_17/app deploys green: only its key goes; truealpha/app keeps the page open.
-    _write_operation(tmp_path, ("todo_v4_17/app", True), tag="v4.10.49")
+    # todo_v4_19/app deploys green: only its key goes; truealpha/app keeps the page open.
+    _write_operation(tmp_path, ("todo_v4_19/app", True), tag="v4.10.49")
     w.step(NAME, JOB, RESOLVE, ok=True, event="push", FAILED_JOB="", **DEPLOY)
     (state,) = w.api.issues.values()
     assert todo not in state["body"] and truealpha in state["body"]

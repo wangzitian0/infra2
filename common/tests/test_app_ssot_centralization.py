@@ -136,7 +136,7 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
     assert obs._discover_dashboard_files(ROOT) == obs.DASHBOARD_FILES
     # Each App row ships both files; the discovery follows the order of the App table.
     apps = tuple(app_layers())
-    assert apps[:2] == ("truealpha", "todo_v4_16")
+    assert apps[:2] == ("truealpha", "todo_v4_18")
     assert tuple(
         p.relative_to(ROOT).as_posix() for p in obs.ALERT_RULES_FILES
     ) == tuple(f"{app}/{app}/observability/alert_rules.json" for app in apps)

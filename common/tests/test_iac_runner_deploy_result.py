@@ -2546,7 +2546,7 @@ def test_sync_runner_own_dir_services_matches_service_key_from_path(
     sample_paths = [
         "platform/12.alerting/compose.yaml",
         "platform/12.alerting/README.md",
-        "todo_v4_16/todo_v4_16/10.app/compose.yaml",
+        "todo_v4_18/todo_v4_18/10.app/compose.yaml",
         "truealpha/truealpha/01.app/compose.yaml",
         "bootstrap/06.iac_runner/compose.yaml",
         "bootstrap/templates/vault-agent.compose.yaml",
@@ -2737,7 +2737,7 @@ def test_run_sync_pipeline_spec_honors_spec_timeout_above_deploy_timeout(
         "mode": "fixed",
         "action": "up",
         "env": "staging",
-        "service": "todo_v4_16/app",
+        "service": "todo_v4_18/app",
         "timeout": 3300,
     }
     res = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")
@@ -3144,5 +3144,5 @@ def test_bootstrap_remote_passes_vault_policy_and_renders_for_both_envs(
     assert not any("secret-id" in c for c in calls)
     rendered = written_policy.read_text(encoding="utf-8")
     assert "{{env}}" not in rendered
-    assert f'path "secret/data/todo_v4_16/{target_env}/*"' in rendered
+    assert f'path "secret/data/todo_v4_18/{target_env}/*"' in rendered
     assert f'path "secret/data/bootstrap/{target_env}/iac_runner"' in rendered

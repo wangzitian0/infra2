@@ -1163,7 +1163,7 @@ def test_fetch_estate_app_health_derives_specs_from_apps_yaml(monkeypatch) -> No
         SimpleNamespace(id="truealpha", label="report", release_line=None),
         SimpleNamespace(id="new_app", label="newapp", release_line=None),
         SimpleNamespace(id="staging_only", label="stg", release_line=None),
-        SimpleNamespace(id="todo_v4_16", label="todo-v4-16", release_line="v4.16"),
+        SimpleNamespace(id="todo_v4_18", label="todo-v4-18", release_line="v4.18"),
     )
     monkeypatch.setattr(inames, "load_app_rows", lambda: fake_rows)
     monkeypatch.setattr(

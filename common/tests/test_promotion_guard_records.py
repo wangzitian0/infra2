@@ -32,7 +32,7 @@ CI = ".github/workflows/infra-ci.yml"
 TAG = "v3.1.23"
 #: The Canary tags that the tests below name. The `repo` fixture copies the App table,
 #: so each other Canary row gets a tag from `canary_release_tags`.
-CANARY_PINS = {"todo_v4_16/app": "v4.16.13", "todo_v4_17/app": "v4.17.1"}
+CANARY_PINS = {"todo_v4_18/app": "v4.18.13", "todo_v4_19/app": "v4.19.1"}
 #: The image digest that a Staging operation recorded and production resolves (#2519).
 DIGEST = "sha256:" + "d" * 64
 
@@ -216,7 +216,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     red = _record(subject=f"tag:{TAG}", run=1)
     red["checks"] = [
         {
-            "name": "todo_v4_16/app:staging_gate",
+            "name": "todo_v4_18/app:staging_gate",
             "ok": True,
             "detail": "",
             "seconds": 1.0,
@@ -239,7 +239,7 @@ def test_pre_refuses_a_failed_staging_post_and_names_the_failing_check_id(
     with pytest.raises(SystemExit) as refused:
         _pre(world)
     assert "failed check truealpha/app:staging_gate" in str(refused.value)
-    assert "todo_v4_16/app" not in str(refused.value)
+    assert "todo_v4_18/app" not in str(refused.value)
 
 
 def test_pre_refuses_the_staging_post_record_of_another_tag(world) -> None:
@@ -646,18 +646,18 @@ def test_required_staging_gates_includes_canary_todo_on_platform_and_shared_chan
         "common/observability/canary_verify.py",
         "uv.lock",
     ):
-        assert "todo_v4_16/app" in reconcile.build_plan([changed]).selected, changed
+        assert "todo_v4_18/app" in reconcile.build_plan([changed]).selected, changed
         plan = reconcile.build_plan([changed], after="v3.2.14", app_release_tags={})
         assert plan.canary_version_ref == "v3.2.14", changed
         # One gate of each Canary line of the staged release, not of the checkout (#2239).
         staged = dataclasses.replace(plan, canary_version_ref="v1.0.0")
         assert guard.required_staging_gates(staged, lines_repo) == {
-            "todo_v4_16/app:staging_gate#4.16.4": "v4.16.4"
+            "todo_v4_18/app:staging_gate#4.18.4": "v4.18.4"
         }, changed
         head = dataclasses.replace(plan, canary_version_ref="HEAD")
         assert guard.required_staging_gates(head, lines_repo) == {
-            "todo_v4_17/app:staging_gate#4.17.6": "v4.17.6",
-            "todo_v4_16/app:staging_gate#4.16.4": "v4.16.4",
+            "todo_v4_19/app:staging_gate#4.19.6": "v4.19.6",
+            "todo_v4_18/app:staging_gate#4.18.4": "v4.18.4",
         }, changed
     with pytest.raises(ValueError, match="cannot read v9.9.9"):
         guard.required_staging_gates(
@@ -671,21 +671,21 @@ def test_check_prod_canary_health_and_uv_lock_sdk_verification(
     """Phase 3: live Prod /api/health failure and unverified/revoked uv.lock SDK refuse."""
     served = two_line_repo(tmp_path)
     # A repo with no Deployer reads `not_yet_in_production` from the registry, where the
-    # real todo_v4_17 is staging-only. The line 4.17 of this fixture runs in production.
-    deploy_py = served / "todo_v4_17" / "todo_v4_17" / "10.app" / "deploy.py"
+    # real todo_v4_19 is staging-only. The line 4.19 of this fixture runs in production.
+    deploy_py = served / "todo_v4_19" / "todo_v4_19" / "10.app" / "deploy.py"
     deploy_py.parent.mkdir(parents=True)
     deploy_py.write_text(
         "class AppDeployer(Deployer):\n    not_yet_in_production = False\n",
         encoding="utf-8",
     )
     _git(served, "add", ".")
-    _git(served, "commit", "-q", "-m", "line 4.17 runs in production")
+    _git(served, "commit", "-q", "-m", "line 4.19 runs in production")
     probed: list[str] = []
     healthy = {"status": "healthy", "ok": True, "canary": {"ok": True}}
     ok_reply = (200, json.dumps(healthy))
     for ref, hosts in (
-        ("v1.0.0", ["todo-v4-16.zitian.party"]),
-        ("HEAD", ["todo-v4-17.zitian.party", "todo-v4-16.zitian.party"]),
+        ("v1.0.0", ["todo-v4-18.zitian.party"]),
+        ("HEAD", ["todo-v4-19.zitian.party", "todo-v4-18.zitian.party"]),
     ):
         probed.clear()
         guard.check_prod_canary_health(
@@ -874,12 +874,12 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
     (repo / "harness" / "apps.yaml").write_text(
         "schema_version: 1\n"
         "apps:\n"
-        "  - id: todo_v4_16\n"
+        "  - id: todo_v4_18\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.16\n",
+        "    release_line: v4.18\n",
         encoding="utf-8",
     )
     (repo / "harness" / "repos.yaml").write_text(
@@ -888,15 +888,15 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
         "  - id: infra2-sdk\n"
         "    role: cross-repository-contract\n"
         "    app_releases:\n"
-        "      todo_v4_16/app:\n"
-        "        release_tag: v4.16.1\n",
+        "      todo_v4_18/app:\n"
+        "        release_tag: v4.18.1\n",
         encoding="utf-8",
     )
-    deploy_py = repo / "todo_v4_16" / "todo_v4_16" / "10.app" / "deploy.py"
+    deploy_py = repo / "todo_v4_18" / "todo_v4_18" / "10.app" / "deploy.py"
     deploy_py.parent.mkdir(parents=True)
     deploy_py.write_text(
         "from common.deploy.deployer import Deployer\n"
-        "class TodoV416Deployer(Deployer):\n"
+        "class TodoV418Deployer(Deployer):\n"
         "    not_yet_in_production = True\n",
         encoding="utf-8",
     )
@@ -908,7 +908,7 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
     # Simulate candidate release flipping not_yet_in_production = False on HEAD.
     deploy_py.write_text(
         "from common.deploy.deployer import Deployer\n"
-        "class TodoV416Deployer(Deployer):\n"
+        "class TodoV418Deployer(Deployer):\n"
         "    not_yet_in_production = False\n",
         encoding="utf-8",
     )
@@ -931,7 +931,7 @@ def test_check_prod_canary_health_reads_not_yet_in_production_from_served_ref(
         guard.check_prod_canary_health(
             served_ref="v4.10.5", repo_root=repo, http_get=fake_get
         )
-    assert probed_urls == ["https://todo-v4-16.zitian.party/api/health"]
+    assert probed_urls == ["https://todo-v4-18.zitian.party/api/health"]
 
 
 def test_check_staging_nightly_verdicts_passes_when_critical_checks_ok() -> None:
@@ -998,7 +998,7 @@ def test_check_staging_nightly_verdicts_skips_unrelated_services() -> None:
 
     assert (
         guard.check_staging_nightly_verdicts(
-            {"todo_v4_16/app": "v0.3.35"}, http_get=fake_get
+            {"todo_v4_18/app": "v0.3.35"}, http_get=fake_get
         )
         == []
     )
@@ -1115,7 +1115,7 @@ def test_require_upstream_post_blocks_on_failing_staging_nightly_verdicts(
 def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     tmp_path: Path,
 ) -> None:
-    """Promoting an App locking 4.16.x fails while todo_v4_16 still has not_yet_in_production=True."""
+    """Promoting an App locking 4.18.x fails while todo_v4_18 still has not_yet_in_production=True."""
     repo = tmp_path / "repo"
     (repo / "harness").mkdir(parents=True)
     (repo / "harness" / "apps.yaml").write_text(
@@ -1126,12 +1126,12 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
         "    path: .\n"
         "    stores: {postgres: own, redis: own}\n"
         "    images: [truealpha-backend]\n"
-        "  - id: todo_v4_16\n"
+        "  - id: todo_v4_18\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.16\n",
+        "    release_line: v4.18\n",
         encoding="utf-8",
     )
     (repo / "harness" / "repos.yaml").write_text(
@@ -1140,11 +1140,11 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
         "  - id: infra2-sdk\n"
         "    role: cross-repository-contract\n"
         "    app_releases:\n"
-        "      todo_v4_16/app:\n"
-        "        release_tag: v4.16.4\n",
+        "      todo_v4_18/app:\n"
+        "        release_tag: v4.18.4\n",
         encoding="utf-8",
     )
-    deploy_py = repo / "todo_v4_16" / "todo_v4_16" / "10.app" / "deploy.py"
+    deploy_py = repo / "todo_v4_18" / "todo_v4_18" / "10.app" / "deploy.py"
     deploy_py.parent.mkdir(parents=True)
     deploy_py.write_text(
         "class AppDeployer(Deployer):\n    not_yet_in_production = True\n",
@@ -1155,37 +1155,37 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     _git(repo, "commit", "-q", "-m", "canary staging only")
     _git(repo, "tag", "v4.10.28")
 
-    # Blocking case: truealpha locks 4.16.2 while todo_v4_16 is staging-only.
+    # Blocking case: truealpha locks 4.18.2 while todo_v4_18 is staging-only.
     with pytest.raises(SystemExit, match="not_yet_in_production=True"):
         guard.assert_promoted_apps_canary_in_production(
             "v4.10.28",
             repo,
             required={"truealpha/app": "v0.3.54"},
-            sdk_resolver=lambda _svc, _tag: "4.16.2",
+            sdk_resolver=lambda _svc, _tag: "4.18.2",
         )
 
-    # Allowed case: App locking 4.17.x passes because 4.17 is not in ungraduated lines.
+    # Allowed case: App locking 4.19.x passes because 4.19 is not in ungraduated lines.
     guard.assert_promoted_apps_canary_in_production(
         "v4.10.28",
         repo,
         required={"truealpha/app": "v0.3.40"},
-        sdk_resolver=lambda _svc, _tag: "4.17.16",
+        sdk_resolver=lambda _svc, _tag: "4.19.16",
     )
 
-    # Graduation case: flipping not_yet_in_production = False in candidate ref unblocks 4.16.x.
+    # Graduation case: flipping not_yet_in_production = False in candidate ref unblocks 4.18.x.
     deploy_py.write_text(
         "class AppDeployer(Deployer):\n    not_yet_in_production = False\n",
         encoding="utf-8",
     )
     _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "graduate todo_v4_16 to production")
+    _git(repo, "commit", "-q", "-m", "graduate todo_v4_18 to production")
     _git(repo, "tag", "v4.10.29")
 
     guard.assert_promoted_apps_canary_in_production(
         "v4.10.29",
         repo,
         required={"truealpha/app": "v0.3.54"},
-        sdk_resolver=lambda _svc, _tag: "4.16.2",
+        sdk_resolver=lambda _svc, _tag: "4.18.2",
     )
 
 
@@ -1215,7 +1215,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         return rec
 
     # Staging record for v3.1.24 has only hash_skip for changed truealpha@v0.2.62
-    # and hash_skip for unchanged todo_v4_16@v4.16.13 + real gate for todo_v4_17@v4.17.1.
+    # and hash_skip for unchanged todo_v4_18@v4.18.13 + real gate for todo_v4_19@v4.19.1.
     gh.add(
         _staging_record(
             "v3.1.24",
@@ -1227,15 +1227,15 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
                     "seconds": 0.0,
                 },
                 {
-                    "name": "todo_v4_16/app:hash_skip",
+                    "name": "todo_v4_18/app:hash_skip",
                     "ok": True,
-                    "detail": "[v4.16.13] skipped",
+                    "detail": "[v4.18.13] skipped",
                     "seconds": 0.0,
                 },
                 {
-                    "name": "todo_v4_17/app:staging_gate#4.17.1",
+                    "name": "todo_v4_19/app:staging_gate#4.19.1",
                     "ok": True,
-                    "detail": "[v4.17.1] ok",
+                    "detail": "[v4.19.1] ok",
                     "seconds": 1.0,
                 },
             ],
@@ -1253,8 +1253,8 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
     required = {
         "truealpha/app": "v0.2.62",
-        "todo_v4_16/app:staging_gate#4.16.13": "v4.16.13",
-        "todo_v4_17/app:staging_gate#4.17.1": "v4.17.1",
+        "todo_v4_18/app:staging_gate#4.18.13": "v4.18.13",
+        "todo_v4_19/app:staging_gate#4.19.1": "v4.19.1",
     }
 
     # Changed truealpha@v0.2.62 with hash_skip only -> refused!
@@ -1284,7 +1284,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         )
 
     # Once a real staging_gate for changed truealpha@v0.2.62 exists in window,
-    # unchanged Canary line todo_v4_16/app:hash_skip is still accepted.
+    # unchanged Canary line todo_v4_18/app:hash_skip is still accepted.
     gh.add(
         _staging_record(
             "v3.1.23",
@@ -1321,12 +1321,12 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
 
     assert (
         guard.check_staging_prod_digest_continuity(
-            {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+            {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
             [
                 {
                     "checks": [
                         {
-                            "name": f"digest:todo_v4_16/app:{repo_img}",
+                            "name": f"digest:todo_v4_18/app:{repo_img}",
                             "ok": True,
                             "detail": digest_a,
                         }
@@ -1339,12 +1339,12 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     )
 
     mismatch = guard.check_staging_prod_digest_continuity(
-        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
         [
             {
                 "checks": [
                     {
-                        "name": f"digest:todo_v4_16/app:{repo_img}",
+                        "name": f"digest:todo_v4_18/app:{repo_img}",
                         "ok": True,
                         "detail": digest_a,
                     }
@@ -1360,7 +1360,7 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
         {
             "checks": [
                 {
-                    "name": f"digest:todo_v4_16/app:{repo_img}",
+                    "name": f"digest:todo_v4_18/app:{repo_img}",
                     "ok": True,
                     "detail": digest_a,
                 }
@@ -1369,7 +1369,7 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
         {
             "checks": [
                 {
-                    "name": f"digest:todo_v4_16/app:{repo_img}",
+                    "name": f"digest:todo_v4_18/app:{repo_img}",
                     "ok": True,
                     "detail": digest_b,
                 }
@@ -1378,26 +1378,26 @@ def test_staging_prod_digest_continuity_and_require_upstream_post_refusal(
     ]
     assert (
         guard.check_staging_prod_digest_continuity(
-            {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+            {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
             chronological_records,
             resolve_digest=lambda _r, _v: digest_b,
         )
         == []
     )
     stale_match = guard.check_staging_prod_digest_continuity(
-        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
         chronological_records,
         resolve_digest=lambda _r, _v: digest_a,
     )
     assert any("mismatch" in msg for msg in stale_match)
     failed_latest = guard.check_staging_prod_digest_continuity(
-        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
         [
             chronological_records[0],
             {
                 "checks": [
                     {
-                        "name": f"digest:todo_v4_16/app:{repo_img}",
+                        "name": f"digest:todo_v4_18/app:{repo_img}",
                         "ok": False,
                         "detail": "bad",
                     }
@@ -1483,7 +1483,7 @@ def test_a_not_evaluated_staging_digest_never_matches_a_production_digest() -> N
     """R2: a skipped digest check of the writer refuses, even when its text would match."""
     # The newest Staging operation deployed the unit with no digest in its result.
     checks = reconcile.component_digest_checks(
-        [{"service": "todo_v4_16/app", "returncode": 0, "stdout": ""}], dry_run=False
+        [{"service": "todo_v4_18/app", "returncode": 0, "stdout": ""}], dry_run=False
     )
     assert [c.status for c in checks] == ["skipped"]
     older = {
@@ -1497,12 +1497,12 @@ def test_a_not_evaluated_staging_digest_never_matches_a_production_digest() -> N
     }
     newest = {"checks": [dataclasses.asdict(checks[0])]}
     refusals = guard.check_staging_prod_digest_continuity(
-        {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"},
+        {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"},
         [older, newest],
         resolve_digest=lambda _r, _v: checks[0].detail,
     )
     assert refusals == [
-        "staging digest check failed for todo_v4_16/app@v4.16.9 "
+        "staging digest check failed for todo_v4_18/app@v4.18.9 "
         f"(ghcr.io/wangzitian0/infra2-canary-todo): {reconcile.DIGEST_NOT_EVALUATED}"
     ]
 
@@ -1515,7 +1515,7 @@ def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> No
     before 2026-12-17) passed in silence.
     """
     repo_img = "ghcr.io/wangzitian0/infra2-canary-todo"
-    required = {"todo_v4_16/app:staging_gate#4.16.9": "v4.16.9"}
+    required = {"todo_v4_18/app:staging_gate#4.18.9": "v4.18.9"}
     lookups: list[tuple[str, str]] = []
 
     def resolve(repo: str, ver: str) -> str:
@@ -1523,7 +1523,7 @@ def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> No
         return "sha256:" + "a" * 64
 
     none_recorded = [
-        f"no Staging operation digest was recorded for todo_v4_16/app@v4.16.9 ({repo_img})"
+        f"no Staging operation digest was recorded for todo_v4_18/app@v4.18.9 ({repo_img})"
     ]
     for window in ([], [{"checks": [{"name": "deploy", "ok": True, "detail": ""}]}]):
         assert guard.check_staging_prod_digest_continuity(required, window) == (
@@ -1542,7 +1542,7 @@ def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> No
 
     monkeypatch.setattr("common.deploy.contract.service_spec", unknown)
     assert guard.check_staging_prod_digest_continuity(required, []) == [
-        "no Staging operation digest was recorded for todo_v4_16/app@v4.16.9: "
+        "no Staging operation digest was recorded for todo_v4_18/app@v4.18.9: "
         "the service is unknown"
     ]
 
@@ -1553,7 +1553,7 @@ def test_a_required_service_with_no_staging_digest_is_refused(monkeypatch) -> No
         ),
     )
     assert guard.check_staging_prod_digest_continuity(required, []) == [
-        "no Staging operation digest was recorded for todo_v4_16/app@v4.16.9: "
+        "no Staging operation digest was recorded for todo_v4_18/app@v4.18.9: "
         "the service names no image repository"
     ]
 

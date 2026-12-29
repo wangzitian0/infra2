@@ -35,21 +35,16 @@ repositories:
       - README.md
       - pyproject.toml
     app_releases:
-      todo_v4_16/app:
-        release_tag: v4.16.10
-        health:
-          staging: https://todo-v4-16-staging.zitian.party/api/health
-          production: https://todo-v4-16.zitian.party/api/health
-      todo_v4_17/app:
-        release_tag: v4.17.3
-        health:
-          staging: https://todo-v4-17-staging.zitian.party/api/health
-          production: https://todo-v4-17.zitian.party/api/health
       todo_v4_18/app:
         release_tag: v4.18.10
         health:
           staging: https://todo-v4-18-staging.zitian.party/api/health
           production: https://todo-v4-18.zitian.party/api/health
+      todo_v4_19/app:
+        release_tag: v4.19.0
+        health:
+          staging: https://todo-v4-19-staging.zitian.party/api/health
+          production: https://todo-v4-19.zitian.party/api/health
 
   - id: truealpha
     checkout: remote

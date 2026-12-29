@@ -677,8 +677,8 @@ def test_create_proxy_app_exits_nonzero_when_a_final_step_fails(
 @pytest.mark.parametrize(
     "rel",
     [
-        "todo_v4_16/todo_v4_16/10.app/deploy.py",
-        "todo_v4_17/todo_v4_17/10.app/deploy.py",
+        "todo_v4_18/todo_v4_18/10.app/deploy.py",
+        "todo_v4_19/todo_v4_19/10.app/deploy.py",
         "platform/21.portal/deploy.py",
     ],
 )
@@ -733,14 +733,14 @@ def test_sso_setup_exits_nonzero_without_internal_domain(rel, monkeypatch):
     ("rel", "slug_prefix", "internal_prefix"),
     [
         (
-            "todo_v4_16/todo_v4_16/10.app/deploy.py",
-            "todo-v4-16",
-            "todo-v4-16-app-staging",
+            "todo_v4_18/todo_v4_18/10.app/deploy.py",
+            "todo-v4-18",
+            "todo-v4-18-app-staging",
         ),
         (
-            "todo_v4_17/todo_v4_17/10.app/deploy.py",
-            "todo-v4-17",
-            "todo-v4-17-app-staging",
+            "todo_v4_19/todo_v4_19/10.app/deploy.py",
+            "todo-v4-19",
+            "todo-v4-19-app-staging",
         ),
     ],
 )
@@ -796,8 +796,8 @@ def test_ensure_canary_sso_app_skips_preview_env(monkeypatch) -> None:
     )
     assert (
         authentik_sso.ensure_canary_sso_app(
-            service_id="todo_v4_16/app",
-            display_line="v4.16",
+            service_id="todo_v4_18/app",
+            display_line="v4.18",
             env_name="preview",
             env_map={"INTERNAL_DOMAIN": "example.test"},
         )

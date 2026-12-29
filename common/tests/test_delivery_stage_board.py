@@ -167,7 +167,7 @@ def _preview(
         "post",
         f"sha:{sha}",
         checks,
-        units=(f"app:{app}@{sha}", "sdk:4.16.9"),
+        units=(f"app:{app}@{sha}", "sdk:4.18.9"),
     )
     return _entry(run_id, [record], workflow="deploy.yml", **entry)
 
@@ -323,15 +323,15 @@ def test_a_check_name_gives_its_unit_and_its_check() -> None:
             _check("staging:platform/redis,platform/s3", seconds=300.0),
             _check(f"staging:{FR}", seconds=90.0),
             _check(BACKEND, detail="sha256:aa"),
-            _check("todo_v4_16/app:smoke#4.16.9", detail="[v4.16.9] smoke passed"),
-            {**_check("todo_v4_16/app:public_ingress", False), "skipped": True},
+            _check("todo_v4_18/app:smoke#4.18.9", detail="[v4.18.9] smoke passed"),
+            {**_check("todo_v4_18/app:public_ingress", False), "skipped": True},
         ],
     )
     post = _record(
         STAGING,
         "post",
         subject,
-        [_check("todo_v4_16/app:smoke#4.16.9", detail="[v4.16.9]")],
+        [_check("todo_v4_18/app:smoke#4.18.9", detail="[v4.18.9]")],
     )
     rows = _rows([_entry(1, [operation, post])])
     assert {key[1:] for key in rows} == {
@@ -344,11 +344,11 @@ def test_a_check_name_gives_its_unit_and_its_check() -> None:
         ("platform/s3", "deploy"),
         (FR, "*"),
         (FR, "deploy"),
-        ("todo_v4_16/app", "*"),
-        ("todo_v4_16/app", "smoke"),
+        ("todo_v4_18/app", "*"),
+        ("todo_v4_18/app", "smoke"),
     }
     # A check that two records of one attempt repeat is one verdict.
-    assert rows[STAGING, "todo_v4_16/app", "smoke"].runs == 1
+    assert rows[STAGING, "todo_v4_18/app", "smoke"].runs == 1
     # The seconds of a deploy row for several units belong to none of them.
     assert rows[STAGING, "platform/redis", "deploy"].seconds_p50 is None
     assert rows[STAGING, FR, "deploy"].seconds_p50 == 90.0
@@ -365,11 +365,11 @@ def test_a_unit_that_was_not_deployed_again_has_no_verdict() -> None:
 
 
 def test_the_later_record_of_an_attempt_gives_the_verdict_of_a_repeated_check() -> None:
-    smoke = "todo_v4_16/app:smoke#4.16.9"
+    smoke = "todo_v4_18/app:smoke#4.18.9"
     operation = _record(STAGING, "operation", "tag:v1", [_check(smoke, False)])
     post = _record(STAGING, "post", "tag:v1", [_check(smoke)])
     rows = _rows([_entry(1, [operation, post], conclusion="success")])
-    assert rows[STAGING, "todo_v4_16/app", "smoke"].passed == 1
+    assert rows[STAGING, "todo_v4_18/app", "smoke"].passed == 1
 
 
 def test_a_red_that_a_rerun_carries_is_one_red() -> None:

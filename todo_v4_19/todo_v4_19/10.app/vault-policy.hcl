@@ -1,10 +1,10 @@
-# Generated from todo_v4_17/app by common.security.backends. Do not edit.
+# Generated from todo_v4_19/app by common.security.backends. Do not edit.
 
-path "secret/data/todo_v4_17/{{env}}/app" {
+path "secret/data/todo_v4_19/{{env}}/app" {
   capabilities = ["read"]
 }
 
-path "secret/metadata/todo_v4_17/{{env}}/app" {
+path "secret/metadata/todo_v4_19/{{env}}/app" {
   capabilities = ["read", "list"]
 }
 

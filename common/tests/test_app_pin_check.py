@@ -370,21 +370,21 @@ def test_an_unverified_preview_fails_before_the_merge(checkout, train, capsys) -
 def test_canary_pin_is_exempt_from_preview_gate_without_github_token(
     tmp_path, monkeypatch
 ) -> None:
-    """#2464: Canary todo_v4_16/app bypasses preview.runtime gate even without GITHUB_TOKEN."""
+    """#2464: Canary todo_v4_18/app bypasses preview.runtime gate even without GITHUB_TOKEN."""
     harness = tmp_path / "harness"
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_16\n"
+        "  - id: todo_v4_18\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.16\n",
+        "    release_line: v4.18\n",
         encoding="utf-8",
     )
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     reconcile_iac_inputs.assert_app_preview_verified(
-        [("todo_v4_16/app", "v4.16.6")], repo_root=tmp_path
+        [("todo_v4_18/app", "v4.18.6")], repo_root=tmp_path
     )

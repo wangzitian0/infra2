@@ -670,14 +670,14 @@ def test_truealpha_prod_deploy_sets_app_host_to_the_bare_domain():
 
 def test_canary_deploy_has_no_app_host_override():
     """The default Deployer.compose_env_overrides is a no-op: a service with no
-    override (todo_v4_16/app) must not gain a stray APP_HOST key."""
+    override (todo_v4_18/app) must not gain a stray APP_HOST key."""
     client = FakeDokploy(
-        composes={("todo_v4_16", "staging"): (("app", "todo-compose-id"),)}
+        composes={("todo_v4_18", "staging"): (("app", "todo-compose-id"),)}
     )
     dp.execute_fixed_rollout(
         "staging",
         FULL_SHA,
-        options=PromoteOptions(service="todo_v4_16/app", iac_ref="b" * 40),
+        options=PromoteOptions(service="todo_v4_18/app", iac_ref="b" * 40),
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     _, env = client.updated[0]
@@ -1534,11 +1534,11 @@ def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
 
     from common.observability.openpanel import openpanel_env
 
-    todo_preview = openpanel_env("preview", app="todo_v4_16/app", domain="zitian.party")
+    todo_preview = openpanel_env("preview", app="todo_v4_18/app", domain="zitian.party")
     assert todo_preview["OPENPANEL_CLIENT_ID"] == ""
     assert todo_preview["OPENPANEL_ENVIRONMENT"] == ""
 
-    todo_app_staging = openpanel_env("staging", app="todo_v4_16", domain="zitian.party")
+    todo_app_staging = openpanel_env("staging", app="todo_v4_18", domain="zitian.party")
     assert todo_app_staging["OPENPANEL_CLIENT_ID"] == ""
     assert todo_app_staging["OPENPANEL_ENVIRONMENT"] == ""
 

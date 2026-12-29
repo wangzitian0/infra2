@@ -90,11 +90,11 @@ VAULT_AGENT_COMPOSE_FILES = _vault_agent_composes()
 
 
 def test_every_vault_agent_is_discovered():
-    assert len(VAULT_AGENT_COMPOSE_FILES) >= 14, VAULT_AGENT_COMPOSE_FILES
+    assert len(VAULT_AGENT_COMPOSE_FILES) >= 13, VAULT_AGENT_COMPOSE_FILES
     assert set(PROMOTE_TIER_COMPOSE_FILES) <= set(VAULT_AGENT_COMPOSE_FILES)
     assert "bootstrap/06.iac_runner/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
-    assert "todo_v4_16/todo_v4_16/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
-    assert "todo_v4_17/todo_v4_17/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
+    assert "todo_v4_18/todo_v4_18/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
+    assert "todo_v4_19/todo_v4_19/10.app/compose.yaml" in VAULT_AGENT_COMPOSE_FILES
 
 
 @pytest.mark.parametrize("relative_path", VAULT_AGENT_COMPOSE_FILES)

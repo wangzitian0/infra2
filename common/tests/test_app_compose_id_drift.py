@@ -42,7 +42,7 @@ def test_one_compose_with_the_names_passes_silently():
         {
             STAGING: [("postgres", "other-name-id"), ("app", "live-id")],
             ("truealpha", "production"): [("app", "other-environment-id")],
-            ("todo_v4_16", "staging"): [("app", "other-project-id")],
+            ("todo_v4_18", "staging"): [("app", "other-project-id")],
         }
     )
     row = drift.check_target(client, _target())
@@ -79,7 +79,7 @@ def test_missing_compose_fails_with_a_clear_message():
     target = _target(service="truealpha/app", project_name="truealpha")
     client = FakeDokployProjects(
         {
-            ("todo_v4_16", "staging"): [("postgres", "other-name-id")],
+            ("todo_v4_18", "staging"): [("postgres", "other-name-id")],
             ("truealpha", "production"): [("app", "other-environment-id")],
         }
     )
@@ -147,7 +147,7 @@ def test_resolve_compose_id_reads_the_id_by_the_names_of_the_app_service():
         {
             STAGING: [("postgres", "other-name-id"), ("app", "staging-id")],
             ("truealpha", "production"): [("app", "production-id")],
-            ("todo_v4_16", "staging"): [("app", "other-project-id")],
+            ("todo_v4_18", "staging"): [("app", "other-project-id")],
         }
     )
     assert drift.resolve_compose_id(client, "truealpha/app", "staging") == (

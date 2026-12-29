@@ -26,7 +26,7 @@ def _manifest_for_argv(
     return parse_hooks_manifest(
         {
             "schema_version": 3,
-            "service": "todo_v4_16/app",
+            "service": "todo_v4_18/app",
             "checks": [
                 {
                     "id": "probe",
@@ -279,7 +279,7 @@ def _run_rows(
     environment: str = "",
 ):
     manifest = parse_hooks_manifest(
-        {"schema_version": 3, "service": "todo_v4_16/app", "checks": list(rows)}
+        {"schema_version": 3, "service": "todo_v4_18/app", "checks": list(rows)}
     )
     return run_cell(
         manifest,

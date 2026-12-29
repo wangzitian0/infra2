@@ -1096,7 +1096,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     rc = dv2.main(
         [
             "--service",
-            "todo_v4_16/app",
+            "todo_v4_18/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -1110,7 +1110,7 @@ def test_cli_platform_preview_builds_the_dokploy_client_and_reaches_preview_up(
     assert rc == 0
     assert made == ["cloud.zitian.party"]
     assert isinstance(calls["preview"]["client"], _Client)
-    assert calls["preview"]["service"] == "todo_v4_16/app"
+    assert calls["preview"]["service"] == "todo_v4_18/app"
 
 
 def test_cli_platform_staging_builds_no_dokploy_client(monkeypatch):
@@ -1596,7 +1596,7 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
     rc = dv2.main(
         [
             "--service",
-            "todo_v4_16/app",
+            "todo_v4_18/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -1615,7 +1615,7 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
         "value": "main",
         "domain": "zp.io",
         "client": "client@cloud.zitian.party",
-        "service": "todo_v4_16/app",
+        "service": "todo_v4_18/app",
     }
     out = json.loads(capsys.readouterr().out)
     assert out["action"] == "down" and out["alias"] == "branch-main"
@@ -1648,7 +1648,7 @@ def test_cli_down_rejects_invalid_targets_before_client(
     rc = dv2.main(
         [
             "--service",
-            "todo_v4_16/app",
+            "todo_v4_18/app",
             "--type",
             deploy_type,
             "--version-ref",
@@ -2261,7 +2261,7 @@ def test_fixed_deploy_uses_the_services_own_domain_over_the_caller_input(calls):
 
 
 def test_fixed_deploy_keeps_the_shared_domain_for_services_without_an_override(calls):
-    _deploy(service="todo_v4_16/app", deploy_type="staging", version_ref="v4.16.10")
+    _deploy(service="todo_v4_18/app", deploy_type="staging", version_ref="v4.18.10")
     assert calls["fixed"] is not None
     assert calls["fixed"]["domain"] == "zitian.party"
 
@@ -2316,13 +2316,13 @@ def test_orthogonal_preview_type_resolves_branch_and_defaults_iac_ref(
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
 
     res_todo = deploy_v2(
-        service="todo_v4_16/app",
+        service="todo_v4_18/app",
         deploy_type="preview",
         version_ref="main",
         deps=DeployDeps(client=object()),
     )
     assert res_todo.backend == "sync-pipeline"
-    assert calls["preview"]["service"] == "todo_v4_16/app"
+    assert calls["preview"]["service"] == "todo_v4_18/app"
     assert calls["preview"]["value"] == "main"
 
 
@@ -3333,16 +3333,16 @@ def test_component_digest_resolution_and_compose_compilation(monkeypatch):
     )
 
     class _Spec:
-        key = "todo_v4_16/app"
+        key = "todo_v4_18/app"
         image_repositories = ("ghcr.io/wangzitian0/infra2-canary-todo",)
 
     digests = preflight._wait_for_image_dependencies(
-        _Spec(), "v4.16.9", timeout=0, poll_seconds=0
+        _Spec(), "v4.18.9", timeout=0, poll_seconds=0
     )
     assert digests == {"ghcr.io/wangzitian0/infra2-canary-todo": digest}
 
     fields = app_rollout.rollout_source_fields(
-        "todo_v4_16/app",
+        "todo_v4_18/app",
         branch="main",
         iac_ref="HEAD",
         component_digests=digests,
@@ -3352,8 +3352,8 @@ def test_component_digest_resolution_and_compose_compilation(monkeypatch):
     assert ":${IMAGE_TAG" not in raw
     assert "@sha256:" in raw
 
-    assert app_rollout.service_exposes_health_digest("todo_v4_16/app") is True
-    assert app_rollout.service_exposes_health_digest("todo_v4_17/app") is True
+    assert app_rollout.service_exposes_health_digest("todo_v4_18/app") is True
+    assert app_rollout.service_exposes_health_digest("todo_v4_19/app") is True
     assert app_rollout.service_exposes_health_digest("truealpha/app") is True
     # A Canary line below 4.16 does not expose the digest (the version threshold).
     assert app_rollout.service_exposes_health_digest("todo_v4_14/app") is False

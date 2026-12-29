@@ -18,20 +18,20 @@ pytestmark = pytest.mark.usefixtures("second_app")
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/reconcile-iac-inputs.yml"
-FR, TA, CANARY = "alpha_lab/app", "truealpha/app", "todo_v4_16/app"
+FR, TA, CANARY = "alpha_lab/app", "truealpha/app", "todo_v4_18/app"
 STAGING = rra.STAGING_ENV
 # v1.0.5 and v1.0.4 carry the same releases (the unit was gated again); older tags differ.
 PINS = {
-    "v1.0.5": {FR: "v0.3.5", TA: "v0.2.5", CANARY: "v4.16.5"},
-    "v1.0.4": {FR: "v0.3.5", TA: "v0.2.5", CANARY: "v4.16.5"},
-    "v1.0.3": {FR: "v0.3.3", TA: "v0.2.3", CANARY: "v4.16.3"},
-    "v1.0.2": {FR: "v0.3.2", TA: "v0.2.2", CANARY: "v4.16.2"},
-    "v1.0.1": {FR: "v0.3.1", TA: "v0.2.1", CANARY: "v4.16.1"},
+    "v1.0.5": {FR: "v0.3.5", TA: "v0.2.5", CANARY: "v4.18.5"},
+    "v1.0.4": {FR: "v0.3.5", TA: "v0.2.5", CANARY: "v4.18.5"},
+    "v1.0.3": {FR: "v0.3.3", TA: "v0.2.3", CANARY: "v4.18.3"},
+    "v1.0.2": {FR: "v0.3.2", TA: "v0.2.2", CANARY: "v4.18.2"},
+    "v1.0.1": {FR: "v0.3.1", TA: "v0.2.1", CANARY: "v4.18.1"},
 }
 
 
 def gate(service: str, release: str, ok: bool = True, detail: str = "x") -> dict:
-    name = f"{service}:staging_gate" + ("#4.16" if service == CANARY else "")
+    name = f"{service}:staging_gate" + ("#4.18" if service == CANARY else "")
     return {
         "name": name,
         "ok": ok,
@@ -70,7 +70,7 @@ def red_twice(*, fr: dict | None = None, ta: dict | None = None) -> dict[str, di
             tag,
             fr or gate(FR, "v0.3.5"),
             ta or gate(TA, "v0.2.5"),
-            gate(CANARY, "v4.16.5"),
+            gate(CANARY, "v4.18.5"),
         )
     return posts
 
@@ -170,7 +170,7 @@ def test_every_unit_red_is_an_environment_red_and_reverts_nothing() -> None:
             tag,
             gate(FR, "v0.3.5", ok=False, detail="a"),
             gate(TA, "v0.2.5", ok=False, detail="b"),
-            not_evaluated(CANARY, f"red in operation: {CANARY}:canary_verify#4.16"),
+            not_evaluated(CANARY, f"red in operation: {CANARY}:canary_verify#4.18"),
         )
     plans, held = plan(posts)
     assert plans == []
@@ -184,7 +184,7 @@ def test_a_red_canary_line_reverts_nothing_and_leaves_the_app_gates_green() -> N
             tag,
             gate(FR, "v0.3.5"),
             gate(TA, "v0.2.5"),
-            not_evaluated(CANARY, f"red in operation: {CANARY}:canary_verify#4.16"),
+            not_evaluated(CANARY, f"red in operation: {CANARY}:canary_verify#4.18"),
         )
     plans, held = plan(posts)
     assert plans == []
@@ -199,7 +199,7 @@ def test_a_red_canary_line_reverts_nothing_and_leaves_the_app_gates_green() -> N
     [
         "not deployed: it waits for red platform/postgres",
         "the train stopped before any deploy: host_admission",
-        "its prover todo_v4_16/app is red in operation",
+        "its prover todo_v4_18/app is red in operation",
         "red in operation: platform/postgres:smoke",
         "red in operation: alpha_lab/app:smoke, platform/x:smoke",
         "the operation job failed and its record was not read",
@@ -329,15 +329,15 @@ def test_the_production_marker_bounds_the_scan() -> None:
 def _real_case_posts() -> dict[str, dict]:
     """Two tags whose trains did not redeploy the unit, then the red release in two tags."""
     posts = {
-        "v1.0.2": post("v1.0.2", gate(TA, "v0.2.2"), gate(CANARY, "v4.16.2")),
-        "v1.0.3": post("v1.0.3", gate(TA, "v0.2.3"), gate(CANARY, "v4.16.3")),
+        "v1.0.2": post("v1.0.2", gate(TA, "v0.2.2"), gate(CANARY, "v4.18.2")),
+        "v1.0.3": post("v1.0.3", gate(TA, "v0.2.3"), gate(CANARY, "v4.18.3")),
     }
     for tag in ("v1.0.5", "v1.0.4"):
         posts[tag] = post(
             tag,
             gate(FR, "v0.3.5", ok=False),
             gate(TA, "v0.2.5"),
-            gate(CANARY, "v4.16.5"),
+            gate(CANARY, "v4.18.5"),
         )
     return posts
 
@@ -837,7 +837,7 @@ def test_a_pin_that_is_not_a_release_tag_is_held_not_a_crash() -> None:
             tag,
             gate(FR, "v0.3.5-rc1", ok=False),
             gate(TA, "v0.2.5"),
-            gate(CANARY, "v4.16.5"),
+            gate(CANARY, "v4.18.5"),
         )
     plans, held = plan(posts, pins=pins)
     assert plans == []
@@ -852,7 +852,7 @@ def test_an_older_green_pin_that_is_not_a_release_tag_is_skipped() -> None:
             tag,
             gate(FR, "v0.3.5", ok=False),
             gate(TA, "v0.2.5"),
-            gate(CANARY, "v4.16.5"),
+            gate(CANARY, "v4.18.5"),
         )
     plans, held = plan(posts, pins=pins)
     assert [(p.service, p.green_release) for p in plans] == [(FR, "v0.3.2")]

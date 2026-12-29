@@ -2158,7 +2158,7 @@ def test_stage_dispatch_tag_ref_resolves_full_only_with_operation_record(
         run_url="https://github.com/wangzitian0/infra2/actions/runs/100",
         started_at="2026-12-15T00:00:00Z",
         finished_at="2026-12-15T00:01:00Z",
-        checks=(CheckVerdict("app:todo_v4_16/app", False, "deploy failed"),),
+        checks=(CheckVerdict("app:todo_v4_18/app", False, "deploy failed"),),
         alert_text="🚨 IaC reconcile FAILED for v4.10.17 (staging soak): deploy failed.",
     )
     record_file.write_text(json.dumps(red_op.to_dict()), encoding="utf-8")
@@ -2192,7 +2192,7 @@ def test_stage_dispatch_tag_ref_resolves_full_only_with_operation_record(
         run_url="https://github.com/wangzitian0/infra2/actions/runs/101",
         started_at="2026-12-15T00:02:00Z",
         finished_at="2026-12-15T00:03:00Z",
-        checks=(CheckVerdict("app:todo_v4_16/app", True, "ok"),),
+        checks=(CheckVerdict("app:todo_v4_18/app", True, "ok"),),
     )
     record_file.write_text(json.dumps(green_op.to_dict()), encoding="utf-8")
     resolve_env = {
@@ -2239,7 +2239,7 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
         run_url="https://github.com/wangzitian0/infra2/actions/runs/90",
         started_at="2026-12-14T23:00:00Z",
         finished_at="2026-12-14T23:01:00Z",
-        checks=(CheckVerdict("app:todo_v4_16/app", False, "deploy failed"),),
+        checks=(CheckVerdict("app:todo_v4_18/app", False, "deploy failed"),),
         alert_text="🚨 IaC reconcile FAILED for v4.10.16 (staging soak): deploy failed.",
     )
     op_file = (
@@ -2310,7 +2310,7 @@ def test_stage_dispatch_partial_post_or_branch_stays_open_only(
         run_url="https://github.com/wangzitian0/infra2/actions/runs/103",
         started_at="2026-12-15T00:06:00Z",
         finished_at="2026-12-15T00:07:00Z",
-        checks=(CheckVerdict("app:todo_v4_16/app", True, "ok"),),
+        checks=(CheckVerdict("app:todo_v4_18/app", True, "ok"),),
     )
     op_v17 = (
         records_dir / "stage-staging.release_validation-operation-tag-v4.10.17.json"
@@ -2392,7 +2392,7 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
     monkeypatch.setattr(
         page_dedup,
         "_legacy_public_ingress_service",
-        lambda *_a, **_k: "todo_v4_16/app",
+        lambda *_a, **_k: "todo_v4_18/app",
     )
 
     legacy_red = StageRecord(
@@ -2408,10 +2408,10 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
     )
     red, green = page_dedup.hook_findings_from_stage_records([legacy_red])
     expected_key = (
-        f"{page_dedup.APP_HOOK_KEY_PREFIX}todo_v4_16/app:public_ingress:staging"
+        f"{page_dedup.APP_HOOK_KEY_PREFIX}todo_v4_18/app:public_ingress:staging"
     )
     assert red == [
-        (expected_key, "- todo_v4_16/app [public_ingress @ v4.10.0]: 502 Bad Gateway")
+        (expected_key, "- todo_v4_18/app [public_ingress @ v4.10.0]: 502 Bad Gateway")
     ]
     assert green == []
 
@@ -2424,7 +2424,7 @@ def test_hook_findings_supports_prefixed_and_legacy_public_ingress(
         run_url="https://github.com/wangzitian0/infra2/actions/runs/2",
         started_at="2026-12-10T00:02:00Z",
         finished_at="2026-12-10T00:03:00Z",
-        checks=(CheckVerdict("todo_v4_16/app:public_ingress", True, "200 OK"),),
+        checks=(CheckVerdict("todo_v4_18/app:public_ingress", True, "200 OK"),),
     )
     red_after, green_after = page_dedup.hook_findings_from_stage_records(
         [prefixed_green]
@@ -2445,21 +2445,21 @@ def test_legacy_public_ingress_service_resolves_newest_canary_without_deploy_imp
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness" / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_16\n    release_line: v4.16\n"
-        "  - id: todo_v4_17\n    release_line: v4.17\n",
+        "  - id: todo_v4_18\n    release_line: v4.18\n"
+        "  - id: todo_v4_19\n    release_line: v4.19\n",
         encoding="utf-8",
     )
     (tmp_path / "harness" / "repos.yaml").write_text(
         "repositories:\n"
         "  - id: infra2-sdk\n"
         "    app_releases:\n"
-        "      todo_v4_16/app:\n"
-        "        release_tag: v4.16.4\n"
-        "      todo_v4_17/app:\n"
-        "        release_tag: v4.17.1\n",
+        "      todo_v4_18/app:\n"
+        "        release_tag: v4.18.4\n"
+        "      todo_v4_19/app:\n"
+        "        release_tag: v4.19.1\n",
         encoding="utf-8",
     )
-    assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_17/app"
+    assert page_dedup._legacy_public_ingress_service(tmp_path) == "todo_v4_19/app"
 
 
 def test_junit_findings_from_xml_splits_failures_and_falls_back(

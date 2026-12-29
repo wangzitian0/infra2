@@ -150,7 +150,7 @@ def test_every_compose_spelling_is_discovered():
         "docker-compose.yml",
         "preview.compose.yaml",
     }
-    assert "todo_v4_16/todo_v4_16/10.app/compose.yaml" in lint._tracked_composes()
+    assert "todo_v4_18/todo_v4_18/10.app/compose.yaml" in lint._tracked_composes()
 
 
 def test_the_real_repository_is_compliant_against_its_baseline():
@@ -255,7 +255,7 @@ def test_deploy_resources_cpus_does_not_satisfy_top_level_cpu_ceiling(tmp_path):
 
 def test_every_tracked_compose_service_declares_explicit_cpu_limits():
     tracked = lint._tracked_composes()
-    assert len(tracked) >= 20
+    assert len(tracked) >= 19
     for rel in tracked:
         report = inspect_compose(lint.ROOT / rel)
         assert list(report.cpu_unlimited_services) == [], rel
