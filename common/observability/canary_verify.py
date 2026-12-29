@@ -137,7 +137,7 @@ def _probe_public_summary_sso(
 ) -> tuple[bool, int | str]:
     """Verify unauthenticated POST /api/todos/summary stays protected by SSO.
 
-    A release with accounts (infra2-sdk 4.19) answers 401 itself to a request without a
+    A release with accounts answers 401 itself to a request without a
     session, so that answer proves nothing about SSO.
     """
     opener = urllib.request.build_opener(_NoRedirectHandler())
@@ -585,7 +585,7 @@ def _container_python(container: str, script: str) -> str:
 
 
 #: Python source for a probe script in the Canary container. A release with accounts
-#: (infra2-sdk 4.19) answers 401 to a write without a session. The script then registers
+#: answers 401 to a write without a session. The script then registers
 #: a throwaway account, signs in and deletes the account at the end. The password is made
 #: in the container and is never printed.
 _THROWAWAY_ACCOUNT_SOURCE = """
