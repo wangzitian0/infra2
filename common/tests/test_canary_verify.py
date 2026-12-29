@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import shlex
 import subprocess
 import sys
+import threading
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +30,9 @@ from common.observability.canary_verify import (
     _resolve_ssh_credentials,
     main,
     verify_canary,
+    _openpanel_probe_command,
+    _summary_probe_command,
+    _parse_stream_summary,
 )
 
 
@@ -2470,6 +2477,28 @@ class _FakeOpener:
         return resp
 
 
+def test_the_apps_own_refusal_is_no_proof_of_sso(monkeypatch) -> None:
+    """A release with accounts answers 401 itself: without SSO it must still be red."""
+    import io
+
+    import common.observability.canary_verify as cv
+
+    def refuse(body: bytes):
+        error = urllib.error.HTTPError(
+            "https://todo.example/api/todos/summary", 401, "x", None, io.BytesIO(body)
+        )
+        monkeypatch.setattr(
+            cv.urllib.request, "build_opener", lambda *_h: _FakeOpener(error)
+        )
+        return REAL_SSO_PROBE("todo.example")
+
+    assert refuse(b'{"detail":"Unauthorized"}') == (
+        False,
+        "401 from the app itself, not from SSO",
+    )
+    assert refuse(b"<html>sign in</html>") == (True, 401)
+
+
 @pytest.mark.parametrize(
     ("outcome", "expected"),
     [
@@ -2870,3 +2899,179 @@ def test_canary_verify_openpanel_disabled_returns_ok_and_preserves_enabled_check
     )
     assert enabled_fail.ok is False
     assert "OPENPANEL_CLIENT_ID missing" in enabled_fail.summary
+
+
+class _CanaryStub:
+    """A Canary on a real port: it records each request and answers as a release would."""
+
+    def __init__(self, accounts: bool, delete_status: int = 204) -> None:
+        stub = self
+        self.requests: list[tuple[str, str, bool]] = []
+        self.password = ""
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, status, body=b"", headers=()):
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def serve(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                signed_in = "todo_login=t0k" in (self.headers.get("Cookie") or "")
+                path = self.path
+                stub.requests.append((self.command, path, signed_in))
+                if path == "/":
+                    return self.answer(
+                        200, b"window.op('setGlobalProperties' /op1.js cid"
+                    )
+                if accounts and path == "/api/users/register":
+                    stub.password = json.loads(sent)["password"]
+                    return self.answer(201, b"{}")
+                if accounts and path == "/api/users/login":
+                    cookie = "todo_login=t0k; HttpOnly; Secure"
+                    return self.answer(204, headers=[("Set-Cookie", cookie)])
+                if accounts and not signed_in:
+                    return self.answer(401, b'{"detail":"Unauthorized"}')
+                if path == "/api/users/me":
+                    return self.answer(delete_status)
+                if path == "/api/todos" and self.command == "POST":
+                    return self.answer(201, b'{"id": 7}')
+                return self.answer(200, b'{"status": "pass"}')
+
+            do_GET = do_POST = do_DELETE = serve
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+    def run(self, command: str) -> str:
+        """The probe script of `command`, run as the container runs it, against this stub."""
+        encoded = re.search(r"b64decode\('([A-Za-z0-9+/=]+)'\)", command).group(1)
+        address = f"127.0.0.1:{self.server.server_address[1]}"
+        script = base64.b64decode(encoded).decode()
+        script = script.replace("localhost:8000", address)
+        script = script.replace("127.0.0.1:8000", address)
+        worker = threading.Thread(target=self.server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            return subprocess.run(
+                [sys.executable, "-I", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={"OPENPANEL_CLIENT_ID": "cid"},
+                check=True,
+            ).stdout.strip()
+        finally:
+            self.server.shutdown()
+            self.server.server_close()
+
+    def paths(self) -> list[str]:
+        return [f"{method} {path}" for method, path, _ in self.requests]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_summary_probe_signs_in_where_the_release_has_accounts(stream) -> None:
+    stub = _CanaryStub(accounts=True)
+    said = stub.run(_summary_probe_command("c", stream=stream, may_register=True))
+
+    assert json.loads(said) == {"status": "pass"}
+    assert stub.paths() == [
+        "POST /api/todos/summary",
+        "POST /api/users/register",
+        "POST /api/users/login",
+        "POST /api/todos/summary",
+        "DELETE /api/users/me",
+    ]
+    assert stub.requests[-1][2] and stub.password not in said
+
+
+def test_the_summary_probe_makes_no_account_where_it_may_not() -> None:
+    """Production: the probe reports the 401 and writes nothing."""
+    stub = _CanaryStub(accounts=True)
+    said = stub.run(_summary_probe_command("c", stream=False, may_register=False))
+
+    assert json.loads(said)["http_status"] == 401
+    assert stub.paths() == ["POST /api/todos/summary"]
+
+
+def test_the_summary_probe_asks_a_release_without_accounts_once() -> None:
+    stub = _CanaryStub(accounts=False)
+    said = stub.run(_summary_probe_command("c", stream=False, may_register=True))
+
+    assert json.loads(said) == {"status": "pass"}
+    assert stub.paths() == ["POST /api/todos/summary"]
+
+
+def test_an_account_that_stays_behind_is_a_red_summary() -> None:
+    stub = _CanaryStub(accounts=True, delete_status=500)
+    said = json.loads(
+        stub.run(_summary_probe_command("c", stream=False, may_register=True))
+    )
+
+    assert said["status"] == "error"
+    assert "the probe account was not deleted" in said["detail"]
+
+
+@pytest.mark.parametrize("accounts", [True, False])
+def test_the_openpanel_probe_writes_one_todo_and_removes_what_it_made(accounts) -> None:
+    stub = _CanaryStub(accounts=accounts)
+    command = _openpanel_probe_command(
+        "c", environment="staging", service_name="todo-app"
+    )
+    out = json.loads(stub.run(command))
+
+    assert (out["todo_post_status"], out["todo_delete_status"]) == (201, 200)
+    assert out["error"] == ""
+    assert stub.paths()[-1] == (
+        "DELETE /api/users/me" if accounts else "DELETE /api/todos/7"
+    )
+    assert ("POST /api/users/register" in stub.paths()) is accounts
+
+
+def test_the_openpanel_probe_writes_nothing_in_production() -> None:
+    stub = _CanaryStub(accounts=True)
+    command = _openpanel_probe_command(
+        "c", environment="production", service_name="todo-app"
+    )
+    stub.run(command)
+
+    assert stub.paths() == ["GET /"]
+
+
+@pytest.mark.parametrize(
+    ("environment", "may_register"), [("staging", True), ("production", False)]
+)
+def test_only_staging_asks_for_probes_that_may_register(
+    monkeypatch, environment, may_register
+) -> None:
+    """The account is a write: the command of a production check must not make one."""
+    import common.observability.canary_verify as cv
+
+    asked: list[bool] = []
+    real = cv._summary_probe_command
+
+    def record(container, *, stream, may_register):
+        asked.append(may_register)
+        return real(container, stream=stream, may_register=may_register)
+
+    monkeypatch.setattr(cv, "_summary_probe_command", record)
+    monkeypatch.setattr(
+        cv, "_resolve_ssh_credentials", lambda: ("h", "u", "/tmp/k", 22)
+    )
+    _verify_with_canned_ssh(environment, "", require_llm=True)
+
+    assert asked == [may_register, may_register]
+
+
+def test_a_stream_probe_that_fails_says_why() -> None:
+    said = json.dumps(
+        {"status": "error", "detail": "the probe account was not deleted: HTTP 500"}
+    )
+
+    assert _parse_stream_summary(said)["detail"].endswith("HTTP 500")
+    assert _parse_stream_summary('{"status": "pass"}').get("status") is None

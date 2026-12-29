@@ -135,7 +135,11 @@ class CanaryRealityReport:
 def _probe_public_summary_sso(
     domain: str, timeout: float = 5.0
 ) -> tuple[bool, int | str]:
-    """Verify unauthenticated POST /api/todos/summary stays protected by SSO."""
+    """Verify unauthenticated POST /api/todos/summary stays protected by SSO.
+
+    A release with accounts answers 401 itself to a request without a
+    session, so that answer proves nothing about SSO.
+    """
     opener = urllib.request.build_opener(_NoRedirectHandler())
     req = urllib.request.Request(
         f"https://{domain}/api/todos/summary",
@@ -151,9 +155,20 @@ def _probe_public_summary_sso(
             code = int(resp.status)
             return code in SSO_PROTECTED_STATUSES, code
     except urllib.error.HTTPError as err:
+        if err.code == 401 and _is_the_apps_refusal(err):
+            return False, "401 from the app itself, not from SSO"
         return err.code in SSO_PROTECTED_STATUSES, int(err.code)
     except Exception as err:
         return False, str(err)
+
+
+def _is_the_apps_refusal(err: urllib.error.HTTPError) -> bool:
+    """True for the body that the app sends to a request without a session."""
+    try:
+        body = json.loads(err.read())
+    except Exception:  # noqa: BLE001 - no body, or a body of the login wall
+        return False
+    return isinstance(body, dict) and body.get("detail") == "Unauthorized"
 
 
 def _public_health_status(domain: str, timeout: float = 5.0) -> int | str:
@@ -279,6 +294,13 @@ def _parse_stream_summary(raw: str) -> dict[str, Any]:
     text = raw.strip()
     if not text:
         return {}
+    if text.startswith("{"):  # no stream: the probe script printed why
+        try:
+            said = json.loads(text)
+        except ValueError:
+            said = None
+        if isinstance(said, dict) and said.get("status") == "error":
+            return said
 
     events: list[tuple[str, dict[str, Any]]] = []
     current_event = ""
@@ -473,7 +495,9 @@ def _evaluate_llm_pillar(
     # (problem, True when it is evidence of the passed call that is not in yet)
     problems: list[tuple[str, bool]] = []
     if stream_data.get("status") != "pass":
-        problems.append((f"stream status={stream_data.get('status')!r}", False))
+        why = stream_data.get("detail")
+        said = f"stream status={stream_data.get('status')!r}"
+        problems.append((f"{said}: {why}" if why else said, False))
     if (
         int(stream_data.get("input_tokens", 0) or 0) <= 0
         or int(stream_data.get("output_tokens", 0) or 0) <= 0
@@ -560,15 +584,67 @@ def _container_python(container: str, script: str) -> str:
     )
 
 
-def _summary_probe_command(container: str, *, stream: bool) -> str:
+#: Python source for a probe script in the Canary container. A release with accounts
+#: answers 401 to a write without a session. The script then registers
+#: a throwaway account, signs in and deletes the account at the end. The password is made
+#: in the container and is never printed.
+_THROWAWAY_ACCOUNT_SOURCE = """
+def throwaway_account(base):
+    import json, secrets, urllib.parse, urllib.request
+
+    def send(method, path, data, kind, cookie=''):
+        headers = {'Content-Type': kind}
+        if cookie:
+            headers['Cookie'] = cookie
+        request = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        return urllib.request.urlopen(request, timeout=20)
+
+    email = 'canary-verify-' + secrets.token_hex(8) + '@example.com'
+    password = secrets.token_urlsafe(24)
+    account = {'email': email, 'password': password, 'display_name': 'canary-verify'}
+    send('POST', '/api/users/register', json.dumps(account).encode(), 'application/json').close()
+    form = urllib.parse.urlencode({'username': email, 'password': password}).encode()
+    with send('POST', '/api/users/login', form, 'application/x-www-form-urlencoded') as answer:
+        cookies = answer.headers.get_all('Set-Cookie') or []
+    cookie = '; '.join(value.split(';', 1)[0] for value in cookies)
+
+    def delete():
+        proof = json.dumps({'password': password}).encode()
+        try:
+            send('DELETE', '/api/users/me', proof, 'application/json', cookie).close()
+        except Exception as exc:
+            raise RuntimeError('the probe account was not deleted: ' + str(exc)) from None
+
+    return cookie, delete
+"""
+
+
+def _summary_probe_command(container: str, *, stream: bool, may_register: bool) -> str:
+    """Ask the Canary for its summary. With ``may_register``, sign in where it needs that."""
     payload_b64 = base64.b64encode(
         json.dumps({"limit": 5, "stream": stream}).encode("ascii")
     ).decode("ascii")
-    script = (
+    script = _THROWAWAY_ACCOUNT_SOURCE + (
         "import base64, json, urllib.error, urllib.request\n"
-        f"req = urllib.request.Request('http://localhost:8000/api/todos/summary', data=base64.b64decode('{payload_b64}'), headers={{'Content-Type': 'application/json'}})\n"
+        "def ask(cookie=''):\n"
+        "    headers = {'Content-Type': 'application/json'}\n"
+        "    if cookie:\n"
+        "        headers['Cookie'] = cookie\n"
+        f"    req = urllib.request.Request('http://localhost:8000/api/todos/summary', data=base64.b64decode('{payload_b64}'), headers=headers)\n"
+        "    return urllib.request.urlopen(req, timeout=65).read().decode()\n"
+        "def signed_in_if_needed():\n"
+        "    try:\n"
+        "        return ask()\n"
+        "    except urllib.error.HTTPError as err:\n"
+        f"        if err.code != 401 or not {may_register!r}:\n"
+        "            raise\n"
+        "    cookie, delete = throwaway_account('http://localhost:8000')\n"
+        "    try:\n"
+        "        return ask(cookie)\n"
+        "    finally:\n"
+        "        delete()\n"
         "try:\n"
-        "    print(urllib.request.urlopen(req, timeout=65).read().decode())\n"
+        "    print(signed_in_if_needed())\n"
         "except urllib.error.HTTPError as err:\n"
         "    print(json.dumps({'status': 'error', 'http_status': err.code, 'detail': err.read().decode(errors='replace')[:300]}))\n"
         "except Exception as err:\n"
@@ -1080,7 +1156,9 @@ def _openpanel_probe_command(
     container: str, *, environment: str, service_name: str
 ) -> str:
     """Build remote shell block probing Canary HTML injection + OpenPanel ClickHouse."""
-    py_script = f"""import json, os, urllib.request
+    py_script = (
+        _THROWAWAY_ACCOUNT_SOURCE
+        + f"""import json, os, urllib.error, urllib.request
 out = {{
     "openpanel_disabled": False,
     "html_ok": False,
@@ -1106,32 +1184,48 @@ try:
         out["has_legacy_init_global"] = '"globalProperties"' in html
         out["has_legacy_args_push"] = "push(arguments)" in html
         if {environment == "staging"!r} and out["has_set_global"]:
-            req = urllib.request.Request(
-                "http://127.0.0.1:8000/api/todos",
-                data=json.dumps({{"title": {_CANARY_TODO_OPENPANEL_TITLE!r}, "capability": "general"}}).encode(),
-                headers={{
-                    "Content-Type": "application/json",
-                    "X-Authentik-Username": "canary-verify",
-                    "X-Authentik-Email": "canary-verify@zitian.party",
-                }},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                out["todo_post_status"] = int(resp.status)
-                body = json.loads(resp.read().decode())
-            tid = body.get("id")
-            if tid is not None:
-                dreq = urllib.request.Request(
-                    f"http://127.0.0.1:8000/api/todos/{{tid}}",
-                    headers={{"X-Authentik-Username": "canary-verify"}},
-                    method="DELETE",
+            base = "http://127.0.0.1:8000"
+            headers = {{
+                "Content-Type": "application/json",
+                "X-Authentik-Username": "canary-verify",
+                "X-Authentik-Email": "canary-verify@zitian.party",
+            }}
+
+            def create():
+                req = urllib.request.Request(
+                    base + "/api/todos",
+                    data=json.dumps({{"title": {_CANARY_TODO_OPENPANEL_TITLE!r}, "capability": "general"}}).encode(),
+                    headers=headers,
+                    method="POST",
                 )
-                with urllib.request.urlopen(dreq, timeout=10) as dresp:
-                    out["todo_delete_status"] = int(dresp.status)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    out["todo_post_status"] = int(resp.status)
+                    return json.loads(resp.read().decode())
+
+            delete_account = None
+            try:
+                try:
+                    body = create()
+                except urllib.error.HTTPError as err:
+                    if err.code != 401:
+                        raise
+                    headers["Cookie"], delete_account = throwaway_account(base)
+                    body = create()
+                tid = body.get("id")
+                if tid is not None:
+                    dreq = urllib.request.Request(
+                        f"{{base}}/api/todos/{{tid}}", headers=headers, method="DELETE"
+                    )
+                    with urllib.request.urlopen(dreq, timeout=10) as dresp:
+                        out["todo_delete_status"] = int(dresp.status)
+            finally:
+                if delete_account:
+                    delete_account()
 except Exception as exc:
     out["error"] = str(exc)
 print(json.dumps(out))
 """
+    )
     encoded = base64.b64encode(py_script.encode("utf-8")).decode("ascii")
     quoted_service = service_name.replace("'", "''")
     if environment == "staging":
@@ -1510,8 +1604,12 @@ def verify_canary(
             # before this call. Run 50265268485: the two error spans of the 429 call of
             # attempt 1 held invoke and chat, so the poll of attempt 2 stopped before
             # the cost spans of its own passed call were in.
-            llm_non_stream_cmd = _summary_probe_command(container, stream=False)
-            llm_stream_cmd = _summary_probe_command(container, stream=True)
+            llm_non_stream_cmd = _summary_probe_command(
+                container, stream=False, may_register=environment == "staging"
+            )
+            llm_stream_cmd = _summary_probe_command(
+                container, stream=True, may_register=environment == "staging"
+            )
             call_block = (
                 f'echo "=== LLM_SINCE ===" && llm_since=$(date +%s) && '
                 f'printf "%s\\n" "$llm_since" && '
