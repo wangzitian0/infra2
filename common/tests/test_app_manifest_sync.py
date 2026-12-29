@@ -112,6 +112,7 @@ def test_manifest_url_reads_a_tag_as_a_tag_ref_and_a_sha_as_is() -> None:
     )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_project_merges_backend_then_frontend_under_the_infra2_source() -> None:
     seen: list[str] = []
     manifest = sync.project(
@@ -200,6 +201,7 @@ def _seed(root: Path, text: str) -> None:
     )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -> None:
     fetch = _fetcher([])
     services = (service_for_id("finance_report/app"),)
@@ -237,6 +239,7 @@ def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -
     ]
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     tmp_path: Path,
 ) -> None:

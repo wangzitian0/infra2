@@ -38,6 +38,9 @@ from common.deploy.reconcile_iac_inputs import (
     run_deploy_commands,
 )
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "reconcile-iac-inputs.yml"
 SETUP_ACTION = ROOT / ".github" / "actions" / "train-setup" / "action.yml"
@@ -235,12 +238,12 @@ def test_plan_surfaces_manual_bootstrap_services_without_silent_drop() -> None:
 
 
 def test_plan_selects_app_when_repos_yaml_or_app_dir_changes() -> None:
-    plan = build_plan(["finance_report/finance_report/10.app/compose.yaml"])
+    plan = build_plan(["truealpha/truealpha/10.app/compose.yaml"])
 
-    assert "finance_report/app" in plan.selected
-    assert plan.app_release_tags["finance_report/app"].startswith("v")
-    assert "finance_report/app" in plan.staging_services
-    assert "finance_report/app" in plan.prod_services
+    assert "truealpha/app" in plan.selected
+    assert plan.app_release_tags["truealpha/app"].startswith("v")
+    assert "truealpha/app" in plan.staging_services
+    assert "truealpha/app" in plan.prod_services
 
 
 def test_companion_service_promoted_once_after_app_and_excluded_from_platform_batch() -> (
@@ -10309,7 +10312,11 @@ def _serve_staging(
     apps = [(r.id, r.repository) for r in load_app_rows(ROOT / "harness/apps.yaml")]
     repos = yaml.safe_load((ROOT / "harness/repos.yaml").read_text(encoding="utf-8"))
     routes = health_route.health_urls(repos, apps)
-    by_url = {route["staging"]: f"{app}/app" for app, route in routes.items()}
+    by_url = {
+        route["staging"]: f"{app}/app"
+        for app, route in routes.items()
+        if "staging" in route  # a detached App has no route in repos.yaml
+    }
     reads: list[str] = []
 
     def fetch(url: str, _timeout: float) -> object:
@@ -10329,7 +10336,7 @@ def _audit_release_fakes(
 ) -> dict[str, list[object]]:
     """Fake each step after the served read: the commit of a release tag, the manifest at
     that commit, the env audit, the checkout and the hook run. The main pin of
-    finance_report/app is v0.3.64. Returns what each step saw."""
+    truealpha/app is v0.3.64. Returns what each step saw."""
     from common.deploy.git_refs import ResolvedRef
     from common.deploy.stage_hooks import HookRunResult
 
@@ -10378,7 +10385,7 @@ def _audit_release_fakes(
     monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
-        lambda *_a, **_k: {"finance_report/app": "v0.3.64"},
+        lambda *_a, **_k: {"truealpha/app": "v0.3.64"},
     )
     monkeypatch.delenv("WAIT_FOR_STAGING_READY", raising=False)
     return seen
@@ -10394,7 +10401,7 @@ def test_the_audit_tests_the_served_release_when_the_pin_is_ahead_of_it(
     """#2545: a sync commit moves the pin on main before a train deploys it (audit run
     50255617341: each check failed on `expected v0.3.64, got v0.3.63`). The plan, and a
     segment with no planned release, test the release that Staging serves."""
-    service = "finance_report/app"
+    service = "truealpha/app"
     reads = _serve_staging(monkeypatch, {service: "v0.3.63"})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
 
@@ -10429,7 +10436,7 @@ def test_an_app_whose_served_release_does_not_read_tests_the_pin_on_main(
     """Review of #2582: a route that does not read, a body with no version, or a version
     that is not a release tag is no reason to test nothing. The App's segments test the pin
     on main, so an outage of Staging stays red instead of silent."""
-    service = "finance_report/app"
+    service = "truealpha/app"
     _serve_staging(monkeypatch, {service: served})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
     # The pin on main is the one that the fakes serve, not the one of this checkout: each pin
@@ -10453,7 +10460,7 @@ def test_an_app_with_no_served_release_and_no_pin_is_not_evaluated(
 ) -> None:
     """With neither a served release nor a pin there is no release to test: one segment
     with no release, which runs nothing."""
-    service = "finance_report/app"
+    service = "truealpha/app"
     _serve_staging(monkeypatch, {service: None})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
     monkeypatch.setattr(reconcile, "load_app_release_tags", lambda *_a, **_k: {})
@@ -10470,7 +10477,7 @@ def test_an_app_with_no_served_release_and_no_pin_is_not_evaluated(
         ROOT, services=[service], runner=_quiet_runner, force_replay=True
     )
     assert result["status"] == reconcile.AUDIT_UNEVALUATED
-    route = "https://report-staging.zitian.party/api/health"
+    route = "https://truealpha-staging.truealpha.club/api/health"
     assert result["summary"] == f"no served release ({route}: no version) and no pin"
     assert seen == {"resolved": [], "manifests": [], "env_audit": [], "ran": []}
 
@@ -10480,7 +10487,7 @@ def test_a_segment_is_not_evaluated_when_the_served_release_moves_during_its_wai
 ) -> None:
     """#2545: the plan read v0.3.63 from Staging; a train deploys v0.3.64 during the turn
     wait. The read after the wait differs from the planned release: nothing runs."""
-    service = "finance_report/app"
+    service = "truealpha/app"
     served: dict[str, object] = {service: "v0.3.63"}
     reads = _serve_staging(monkeypatch, served)
     seen = _audit_release_fakes(monkeypatch, tmp_path)
@@ -10531,7 +10538,7 @@ def test_a_served_release_equal_to_the_pin_audits_as_before(
 ) -> None:
     """#2545: Staging serves the pin. The plan and its segment test that release, as
     before."""
-    service = "finance_report/app"
+    service = "truealpha/app"
     _serve_staging(monkeypatch, {service: "v0.3.64"})
     seen = _audit_release_fakes(monkeypatch, tmp_path)
     monkeypatch.setattr(

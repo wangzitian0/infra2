@@ -7,6 +7,7 @@ A production promotion keeps its fail-fast order and its single `post` condition
 
 from __future__ import annotations
 
+import pytest
 import argparse
 from pathlib import Path
 
@@ -178,6 +179,7 @@ def test_a_production_deploy_still_stops_at_the_first_red_command(monkeypatch) -
 # -- operation: each unit gets its own verdict ----------------------------------------------
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
     monkeypatch, tmp_path
 ) -> None:
@@ -223,6 +225,7 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
     assert "staging:truealpha/data_engine" in record.alert_text
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_a_red_canary_line_no_longer_stops_the_other_apps(
     monkeypatch, tmp_path
 ) -> None:
@@ -255,6 +258,7 @@ def test_a_red_canary_line_no_longer_stops_the_other_apps(
 # -- post: gates the units whose operation passed --------------------------------------------
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_post_after_a_red_operation_gates_every_other_unit(
     monkeypatch, tmp_path
 ) -> None:

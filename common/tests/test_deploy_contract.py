@@ -240,6 +240,7 @@ def test_validate_iac_ref_form_rejects_sha_for_preview():
         validate_iac_ref_form("preview/branch", "sha")
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_default_version_ref_reads_repos_yaml(tmp_path):
     repos_dir = tmp_path / "harness"
     repos_dir.mkdir()

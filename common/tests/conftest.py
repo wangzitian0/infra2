@@ -21,6 +21,50 @@ def load_repo_module(rel_path: str | Path, module_name: str):
     return module
 
 
+@pytest.fixture
+def finance_report_attached(monkeypatch):
+    """Register finance_report again, for tests that use it as their example App.
+
+    infra2 detached finance_report: it has no row in ``harness/repos.yaml``. These tests
+    prove the release machinery, not the registry of today, and their data names
+    finance_report. Request the fixture explicitly. A test of the real registry must
+    not use it. A test that reads a release tag supplies its own ``repos.yaml``.
+    """
+    from common.core import constants
+    from common.deploy import (
+        app_manifest_sync,
+        app_manifest_verify,
+        reconcile_iac_inputs,
+        v2,
+    )
+    from common.observability import portal_apps
+
+    repo = "wangzitian0/finance_report"
+    service = "finance_report/app"
+    entries = (
+        (constants.APP_SOURCES, service, repo),
+        (constants.APP_REPO_ID_TO_SERVICE, "finance-report", service),
+        (constants.APP_SDK_LOCKS, service, "apps/backend/uv.lock"),
+        (constants.PROJECT_REPOS, "finance_report", repo),
+    )
+    saved = [(mapping, dict(mapping)) for mapping, _, _ in entries]
+    for mapping, key, value in entries:
+        rows = {key: value, **mapping}
+        mapping.clear()
+        mapping.update(rows)
+    for module in (constants, app_manifest_sync, app_manifest_verify, portal_apps):
+        monkeypatch.setattr(module, "DETACHED_APPS", frozenset())
+    # These two copy a registry mapping when they are imported.
+    monkeypatch.setitem(v2._SERVICE_REPOS, service, f"https://github.com/{repo}.git")
+    monkeypatch.setitem(
+        reconcile_iac_inputs.SERVICE_TO_APP_REPO_ID, service, "finance-report"
+    )
+    yield
+    for mapping, rows in saved:
+        mapping.clear()
+        mapping.update(rows)
+
+
 def evaluate_keyed_ratchet(
     actual: dict[str, list[str]],
     baseline: dict[str, list[str]],

@@ -234,6 +234,7 @@ def test_check_level_required_env_is_audited_and_a_missing_value_raises() -> Non
     assert env["TA_PASSWORD"] == "x"
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_the_scheduled_audit_runs_and_fails_a_schema_3_app_with_an_empty_cell(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -277,6 +278,7 @@ def test_the_scheduled_audit_runs_and_fails_a_schema_3_app_with_an_empty_cell(
     assert "0 active checks" in json.dumps(results[0])
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

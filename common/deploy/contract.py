@@ -50,6 +50,8 @@ from common.core.constants import (
     APP_HEALTH_PATH,
     APP_REPO_ID_TO_SERVICE,
     APP_SOURCES,
+    DETACHED_APPS,
+    GITHUB_OWNER,
     REPO_ROOT,
 )
 from common.core import registry as service_registry
@@ -179,7 +181,11 @@ def app_service_specs(root: Path = REPO_ROOT) -> dict[str, ServiceSpec]:
     for row in load_app_rows(root / "harness" / "apps.yaml"):
         names = instance_names(row, "production", platform_domain="")
         key = names.service_key()
-        owner = APP_SOURCES[key].split("/", 1)[0]
+        owner = (
+            GITHUB_OWNER
+            if row.id in DETACHED_APPS
+            else APP_SOURCES[key].split("/", 1)[0]
+        )
         specs[key] = ServiceSpec(
             key=key,
             base_subdomain=row.label,

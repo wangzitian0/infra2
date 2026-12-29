@@ -20,6 +20,9 @@ import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy import stage_record as writer
 from common.deploy import stage_record_reader as stage_records
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 ROOT = Path(__file__).resolve().parents[2]
 RUN_URL = "https://github.com/o/r/actions/runs/777"
 RECONCILE = ".github/workflows/reconcile-iac-inputs.yml"

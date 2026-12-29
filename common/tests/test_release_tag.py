@@ -461,6 +461,7 @@ def test_revert_app_pins_refuses_tag_without_production_marker(
     assert "lacks refs/tags/production/v4.10.14" in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_revert_app_pins_dry_run_and_write_preserves_comments(tmp_path, capsys) -> None:
     original = _seed_repos_yaml(tmp_path)
     target_yaml = (

@@ -379,6 +379,7 @@ def _app_post(tag: str, version: str, *, ok: bool = True, run: int = 1) -> dict:
     return record
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_pre_requires_a_green_staging_gate_of_each_app_release_since_the_marker(
     world, monkeypatch
 ) -> None:
@@ -457,6 +458,7 @@ def _pre_with_staging_post(world, monkeypatch, record: dict):
     )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_a_post_record_with_no_unit_is_not_the_proof_of_an_app_release(
     world, monkeypatch
 ) -> None:
@@ -585,6 +587,7 @@ def test_the_window_since_the_marker_supplies_the_staging_gate_of_an_earlier_tag
     assert reconcile.main(argv) == 0
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_a_red_staging_gate_of_an_earlier_tag_leaves_the_release_without_evidence(
     world,
 ) -> None:
@@ -1106,6 +1109,7 @@ def test_require_upstream_post_blocks_on_failing_staging_nightly_verdicts(
         )
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     tmp_path: Path,
 ) -> None:

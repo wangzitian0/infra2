@@ -139,7 +139,9 @@ def healthy_host() -> list[dict]:
 
 # The fake infra2 ref that most tests below pass as iac_ref reads the working tree.
 FAKE_IAC_REF = "b" * 40
-pytestmark = pytest.mark.usefixtures("fake_iac_ref_reads_the_working_tree")
+pytestmark = pytest.mark.usefixtures(
+    "fake_iac_ref_reads_the_working_tree", "finance_report_attached"
+)
 
 
 @pytest.fixture(autouse=True)

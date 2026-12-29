@@ -43,7 +43,7 @@ from common.security.manifest_model import (
     render_binding,
 )
 
-from common.core.constants import APP_SOURCES, REPO_ROOT
+from common.core.constants import APP_SOURCES, DETACHED_APPS, REPO_ROOT
 from common.core.http_transport import http_get
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, parse_manifest
 from common.security.registry import SERVICES, Service
@@ -186,6 +186,8 @@ def check(
     """One problem per copy that differs from its projection at the pinned App tag."""
     problems: list[str] = []
     for service in projected_services(services):
+        if service.id.split("/", 1)[0] in DETACHED_APPS:
+            continue  # no App repository to project from: the committed copy stays
         tag = tags.get(app_service_for(service.id), "")
         if not tag:
             problems.append(f"{service.id}: harness/repos.yaml pins no release tag")

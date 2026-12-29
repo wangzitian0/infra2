@@ -13,6 +13,9 @@ import yaml
 
 import tools.revert_red_app as rra
 
+# finance_report is this module's example App (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("finance_report_attached")
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/reconcile-iac-inputs.yml"
 FR, TA, CANARY = "finance_report/app", "truealpha/app", "todo_v4_16/app"

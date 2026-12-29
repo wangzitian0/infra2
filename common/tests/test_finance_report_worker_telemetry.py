@@ -55,6 +55,7 @@ def _attributes(raw: str) -> dict[str, str]:
     return dict(pair.split("=", 1) for pair in raw.split(","))
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_worker_container_gets_endpoint_and_its_own_issued_identity() -> None:
     worker = container_env(
         FIXED_FINANCE_REPORT_COMPOSE, "prefect-worker", _pushed_env()
@@ -69,6 +70,7 @@ def test_worker_container_gets_endpoint_and_its_own_issued_identity() -> None:
     assert attributes["deployment.environment"] == "staging"
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_backend_identity_stays_the_backend_identity() -> None:
     backend = container_env(FIXED_FINANCE_REPORT_COMPOSE, "backend", _pushed_env())
     attributes = _attributes(backend["OTEL_RESOURCE_ATTRIBUTES"])
@@ -214,6 +216,7 @@ def test_sync_path_issues_the_worker_identity(monkeypatch) -> None:
     assert attributes["deployment.environment.name"] == "staging"
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_every_deploy_path_leaves_export_off_when_it_issues_no_attributes(
     monkeypatch,
 ) -> None:
@@ -238,6 +241,7 @@ def test_every_deploy_path_leaves_export_off_when_it_issues_no_attributes(
     assert issuing == ["promote", "sync"]  # preview issues none and stays off
 
 
+@pytest.mark.usefixtures("finance_report_attached")
 def test_endpoint_is_empty_when_a_path_pushes_no_worker_attributes() -> None:
     pushed = {
         k: v for k, v in _pushed_env().items() if not k.startswith("OTEL_WORKER_")
