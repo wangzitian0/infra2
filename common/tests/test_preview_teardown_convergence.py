@@ -1,4 +1,4 @@
-"""Infra-009 / finance_report#921 (D8): teardown-convergence invariant.
+"""Infra-009 / truealpha#921 (D8): teardown-convergence invariant.
 
 The orphan-proof property the unified primitive must hold: a preview alias is
 **created under, and pruned by, the same stable key** — the Dokploy compose *record
@@ -9,7 +9,7 @@ the containers (and volumes) survived as untraceable orphans.
 
 REALITY the test must model (observed live): Dokploy does NOT honor the requested
 ``app_name`` verbatim — it assigns ``appName = <name>-<random-suffix>`` (e.g.
-``finance-report-preview-branch-main-02gcji``). So **name != appName**. The teardown is
+``truealpha-preview-branch-main-02gcji``). So **name != appName**. The teardown is
 nonetheless orphan-proof because ``down`` keys off the stable record ``name`` →
 ``composeId`` and calls Dokploy's ``delete_compose(composeId)``; Dokploy prunes the docker
 project under the (suffixed) appName IT assigned. Teardown is therefore appName-agnostic —
@@ -23,10 +23,16 @@ No live Dokploy/HTTP: the stateful fake records calls, the http getter is faked.
 
 from __future__ import annotations
 
+import functools
+
 import pytest
 
 from common.deploy.steps import preview_slot as pl
 from common.deploy.steps.preview_slot import PreviewSlotDeps as PreviewDeps
+from common.deploy.steps.preview_slot import PreviewSlotOptions
+
+SERVICE = "truealpha/app"
+PreviewOptions = functools.partial(PreviewSlotOptions, service=SERVICE)
 
 FULL_SHA = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
 SHORT_SHA = FULL_SHA[:7]
@@ -156,7 +162,6 @@ def _ok_get(url, timeout):
 _ALIASES = [("branch", "main")]
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 @pytest.mark.parametrize("kind,value", _ALIASES)
 def test_record_keyed_by_stable_name_while_dokploy_mangles_appname(kind, value):
     # AC #921.1: the Dokploy record is created under the stable `compose_name`, while the
@@ -167,6 +172,7 @@ def test_record_keyed_by_stable_name_while_dokploy_mangles_appname(kind, value):
         value,
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
 
     alias = pl.preview_alias(kind, value)
@@ -180,7 +186,6 @@ def test_record_keyed_by_stable_name_while_dokploy_mangles_appname(kind, value):
     assert client.docker_projects == {rec["appName"]: rec["composeId"]}
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 @pytest.mark.parametrize("kind,value", _ALIASES)
 def test_down_leaves_zero_orphans_despite_appname_suffix(kind, value):
     # AC #921.2: down finds by the stable name -> composeId and deletes via Dokploy, which
@@ -192,15 +197,17 @@ def test_down_leaves_zero_orphans_despite_appname_suffix(kind, value):
         value,
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
-    pl.execute_preview_down(kind, value, domain="zitian.party", client=client)
+    pl.execute_preview_down(
+        kind, value, domain="zitian.party", client=client, service=SERVICE
+    )
 
     assert client.records == {}  # Dokploy record gone
     assert client.survivors() == {}  # no orphaned docker project — the #310 guarantee
     assert client.volumes == {}  # ephemeral DB volume gone (down passes delete_volumes)
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_teardown_is_composeid_based_not_name_based():
     # The guarantee is that teardown routes through composeId (appName-agnostic), NOT a
     # direct `docker -p <compose_name> down`. Prove the harness has teeth: a stray project
@@ -213,10 +220,13 @@ def test_teardown_is_composeid_based_not_name_based():
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
     bare_name = pl.preview_alias("branch", "main").compose_name
     client.docker_projects[bare_name] = "cmp-stray"  # a #310-style divergent project
-    pl.execute_preview_down("branch", "main", domain="zitian.party", client=client)
+    pl.execute_preview_down(
+        "branch", "main", domain="zitian.party", client=client, service=SERVICE
+    )
 
     # the real (suffixed) project is gone; the bare-name stray survives — proving the
     # model distinguishes the two keys and that composeId-teardown is what saves us.
@@ -246,7 +256,7 @@ class ContainerListFakeDokploy:
 def test_check_containers_absent_returns_true_when_empty():
     client = ContainerListFakeDokploy([[]])
     absent, survivors = pl.check_containers_absent(
-        client, "finance_report/app", "-canary-preview"
+        client, "truealpha/app", "-canary-preview"
     )
     assert absent is True
     assert survivors == []
@@ -256,19 +266,19 @@ def test_check_containers_absent_detects_survivor_containers():
     client = ContainerListFakeDokploy(
         [
             [
-                {"name": "/finance-report-preview-canary-preview"},
-                {"name": "/finance_report-canary-preview"},
+                {"name": "/todo-v4-16-preview-canary-preview"},
+                {"name": "/todo_v4_16-canary-preview"},
                 {"name": "/other-service-main"},
             ]
         ]
     )
     absent, survivors = pl.check_containers_absent(
-        client, "finance_report/app", "-canary-preview"
+        client, "todo_v4_16/app", "-canary-preview"
     )
     assert absent is False
     assert survivors == [
-        "/finance-report-preview-canary-preview",
-        "/finance_report-canary-preview",
+        "/todo-v4-16-preview-canary-preview",
+        "/todo_v4_16-canary-preview",
     ]
 
 
@@ -276,7 +286,7 @@ def test_down_verifies_physical_container_absence():
     # Sequence: first read sees a container, next two reads see empty (2 consecutive clean reads)
     client = ContainerListFakeDokploy(
         [
-            [{"name": "/finance-report-branch-main"}],
+            [{"name": "/truealpha-branch-main"}],
             [],
             [],
         ]
@@ -288,6 +298,7 @@ def test_down_verifies_physical_container_absence():
         client=client,
         attempts=5,
         _sleep=lambda _: None,
+        service=SERVICE,
     )
     assert result.containers_cleared is True
     assert client.call_count >= 3
@@ -295,7 +306,7 @@ def test_down_verifies_physical_container_absence():
 
 def test_down_detects_container_survivors():
     # Container never disappears
-    client = ContainerListFakeDokploy([[{"name": "/finance-report-branch-main"}]])
+    client = ContainerListFakeDokploy([[{"name": "/truealpha-branch-main"}]])
     result = pl.execute_preview_down(
         "branch",
         "main",
@@ -303,6 +314,7 @@ def test_down_detects_container_survivors():
         client=client,
         attempts=3,
         _sleep=lambda _: None,
+        service=SERVICE,
     )
     assert result.containers_cleared is False
     assert client.call_count == 3
@@ -370,7 +382,6 @@ def test_down_cleans_orphan_preview_containers_via_ssh_with_strict_regex(monkeyp
     assert calls == []
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_up_precleans_orphans_on_new_compose_and_retries_rollout_error_with_cleanup(
     monkeypatch,
 ):
@@ -413,12 +424,13 @@ def test_up_precleans_orphans_on_new_compose_and_retries_rollout_error_with_clea
             http_get=_ok_get,
             sleep=lambda _s: None,
         ),
+        options=PreviewOptions(),
     )
     assert result.healthy is True
     assert client._deploy_count == 2
     assert cleanup_calls == [
-        ("finance_report/app", "branch-main"),
-        ("finance_report/app", "branch-main"),
+        ("truealpha/app", "branch-main"),
+        ("truealpha/app", "branch-main"),
     ]
 
 
@@ -440,6 +452,7 @@ def test_down_skips_ssh_orphan_cleanup_when_already_cleared(monkeypatch):
         client=client,
         attempts=3,
         _sleep=lambda _: None,
+        service=SERVICE,
     )
     assert result.containers_cleared is True
     assert cleanup_calls == []

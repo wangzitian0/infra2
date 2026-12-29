@@ -1,8 +1,7 @@
-"""One factory for the SigNoz observability invoke tasks of an application (#1825).
+"""One factory for the SigNoz observability invoke tasks of the estate (#1825).
 
 ``make_observability_tasks`` returns the task bodies (print, apply, verify, test). The
-app's ``observability/shared_tasks.py`` wraps each body with ``invoke.task`` under its
-own name. The bodies turn the checked-in JSON definitions into live SigNoz objects: the
+``tools/observability_tasks.py`` wraps each body with ``invoke.task``. The bodies turn the checked-in JSON definitions into live SigNoz objects: the
 alert rules, bound to the shared Feishu/Lark bridge channel, and the dashboards. They are
 idempotent and reuse the SigNoz request and channel helpers of ``platform/12.alerting``.
 
@@ -217,7 +216,7 @@ def _apply_dashboard_file(catalog, c, path, delete_duplicates):
 def make_observability_tasks(
     *, catalog: ModuleType, managed_alert_source: str, task_namespace: str
 ) -> dict[str, Callable]:
-    """Return the SigNoz task bodies of one application, by task function name.
+    """Return the SigNoz task bodies, by task function name.
 
     ``managed_alert_source`` is the ``source`` label stamped on every rule the catalog
     owns, so ``apply_alerts`` can prune its own drift and never touch a hand-made rule.
@@ -239,17 +238,6 @@ def make_observability_tasks(
         ]
         print(json.dumps(payloads, indent=2, sort_keys=True))
         return payloads
-
-    def print_openpanel_analytics(c):
-        """Validate + print the OpenPanel analytics intent (funnels + events board).
-
-        OpenPanel has no write API/MCP for funnels/dashboards, so there is no `apply`
-        here — this validates the checked-in spec and prints it for the SOP-006 manual
-        build runbook. Querying these views on-demand is via the OpenPanel MCP / CLI.
-        """
-        spec = catalog.load_openpanel_analytics()
-        print(json.dumps(spec, indent=2, sort_keys=True))
-        return spec
 
     def apply_alerts(c, dry_run=False, prune=False):
         """Reconcile SigNoz alert rules to the checked-in catalog (declarative IaC).
@@ -621,7 +609,6 @@ def make_observability_tasks(
     bodies = (
         print_alerts,
         print_dashboard,
-        print_openpanel_analytics,
         apply_alerts,
         apply_dashboard,
         verify_dashboard,

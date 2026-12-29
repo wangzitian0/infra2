@@ -35,86 +35,6 @@ _PG_RESTORE = "restore latest {} pg_dump, then reattach DATA_PATH if needed."
 
 #: The literal facts of each deploy.py at origin/main 721c04e6, before the preset.
 PINNED = {
-    "finance_report/postgres": {
-        "dir": "finance_report/finance_report/01.postgres",
-        "class": "PostgresDeployer",
-        "service": "postgres",
-        "service_name": "postgres",
-        "project": "finance_report",
-        "compose_path": "finance_report/finance_report/01.postgres/compose.yaml",
-        "data_path": "/data/finance_report/postgres",
-        "service_port": 5432,
-        "subdomain": None,
-        "secret_key": "POSTGRES_PASSWORD",
-        "uid": "70",
-        "chmod": "700",
-        "backups": (
-            BackupFacet(
-                method="pg_dump_plus_data_archive",
-                restore_command=_PG_RESTORE.format("finance_report"),
-            ),
-        ),
-        "probes": (
-            ProbeFacet(
-                name="finance-report-postgres-tcp",
-                kind="tcp",
-                target="finance_report-postgres${ENV_SUFFIX}:5432",
-                expected="connected",
-            ),
-        ),
-        "signals": _SIGNALS,
-        "secrets": (
-            SecretsFacet(
-                vault_agent_container="finance_report-postgres-vault-agent${ENV_SUFFIX}",
-                app_containers=("finance_report-postgres${ENV_SUFFIX}",),
-                auth_method="approle",
-            ),
-        ),
-        "status": (
-            "finance_report-postgres",
-            "pg_isready -U postgres -d finance_report",
-        ),
-    },
-    "finance_report/redis": {
-        "dir": "finance_report/finance_report/02.redis",
-        "class": "RedisDeployer",
-        "service": "redis",
-        "service_name": "redis",
-        "project": "finance_report",
-        "compose_path": "finance_report/finance_report/02.redis/compose.yaml",
-        "data_path": "/data/finance_report/redis",
-        "service_port": 6379,
-        "subdomain": None,
-        "secret_key": "PASSWORD",
-        "uid": "999",
-        "chmod": "755",
-        "backups": (
-            BackupFacet(
-                method="redis_rdb_archive",
-                restore_command="stop Redis, restore dump.rdb, then start Redis.",
-            ),
-        ),
-        "probes": (
-            ProbeFacet(
-                name="finance-report-redis-tcp",
-                kind="tcp",
-                target="finance_report-redis${ENV_SUFFIX}:6379",
-                expected="connected",
-            ),
-        ),
-        "signals": _SIGNALS,
-        "secrets": (
-            SecretsFacet(
-                vault_agent_container="finance_report-redis-vault-agent${ENV_SUFFIX}",
-                app_containers=("finance_report-redis${ENV_SUFFIX}",),
-                auth_method="approle",
-            ),
-        ),
-        "status": (
-            "finance_report-redis",
-            '. /secrets/.env && redis-cli -a "$PASSWORD" ping',
-        ),
-    },
     "truealpha/postgres": {
         "dir": "truealpha/truealpha/01.postgres",
         "class": "PostgresDeployer",
@@ -260,7 +180,7 @@ def test_a_preset_without_a_literal_project_fails_closed():
         preset_defaults(_tree("service_port = 1"))
     with pytest.raises(TypeError, match="needs `project`"):
 
-        class NoProject(stack_presets.RedisStackDeployer):
+        class NoProject(stack_presets.PostgresStackDeployer):
             service_port = 1
 
 
@@ -271,12 +191,12 @@ def test_a_plain_deployer_gets_no_preset_facts():
     assert reg._facet_seq(tree, "probes", ProbeFacet, "x") == ()
 
 
-def test_invoke_keeps_every_task_name_of_the_three_stacks():
+def test_invoke_keeps_every_task_name_of_the_preset_stacks():
     """The live task names of the preset stacks: `status`, `sync`, and `shared.status`."""
     from tools.loader import ns
 
     names = set(ns.task_names)
-    for prefix in ("fr-postgres", "fr-redis", "ta-postgres"):
+    for prefix in ("ta-postgres",):
         expected = {
             f"{prefix}.{name}"
             for name in (

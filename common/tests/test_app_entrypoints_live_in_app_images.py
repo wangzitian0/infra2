@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_STACK_ROOTS = ("truealpha", "finance_report")
+APP_STACK_ROOTS = ("truealpha",)
 
 
 def entrypoint_scripts(root: Path = ROOT) -> list[str]:
@@ -42,7 +42,6 @@ def test_the_scan_finds_a_planted_script(tmp_path) -> None:
     stack = tmp_path / "truealpha" / "x" / "20.data_engine"
     stack.mkdir(parents=True)
     (stack / "dagster-entrypoint.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    (tmp_path / "finance_report").mkdir()
     assert entrypoint_scripts(tmp_path) == [
         "truealpha/x/20.data_engine/dagster-entrypoint.sh"
     ]

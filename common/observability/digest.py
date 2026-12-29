@@ -46,7 +46,6 @@ DIGEST_WINDOW_DAYS = 7
 DAILY_WINDOW_DAYS = 1
 MONTHLY_WINDOW_DAYS = 30
 DEFAULT_INTERNAL_DOMAIN = "zitian.party"
-JOURNEY_BOARD_URL = "https://wangzitian0.github.io/finance_report/board/"
 OPENPANEL_URL = "https://openpanel.zitian.party"
 SIGNOZ_URL = "https://signoz.zitian.party"
 WATCHDOG_RUNBOOK_URL = "https://github.com/wangzitian0/infra2/blob/main/platform/12.alerting/README.md#out-of-band-watchdog"
@@ -1276,8 +1275,7 @@ def build_digest_card(
         sections.append("\n".join(issue_lines))
 
     actions = [
-        ("Core Journey 看板", JOURNEY_BOARD_URL, "primary"),
-        ("OpenPanel 漏斗", OPENPANEL_URL, "default"),
+        ("OpenPanel 漏斗", OPENPANEL_URL, "primary"),
         ("SigNoz 监控", SIGNOZ_URL, "default"),
         ("Watchdog Runbook", WATCHDOG_RUNBOOK_URL, "default"),
     ]
@@ -1454,7 +1452,6 @@ __all__ = [
     "GITHUB_TIMEOUT_S",
     "HEALTHY_STATUSES",
     "HEALTH_TIMEOUT_S",
-    "JOURNEY_BOARD_URL",
     "LOG_TIMEOUT_S",
     "MAX_FAILED_RUN_URLS",
     "MAX_FAILURE_DOMAINS_SHOWN",

@@ -12,7 +12,6 @@
 | `ENV_SUFFIX`, `ENV_DOMAIN_SUFFIX`, `DATA_PATH` | `common/core/environ.py` (`get_env`) |
 | Data path and Vault path of a platform service | `common/deploy/deployer.py` (`Deployer.data_path_for_env`), `common/core/stack_preset_facts.py`, `common/security/backends.py` (`vault_path`) |
 | Each name of an App instance | `common/deploy/instance_names.py` (§4.8) |
-| `API_RATE_LIMIT_REQUESTS` of `finance_report/app` in each environment | `finance_report/finance_report/10.app/deploy.py` |
 | Backup and restore of each environment | [`ops.recovery.md`](./ops.recovery.md) |
 
 ## 4. 环境隔离策略
@@ -24,7 +23,7 @@
 
 | 语义 | canonical 字段 | 示例 |
 |------|----------------|------|
-| 服务坐标 | `infra.service.id` / `service.namespace` / `service.name` | `finance_report/app` / `finance-report` / `finance-report-backend` |
+| 服务坐标 | `infra.service.id` / `service.namespace` / `service.name` | `truealpha/app` / `truealpha` / `truealpha-app` |
 | 运行组件 | `infra.component` | `backend` / `worker` / `vault-agent` |
 | 环境别名 | `deployment.environment.name` | `production` / `staging` / `branch-main` |
 | 应用版本 | `service.version` | immutable image tag 或 commit SHA |

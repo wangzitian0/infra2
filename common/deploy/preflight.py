@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 import httpx
-from common.core.ci_contract import parse_github_time
 from common.deploy.git_refs import (
     ReleaseError,
     assert_after_on_main,
@@ -470,26 +469,4 @@ def enforce_data_lane_red_lines(
             "prod data requires an explicit code-reviewed signal (RL-DATA-1); "
             f"got code_reviewed={code_reviewed!r}"
         )
-    if target.service == "finance_report/app" and target.env in ("staging", "prod"):
-        manifest_path = Path("/data/backups/anonymized/manifest.json")
-        if manifest_path.exists():
-            try:
-                import json
-                from datetime import datetime, timezone
-
-                m = json.loads(manifest_path.read_text(encoding="utf-8"))
-                gen_at = m.get("generated_at")
-                dt = parse_github_time(gen_at) if isinstance(gen_at, str) else None
-                if dt is not None:
-                    age_days = (datetime.now(timezone.utc) - dt).total_seconds() / 86400
-                    if age_days > 7.0:
-                        logging.getLogger("deploy_v2").warning(
-                            "Anonymized snapshot for %s is older than 7 days (age=%.1f days)",
-                            target.env,
-                            age_days,
-                        )
-            except Exception as exc:
-                logging.getLogger("deploy_v2").debug(
-                    "Failed to evaluate anonymized snapshot freshness: %s", exc
-                )
     return data_lane

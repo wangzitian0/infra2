@@ -134,12 +134,12 @@ Use **Prefect projects** to separate environments:
 
 ```bash
 # Deploy to production project
-prefect project create finance-report-prod
-prefect --project finance-report-prod deploy my_flow.py:my_flow --tags env:production
+prefect project create truealpha-prod
+prefect --project truealpha-prod deploy my_flow.py:my_flow --tags env:production
 
 # Deploy to staging project  
-prefect project create finance-report-staging
-prefect --project finance-report-staging deploy my_flow.py:my_flow --tags env:staging
+prefect project create truealpha-staging
+prefect --project truealpha-staging deploy my_flow.py:my_flow --tags env:staging
 ```
 
 ### Work Pools

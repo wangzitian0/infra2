@@ -473,28 +473,28 @@ def test_build_digest_card_and_estate_app_health(monkeypatch) -> None:
 
     def fake_urlopen(request, timeout=5.0):
         url = request.full_url
-        if "report-staging.zitian.party/api/health" in url:
-            return _Response({"status": "healthy", "version": "0.2.8"})
-        if "report.zitian.party/api/health" in url:
-            return _Response({"status": "healthy", "version": "0.2.7"})
         if "truealpha.club/api/health" in url:
             return _Response({"status": "ok", "git_sha": "0.1.3"})
         raise AssertionError(f"Unexpected health URL: {url}")
 
     monkeypatch.setattr(digest, "urlopen", fake_urlopen)
     apps = digest.fetch_estate_app_health("zitian.party")
-    assert len(apps) == 2
-    assert apps[0]["app"] == "finance_report"
-    assert apps[0]["production"]["url"] == "https://report.zitian.party/api/health"
-    assert apps[0]["staging"]["url"] == "https://report-staging.zitian.party/api/health"
-    assert apps[0]["parity"] == "ahead_or_drift"
-    assert apps[1]["app"] == "truealpha"
-    assert apps[1]["production"]["url"] == "https://truealpha.club/api/health"
+    assert len(apps) == 1
+    assert apps[0]["app"] == "truealpha"
+    assert apps[0]["production"]["url"] == "https://truealpha.club/api/health"
     assert (
-        apps[1]["staging"]["url"]
+        apps[0]["staging"]["url"]
         == "https://truealpha-staging.truealpha.club/api/health"
     )
-    assert apps[1]["parity"] == "in_sync"
+    assert apps[0]["parity"] == "in_sync"
+
+    def drifted_urlopen(request, timeout=5.0):
+        ahead = "staging" in request.full_url
+        return _Response({"status": "ok", "git_sha": "0.1.4" if ahead else "0.1.3"})
+
+    monkeypatch.setattr(digest, "urlopen", drifted_urlopen)
+    (drifted,) = digest.fetch_estate_app_health("zitian.party")
+    assert drifted["parity"] == "ahead_or_drift"
 
     summary = {
         "week_start_utc": "2026-10-13",
@@ -525,14 +525,13 @@ def test_build_digest_card_and_estate_app_health(monkeypatch) -> None:
     card = digest.build_digest_card(summary, "wangzitian0/infra2")
     assert card["header"]["template"] == "green"
     text_blob = json.dumps(card, ensure_ascii=False)
-    assert "finance_report" in text_blob
-    assert "0.2.8" in text_blob
-    assert "Core Journey 看板" in text_blob
+    assert "truealpha" in text_blob
+    assert "0.1.3" in text_blob
     assert "OpenPanel 漏斗" in text_blob
     assert "https://openpanel.zitian.party" in text_blob
     msg = digest.build_digest_message(summary, "wangzitian0/infra2")
     assert "Estate app release parity:" in msg
-    assert "finance_report: prod=0.2.7 (healthy) | staging=0.2.8 (healthy)" in msg
+    assert "truealpha: prod=0.1.3 (ok) | staging=0.1.3 (ok)" in msg
 
     # Degraded digest card with failed runs,stale issues, and delivery
     degraded_summary = {
@@ -578,14 +577,6 @@ def test_build_digest_card_and_estate_app_health(monkeypatch) -> None:
         argv=["--daily"],
     )
     assert rc == 0
-
-    from common.observability_dashboards import load_openpanel_analytics
-
-    analytics = load_openpanel_analytics()
-    assert [f.get("preset") for f in analytics["funnels"]] == [
-        "activation",
-        "core-funnel",
-    ]
 
 
 def test_fetch_estate_app_health_requires_healthy_status_for_in_sync(
@@ -1169,7 +1160,7 @@ def test_fetch_estate_app_health_derives_specs_from_apps_yaml(monkeypatch) -> No
 
     digest = _load_module()
     fake_rows = (
-        SimpleNamespace(id="finance_report", label="report", release_line=None),
+        SimpleNamespace(id="truealpha", label="report", release_line=None),
         SimpleNamespace(id="new_app", label="newapp", release_line=None),
         SimpleNamespace(id="staging_only", label="stg", release_line=None),
         SimpleNamespace(id="todo_v4_16", label="todo-v4-16", release_line="v4.16"),
@@ -1179,7 +1170,7 @@ def test_fetch_estate_app_health_derives_specs_from_apps_yaml(monkeypatch) -> No
         reg,
         "service_attrs",
         lambda: {
-            "finance_report/app": SimpleNamespace(not_yet_in_production=False),
+            "truealpha/app": SimpleNamespace(not_yet_in_production=False),
             "new_app/app": SimpleNamespace(not_yet_in_production=False),
             "staging_only/app": SimpleNamespace(not_yet_in_production=True),
         },
@@ -1194,6 +1185,6 @@ def test_fetch_estate_app_health_derives_specs_from_apps_yaml(monkeypatch) -> No
 
     monkeypatch.setattr(digest, "urlopen", fake_urlopen)
     apps = digest.fetch_estate_app_health("zitian.party")
-    assert [a["app"] for a in apps] == ["finance_report", "new_app"]
+    assert [a["app"] for a in apps] == ["truealpha", "new_app"]
     assert "https://newapp.zitian.party/api/health" in seen_urls
     assert "https://newapp-staging.zitian.party/api/health" in seen_urls

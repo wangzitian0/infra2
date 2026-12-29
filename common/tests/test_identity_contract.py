@@ -210,7 +210,7 @@ def test_guard_covers_both_classes_and_each_service_of_the_app_table() -> None:
     """The parametrization is not empty and reaches both classes."""
     services = telemetry_services()
     assert {class_of(meta) for meta in services.values()} == {"platform", "app"}
-    assert {"finance_report/app", "truealpha/data_engine"} <= APP_TABLE_SERVICES
+    assert {"truealpha/app", "truealpha/data_engine"} <= APP_TABLE_SERVICES
     assert set(services) == {"platform/alerting"} | APP_TABLE_SERVICES
 
 
@@ -243,8 +243,6 @@ def _mutated(
         ("platform/alerting", "feishu-alert-bridge", "${GIT_COMMIT_SHA:-unknown}"),
         ("platform/alerting", "feishu-alert-bridge", "${INFRA_IAC_REF}"),
         ("platform/alerting", "feishu-alert-bridge", SHA40),
-        ("finance_report/app", "backend", "unknown"),
-        ("finance_report/app", "backend", "${INFRA_IAC_REF:-unknown}"),
         ("truealpha/app", "web", "${INFRA_IAC_REF:-unknown}"),
         ("truealpha/app", "llm", "unknown"),
     ],
@@ -351,8 +349,8 @@ def test_contract_code_anchors_exist() -> None:
 
 
 def test_preview_readiness_probe_reads_the_app_health_version_fields() -> None:
-    """The `app` reader: the finance_report preview probe compares `git_sha`/`version`."""
-    probes = preview_service_config("finance_report/app").readiness_probes
+    """The `app` reader: the truealpha preview probe compares `git_sha`/`version`."""
+    probes = preview_service_config("truealpha/app").readiness_probes
     health = [probe for probe in probes if probe.path == APP_HEALTH_PATH]
     assert [probe.version_fields for probe in health] == [("git_sha", "version")]
 

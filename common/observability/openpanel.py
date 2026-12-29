@@ -9,14 +9,6 @@ from __future__ import annotations
 # One OpenPanel project per (app, environment). Empty/missing => analytics is a no-op
 # (the component config-gates on a non-empty client id).
 APP_OPENPANEL_CLIENTS: dict[str, dict[str, str]] = {
-    "finance_report": {
-        "production": "28bfa625-8751-4424-9514-29c967f77550",
-        "staging": "62d5cfe0-2480-4b6e-b76f-8eabbcaf698f",
-        # #375: the "preview" OpenPanel project (project id `finance-preview`,
-        # client "preview web") — all preview aliases (main / pr-N / commit-<sha7>)
-        # share this one project; alias granularity lives in event attributes.
-        "preview": "6e8f9d85-4456-4dcb-bc2b-7b68298f22dd",
-    },
     "truealpha": {
         "production": "",
         "staging": "",
@@ -24,7 +16,13 @@ APP_OPENPANEL_CLIENTS: dict[str, dict[str, str]] = {
     },
 }
 
-OPENPANEL_CLIENTS: dict[str, str] = APP_OPENPANEL_CLIENTS["finance_report"]
+#: The clients that the platform probe ``openpanel-roundtrip`` writes with (no ``app``).
+#: Their OpenPanel projects were made for finance_report, which infra2 no longer deploys;
+#: the probe keeps them until OpenPanel has a project of its own for it.
+OPENPANEL_CLIENTS: dict[str, str] = {
+    "production": "28bfa625-8751-4424-9514-29c967f77550",
+    "staging": "62d5cfe0-2480-4b6e-b76f-8eabbcaf698f",
+}
 
 # The two deploy paths name prod differently: deploy_v2/deploy_primitive uses
 # `prod`, the legacy `ENV` uses `production`. Normalize to the map's canonical keys.
@@ -35,12 +33,12 @@ _APP_ALIASES: dict[str, str] = {}
 def openpanel_env(
     env_name: str,
     *,
-    app: str = "finance_report",
+    app: str = "",
     domain: str = "",
 ) -> dict[str, str]:
     """Return the OpenPanel compose-env contribution for ``(app, env_name)``.
 
-    Accepts either naming convention (`prod`/`production`) and full service names
+    Without ``app`` it returns the client of the platform probe. Accepts either naming convention (`prod`/`production`) and full service names
     such as ``truealpha/app``. `OPENPANEL_ENVIRONMENT` is set only when a real client
     id exists — mirroring the config-gate (no client id => analytics stays inert).
     When ``domain`` is provided (typically ``infra_domain()``), emits platform-hosted
@@ -48,9 +46,10 @@ def openpanel_env(
     ``truealpha.club`` do not resolve OpenPanel against their own product domain.
     """
     canonical = _ENV_ALIASES.get(env_name, env_name)
-    raw_app = app.split("/", 1)[0].strip().lower() or "finance_report"
+    raw_app = app.split("/", 1)[0].strip().lower()
     app_key = _APP_ALIASES.get(raw_app, raw_app)
-    client_id = APP_OPENPANEL_CLIENTS.get(app_key, {}).get(canonical, "")
+    clients = APP_OPENPANEL_CLIENTS.get(app_key, {}) if app_key else OPENPANEL_CLIENTS
+    client_id = clients.get(canonical, "")
     env_vars = {
         "OPENPANEL_CLIENT_ID": client_id,
         "OPENPANEL_ENVIRONMENT": canonical if client_id else "",

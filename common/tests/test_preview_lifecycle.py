@@ -8,6 +8,7 @@ path itself still needs a real smoke test (see the PR body).
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import httpx
@@ -16,19 +17,14 @@ import pytest
 from common.deploy.steps import preview_slot as pl
 from common.deploy.steps.preview_slot import (
     PreviewSlotDeps as PreviewDeps,
-    PreviewSlotOptions as PreviewOptions,
+    PreviewSlotOptions,
 )
 from common.tests.compose_env import container_env
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
+SERVICE = "truealpha/app"
+PreviewOptions = functools.partial(PreviewSlotOptions, service=SERVICE)
 
 COMPOSE_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "finance_report/finance_report/10.app/compose.yaml"
-)
-
-TRUEALPHA_PREVIEW_COMPOSE = (
     Path(__file__).resolve().parents[2] / "truealpha/truealpha/10.app/compose.yaml"
 )
 
@@ -209,6 +205,7 @@ def test_up_recreates_existing_compose_with_delete_volumes_on_rollout_error():
             http_get=_ok_get,
             sleep=lambda _s: None,
         ),
+        options=PreviewOptions(),
     )
 
     assert client.deleted == [("cmp-wedged", True)]
@@ -232,6 +229,7 @@ def test_up_waits_for_own_terminal_rollout_before_public_readiness():
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=readiness_get),
+        options=PreviewOptions(),
     )
 
     assert result.healthy is True
@@ -261,13 +259,7 @@ def test_preview_readiness_requires_healthy_status_and_exact_version_on_api_heal
             ),
         )
 
-    assert seen == ["https://report-branch-main.zitian.party/api/health"]
-
-
-def test_preview_backend_health_budget_covers_measured_cold_start():
-    from common.tests.conftest import assert_backend_cold_start_budget
-
-    assert_backend_cold_start_budget(COMPOSE_PATH, "\n  frontend:")
+    assert seen == ["https://truealpha-branch-main.zitian.party/api/health"]
 
 
 # --- up: create path -------------------------------------------------------------
@@ -285,21 +277,22 @@ def test_up_creates_compose_when_absent_and_deploys():
             http_get=_ok_get,
             now=lambda: 1000,
         ),
+        options=PreviewOptions(),
     )
     # one compose created with the deterministic alias name — BASIC fields only.
     # Dokploy's compose.create silently drops source/env, so they must NOT be relied on
     # here; passing them to create is the bug that left a first-ever preview source-less.
     assert len(client.created) == 1
     created = client.created[0]
-    assert created["name"] == "finance-report-preview-branch-main"
-    assert created["app_name"] == "finance-report-preview-branch-main"
+    assert created["name"] == "truealpha-preview-branch-main"
+    assert created["app_name"] == "truealpha-preview-branch-main"
     assert created["environment_id"] == "env-preview"
     assert created["source_type"] == "raw"
     assert len(client.updated) == 1
     upd = client.updated[0]
     assert upd["composeId"] == "cmp-new"
     assert upd["source_type"] == "raw"
-    assert "finance_report-preview-db" in upd["compose_file"]
+    assert "truealpha-preview-db" in upd["compose_file"]
     assert "prefect-worker:" not in upd["compose_file"]
     # env applied via update_compose_env (also dropped by compose.create)
     assert len(client.env_updates) == 1 and client.env_updates[0][0] == "cmp-new"
@@ -311,7 +304,7 @@ def test_up_creates_compose_when_absent_and_deploys():
     assert result.alias == "branch-main"
     assert result.compose_id == "cmp-new"
     assert result.sha == FULL_SHA
-    assert result.url == "https://report-branch-main.zitian.party"
+    assert result.url == "https://truealpha-branch-main.zitian.party"
     assert result.healthy is True
 
 
@@ -413,7 +406,7 @@ def test_up_env_has_short_sha_suffix_and_ephemeral_db_knobs():
     )  # telemetry deployment.environment label
     assert (
         env["NEXT_PUBLIC_APP_URL"]
-        == "https://report-branch-feat-test-branch.zitian.party"
+        == "https://truealpha-branch-feat-test-branch.zitian.party"
     )
     assert env["INTERNAL_DOMAIN"] == "zitian.party"
     # cache-bust is keyed on the RESOLVED sha (short form), not the alias token
@@ -425,7 +418,7 @@ def test_up_env_has_short_sha_suffix_and_ephemeral_db_knobs():
     # policy (#637): no knob is injected any more
     assert "PREVIEW_SECRET_ENV" not in env
     assert env["INFRA_IDENTITY_SCHEMA"] == "v1"
-    assert env["INFRA_SERVICE_ID"] == "finance_report/app"
+    assert env["INFRA_SERVICE_ID"] == "truealpha/app"
     assert env["INFRA_ENVIRONMENT"] == "branch-feat-test-branch"
     assert env["INFRA_SERVICE_VERSION"] == SHORT_SHA
     assert env["INFRA_IAC_REF"] == "b" * 40
@@ -479,7 +472,7 @@ def test_truealpha_preview_llm_container_receives_the_collector_and_the_alias_id
     )
     _cid, pushed = client.env_updates[0]
 
-    llm = container_env(TRUEALPHA_PREVIEW_COMPOSE, "llm", pushed)
+    llm = container_env(COMPOSE_PATH, "llm", pushed)
     assert (
         llm["OTEL_EXPORTER_OTLP_ENDPOINT"]
         == "http://platform-signoz-otel-collector:4318"
@@ -495,7 +488,7 @@ def test_truealpha_preview_llm_container_receives_the_collector_and_the_alias_id
     # Same invariant as the fixed compose: no container gets the endpoint without the
     # identity, and web (Node, no OTel SDK) gets neither.
     assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in container_env(
-        TRUEALPHA_PREVIEW_COMPOSE, "web", pushed
+        COMPOSE_PATH, "web", pushed
     )
 
 
@@ -508,8 +501,9 @@ def test_up_self_provisions_the_preview_environment():
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
-    assert ("finance_report", "preview") in client.ensured
+    assert ("truealpha", "preview") in client.ensured
 
 
 def test_up_fails_closed_when_source_env_app_compose_missing():
@@ -522,6 +516,7 @@ def test_up_fails_closed_when_source_env_app_compose_missing():
             "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
+            options=PreviewOptions(),
         )
     assert client.created == [] and client.deployed == []
 
@@ -535,6 +530,7 @@ def test_up_fails_closed_when_source_env_has_no_vault_creds():
             "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
+            options=PreviewOptions(),
         )
     assert client.created == [] and client.deployed == []
 
@@ -548,25 +544,31 @@ def test_up_injects_source_env_vault_creds():
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
     _cid, env = client.env_updates[0]
     assert env["VAULT_ADDR"] == "https://vault.test"
     assert env["VAULT_ROLE_ID"] == "rid-test"
     assert env["VAULT_SECRET_ID"] == "sid-test"
     # it read them from the source env's app compose, not the preview alias
-    assert ("app", "finance_report", "staging") in client.found
+    assert ("app", "truealpha", "staging") in client.found
 
 
 # --- up: update path (idempotent re-deploy of an alias) --------------------------
 
 
-def test_up_updates_existing_compose_in_place():
+def test_up_updates_existing_compose_in_place(monkeypatch):
+    from common.observability.openpanel import APP_OPENPANEL_CLIENTS, openpanel_env
+
+    # No preview client is issued to an App yet; a set one must reach the stack.
+    monkeypatch.setitem(APP_OPENPANEL_CLIENTS["truealpha"], "preview", "ta-preview")
     client = FakeDokploy(existing={"composeId": "cmp-existing"})
     result = pl.execute_preview_up(
         "branch",
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="zitian.party", http_get=_ok_get),
+        options=PreviewOptions(),
     )
     # re-run finds + updates the SAME compose; never creates a second one
     assert client.created == []
@@ -583,19 +585,17 @@ def test_up_updates_existing_compose_in_place():
     # #375: every preview alias shares the one "preview" OpenPanel project, injected at
     # runtime so preview analytics actually emits (was missing — only deploy_primitive
     # had it). Non-empty client-id + canonical environment, mirroring staging/prod.
-    from common.observability.openpanel import openpanel_env
-
     assert (
         env_vars["OPENPANEL_CLIENT_ID"]
-        == openpanel_env("preview")["OPENPANEL_CLIENT_ID"]
+        == openpanel_env("preview", app="truealpha")["OPENPANEL_CLIENT_ID"]
+        == "ta-preview"
     )
-    assert env_vars["OPENPANEL_CLIENT_ID"]  # non-empty: the preview project is issued
     assert env_vars["OPENPANEL_ENVIRONMENT"] == "preview"
     # the source env's AppRole creds are injected on every up (merged on redeploy)
     assert env_vars["VAULT_ROLE_ID"] == "rid-test"
     assert client.deployed == ["cmp-existing"]
     assert result.compose_id == "cmp-existing"
-    assert result.url == "https://report-branch-main.zitian.party"
+    assert result.url == "https://truealpha-branch-main.zitian.party"
 
 
 def test_up_looks_up_compose_by_deterministic_preview_name():
@@ -605,12 +605,13 @@ def test_up_looks_up_compose_by_deterministic_preview_name():
         "main",
         code="main",
         deps=PreviewDeps(client=client, domain="z.p", http_get=_ok_get),
+        options=PreviewOptions(),
     )
     # the alias is looked up by its deterministic name in the preview env (alongside the
     # source-app creds lookup, which is a separate find)
     assert (
-        "finance-report-preview-branch-main",
-        "finance_report",
+        "truealpha-preview-branch-main",
+        "truealpha",
         "preview",
     ) in client.found
 
@@ -665,6 +666,7 @@ def test_up_rejects_bad_domain_before_any_side_effect():
             "main",
             code="main",
             deps=PreviewDeps(client=client, domain="z.p\nINJECT=1"),
+            options=PreviewOptions(),
         )
     assert client.created == []
     assert client.deployed == []
@@ -691,7 +693,11 @@ def test_up_fails_closed_if_environment_cannot_be_ensured():
     client = FakeDokploy(existing=None, environment_id=None)
     with pytest.raises(RuntimeError, match="could not ensure"):
         pl.execute_preview_up(
-            "branch", "main", code="main", deps=PreviewDeps(client=client, domain="z.p")
+            "branch",
+            "main",
+            code="main",
+            deps=PreviewDeps(client=client, domain="z.p"),
+            options=PreviewOptions(),
         )
     assert client.created == []
 
@@ -700,7 +706,11 @@ def test_up_invalid_alias_makes_no_calls():
     client = FakeDokploy(existing=None)
     with pytest.raises(ValueError, match="needs a branch name"):
         pl.execute_preview_up(
-            "branch", "a b", code="main", deps=PreviewDeps(client=client, domain="z.p")
+            "branch",
+            "a b",
+            code="main",
+            deps=PreviewDeps(client=client, domain="z.p"),
+            options=PreviewOptions(),
         )
     assert client.created == []
     assert client.deployed == []
@@ -719,7 +729,9 @@ def test_up_signature_collapsed_rejects_flat_legacy_kwargs():
         {"service": "truealpha/app"},
     ):
         with pytest.raises(TypeError, match="unexpected keyword argument"):
-            pl.execute_preview_up("branch", "main", code="main", **bad_kw)
+            pl.execute_preview_up(
+                "branch", "main", code="main", **bad_kw, options=PreviewOptions()
+            )
 
 
 # --- down: teardown destroys the ephemeral DB volume -----------------------------
@@ -728,7 +740,7 @@ def test_up_signature_collapsed_rejects_flat_legacy_kwargs():
 def test_down_deletes_compose_with_volumes():
     client = FakeDokploy(existing={"composeId": "cmp-existing"})
     result = pl.execute_preview_down(
-        "branch", "main", domain="zitian.party", client=client
+        "branch", "main", domain="zitian.party", client=client, service=SERVICE
     )
     assert client.deleted == [("cmp-existing", True)]  # delete_volumes=True
     assert result.action == "down"
@@ -739,11 +751,15 @@ def test_down_deletes_compose_with_volumes():
 def test_down_is_idempotent_when_alias_absent():
     client = FakeDokploy(existing=None)
     result = pl.execute_preview_down(
-        "branch", "feat/test-branch", domain="zitian.party", client=client
+        "branch",
+        "feat/test-branch",
+        domain="zitian.party",
+        client=client,
+        service=SERVICE,
     )
     assert client.deleted == []  # nothing to delete -> no call
     assert result.compose_id is None
-    assert result.url == "https://report-branch-feat-test-branch.zitian.party"
+    assert result.url == "https://truealpha-branch-feat-test-branch.zitian.party"
 
 
 def test_down_fails_when_container_remains_after_second_read(monkeypatch):
@@ -760,7 +776,7 @@ def test_down_fails_when_container_remains_after_second_read(monkeypatch):
             self.reads += 1
             if self.reads == 1:
                 return []
-            return [{"name": "/finance-report-branch-main"}]
+            return [{"name": "/truealpha-branch-main"}]
 
     unit_client = SecondReadSurvivorDokploy()
     res = pl.execute_preview_down(
@@ -770,6 +786,7 @@ def test_down_fails_when_container_remains_after_second_read(monkeypatch):
         client=unit_client,
         attempts=2,
         _sleep=lambda _seconds: None,
+        service=SERVICE,
     )
     assert unit_client.reads == 2
     assert res.containers_cleared is False
@@ -779,6 +796,8 @@ def test_down_fails_when_container_remains_after_second_read(monkeypatch):
     monkeypatch.setattr(pl.time, "sleep", lambda _seconds: None)
     rc = deploy_v2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -892,46 +911,18 @@ def test_up_image_ref_overrides_short_sha_for_releases():
     )
     _cid, env = client.env_updates[0]
     assert env["IMAGE_TAG"] == "v1.2.3" and env["GIT_COMMIT_SHA"] == FULL_SHA
-    assert seen == ["https://report-branch-main.z.p/api/health"]
+    assert seen == ["https://truealpha-branch-main.z.p/api/health"]
 
 
 def test_compiled_preview_overrides_environment_and_db_after_secrets_env():
-    """Compiled mode="preview" sources staging Vault secrets, excludes live DB URLs,
-    drops prefect-worker, and overrides DATABASE_URL and ENVIRONMENT after /secrets/.env.
+    """Compiled mode="preview" sources staging Vault secrets, excludes live DB URLs, and
+    overrides DATABASE_URL and ENVIRONMENT after /secrets/.env.
     """
     import yaml
     from common.deploy.compose_compile import SOURCE_RAW, load_stack
     from common.deploy.env_config import preview_alias
 
-    fr_stack = load_stack(COMPOSE_PATH, mode="preview")
-    assert fr_stack.source_type == SOURCE_RAW
-    source = fr_stack.compiled
-    assert "prefect-worker:" not in source
-    assert "finance_report-preview-db${ENV_SUFFIX}" in source
-    parsed_fr = yaml.safe_load(source)
-    fr_tmpl = str(
-        parsed_fr["services"]["vault-agent"]["environment"]["VAULT_SECRETS_TEMPLATE"]
-    ).replace("$$", "$")
-    assert 'printf "secret/data/finance_report/%s/app" "staging"' in fr_tmpl
-    assert "DATABASE_URL=" not in fr_tmpl
-    assert "REDIS_URL=" not in fr_tmpl
-    assert "/pr-" not in source
-    assert "/pr-" not in fr_tmpl
-
-    backend_start = source.index("\n  backend:")
-    frontend_start = source.index("\n  frontend:")
-    backend_block = source[backend_start:frontend_start]
-
-    assert "ENVIRONMENT: ${ENV}" in backend_block
-    secrets_source_idx = backend_block.index(". /secrets/.env")
-    database_url_idx = backend_block.index(
-        'export DATABASE_URL="postgresql+asyncpg://ephemeral:ephemeral@finance_report-preview-db${ENV_SUFFIX}:5432/preview"'
-    )
-    environment_idx = backend_block.index('export ENVIRONMENT="${ENV}"')
-    assert database_url_idx > secrets_source_idx
-    assert environment_idx > database_url_idx
-
-    ta_stack = load_stack(TRUEALPHA_PREVIEW_COMPOSE, mode="preview")
+    ta_stack = load_stack(COMPOSE_PATH, mode="preview")
     assert ta_stack.source_type == SOURCE_RAW
     ta_source = ta_stack.compiled
     assert "truealpha-preview-db${ENV_SUFFIX}" in ta_source
@@ -940,9 +931,21 @@ def test_compiled_preview_overrides_environment_and_db_after_secrets_env():
         parsed_ta["services"]["vault-agent"]["environment"]["VAULT_SECRETS_TEMPLATE"]
     ).replace("$$", "$")
     assert 'printf "secret/data/truealpha/%s/app" "staging"' in ta_tmpl
-    assert "MIGRATIONS_DATABASE_URL=" not in ta_tmpl
+    assert "DATABASE_URL=" not in ta_tmpl
+    assert "REDIS_URL=" not in ta_tmpl
     assert "/pr-" not in ta_source
     assert "/pr-" not in ta_tmpl
+
+    llm = parsed_ta["services"]["llm"]
+    assert llm["environment"]["ENVIRONMENT"] == "${ENV}"
+    script = llm["entrypoint"][2]
+    secrets_source_idx = script.index(". /secrets/.env")
+    database_url_idx = script.index(
+        'export DATABASE_URL="postgresql://ephemeral:ephemeral@truealpha-preview-db${ENV_SUFFIX}:5432/preview"'
+    )
+    environment_idx = script.index('export ENVIRONMENT="${ENV}"')
+    assert database_url_idx > secrets_source_idx
+    assert environment_idx > database_url_idx
 
     ta_env = pl.build_preview_env_vars(
         preview_alias("branch", "main"),

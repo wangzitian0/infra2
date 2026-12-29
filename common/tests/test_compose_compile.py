@@ -846,7 +846,7 @@ services:
 
 
 def test_app_postgres_compose_files_carry_4g_tuning_flags() -> None:
-    """#2428: truealpha and finance_report PG16 stacks pass 4 GiB memory/I/O flags and compile."""
+    """#2428: the App PG16 stacks pass 4 GiB memory/I/O flags and compile."""
     expected_flags = [
         "shared_buffers=1GB",
         "effective_cache_size=3GB",
@@ -855,10 +855,7 @@ def test_app_postgres_compose_files_carry_4g_tuning_flags() -> None:
         "random_page_cost=1.1",
         "effective_io_concurrency=200",
     ]
-    for path in (
-        "truealpha/truealpha/01.postgres/compose.yaml",
-        "finance_report/finance_report/01.postgres/compose.yaml",
-    ):
+    for path in ("truealpha/truealpha/01.postgres/compose.yaml",):
         stack = load_stack(path)
         compiled = yaml.safe_load(stack.compiled)
         cmd = compiled["services"]["postgres"]["command"]

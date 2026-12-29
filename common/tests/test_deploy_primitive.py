@@ -13,7 +13,7 @@ import pytest
 from common.deploy.steps import app_rollout as dp
 from common.deploy.steps.app_rollout import (
     AppRolloutDeps as PromoteDeps,
-    AppRolloutOptions as PromoteOptions,
+    AppRolloutOptions,
     ensure_generated_secrets as _real_ensure_generated_secrets,
 )
 from common.deploy.queue import parse_epoch_seconds
@@ -24,9 +24,7 @@ from common.tests.fakes import dokploy_projects
 # under). resolve_to_sha returns a full sha; IMAGE_TAG must be the short form.
 FULL_SHA = "1af32e6daf17e2c58383dd2c0bfaea13bc11e517"
 SHORT_SHA = "1af32e6"
-FIXED_FINANCE_REPORT_COMPOSE = (
-    Path(__file__).parents[2] / "finance_report/finance_report/10.app/compose.yaml"
-)
+PromoteOptions = functools.partial(AppRolloutOptions, service="truealpha/app")
 FIXED_TRUEALPHA_COMPOSE = (
     Path(__file__).parents[2] / "truealpha/truealpha/10.app/compose.yaml"
 )
@@ -35,10 +33,8 @@ COLLECTOR_OTLP_HTTP = "http://platform-signoz-otel-collector:4318"
 # These ids are fake Dokploy state of this test, not constants of the repository.
 # (project, environment) -> the (compose name, compose id) of each compose.
 APP_COMPOSES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
-    ("finance_report", "staging"): (("app", "A6V-hbJlgHMwgPDoTDnhH"),),
-    ("finance_report", "production"): (("app", "lNn9gVS1Zyw79Jzw5dlbu"),),
-    ("truealpha", "staging"): (("app", "w4zo_fm9d2PnUY8ULzNO7"),),
-    ("truealpha", "production"): (("app", "j-gIAk0GfF0bGOitZN-og"),),
+    ("truealpha", "staging"): (("app", "A6V-hbJlgHMwgPDoTDnhH"),),
+    ("truealpha", "production"): (("app", "lNn9gVS1Zyw79Jzw5dlbu"),),
 }
 
 
@@ -139,9 +135,7 @@ def healthy_host() -> list[dict]:
 
 # The fake infra2 ref that most tests below pass as iac_ref reads the working tree.
 FAKE_IAC_REF = "b" * 40
-pytestmark = pytest.mark.usefixtures(
-    "fake_iac_ref_reads_the_working_tree", "finance_report_attached"
-)
+pytestmark = pytest.mark.usefixtures("fake_iac_ref_reads_the_working_tree")
 
 
 @pytest.fixture(autouse=True)
@@ -167,7 +161,7 @@ def _stub_schema_gate(monkeypatch):
     monkeypatch on the schema_gate module itself.
     """
     finance_spec = dp.schema_gate.SchemaCheckSpec(
-        image_repository="ghcr.io/wangzitian0/finance_report-backend",
+        image_repository="ghcr.io/wangzitian0/truealpha-app-web",
         metadata="src.database:Base.metadata",
         imports=(
             "src.counter.extension.sql",
@@ -181,7 +175,7 @@ def _stub_schema_gate(monkeypatch):
     monkeypatch.setattr(
         dp.schema_gate,
         "resolve_schema_check_spec",
-        lambda service, **_k: finance_spec if service == "finance_report/app" else None,
+        lambda service, **_k: finance_spec if service == "truealpha/app" else None,
     )
 
 
@@ -230,10 +224,10 @@ def test_staging_deploy_assembles_axes_and_triggers():
     assert cid == "A6V-hbJlgHMwgPDoTDnhH"
     assert env["IMAGE_TAG"] == SHORT_SHA
     assert env["GIT_COMMIT_SHA"] == FULL_SHA
-    assert env["NEXT_PUBLIC_APP_URL"] == "https://report-staging.zitian.party"
+    assert env["NEXT_PUBLIC_APP_URL"] == "https://truealpha-staging.zitian.party"
     assert env["ENV_SUFFIX"] == "-staging"
     assert env["INFRA_IDENTITY_SCHEMA"] == "v1"
-    assert env["INFRA_SERVICE_ID"] == "finance_report/app"
+    assert env["INFRA_SERVICE_ID"] == "truealpha/app"
     assert env["INFRA_ENVIRONMENT"] == "staging"
     assert env["INFRA_SERVICE_VERSION"] == SHORT_SHA
     assert env["INFRA_IAC_REF"] == "b" * 40
@@ -244,7 +238,7 @@ def test_staging_deploy_assembles_axes_and_triggers():
 def test_a_deploy_stops_before_any_write_when_dokploy_has_no_compose_with_the_names():
     # Staging holds only the compose of another service. Production holds an "app".
     client = FakeDokploy(
-        composes={("finance_report", "staging"): (("postgres", "other-id"),)}
+        composes={("truealpha", "staging"): (("postgres", "other-id"),)}
     )
     with pytest.raises(ValueError, match="Dokploy has 0 composes named"):
         dp.execute_fixed_rollout(
@@ -262,7 +256,7 @@ def test_a_deploy_stops_before_any_write_when_two_composes_share_the_names():
     # The deploy must not select one of two composes.
     client = FakeDokploy(
         composes={
-            ("finance_report", "staging"): (
+            ("truealpha", "staging"): (
                 ("app", "A6V-hbJlgHMwgPDoTDnhH"),
                 ("app", "second-id"),
             )
@@ -280,24 +274,15 @@ def test_a_deploy_stops_before_any_write_when_two_composes_share_the_names():
     assert client.deployed == []
 
 
-def test_fixed_finance_report_backend_health_budget_covers_cold_start():
-    """The fixed stack must tolerate the same migration-heavy boot as preview."""
-    from common.tests.conftest import assert_backend_cold_start_budget
-
-    assert_backend_cold_start_budget(
-        FIXED_FINANCE_REPORT_COMPOSE, "\n  prefect-worker:"
-    )
-
-
 def _plain_app_stack(monkeypatch, compose_path: str) -> None:
-    """Point finance_report/app at a plain (non x-infra2) compose file."""
+    """Point truealpha/app at a plain (non x-infra2) compose file."""
     import dataclasses
 
     import common.core.registry as registry
 
     fake = dict(registry.service_attrs())
-    fake["finance_report/app"] = dataclasses.replace(
-        fake["finance_report/app"], compose_path=compose_path
+    fake["truealpha/app"] = dataclasses.replace(
+        fake["truealpha/app"], compose_path=compose_path
     )
     monkeypatch.setattr(registry, "service_attrs", lambda: fake)
 
@@ -346,13 +331,8 @@ def test_branch_omitted_leaves_a_plain_composes_source_untouched(monkeypatch):
     ("service", "compose_id", "compose_path"),
     [
         (
-            "finance_report/app",
-            "A6V-hbJlgHMwgPDoTDnhH",
-            "finance_report/finance_report/10.app/compose.yaml",
-        ),
-        (
             "truealpha/app",
-            "w4zo_fm9d2PnUY8ULzNO7",
+            "A6V-hbJlgHMwgPDoTDnhH",
             "truealpha/truealpha/10.app/compose.yaml",
         ),
     ],
@@ -399,12 +379,12 @@ def test_the_deployed_compose_is_the_stack_file_at_iac_ref_not_the_checkout(
     approved tag as iac_ref. The raw upload must compile the tag's file, not main's."""
     import common.deploy.config_drift as config_drift
 
-    path = "finance_report/finance_report/10.app/compose.yaml"
+    path = "truealpha/truealpha/10.app/compose.yaml"
     root = Path(__file__).parents[2]
     checkout = (root / path).read_text(encoding="utf-8")
-    marker = "      DEBUG: ${DEBUG:-false}\n"
+    marker = "      TA_EMAIL: ${TA_EMAIL:-}\n"
     assert marker in checkout
-    at_tag = checkout.replace(marker, "      DEBUG: at-the-tag\n", 1)
+    at_tag = checkout.replace(marker, "      TA_EMAIL: at-the-tag\n", 1)
     real = config_drift.contents_at_ref
 
     def contents_at_ref(ref, paths):
@@ -424,8 +404,8 @@ def test_the_deployed_compose_is_the_stack_file_at_iac_ref_not_the_checkout(
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     uploaded = client.source_updates[0][1]["compose_file"]
-    assert "DEBUG: at-the-tag" in uploaded
-    assert "${DEBUG:-false}" not in uploaded
+    assert "TA_EMAIL: at-the-tag" in uploaded
+    assert "${TA_EMAIL:-}" not in uploaded
 
 
 def test_a_plain_stack_file_at_iac_ref_keeps_the_github_branch(monkeypatch):
@@ -433,7 +413,7 @@ def test_a_plain_stack_file_at_iac_ref_keeps_the_github_branch(monkeypatch):
     plain file: the record goes back to the GitHub source at the tag, with no raw text."""
     import common.deploy.config_drift as config_drift
 
-    path = "finance_report/finance_report/10.app/compose.yaml"
+    path = "truealpha/truealpha/10.app/compose.yaml"
     plain = "services:\n  backend:\n    image: x\n"
     real = config_drift.contents_at_ref
     monkeypatch.setattr(
@@ -444,7 +424,7 @@ def test_a_plain_stack_file_at_iac_ref_keeps_the_github_branch(monkeypatch):
         ),
     )
     assert dp.rollout_source_fields(
-        "finance_report/app", branch="v0.0.1", iac_ref="v0.0.1"
+        "truealpha/app", branch="v0.0.1", iac_ref="v0.0.1"
     ) == {
         "source_type": "github",
         "repository": "infra2",
@@ -457,10 +437,10 @@ def test_a_plain_stack_file_at_iac_ref_keeps_the_github_branch(monkeypatch):
 def test_a_release_template_without_a_compiled_sidecar_stops_the_deploy(monkeypatch):
     import common.deploy.config_drift as config_drift
 
-    path = "finance_report/finance_report/10.app/compose.yaml"
+    path = "truealpha/truealpha/10.app/compose.yaml"
     no_vault = (
         "x-infra2: {}\nservices:\n  frontend:\n    image: x\n"
-        "    container_name: finance_report-frontend${ENV_SUFFIX}\n"
+        "    container_name: truealpha-frontend${ENV_SUFFIX}\n"
     )
     real = config_drift.contents_at_ref
 
@@ -473,7 +453,7 @@ def test_a_release_template_without_a_compiled_sidecar_stops_the_deploy(monkeypa
     monkeypatch.setattr(config_drift, "contents_at_ref", contents_at_ref)
     monkeypatch.setenv("VAULT_SECRETS_TEMPLATE", base64.b64encode(b"K=1\n").decode())
     with pytest.raises(dp.ReleaseTemplateMismatch, match="no x-infra2.vault sidecar"):
-        dp.rollout_source_fields("finance_report/app", branch=None, iac_ref="v0.0.2")
+        dp.rollout_source_fields("truealpha/app", branch=None, iac_ref="v0.0.2")
 
 
 def _release_template(service: str) -> str:
@@ -488,7 +468,7 @@ def _release_template(service: str) -> str:
 
 
 def test_an_equal_release_template_deploys_the_compiled_stack(monkeypatch):
-    template = _release_template("finance_report/app")
+    template = _release_template("truealpha/app")
     monkeypatch.setenv(
         "VAULT_SECRETS_TEMPLATE", base64.b64encode(template.encode()).decode()
     )
@@ -513,7 +493,7 @@ def test_an_equal_release_template_deploys_the_compiled_stack(monkeypatch):
     ],
     ids=["template-differs", "not-base64"],
 )
-@pytest.mark.parametrize("service", ["finance_report/app", "truealpha/app"])
+@pytest.mark.parametrize("service", ["truealpha/app"])
 def test_a_release_template_mismatch_stops_before_any_dokploy_write(
     monkeypatch, service, injected
 ):
@@ -534,9 +514,7 @@ def test_a_release_template_mismatch_stops_before_any_dokploy_write(
 
 
 def test_truealpha_staging_deploy_resolves_its_own_compose_and_identity():
-    # #500: a second bespoke app's fixed-compose deploy, generalized from the
-    # finance_report-only path above. Same shape, different service/compose/identity —
-    # proves the generalization didn't just special-case finance_report's literals.
+    # #500: the fixed-compose deploy of a bespoke app, with its own compose and identity.
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
         "staging",
@@ -545,9 +523,9 @@ def test_truealpha_staging_deploy_resolves_its_own_compose_and_identity():
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
 
-    assert plan.compose_id == "w4zo_fm9d2PnUY8ULzNO7"
+    assert plan.compose_id == "A6V-hbJlgHMwgPDoTDnhH"
     cid, env = client.updated[0]
-    assert cid == "w4zo_fm9d2PnUY8ULzNO7"
+    assert cid == "A6V-hbJlgHMwgPDoTDnhH"
     assert env["IMAGE_TAG"] == SHORT_SHA
     assert env["NEXT_PUBLIC_APP_URL"] == "https://truealpha-staging.zitian.party"
     assert env["ENV_SUFFIX"] == "-staging"
@@ -601,14 +579,14 @@ def test_truealpha_prod_deploy_resolves_its_own_compose_and_identity():
         deps=PromoteDeps(client=client, domain="truealpha.club"),
     )
 
-    assert plan.compose_id == "j-gIAk0GfF0bGOitZN-og"
+    assert plan.compose_id == "lNn9gVS1Zyw79Jzw5dlbu"
     cid, env = client.updated[0]
-    assert cid == "j-gIAk0GfF0bGOitZN-og"
+    assert cid == "lNn9gVS1Zyw79Jzw5dlbu"
     assert env["NEXT_PUBLIC_APP_URL"] == "https://truealpha.club"
     assert env["ENV_SUFFIX"] == ""
     assert env["INFRA_SERVICE_ID"] == "truealpha/app"
     assert env["INFRA_ENVIRONMENT"] == "production"
-    assert client.deployed == ["j-gIAk0GfF0bGOitZN-og"]
+    assert client.deployed == ["lNn9gVS1Zyw79Jzw5dlbu"]
 
 
 @pytest.mark.parametrize(
@@ -618,8 +596,8 @@ def test_truealpha_prod_deploy_resolves_its_own_compose_and_identity():
 def test_truealpha_llm_container_receives_the_collector_endpoint_and_issued_identity(
     env_type, deploy_environment, env_suffix
 ):
-    """infra2#906: truealpha's llm-service exports telemetry to the shared SigNoz the way
-    finance_report's backend does. The deploy issues the identity; the compose hands it to
+    """infra2#906: truealpha's llm-service exports telemetry to the shared SigNoz.
+    The deploy issues the identity; the compose hands it to
     the container. Resolving the compose against the env THIS path pushes is the only
     check that proves the container gets it (a deploy-side assertion alone passed while
     truealpha's compose consumed none of it, and the service sent nothing for weeks)."""
@@ -648,7 +626,7 @@ def test_truealpha_llm_container_receives_the_collector_endpoint_and_issued_iden
 
     # The endpoint turns export ON and the service refuses to start on it without the
     # identity above, so it must reach no container that is not handed the identity too
-    # (finance_report's worker crash-looped staging on exactly this, 2026-09-10).
+    # (an App worker crash-looped staging on exactly this, 2026-09-10).
     for service in ("web", "vault-agent"):
         assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in container_env(
             FIXED_TRUEALPHA_COMPOSE, service, pushed
@@ -690,12 +668,17 @@ def test_truealpha_prod_deploy_sets_app_host_to_the_bare_domain():
     assert env["APP_HOST"] == "truealpha.club"
 
 
-def test_finance_report_deploy_has_no_app_host_override():
+def test_canary_deploy_has_no_app_host_override():
     """The default Deployer.compose_env_overrides is a no-op: a service with no
-    override (finance_report/app) must not gain a stray APP_HOST key."""
-    client = FakeDokploy()
+    override (todo_v4_16/app) must not gain a stray APP_HOST key."""
+    client = FakeDokploy(
+        composes={("todo_v4_16", "staging"): (("app", "todo-compose-id"),)}
+    )
     dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(service="todo_v4_16/app", iac_ref="b" * 40),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     _, env = client.updated[0]
     assert "APP_HOST" not in env
@@ -715,7 +698,10 @@ def test_deploy_rejects_invalid_targets_before_any_side_effect(
     client = FakeDokploy()
     with pytest.raises(ValueError, match=expected_match):
         dp.execute_fixed_rollout(
-            env_name, "deadbeef", deps=PromoteDeps(client=client, domain=domain)
+            env_name,
+            "deadbeef",
+            options=PromoteOptions(),
+            deps=PromoteDeps(client=client, domain=domain),
         )
     assert client.updated == []
     assert client.deployed == []
@@ -727,11 +713,11 @@ def test_prod_deploys_a_staging_validated_digest():
         "prod",
         "deadbeef",
         options=PromoteOptions(staging_validated=True),
-        deps=PromoteDeps(client=client, domain="zitian.party"),
+        deps=PromoteDeps(client=client, domain="truealpha.club"),
     )
     assert plan.compose_id == "lNn9gVS1Zyw79Jzw5dlbu"
     assert plan.data == "prod"
-    assert client.updated[0][1]["NEXT_PUBLIC_APP_URL"] == "https://report.zitian.party"
+    assert client.updated[0][1]["NEXT_PUBLIC_APP_URL"] == "https://truealpha.club"
     assert client.deployed == ["lNn9gVS1Zyw79Jzw5dlbu"]
 
 
@@ -750,7 +736,10 @@ def test_prod_break_glass_overrides_the_staging_gate():
 def test_sha_is_lowercased_via_the_resolver():
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
-        "staging", "DEADBEEF", deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        "DEADBEEF",
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     assert plan.sha == "deadbeef"
 
@@ -758,7 +747,10 @@ def test_sha_is_lowercased_via_the_resolver():
 def test_data_lane_is_derived_from_env_config_not_caller_supplied():
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
-        "staging", "deadbeef", deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        "deadbeef",
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     assert plan.data == "staging"
 
@@ -932,7 +924,10 @@ def test_deploy_without_wait_does_not_poll_deployments():
     calls = []
     client = FakeDokploy(deployments=lambda self: calls.append(1) or [])
     dp.execute_fixed_rollout(
-        "staging", "deadbeef", deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        "deadbeef",
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     assert calls == []
 
@@ -1031,6 +1026,7 @@ def test_deploy_replaces_compose_env_and_removes_model_overrides():
     plan = dp.execute_fixed_rollout(
         "staging",
         "deadbeef",
+        options=PromoteOptions(),
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     assert client.replace_flags == [True]
@@ -1045,9 +1041,9 @@ def test_deploy_replaces_compose_env_and_removes_model_overrides():
 
 
 def test_assert_approle_creds_present_passes_when_all_three_present():
-    # finance_report/app's real compose.yaml declares VAULT_ROLE_ID/SECRET_ID; the
+    # truealpha/app's real compose.yaml declares VAULT_ROLE_ID/SECRET_ID; the
     # FakeDokploy default baseline env already carries all three creds.
-    dp.assert_approle_creds_present("finance_report/app", FakeDokploy(), "cmp")
+    dp.assert_approle_creds_present("truealpha/app", FakeDokploy(), "cmp")
 
 
 def test_assert_approle_creds_present_raises_when_all_missing():
@@ -1059,7 +1055,7 @@ def test_assert_approle_creds_present_raises_when_all_missing():
 def test_assert_approle_creds_present_raises_when_only_addr_missing():
     client = FakeDokploy(env_str="VAULT_ROLE_ID=r\nVAULT_SECRET_ID=s")
     with pytest.raises(ValueError, match="VAULT_ADDR is missing"):
-        dp.assert_approle_creds_present("finance_report/app", client, "cmp")
+        dp.assert_approle_creds_present("truealpha/app", client, "cmp")
 
 
 def test_assert_approle_creds_present_skips_a_non_approle_service(
@@ -1087,7 +1083,10 @@ def test_deploy_raises_before_any_mutation_when_approle_creds_missing():
     client = FakeDokploy(env_str="")
     with pytest.raises(ValueError, match="VAULT_ROLE_ID"):
         dp.execute_fixed_rollout(
-            "staging", "deadbeef", deps=PromoteDeps(client=client, domain="z.p")
+            "staging",
+            "deadbeef",
+            options=PromoteOptions(),
+            deps=PromoteDeps(client=client, domain="z.p"),
         )
     assert client.updated == []
     assert client.deployed == []
@@ -1098,7 +1097,7 @@ def test_deploy_raises_before_any_mutation_when_approle_creds_missing():
 
 
 def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatch):
-    """finance_report/app declares schema_check in its own runtime-hooks.manifest.json
+    """truealpha/app declares schema_check in its own runtime-hooks.manifest.json
     (stubbed above) — a blocking gate must stop deploy() before it touches Dokploy at all."""
     calls = []
 
@@ -1117,8 +1116,8 @@ def test_deploy_calls_schema_gate_before_any_mutation_when_registered(monkeypatc
         )
     assert len(calls) == 1
     service, kwargs = calls[0]
-    assert service == "finance_report/app"
-    assert kwargs["compose_path"] == "finance_report/finance_report/10.app/compose.yaml"
+    assert service == "truealpha/app"
+    assert kwargs["compose_path"] == "truealpha/truealpha/10.app/compose.yaml"
     assert kwargs["env_suffix"] == "-staging"
     assert kwargs["image_ref"] == SHORT_SHA
     # The pull of the new image has the rollout timeout, not the check timeout.
@@ -1136,6 +1135,9 @@ def test_deploy_skips_schema_gate_for_an_unregistered_service(monkeypatch):
         dp.schema_gate,
         "run_schema_gate",
         lambda *a, **k: calls.append((a, k)) or "A",
+    )
+    monkeypatch.setattr(
+        dp.schema_gate, "resolve_schema_check_spec", lambda *_a, **_k: None
     )
     client = FakeDokploy()
     dp.execute_fixed_rollout(
@@ -1171,7 +1173,7 @@ def test_deploy_gives_the_schema_gate_the_secret_store_of_its_environment(monkey
     )
     assert stores == []
     assert seen["store_url"]() == "url"
-    assert stores == [("finance_report/app", "staging", "-staging")]
+    assert stores == [("truealpha/app", "staging", "-staging")]
 
 
 def test_deploy_carries_the_gates_rollback_class_into_the_returned_plan(monkeypatch):
@@ -1188,9 +1190,12 @@ def test_deploy_carries_the_gates_rollback_class_into_the_returned_plan(monkeypa
     assert plan.rollback_class == "C"
 
 
-def test_deploy_plan_rollback_class_is_none_for_an_unregistered_service():
+def test_deploy_plan_rollback_class_is_none_for_an_unregistered_service(monkeypatch):
     """truealpha/app is never gated -- its DeployPlan must say so explicitly (None),
     not silently omit or fabricate a class."""
+    monkeypatch.setattr(
+        dp.schema_gate, "resolve_schema_check_spec", lambda *_a, **_k: None
+    )
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
         "staging",
@@ -1246,7 +1251,7 @@ def test_deploy_calls_ensure_generated_secrets_with_the_unmapped_staging_env(
         options=PromoteOptions(iac_ref="b" * 40),
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
-    assert calls == [("finance_report/app", "staging")]
+    assert calls == [("truealpha/app", "staging")]
 
 
 class _FakeGeneratedSecretsDeployer:
@@ -1356,7 +1361,10 @@ def test_deploy_proceeds_when_secret_provisioning_has_no_vault_access(monkeypatc
     )
     client = FakeDokploy()
     plan = dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     assert plan.sha == FULL_SHA
     assert client.deployed  # the deploy still happened
@@ -1459,24 +1467,41 @@ def test_verify_effective_config_hash_rejects_unexpected_stale_keys():
         )
 
 
-def test_staging_deploy_injects_openpanel_client_id():
+def test_staging_deploy_injects_openpanel_client_id(monkeypatch):
     """#372: the per-env OpenPanel client id reaches the compose env on the live
     deploy_v2/deploy_primitive path (it previously only lived in the unused
     pre_compose, so analytics never started)."""
-    from common.observability.openpanel import OPENPANEL_CLIENTS
+    from common.observability import openpanel
+
+    # no App has a client today: give truealpha one to prove the injection
+    monkeypatch.setitem(
+        openpanel.APP_OPENPANEL_CLIENTS,
+        "truealpha",
+        {"staging": "ta-staging-client", "production": "ta-production-client"},
+    )
 
     client = FakeDokploy()
     dp.execute_fixed_rollout(
-        "staging", FULL_SHA, deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        FULL_SHA,
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     _, env = client.updated[0]
-    assert env["OPENPANEL_CLIENT_ID"] == OPENPANEL_CLIENTS["staging"]
+    assert env["OPENPANEL_CLIENT_ID"] == "ta-staging-client"
     assert env["OPENPANEL_ENVIRONMENT"] == "staging"
 
 
-def test_prod_deploy_injects_openpanel_client_id_normalizing_prod_alias():
+def test_prod_deploy_injects_openpanel_client_id_normalizing_prod_alias(monkeypatch):
     """`prod` (deploy_v2 naming) maps to the `production` OpenPanel project."""
-    from common.observability.openpanel import OPENPANEL_CLIENTS
+    from common.observability import openpanel
+
+    # no App has a client today: give truealpha one to prove the injection
+    monkeypatch.setitem(
+        openpanel.APP_OPENPANEL_CLIENTS,
+        "truealpha",
+        {"staging": "ta-staging-client", "production": "ta-production-client"},
+    )
 
     client = FakeDokploy()
     dp.execute_fixed_rollout(
@@ -1486,12 +1511,12 @@ def test_prod_deploy_injects_openpanel_client_id_normalizing_prod_alias():
         deps=PromoteDeps(client=client, domain="zitian.party"),
     )
     _, env = client.updated[0]
-    assert env["OPENPANEL_CLIENT_ID"] == OPENPANEL_CLIENTS["production"]
+    assert env["OPENPANEL_CLIENT_ID"] == "ta-production-client"
     assert env["OPENPANEL_ENVIRONMENT"] == "production"
 
 
 def test_truealpha_deploy_isolates_openpanel_client_and_uses_platform_domain():
-    """truealpha/app must never inherit finance_report's OpenPanel client ID and must
+    """truealpha/app must never inherit the platform probe's OpenPanel client ID and must
     point OPENPANEL_API_URL / OPENPANEL_SCRIPT_URL at the platform domain rather than
     truealpha.club."""
     client = FakeDokploy()
@@ -1555,7 +1580,7 @@ def _rollout_done(self):
 
 
 def test_deploy_with_wait_fails_when_the_frontend_is_left_created(monkeypatch):
-    """finance_report v0.1.50: backend migration failed, `depends_on: service_healthy`
+    """truealpha v0.1.50: backend migration failed, `depends_on: service_healthy`
     left the frontend `Created` (absent from Dokploy's running list), site 404'd for 13
     minutes with a done record. The deploy now fails and the platform snapshot fires."""
     emitted: list[str] = []
@@ -1566,10 +1591,10 @@ def test_deploy_with_wait_fails_when_the_frontend_is_left_created(monkeypatch):
     )
     broken = [
         dict(row, status="Up 3 minutes (unhealthy)")
-        if row["name"] == "finance_report-backend-staging"
+        if row["name"] == "truealpha-llm-staging"
         else row
         for row in healthy_host()
-        if row["name"] != "finance_report-frontend-staging"
+        if row["name"] != "truealpha-web-staging"
     ]
     client = FakeDokploy(deployments=_rollout_done)
     client._containers = broken
@@ -1581,9 +1606,9 @@ def test_deploy_with_wait_fails_when_the_frontend_is_left_created(monkeypatch):
             deps=PromoteDeps(client=client, domain="zitian.party"),
         )
     message = str(excinfo.value)
-    assert "not in service after deploy of finance_report/app-staging" in message
-    assert "no container for frontend" in message
-    assert "backend is unhealthy" in message
+    assert "not in service after deploy of truealpha/app-staging" in message
+    assert "no container for web" in message
+    assert "llm is unhealthy" in message
     assert emitted == ["A6V-hbJlgHMwgPDoTDnhH"]
 
 
@@ -1603,7 +1628,7 @@ def test_deploy_with_wait_waits_for_a_health_check_still_starting(monkeypatch):
         starting = len(reads) < 3
         return [
             dict(row, status="Up 1 second (health: starting)")
-            if starting and row["name"] == "finance_report-backend-staging"
+            if starting and row["name"] == "truealpha-llm-staging"
             else row
             for row in healthy_host()
         ]
@@ -1623,7 +1648,10 @@ def test_deploy_without_wait_never_consults_the_containers():
     client = FakeDokploy()
     client._containers = lambda self: (_ for _ in ()).throw(AssertionError("consulted"))
     dp.execute_fixed_rollout(
-        "staging", "deadbeef", deps=PromoteDeps(client=client, domain="zitian.party")
+        "staging",
+        "deadbeef",
+        options=PromoteOptions(),
+        deps=PromoteDeps(client=client, domain="zitian.party"),
     )
 
 
@@ -1636,7 +1664,7 @@ def test_verify_in_service_gives_up_at_the_deadline():
     with pytest.raises(RuntimeError, match="health still starting"):
         dp.verify_in_service(
             client,
-            "finance_report/app",
+            "truealpha/app",
             "",
             timeout=10,
             _sleep=lambda _s: None,
@@ -1734,7 +1762,7 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         ),
     )
     assert plan_unhealthy.skipped is False
-    assert unhealthy_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+    assert unhealthy_client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
 
     # 2. Public /api/health serves stale version -> must deploy instead of skipping.
     stale_http_client = FakeDokploy(env_str=remote_env)
@@ -1749,7 +1777,7 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         ),
     )
     assert plan_stale.skipped is False
-    assert stale_http_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+    assert stale_http_client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
 
     # 3. force_promote=True -> must deploy even when unchanged and healthy.
     forced_client = FakeDokploy(env_str=remote_env)
@@ -1769,7 +1797,7 @@ def test_deploy_falls_through_when_matching_stack_is_unhealthy_or_force_promoted
         ),
     )
     assert plan_forced.skipped is False
-    assert forced_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+    assert forced_client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
 
 
 def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
@@ -1823,7 +1851,7 @@ def test_skip_does_not_trust_failed_newest_deployment_record(monkeypatch):
         ),
     )
     assert plan_failed.skipped is False
-    assert failed_client.deployed == ["w4zo_fm9d2PnUY8ULzNO7"]
+    assert failed_client.deployed == ["A6V-hbJlgHMwgPDoTDnhH"]
 
     # Newest deployment record is done -> skips cleanly.
     ok_client = FakeDokploy(
@@ -2026,7 +2054,7 @@ def test_deploy_with_wait_fails_closed_and_emits_snapshot_when_public_health_ser
             ),
         )
     assert "v0.0.42" in str(excinfo.value)
-    assert emitted == ["w4zo_fm9d2PnUY8ULzNO7"]
+    assert emitted == ["A6V-hbJlgHMwgPDoTDnhH"]
 
 
 def test_deploy_with_wait_skips_public_health_when_verify_smoke_false():
@@ -2116,7 +2144,7 @@ def test_automatic_rollback_restores_previous_version_and_notifies(monkeypatch):
     assert len(client.deployed) == 2
     assert len(notifications) == 1
     event = notifications[0]
-    assert event["service"] == "finance_report/app"
+    assert event["service"] == "truealpha/app"
     assert event["environment"] == "staging"
     assert event["from_version"] == "v0.1.41"
     assert event["to_version"] == "v0.1.40"
@@ -2255,7 +2283,7 @@ def test_rollback_circuit_breaker_trips_on_third_consecutive_rollback(monkeypatc
 def test_verify_public_health_accepts_healthy_status_from_fastapi_init_service():
     """#569/#2464: verify_public_health enforces status=='healthy' and rejects 'ok'/'unhealthy'."""
     dp.verify_public_health(
-        "https://report-staging.zitian.party/api/health",
+        "https://truealpha-staging.truealpha.club/api/health",
         expected_version="v0.2.11",
         timeout=1,
         interval=1,
@@ -2268,7 +2296,7 @@ def test_verify_public_health_accepts_healthy_status_from_fastapi_init_service()
     for bad_status in ("ok", "unhealthy"):
         with pytest.raises(RuntimeError, match="did not become healthy"):
             dp.verify_public_health(
-                "https://report-staging.zitian.party/api/health",
+                "https://truealpha-staging.truealpha.club/api/health",
                 expected_version="v0.2.11",
                 timeout=1,
                 interval=1,

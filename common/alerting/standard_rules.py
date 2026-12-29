@@ -133,7 +133,6 @@ def _telemetry_absent(
 
 
 _APP_ALERT_NAMES: dict[str, str] = {
-    "finance_report/app": "FinanceReportBackendErrorLogs",
     "truealpha/app": "TrueAlphaAppErrorLogs",
     "truealpha/data_engine": "TrueAlphaDataEngineErrorLogs",
 }

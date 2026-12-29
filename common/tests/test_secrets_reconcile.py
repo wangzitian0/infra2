@@ -112,7 +112,7 @@ def test_previews_are_skipped_and_bootstrap_is_production_only(
 ) -> None:
     runner = next(s for s in SERVICES if s.id == "bootstrap/iac_runner")
     assert runner.environments == ("production",)
-    preview = lookup("finance_report", "app", preview=True)
+    preview = lookup("truealpha", "app", preview=True)
     monkeypatch.setattr(secrets_reconcile, "resolver_for", _resolver_for_root(tmp_path))
     rows = secrets_reconcile.reconcile_stores(
         services=(preview,), store=MemoryBackend(), human=MemoryBackend()
@@ -546,7 +546,7 @@ def test_over_privileged_pages_and_reads_as_its_own_finding() -> None:
         "ok": False,
         "stores": [
             {
-                "service": "finance_report/app",
+                "service": "truealpha/app",
                 "env": "staging",
                 "missing": [],
                 "empty": [],
@@ -559,7 +559,7 @@ def test_over_privileged_pages_and_reads_as_its_own_finding() -> None:
         "capacity": {"ok": True, "items": []},
     }
     summary = secrets_reconcile_check.page_worthy_summary(report)
-    assert "finance_report/app staging: over_privileged=['S3_SECRET_KEY']" in summary
+    assert "truealpha/app staging: over_privileged=['S3_SECRET_KEY']" in summary
 
 
 def test_reconcile_stores_intersects_environments_with_service_environments(
@@ -583,7 +583,7 @@ def test_reconcile_stores_intersects_environments_with_service_environments(
     )
     both = Service(
         str(tmp_path),
-        "finance_report",
+        "truealpha",
         "app",
         (str(tmp_path / "m.json"),),
         environments=("production", "staging"),
@@ -599,7 +599,7 @@ def test_reconcile_stores_intersects_environments_with_service_environments(
 
     assert [(r["service"], r["env"]) for r in rows] == [
         ("platform/alerting", "staging"),
-        ("finance_report/app", "staging"),
+        ("truealpha/app", "staging"),
     ]
 
 

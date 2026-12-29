@@ -54,4 +54,3 @@ secret/data/truealpha/<env>/data_engine
 ## References
 
 - **Source Code**: [github.com/wangzitian0/truealpha](https://github.com/wangzitian0/truealpha)
-- **Finance Report README** (sibling app layer, same pattern): [finance_report/README.md](../finance_report/README.md)

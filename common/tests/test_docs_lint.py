@@ -204,7 +204,7 @@ _DOC_PATH_RE = re.compile(r"docs/(?:ssot|project)/[\w./-]+\.(?:md|ya?ml)")
 _AC_RE = re.compile(r"Infra-0\d+\.\d+")
 _PROOF_PATH_RE = re.compile(r"`([\w./-]+\.(?:py|ya?ml|js|json|sh|hcl|md|ctmpl))`")
 _INFRA2_PREFIX_RE = re.compile(
-    r"^(?:common|tools|platform|bootstrap|docs|cloudflare|finance_report|scripts|\.github)/"
+    r"^(?:common|tools|platform|bootstrap|docs|cloudflare|truealpha|scripts|\.github)/"
 )
 _SDK_DOTTED_RE = re.compile(r"\binfra2[_-]sdk(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _DOTTED_REPO_REF_RE = re.compile(r"`((?:common|tools)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)`")

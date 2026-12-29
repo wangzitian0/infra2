@@ -115,7 +115,6 @@ services:
       - harness/apps.yaml
       - platform/11.signoz/deploy.py
       - "{app}/{app}/*/deploy.py"
-      - finance_report/finance_report/observability/dashboard.json
       - truealpha/truealpha/observability/dashboard.json
 
   "{canary}/app":

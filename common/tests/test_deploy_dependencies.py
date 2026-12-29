@@ -24,8 +24,8 @@ def test_service_key_from_path_layouts():
         == "platform/openpanel"
     )
     assert (
-        service_key_from_path("finance_report/finance_report/10.app/compose.yaml")
-        == "finance_report/app"
+        service_key_from_path("truealpha/truealpha/10.app/compose.yaml")
+        == "truealpha/app"
     )
     # the missing truealpha branch made v1.1.23's reconcile drop
     # truealpha/truealpha/10.app/* changes on the floor (no auto-promotion)
@@ -64,14 +64,12 @@ def test_own_dir_change_selects_only_that_service():
 
 def test_markdown_docs_never_fan_out_to_services():
     assert service_key_from_path("platform/12.alerting/README.md") is None
-    assert (
-        service_key_from_path("finance_report/finance_report/10.app/NOTES.MD") is None
-    )
+    assert service_key_from_path("truealpha/truealpha/10.app/NOTES.MD") is None
     assert (
         match_changed_services(
             [
                 "platform/12.alerting/README.md",
-                "finance_report/finance_report/10.app/README.md",
+                "truealpha/truealpha/10.app/README.md",
                 "docs/ssot/README.md",
             ],
             manifest={},
@@ -91,11 +89,11 @@ def test_multiple_own_dir_changes():
         [
             "platform/24.openpanel/compose.yaml",
             "platform/23.prefect/deploy.py",
-            "finance_report/finance_report/10.app/compose.yaml",
+            "truealpha/truealpha/10.app/compose.yaml",
         ],
         manifest={},
     )
-    assert affected == {"platform/openpanel", "platform/prefect", "finance_report/app"}
+    assert affected == {"platform/openpanel", "platform/prefect", "truealpha/app"}
 
 
 def test_declared_dependency_fans_out_to_declarer_only():
@@ -433,7 +431,7 @@ def test_the_audit_scans_every_service_root():
         compose.relative_to(deploy_guard_audit.ROOT).parts[0]
         for compose in deploy_guard_audit.find_service_composes()
     }
-    assert {"platform", "bootstrap", "finance_report", "truealpha"} <= roots
+    assert {"platform", "bootstrap", "truealpha"} <= roots
     assert set(canonical_service_roots()) == roots
     assert deploy_guard_audit._SERVICE_ROOTS == canonical_service_roots()
     assert deploy_guard_audit._REQUIRED_SERVICE_ROOTS == canonical_service_roots()

@@ -27,7 +27,7 @@ WORKER = ROOT / "cloudflare/infra-watchdog/worker.js"
 WRANGLER = ROOT / "cloudflare/infra-watchdog/wrangler.toml"
 HARNESS = Path(__file__).resolve().parent / "fixtures/watchdog_contract_harness.mjs"
 NODE = shutil.which("node")
-ROUTE = "finance-report-web-public-route"
+ROUTE = "truealpha-web-public-route"
 NOW = 1_790_208_000.0
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")

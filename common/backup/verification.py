@@ -357,8 +357,6 @@ def _service_id_from_deploy_path(relative_path: Path) -> str:
         return f"platform/{parts[1].split('.', 1)[1]}"
     if parts[0] == "bootstrap" and len(parts) >= 2:
         return f"bootstrap/{parts[1].split('.', 1)[1].replace('-', '_')}"
-    if parts[0] == "finance_report" and len(parts) >= 3:
-        return f"finance_report/{parts[2].split('.', 1)[1]}"
     if parts[0] == "truealpha" and len(parts) >= 3:
         return f"truealpha/{parts[2].split('.', 1)[1]}"
     if parts[0] == "finance" and len(parts) >= 2:

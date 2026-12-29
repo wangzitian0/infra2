@@ -1,10 +1,10 @@
-"""Both redis services run `--requirepass`, so every liveness probe must authenticate.
+"""The redis service runs `--requirepass`, so every liveness probe must authenticate.
 
 `redis-cli ping` against a password-protected server answers "NOAUTH Authentication
 required." and exits 0. Docker's healthcheck and common.common.check_service both read
 exit 0 as healthy, so an unauthenticated probe can never fail on the data plane —
 platform/02.redis carried exactly that probe (compose healthcheck and `status` task)
-while finance_report/02.redis's compose authenticated (#713, batch D item 15).
+(#713, batch D item 15).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-REDIS_SERVICE_DIRS = ("platform/02.redis", "finance_report/finance_report/02.redis")
+REDIS_SERVICE_DIRS = ("platform/02.redis",)
 
 
 def _redis_service(service_dir: str) -> dict:
@@ -45,26 +45,8 @@ def _platform_status(service_dir: str, monkeypatch, seen: list) -> None:
     module.status.body(None)
 
 
-def _preset_status(service_dir: str, monkeypatch, seen: list) -> None:
-    """An App Redis stack gets `shared.status` from RedisStackDeployer (#1825)."""
-    import common.common
-
-    # deploy.py binds common.common.check_service at import: patch it first.
-    monkeypatch.setattr(
-        common.common,
-        "check_service",
-        lambda c, service, cmd: seen.append((service, cmd)),
-    )
-    module = _load(
-        "redis_deploy_" + service_dir.replace("/", "_").replace(".", "_"),
-        ROOT / service_dir / "deploy.py",
-    )
-    module.shared.tasks["status"].body(None)
-
-
 _STATUS_LOADERS = {
     "platform/02.redis": _platform_status,
-    "finance_report/finance_report/02.redis": _preset_status,
 }
 
 

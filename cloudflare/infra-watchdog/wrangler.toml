@@ -44,7 +44,6 @@ ALERT_EMAIL_FROM = "watchdog@mail.zitian.party"
 WATCHDOG_TARGETS_JSON = """
 [
   {"environment":"production","name":"dokploy-public-route","service_id":"bootstrap/dokploy","url":"https://cloud.zitian.party","statuses":[200,302],"severity":"critical"},
-  {"environment":"production","name":"finance-report-web-public-route","service_id":"finance_report/app","url":"https://report.zitian.party/","statuses":[200,302,307,308],"severity":"critical"},
   {"environment":"production","name":"truealpha-web-public-route","service_id":"truealpha/app","url":"https://truealpha.club/","statuses":[200,302,307,308],"severity":"critical"}
 ]
 """

@@ -81,15 +81,7 @@ PREVIEW_WALK_SECRET_NAMES: tuple[str, ...] = (
     "TA_MEMBER_EMAIL",
     "TA_PASSWORD",
 )
-#: Production's account. A Staging run gets the same env names from the STAGING_SMOKE_* secrets.
-PROD_ONLY_HOOK_SECRET_NAMES: tuple[str, ...] = (
-    "PROD_SMOKE_EMAIL",
-    "PROD_SMOKE_PASSWORD",
-)
-HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = (
-    *PREVIEW_WALK_SECRET_NAMES,
-    *PROD_ONLY_HOOK_SECRET_NAMES,
-)
+HOOK_RUNNER_SECRET_NAMES: tuple[str, ...] = PREVIEW_WALK_SECRET_NAMES
 
 
 def _hook_context_env(
@@ -158,9 +150,6 @@ IGNORED_ATTRIBUTES: tuple[str, ...] = (
 )
 
 _DEFAULT_APP_UPSTREAM_MANIFESTS: dict[str, tuple[tuple[str, str], ...]] = {
-    "finance_report": (
-        ("finance_report/app", "common/runtime/required-env.generated.json"),
-    ),
     "truealpha": (
         ("truealpha/app", "apps/app-web/required-env.manifest.json"),
         ("truealpha/app", "apps/llm-service/required-env.generated.json"),
@@ -1018,7 +1007,6 @@ __all__ = [
     "HookRunResult",
     "IGNORED_ATTRIBUTES",
     "PREVIEW_WALK_SECRET_NAMES",
-    "PROD_ONLY_HOOK_SECRET_NAMES",
     "PRODUCTION_DEPLOY_BUDGET_SECONDS",
     "PRODUCTION_REQUEST_MAX_AGE_SECONDS",
     "RuntimeHooksManifest",

@@ -322,13 +322,9 @@ jobs:
       INTERNAL_DOMAIN: ${{ vars.INTERNAL_DOMAIN || 'zitian.party' }}
       SIGNOZ_API_KEY: ${{ secrets.SIGNOZ_API_KEY }}
       # HOOK_RUNNER_SECRET_NAMES in common/deploy/app_contract.py names these secrets (#1534).
-      # Gated `operation` supplies both preview walk secrets and prod-only readonly smoke secrets.
-      # A single Staging gate (`run_hook_slot`) runs here too: it gets the Staging account.
       TA_EMAIL: ${{ secrets.TA_EMAIL }}
       TA_MEMBER_EMAIL: ${{ secrets.TA_MEMBER_EMAIL }}
       TA_PASSWORD: ${{ secrets.TA_PASSWORD }}
-      PROD_SMOKE_EMAIL: ${{ inputs.promote_prod && secrets.PROD_SMOKE_EMAIL || !inputs.promote_prod && secrets.STAGING_SMOKE_EMAIL || '' }}
-      PROD_SMOKE_PASSWORD: ${{ inputs.promote_prod && secrets.PROD_SMOKE_PASSWORD || !inputs.promote_prod && secrets.STAGING_SMOKE_PASSWORD || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -555,7 +551,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              */*/observability/*|*/*/10.app/deploy.py|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py)
+              */*/observability/*|*/*/10.app/deploy.py|platform/12.alerting/dashboard.json|platform/12.alerting/observability/*|harness/apps.yaml|common/alerting/*|common/observability_dashboards.py|common/observability/apply_tasks.py|common/signoz_alert_rule_probe.py|tools/signoz_alert_rule_probe.py|tools/observability_tasks.py)
                 obs_changed="true"
                 break
                 ;;
@@ -639,10 +635,6 @@ jobs:
       TA_EMAIL: ${{ !inputs.promote_prod && secrets.TA_EMAIL || '' }}
       TA_MEMBER_EMAIL: ${{ !inputs.promote_prod && secrets.TA_MEMBER_EMAIL || '' }}
       TA_PASSWORD: ${{ !inputs.promote_prod && secrets.TA_PASSWORD || '' }}
-      # The account that finance_report's read-only walk signs in with: on Staging the Staging
-      # account, under the name the App reads.
-      PROD_SMOKE_EMAIL: ${{ !inputs.promote_prod && secrets.STAGING_SMOKE_EMAIL || '' }}
-      PROD_SMOKE_PASSWORD: ${{ !inputs.promote_prod && secrets.STAGING_SMOKE_PASSWORD || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -692,9 +684,9 @@ jobs:
                   if unit.get("outcome") == "skipped":
                       continue
                   svc = str(unit.get("name") or "")
-                  if svc.startswith(("finance_report/", "truealpha/")) or hook_prover(
-                      svc
-                  ).startswith(("finance_report/", "truealpha/")):
+                  if svc.startswith("truealpha/") or hook_prover(svc).startswith(
+                      "truealpha/"
+                  ):
                       needs = True
                       break
               if needs:

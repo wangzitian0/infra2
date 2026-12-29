@@ -385,7 +385,7 @@ def test_missing_ssh_config_is_red_for_every_signal() -> None:
         ("Traceback (most recent call last):\nAttributeError: x\n", 1, "did not pass"),
         ("[!] restore rehearsal FAILED for: truealpha/postgres\n", 1, "did not pass"),
         (
-            run_restore_rehearsal.PASS_SUMMARY_PREFIX + "finance_report/postgres\n",
+            run_restore_rehearsal.PASS_SUMMARY_PREFIX + "platform/postgres\n",
             1,
             "did not pass",
         ),
@@ -687,7 +687,7 @@ def test_restore_rehearsal_status_json_handles_pass_fail_and_stale() -> None:
             "schema_version": 1,
             "checked_at_epoch": NOW_TS - 60,
             "environment": "production",
-            "passed_services": ["finance_report/postgres"],
+            "passed_services": ["platform/postgres"],
             "failed_services": ["truealpha/postgres"],
             "ok": False,
         }
@@ -807,7 +807,7 @@ def test_run_backup_checks_prefers_status_json_over_legacy_log() -> None:
                     "schema_version": 1,
                     "environment": "production",
                     "checked_at_epoch": NOW_TS - 60,
-                    "passed_services": ["finance_report/postgres"],
+                    "passed_services": ["platform/postgres"],
                     "failed_services": [],
                     "ok": True,
                 }

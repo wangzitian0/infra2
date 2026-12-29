@@ -22,50 +22,78 @@ def load_repo_module(rel_path: str | Path, module_name: str):
 
 
 @pytest.fixture
-def finance_report_attached(monkeypatch):
-    """Register finance_report again, for tests that use it as their example App.
+def second_app(monkeypatch):
+    """Register a second App repository, ``alpha_lab``, next to truealpha.
 
-    infra2 detached finance_report: it has no row in ``harness/repos.yaml``. These tests
-    prove the release machinery, not the registry of today, and their data names
-    finance_report. Request the fixture explicitly. A test of the real registry must
-    not use it. A test that reads a release tag supplies its own ``repos.yaml``.
+    For tests of the release machinery that need two App repositories: one App's red run,
+    pin or Preview must not change the other's. It has registry entries, a service spec,
+    a row for the deploy target and a Preview config, and no stack directory.
     """
+    import dataclasses
+
     from common.core import constants
     from common.deploy import (
-        app_manifest_sync,
-        app_manifest_verify,
+        contract,
+        env_config,
+        instance_names,
+        preview_leak_check,
         reconcile_iac_inputs,
         v2,
     )
-    from common.observability import portal_apps
 
-    repo = "wangzitian0/finance_report"
-    service = "finance_report/app"
+    repo = "wangzitian0/alpha_lab"
+    service = "alpha_lab/app"
     entries = (
         (constants.APP_SOURCES, service, repo),
-        (constants.APP_REPO_ID_TO_SERVICE, "finance-report", service),
+        (constants.APP_REPO_ID_TO_SERVICE, "alpha-lab", service),
         (constants.APP_SDK_LOCKS, service, "apps/backend/uv.lock"),
-        (constants.PROJECT_REPOS, "finance_report", repo),
+        (constants.PROJECT_REPOS, "alpha_lab", repo),
     )
     saved = [(mapping, dict(mapping)) for mapping, _, _ in entries]
     for mapping, key, value in entries:
         rows = {key: value, **mapping}
         mapping.clear()
         mapping.update(rows)
-    for module in (
-        constants,
-        app_manifest_sync,
-        app_manifest_verify,
-        portal_apps,
-        reconcile_iac_inputs,
-    ):
-        monkeypatch.setattr(module, "DETACHED_APPS", frozenset())
-    # These two copy a registry mapping when they are imported.
+    images = ("alpha_lab-backend", "alpha_lab-frontend")
+    monkeypatch.setitem(
+        contract.SERVICES,
+        service,
+        dataclasses.replace(
+            contract.SERVICES["truealpha/app"],
+            key=service,
+            base_subdomain="alpha",
+            image_repositories=tuple(f"ghcr.io/wangzitian0/{i}" for i in images),
+            identity_service_name="alpha_lab-app",
+            worker_identity_service_name="",
+            companions=(),
+        ),
+    )
+    row = instance_names.AppRow(
+        id="alpha_lab",
+        repository="alpha-lab",
+        path=".",
+        stores={"postgres": "own", "redis": "own"},
+        images=images,
+        host_label="alpha",
+    )
+    load_app_rows = env_config.load_app_rows
+    monkeypatch.setattr(env_config, "load_app_rows", lambda: (*load_app_rows(), row))
+    monkeypatch.setitem(
+        env_config._PREVIEW_SERVICE_CONFIGS,
+        service,
+        dataclasses.replace(
+            env_config._PREVIEW_SERVICE_CONFIGS["truealpha/app"],
+            project="alpha_lab",
+            slug_prefix="alpha-lab-preview",
+        ),
+    )
+    # These three copy a registry mapping when they are imported.
+    monkeypatch.setitem(preview_leak_check.PROJECT_REPOS, "alpha_lab", repo)
     monkeypatch.setitem(v2._SERVICE_REPOS, service, f"https://github.com/{repo}.git")
     monkeypatch.setitem(
-        reconcile_iac_inputs.SERVICE_TO_APP_REPO_ID, service, "finance-report"
+        reconcile_iac_inputs.SERVICE_TO_APP_REPO_ID, service, "alpha-lab"
     )
-    yield
+    yield service
     for mapping, rows in saved:
         mapping.clear()
         mapping.update(rows)
@@ -89,19 +117,6 @@ def evaluate_keyed_ratchet(
         if removed:
             stale[key] = removed
     return regressions, stale
-
-
-def assert_backend_cold_start_budget(compose_path: Path, end_marker: str) -> None:
-    """Assert backend healthcheck start_period covers cold-start migrations."""
-    import re
-
-    source = compose_path.read_text(encoding="utf-8")
-    backend_start = source.index("\n  backend:")
-    backend_end = source.index(end_marker)
-    backend_block = source[backend_start:backend_end]
-    match = re.search(r"start_period:\s*([0-9]+)s", backend_block)
-    assert match is not None
-    assert int(match.group(1)) >= 450
 
 
 # The variables that choose the deployment environment of a process. ``get_env`` has no

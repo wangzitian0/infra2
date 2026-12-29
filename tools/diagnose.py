@@ -2,8 +2,8 @@
 
 Usage: python -m tools.diagnose <service-or-app> --env staging|production --since 30m [--fetch]
 
-`<service-or-app>` is an OTEL `service.name` (e.g. `finance-report-backend`),
-an App alias (`finance_report` / `truealpha`), or a `+`/`,`-separated service list.
+`<service-or-app>` is an OTEL `service.name` (e.g. `truealpha-app`),
+an App alias (`truealpha`), or a `+`/`,`-separated service list.
 The command reads ClickHouse over SSH and git tags. It writes no deployed state.
 """
 

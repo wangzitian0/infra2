@@ -71,7 +71,6 @@ DEFAULT_EPHEMERAL_BRANCH_MAX_AGE_SECONDS = 7200
 VALID_KIND_PREFIXES = tuple(f"{kind}-" for kind in PREVIEW_KINDS)
 # App projects map to their app repo. Platform slots (`pr-<N>`) belong to infra2 PRs.
 PROJECT_REPOS = {**_APP_PROJECT_REPOS, "platform": f"{GITHUB_OWNER}/{GITHUB_REPO}"}
-APP_REPO = PROJECT_REPOS.get("finance_report", "wangzitian0/finance_report")
 
 
 @dataclass(frozen=True)
@@ -81,7 +80,7 @@ class PreviewCompose:
     compose_name: str
     compose_id: str
     alias: str
-    project: str = "finance_report"
+    project: str
 
 
 def collect_preview_composes(projects: list[dict]) -> list[PreviewCompose]:
@@ -245,7 +244,7 @@ def _fetch_repo_field_set(
 def fetch_open_pr_numbers(
     token: str | None,
     *,
-    repo: str = APP_REPO,
+    repo: str,
     opener=urllib.request.urlopen,
 ) -> set[int] | None:
     """Open PR numbers for the app repo, or None if it can't be determined."""
@@ -262,7 +261,7 @@ def fetch_open_pr_numbers(
 def fetch_remote_branches(
     token: str | None,
     *,
-    repo: str = APP_REPO,
+    repo: str,
     opener=urllib.request.urlopen,
 ) -> set[str] | None:
     """Active branch names for the app repo, or None if they can't be determined."""
@@ -462,7 +461,7 @@ def detect(
     open_prs_by_project: dict[str, set[int] | None] = {}
     active_branches_by_project: dict[str, set[str] | None] = {}
     for proj in distinct_projects:
-        repo = PROJECT_REPOS.get(proj, APP_REPO)
+        repo = PROJECT_REPOS.get(proj, "")
         open_prs_by_project[proj] = fetch_open_pr_numbers(
             token, repo=repo, opener=opener
         )

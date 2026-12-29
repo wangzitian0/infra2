@@ -1,6 +1,6 @@
 """Create and clean up a disabled SigNoz alert-rule canary.
 
-The canary proves that the checked-in finance_report PromQL alert payload is
+The canary proves that a checked-in truealpha PromQL alert payload is
 accepted by the live SigNoz API before the real alert catalog is reconciled.
 It uses the same payload builder as ``fr-observability.shared.apply-alerts``.
 
@@ -120,7 +120,7 @@ def _canary_alert_name(env: dict[str, str]) -> str:
 
 def _build_canary_payload(alert_name: str, channel_name: str) -> dict[str, Any]:
     definitions = {d.alert_name: d for d in load_alert_definitions()}
-    source = definitions["FinanceReportHigh5xxRate"].to_signoz_payload([channel_name])
+    source = definitions["TrueAlphaHigh5xxRate"].to_signoz_payload([channel_name])
     payload = json.loads(json.dumps(source))
     payload["alert"] = alert_name
     payload["disabled"] = True
@@ -131,7 +131,7 @@ def _build_canary_payload(alert_name: str, channel_name: str) -> dict[str, Any]:
         "canary": "true",
     }
     payload["annotations"] = {
-        "summary": "Disabled canary for finance_report SigNoz PromQL alert schema.",
+        "summary": "Disabled canary for the SigNoz PromQL alert schema.",
         "description": (
             "This disabled rule is created and deleted by CI to prove the live "
             "SigNoz API accepts the generated PromQL alert payload."

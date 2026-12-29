@@ -107,15 +107,10 @@ def test_error_log_levels_have_one_definition() -> None:
 
 
 def test_resolve_services_expands_app_aliases_and_lists() -> None:
-    # The two Apps with telemetry exceptions (instance_names.EXCEPTIONS).
-    assert diagnose.resolve_services("finance_report") == (
-        "finance-report-backend",
-        "finance-report-worker",
-    )
-    assert diagnose.resolve_services("finance-report") == (
-        "finance-report-backend",
-        "finance-report-worker",
-    )
+    # An App alias is its id or the dash form of its id.
+    assert diagnose.resolve_services("todo_v4_16") == ("todo-v4-16-app",)
+    assert diagnose.resolve_services("todo-v4-16") == ("todo-v4-16-app",)
+    # truealpha has a telemetry exception (instance_names.EXCEPTIONS).
     assert diagnose.resolve_services("truealpha") == (
         "truealpha-app",
         "truealpha-data-engine",
@@ -183,14 +178,14 @@ def test_diagnose_multi_component_app_queries_each_service_and_shared_deploys(
         return _fake_run(query)
 
     out = diagnose.diagnose(
-        "finance_report", "production", 3600, run=recording_run, repo_root=repo
+        "truealpha", "production", 3600, run=recording_run, repo_root=repo
     )
-    assert "== Error logs (finance-report-backend, production, last 3600s)" in out
-    assert "== Error logs (finance-report-worker, production, last 3600s)" in out
+    assert "== Error logs (truealpha-app, production, last 3600s)" in out
+    assert "== Error logs (truealpha-data-engine, production, last 3600s)" in out
     assert out.count("== Deploys in window (tag, time, commit)") == 1
     assert "v4.10.14" in out
-    assert any("finance-report-backend" in sql for sql in queried)
-    assert any("finance-report-worker" in sql for sql in queried)
+    assert any("truealpha-app" in sql for sql in queried)
+    assert any("truealpha-data-engine" in sql for sql in queried)
 
 
 def test_deploys_in_window_fetches_remote_tags_when_requested(

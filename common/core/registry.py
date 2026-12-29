@@ -48,11 +48,7 @@ _EXTERNAL_COMPONENT_IDS = {
     "cloudflare-watchdog": "infra/cloudflare-watchdog",
     "docker": "infra/docker",
     "dokploy": "bootstrap/dokploy",
-    "finance-report-api": "finance_report/app",
-    "finance-report-web": "finance_report/app",
-    # app-layer backing services: `postgres`/`redis` alone is ambiguous across projects
-    "finance-report-postgres": "finance_report/postgres",
-    "finance-report-redis": "finance_report/redis",
+    # app-layer backing services: `postgres` alone is ambiguous across projects
     "truealpha-postgres": "truealpha/postgres",
     # the path every deploy depends on (#658 recommendation 5): the runner fetches,
     # deploy_v2 compares on main, and Dokploy clones — all from github.com.
@@ -79,7 +75,7 @@ class ServiceMeta:
     """Facts a service's deploy.py Deployer declares. None = attribute unset."""
 
     service_id: str  # e.g. "platform/signoz"
-    layer: str  # "platform" | "finance_report"
+    layer: str  # "platform" | an App id, e.g. "truealpha"
     service: str  # the `service` attribute, e.g. "signoz"
     env_shared: bool  # True -> not deployed to non-production envs
     subdomain: str | None  # public subdomain, e.g. "sso"; None = no public route
@@ -420,7 +416,7 @@ def service_id_for_component(component: str, *, signal: str = "") -> str:
 #:     $ docker exec platform-alerting-probes ls /app
 #:     app.py  common  tools
 #:     >>> len(service_attrs())            0
-#:     >>> service_id_for_dokploy("finance_report", "app")     None
+#:     >>> service_id_for_dokploy("truealpha", "app")          None
 #:
 #: so every compose the deploy-queue guard swept resolved to None, it logged one warning
 #: per compose per sweep (32,236 lines in 24 h), and every alert it raised carried
@@ -513,11 +509,10 @@ def resolve_container_host(host: str) -> ServiceMeta | None:
     ``platform-openpanel-api``, ``platform-authentik-server``) resolve to their PARENT service's
     deploy facts, which they share (same compose, same env, same ``env_shared``). The ``-``
     boundary prevents ``platform-redis`` from spuriously matching ``platform-redisX``. Returns
-    None for hosts outside the platform/finance_report registry scan (e.g. bootstrap dokploy /
+    None for hosts outside the platform/App registry scan (e.g. bootstrap dokploy /
     vault) so callers can knowingly skip them rather than mis-resolve.
     """
     base = host.replace("${ENV_SUFFIX}", "")
-    base = base.replace("finance-report-", "finance_report-")
     for suffix in ("-staging", "-preview"):
         base = base.replace(suffix, "")
     bases = probe_container_bases()

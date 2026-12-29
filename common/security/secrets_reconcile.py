@@ -36,7 +36,7 @@ TREND_READING = "cloudflare.kv.write"
 TREND_DAYS = 7  # complete UTC days before today; today so far is appended
 FINDING_KEYS = ("missing", "empty", "unclassified", "stale", "over_privileged", "error")
 # The object store's own service: every environment's root credential lives here, and
-# nowhere else. #677: three application paths held it, so finance_report could read and
+# nowhere else. #677: three application paths held it, so one App could read and
 # delete every bucket on the production instance.
 MINIO_SERVICE = ("platform", "minio")
 

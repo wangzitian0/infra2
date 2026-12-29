@@ -428,7 +428,7 @@ def test_skip_if_prod_active_flag_uses_runner_and_handles_timeout(
 def _seed_repos_yaml(root) -> str:
     content = (
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    # comment kept\n"
         "    release_tag: v0.3.39\n"
@@ -461,12 +461,13 @@ def test_revert_app_pins_refuses_tag_without_production_marker(
     assert "lacks refs/tags/production/v4.10.14" in capsys.readouterr().out
 
 
-@pytest.mark.usefixtures("finance_report_attached")
-def test_revert_app_pins_dry_run_and_write_preserves_comments(tmp_path, capsys) -> None:
+def test_revert_app_pins_dry_run_and_write_preserves_comments(
+    tmp_path, capsys, second_app
+) -> None:
     original = _seed_repos_yaml(tmp_path)
     target_yaml = (
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.3.35\n"
         "  - id: truealpha\n"
@@ -497,7 +498,7 @@ def test_revert_app_pins_dry_run_and_write_preserves_comments(tmp_path, capsys) 
     assert rc_dry == 0
     dry_out = capsys.readouterr().out
     assert "revert-plan to v4.10.6" in dry_out
-    assert "finance_report/app v0.3.39 -> v0.3.35" in dry_out
+    assert "alpha_lab/app v0.3.39 -> v0.3.35" in dry_out
     assert (tmp_path / "harness/repos.yaml").read_text(encoding="utf-8") == original
 
     rc_write = release_tag.main(

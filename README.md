@@ -53,7 +53,7 @@ Commands: `invoke --list`. Deploy: `python -m tools.deploy_v2 --help`. Secrets: 
 - Navigation index: [docs/README.md](docs/README.md). Agent rules: [AGENTS.md](AGENTS.md).
 - Environments and secrets: [docs/ssot/core.environments.md](docs/ssot/core.environments.md) and [docs/ssot/bootstrap.vars_and_secrets.md](docs/ssot/bootstrap.vars_and_secrets.md).
 - Delivery model: [docs/ssot/ops.pipeline.md](docs/ssot/ops.pipeline.md). Service onboarding and retirement: [docs/ssot/ops.service-lifecycle.md](docs/ssot/ops.service-lifecycle.md).
-- Apps: [finance_report/README.md](finance_report/README.md) and [truealpha/README.md](truealpha/README.md).
+- Apps: [truealpha/README.md](truealpha/README.md).
 
 ## 🔗 相关链接
 

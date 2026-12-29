@@ -255,7 +255,7 @@ def test_deploy_resources_cpus_does_not_satisfy_top_level_cpu_ceiling(tmp_path):
 
 def test_every_tracked_compose_service_declares_explicit_cpu_limits():
     tracked = lint._tracked_composes()
-    assert len(tracked) >= 22
+    assert len(tracked) >= 20
     for rel in tracked:
         report = inspect_compose(lint.ROOT / rel)
         assert list(report.cpu_unlimited_services) == [], rel

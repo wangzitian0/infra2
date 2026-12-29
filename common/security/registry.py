@@ -123,18 +123,6 @@ SERVICES: tuple[Service, ...] = (
         ("platform/24.openpanel/env.manifest.json",),
     ),
     Service(
-        "finance_report/finance_report/01.postgres",
-        "finance_report",
-        "postgres",
-        ("finance_report/finance_report/01.postgres/env.manifest.json",),
-    ),
-    Service(
-        "finance_report/finance_report/02.redis",
-        "finance_report",
-        "redis",
-        ("finance_report/finance_report/02.redis/env.manifest.json",),
-    ),
-    Service(
         "truealpha/truealpha/01.postgres",
         "truealpha",
         "postgres",
@@ -145,22 +133,12 @@ SERVICES: tuple[Service, ...] = (
     # to render the Vault Agent template. Environment-specific config (S3 endpoint,
     # rate limits, telemetry) lives in the compose file / Deployer, not in the template.
     Service(
-        "finance_report/finance_report/10.app",
-        "finance_report",
-        "app",
-        ("finance_report/finance_report/10.app/env.manifest.json",),
-        # _ensure_s3_bucket reads the bucket name back to decide whether the scoped
-        # user already exists; the compose supplies the same name to the container.
-        store_only_keys=("S3_BUCKET",),
-        preview_source_env="staging",
-        preview_exclude_envs=("DATABASE_URL", "REDIS_URL", "PREVIEW_DATABASE_URL"),
-    ),
-    Service(
         "truealpha/truealpha/10.app",
         "truealpha",
         "app",
         ("truealpha/truealpha/10.app/env.manifest.json",),
-        # same bucket-provisioning read as finance_report/app
+        # _ensure_s3_bucket reads the bucket name back to decide whether the scoped
+        # user already exists; the compose supplies the same name to the container.
         store_only_keys=("S3_BUCKET",),
         mirror_to_1password_keys=("MCP_BEARER_TOKEN",),
         preview_source_env="staging",

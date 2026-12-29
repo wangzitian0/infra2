@@ -1,4 +1,4 @@
-"""Deployer presets for the App PostgreSQL and Redis stacks (#1825 Slice 1).
+"""Deployer preset for the App PostgreSQL stacks (#1825 Slice 1).
 
 An App data-store ``deploy.py`` sets ``project`` on a preset subclass and exports
 ``stack_tasks``. The preset derives every other fact from ``project`` through
@@ -21,7 +21,7 @@ from common.core.stack_preset_facts import PRESET_BASES, health_command, preset_
 from common.deploy.deployer import Deployer, make_tasks
 
 
-_LABELS = {"postgres": "PostgreSQL", "redis": "Redis"}
+_LABELS = {"postgres": "PostgreSQL"}
 
 
 class _StackDeployer(Deployer):
@@ -46,12 +46,6 @@ class PostgresStackDeployer(_StackDeployer):
     _preset_kind = PRESET_BASES["PostgresStackDeployer"]
 
 
-class RedisStackDeployer(_StackDeployer):
-    """The App Redis stack in ``<project>/<project>/02.redis``."""
-
-    _preset_kind = PRESET_BASES["RedisStackDeployer"]
-
-
 def stack_tasks(
     deployer_cls: type[_StackDeployer], check_service: Callable[..., dict]
 ) -> dict[str, Any]:
@@ -64,7 +58,7 @@ def stack_tasks(
     """
     kind = deployer_cls._preset_kind
     container = f"{deployer_cls.project}-{kind}"
-    command = health_command(kind, deployer_cls.project)
+    command = health_command(deployer_cls.project)
 
     def status(c):
         return check_service(c, container, command)

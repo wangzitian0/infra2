@@ -49,7 +49,6 @@ from common.core.constants import (
     APP_REPO_ID_TO_SERVICE,
     APP_SDK_LOCKS,
     APP_SOURCES,
-    DETACHED_APPS,
     NO_CANARY_SERVICE,
     REPO_ROOT,
     load_app_sdk_locks,
@@ -2874,12 +2873,6 @@ def build_plan(
 
     if manifest_selected_any and MANIFEST_PATH in dropped:
         dropped.remove(MANIFEST_PATH)
-
-    # No smoke of its own can prove a deploy of a detached App's stack, and another App's
-    # smoke would report green for a service that it does not use.
-    for service in [s for s in selected if s.split("/", 1)[0] in DETACHED_APPS]:
-        del selected[service]
-        ignored[service] = "detached App (DETACHED_APPS): the train does not deploy it"
 
     staging_services: list[str] = []
     prod_services: list[str] = []
@@ -5937,8 +5930,7 @@ def _post_needs_app_caches(
     }
     active = applied_services(train.applied) - skipped
     return any(
-        svc.startswith(("finance_report/", "truealpha/"))
-        or hook_prover(svc).startswith(("finance_report/", "truealpha/"))
+        svc.startswith("truealpha/") or hook_prover(svc).startswith("truealpha/")
         for svc in active
     )
 
@@ -6360,7 +6352,7 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="SERVICE=TAG",
-        help="override App release_tag for planning (repeatable, e.g. finance_report/app=v0.2.46)",
+        help="override App release_tag for planning (repeatable, e.g. truealpha/app=v0.3.83)",
     )
     parser.add_argument(
         "--run-hook-slot",

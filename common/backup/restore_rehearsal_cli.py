@@ -72,8 +72,6 @@ def wait_for_postgres(container: str, user: str, timeout: int = 30) -> None:
 def default_database_for_service(service_id: str) -> str:
     if service_id == "truealpha/postgres":
         return "truealpha"
-    elif service_id == "finance_report/postgres":
-        return "finance_report"
     return "postgres"
 
 
@@ -83,14 +81,6 @@ def _build_rehearsal_invariants(service_id: str, db: str) -> tuple[str, ...]:
         f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{db}') "
         f"THEN RAISE EXCEPTION 'database {db} does not exist'; END IF; END $$;"
     )
-    if service_id == "finance_report/postgres":
-        return (
-            "SELECT 1",
-            db_exists_check,
-            "DO $$ BEGIN IF (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public') < 40 THEN RAISE EXCEPTION 'table count below threshold (<40)'; END IF; END $$;",
-            "DO $$ BEGIN IF (SELECT count(*) FROM accounts) < 3 THEN RAISE EXCEPTION 'accounts count below threshold (<3)'; END IF; END $$;",
-            "DO $$ BEGIN IF (SELECT count(*) FROM alembic_version) <> 1 OR NOT EXISTS (SELECT 1 FROM alembic_version WHERE version_num ~ '^[0-9]{4}_[a-z0-9_]+$' AND substring(version_num FROM '^([0-9]{4})')::int >= 62) THEN RAISE EXCEPTION 'unexpected alembic_version'; END IF; END $$;",
-        )
     if service_id == "truealpha/postgres":
         return (
             "SELECT 1",
@@ -152,17 +142,7 @@ def _collect_rehearsal_evidence(
         return res.stdout.strip()
 
     domain_stats: dict[str, Any] = {}
-    if service_id == "finance_report/postgres":
-        tables_count = int(
-            query_val(
-                "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
-            )
-        )
-        domain_stats = {
-            "accounts_count": int(query_val("SELECT count(*) FROM accounts")),
-            "alembic_version": query_val("SELECT version_num FROM alembic_version"),
-        }
-    elif service_id == "truealpha/postgres":
+    if service_id == "truealpha/postgres":
         tables_count = int(
             query_val(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('raw', 'staging', 'mart', 'app')"
@@ -241,7 +221,7 @@ def run_rehearsal(
     *,
     manifest_path: str,
     environment: str = "production",
-    service_id: str = "finance_report/postgres",
+    service_id: str,
     database: str | None = None,
     download_dir: str = "/tmp/infra2-backup-restore-rehearsal",
     image: str = "postgres:16-alpine",
@@ -415,7 +395,7 @@ def main() -> int:
     parser.add_argument(
         "--environment", choices=("production", "staging"), default="production"
     )
-    parser.add_argument("--service-id", default="finance_report/postgres")
+    parser.add_argument("--service-id", default="all")
     parser.add_argument("--database", default=None)
     parser.add_argument("--keep-container", action="store_true")
     parser.add_argument(

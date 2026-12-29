@@ -144,17 +144,14 @@ def _install_fake_dokploy(monkeypatch, client: FakeDokployTokenDeploy) -> None:
 
 def test_policy_names_are_env_scoped() -> None:
     """AC7.5.5: the per-service AppRole policy name includes project, env, and service."""
-    assert (
-        policy_name("finance_report", "staging", "app") == "finance_report-staging-app"
-    )
+    assert policy_name("truealpha", "staging", "app") == "truealpha-staging-app"
 
 
-def test_finance_report_vault_policies_are_env_scoped() -> None:
-    """AC7.5.5: finance_report app tokens must not read every environment."""
+def test_truealpha_vault_policies_are_env_scoped() -> None:
+    """AC7.5.5: truealpha app tokens must not read every environment."""
     for policy_path in [
-        ROOT / "finance_report/finance_report/01.postgres/vault-policy.hcl",
-        ROOT / "finance_report/finance_report/02.redis/vault-policy.hcl",
-        ROOT / "finance_report/finance_report/10.app/vault-policy.hcl",
+        ROOT / "truealpha/truealpha/01.postgres/vault-policy.hcl",
+        ROOT / "truealpha/truealpha/10.app/vault-policy.hcl",
     ]:
         policy = policy_path.read_text(encoding="utf-8")
         assert "/+/" not in policy, policy_path
@@ -657,7 +654,7 @@ class FakeDokployConsumers:
     def list_projects(self) -> list[dict]:
         return [
             {
-                "name": "finance_report",
+                "name": "truealpha",
                 "environments": [
                     {
                         "name": "staging",
@@ -701,7 +698,7 @@ def test_refresh_role_consumers_redeploys_each_compose_on_an_earlier_secret_id(
     client = FakeDokployConsumers(
         {
             "app": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-new\n",
-            "report-pr-7": "ENV=pr-7\nVAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
+            "truealpha-pr-7": "ENV=pr-7\nVAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
             "other": "VAULT_ROLE_ID=role-2\nVAULT_SECRET_ID=secret-old\n",
         }
     )
@@ -713,8 +710,8 @@ def test_refresh_role_consumers_redeploys_each_compose_on_an_earlier_secret_id(
     )
 
     assert tasks._refresh_role_consumers("role-1", "secret-new") is True
-    assert client.updated == {"report-pr-7": {"VAULT_SECRET_ID": "secret-new"}}
-    assert client.deployed == ["report-pr-7"]
+    assert client.updated == {"truealpha-pr-7": {"VAULT_SECRET_ID": "secret-new"}}
+    assert client.deployed == ["truealpha-pr-7"]
 
 
 def test_refresh_role_consumers_fails_when_a_redeploy_fails(monkeypatch) -> None:
@@ -724,7 +721,7 @@ def test_refresh_role_consumers_fails_when_a_redeploy_fails(monkeypatch) -> None
     client = FakeDokployConsumers(
         {
             "app": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-new\n",
-            "report-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
+            "truealpha-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
         }
     )
     monkeypatch.setattr(tasks, "_dokploy_client", lambda: (client, "staging"))
@@ -767,23 +764,22 @@ def test_policy_grants_metadata_list_for_service_secrets():
     the policy must grant metadata for the service trees the runner enumerates in its own env."""
     prod_paths = _policy_paths("production")
     for svc in (
-        "secret/metadata/finance_report/production/app",
+        "secret/metadata/truealpha/production/app",
         "secret/metadata/platform/production/alerting",
     ):
         assert any(_policy_matches(g, svc) for g in prod_paths), (
             f"no metadata list grant for {svc}"
         )
     assert not any(
-        _policy_matches(g, "secret/metadata/finance_report/staging/app")
-        for g in prod_paths
+        _policy_matches(g, "secret/metadata/truealpha/staging/app") for g in prod_paths
     )
     staging_paths = _policy_paths("staging")
     assert any(
-        _policy_matches(g, "secret/metadata/finance_report/staging/app")
+        _policy_matches(g, "secret/metadata/truealpha/staging/app")
         for g in staging_paths
     )
     assert not any(
-        _policy_matches(g, "secret/metadata/finance_report/production/app")
+        _policy_matches(g, "secret/metadata/truealpha/production/app")
         for g in staging_paths
     )
 
@@ -815,18 +811,16 @@ def test_refresh_role_consumers_reports_every_blocked_consumer(
         monkeypatch,
         {
             "app": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-new\n",
-            "report-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
-            "report-pr-8": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
+            "truealpha-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
+            "truealpha-pr-8": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
         },
         deploy,
     )
 
     assert tasks._refresh_role_consumers("role-1", "secret-new") is False
-    assert attempted == ["report-pr-7", "report-pr-8"]
+    assert attempted == ["truealpha-pr-7", "truealpha-pr-8"]
     out = capsys.readouterr().out
-    assert (
-        "finance_report/preview/report-pr-7, finance_report/preview/report-pr-8" in out
-    )
+    assert "truealpha/preview/truealpha-pr-7, truealpha/preview/truealpha-pr-8" in out
 
 
 def test_refresh_role_consumers_fails_when_an_earlier_secret_id_comes_back(
@@ -843,13 +837,13 @@ def test_refresh_role_consumers_fails_when_an_earlier_secret_id_comes_back(
         monkeypatch,
         {
             "app": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-new\n",
-            "report-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
+            "truealpha-pr-7": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n",
         },
     )
     monkeypatch.setattr(tasks, "_deploy_compose_with_record_check", deploy)
 
     assert tasks._refresh_role_consumers("role-1", "secret-new") is False
-    assert client.deployed == ["report-pr-7"]
+    assert client.deployed == ["truealpha-pr-7"]
 
 
 def test_refresh_role_consumers_fails_when_the_scan_misses_the_target(
@@ -883,15 +877,15 @@ def test_refresh_role_consumers_fails_when_an_env_read_fails(monkeypatch) -> Non
         monkeypatch,
         {
             "app": "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-new\n",
-            "report-pr-7": "",
+            "truealpha-pr-7": "",
         },
     )
 
-    client.envs["report-pr-7"] = "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n"
+    client.envs["truealpha-pr-7"] = "VAULT_ROLE_ID=role-1\nVAULT_SECRET_ID=secret-old\n"
     read = client.get_compose_env
 
     def broken(compose_id):
-        if compose_id == "report-pr-7":
+        if compose_id == "truealpha-pr-7":
             raise RuntimeError("compose.one: 502")
         return read(compose_id)
 

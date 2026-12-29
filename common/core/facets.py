@@ -132,7 +132,7 @@ class PublicRouteFacet:
     timeout_seconds: int = 10
     # Overrides, SecretsFacet-convention: only set when the derived value is
     # wrong for this surface. `name` when one service owns several routes
-    # (finance-report-web/-api) or the derived `{service}-public-route` doesn't
+    # (truealpha-web) or the derived `{service}-public-route` doesn't
     # match the registered signal; `subdomain` when the route's host differs
     # from the Deployer's own (dokploy lives at cloud.<domain>); `service_id`
     # for out-of-registry surfaces declared on-behalf (bootstrap vault/dokploy
@@ -213,7 +213,7 @@ class SecretsFacet:
 
     ``service_id`` + ``compose_path`` are set explicitly only for a surface the
     service declares on behalf of a non-registry inventory id — e.g. the
-    ephemeral ``finance_report/preview`` / ``truealpha/preview`` alias stacks
+    ephemeral ``truealpha/preview`` alias stacks
     (owned by the app Deployer, same vault-agent, preview compose dir) —
     mirroring ProbeFacet's out-of-registry ``service_id`` convention.
 

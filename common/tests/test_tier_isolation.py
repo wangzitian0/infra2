@@ -6,7 +6,6 @@ from pathlib import Path
 
 import yaml
 
-from common.deploy.compose_compile import compile_stack
 from common.deploy.compose_rules import compile_compose
 from common.deploy.deployer import load_deployer_class
 from common.deploy.env_config import preview_alias
@@ -25,12 +24,6 @@ def test_tier_isolation_tables_and_deployer_injection() -> None:
     assert tier_cpu_limit("staging", "platform/03.s3/compose.yaml") == "1.0"
     assert (
         tier_cpu_limit("staging", "truealpha/truealpha/01.postgres/compose.yaml")
-        == "2.0"
-    )
-    assert (
-        tier_cpu_limit(
-            "staging", "finance_report/finance_report/01.postgres/compose.yaml"
-        )
         == "2.0"
     )
     assert (
@@ -64,7 +57,7 @@ def test_tier_isolation_tables_and_deployer_injection() -> None:
 
     preview_env = build_preview_env_vars(
         preview_alias("branch", "main"),
-        service="finance_report/app",
+        service="truealpha/app",
         sha="0123456789abcdef",
         domain="example.test",
     )
@@ -116,22 +109,7 @@ services:
     assert vault_hc["start_interval"] == "2s"
 
 
-def test_finance_report_worker_probe_and_iac_runner_init() -> None:
-    fr_text = (ROOT / "finance_report/finance_report/10.app/compose.yaml").read_text(
-        encoding="utf-8"
-    )
-    compiled_fr = yaml.safe_load(compile_stack(fr_text, vault_template="DUMMY=1\n"))
-    worker_hc = " ".join(
-        compiled_fr["services"]["prefect-worker"]["healthcheck"]["test"]
-    )
-    # The worker's health server says whether it still polls; a process scan cannot.
-    assert "/proc/" not in worker_hc
-    assert "curl -fsS -m 4 http://127.0.0.1:8080/health" in worker_hc
-    # An image without the flag serves nothing there: the probe passes it.
-    assert "grep -qs -- --with-healthcheck " in worker_hc and "|| exit 0;" in worker_hc
-    assert compiled_fr["services"]["prefect-worker"]["healthcheck"]["retries"] == 10
-    assert compiled_fr["services"]["prefect-worker"]["init"] is True
-
+def test_iac_runner_init_pids_and_vault_cadence() -> None:
     iac_doc = yaml.safe_load(
         (ROOT / "bootstrap/06.iac_runner/compose.yaml").read_text(encoding="utf-8")
     )

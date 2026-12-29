@@ -18,14 +18,14 @@ resolved slot, NOT inputs. The DERIVED identity this module builds is ``DeployTa
 ``data`` is NOT a sixth input axis: it is derived (``EnvConfig.data_default``, optionally
 pinned by the IaC at ``iac_ref``) and only appears in the red-line predicates
 (``env=prod => data_lane=prod``; an unreviewed PR sha never on prod data) — see
-deploy_env_config and finance_report#893.
+deploy_env_config.
 
 Why ``service`` and ``iac_ref`` are independent axes (necessary & sufficient): the image
 comes from the app repo (``code_version``) while the compose/env wiring comes from infra2
 (``iac_ref``) — two refs that drift independently; and infra2 is multi-service, so what to
 deploy is its own dimension. ``sub_domain`` is the stack-instance label: pinned by ``env``
 for staging/prod, free (the preview alias) for preview — this is what lets the
-``report-branch-main`` preview be addressed by name.
+``truealpha-branch-main`` preview be addressed by name.
 
 SSOT: docs/ssot/core.environments.md §4.7.
 """
@@ -50,8 +50,6 @@ from common.core.constants import (
     APP_HEALTH_PATH,
     APP_REPO_ID_TO_SERVICE,
     APP_SOURCES,
-    DETACHED_APPS,
-    GITHUB_OWNER,
     REPO_ROOT,
 )
 from common.core import registry as service_registry
@@ -71,8 +69,8 @@ class ServiceSpec:
     """Static description of a deployable service — needed to validate a target.
 
     Attributes:
-        key: Registered service key, e.g. ``finance_report/app``.
-        base_subdomain: Stack alias base (single DNS label), e.g. ``report``. Every
+        key: Registered service key, e.g. ``truealpha/app``.
+        base_subdomain: Stack alias base (single DNS label), e.g. ``truealpha``. Every
             deployable service has one even if it is not publicly routed.
         web_facing: Publishes a Traefik route at ``{sub_domain}.{domain}``. Backing
             services (postgres/redis/…) are ``False``: ``sub_domain`` still derives
@@ -181,11 +179,7 @@ def app_service_specs(root: Path = REPO_ROOT) -> dict[str, ServiceSpec]:
     for row in load_app_rows(root / "harness" / "apps.yaml"):
         names = instance_names(row, "production", platform_domain="")
         key = names.service_key()
-        owner = (
-            GITHUB_OWNER
-            if row.id in DETACHED_APPS
-            else APP_SOURCES[key].split("/", 1)[0]
-        )
+        owner = APP_SOURCES[key].split("/", 1)[0]
         specs[key] = ServiceSpec(
             key=key,
             base_subdomain=row.label,
@@ -492,7 +486,7 @@ _ALL_REF_FORMS = _CODE_FORMS + _RELEASE_FORMS
 #   prod           — RELEASE tag only (vX.Y.Z); a code ref fails closed.
 #   preview        — the same forms as preview/branch; it resolves to preview/branch.
 #   preview/branch — App main: its tip (`main`, the default) or one commit that main
-#                    contains (a 40-hex sha) -> report-branch-main.
+#                    contains (a 40-hex sha) -> truealpha-branch-main.
 # Every preview slot is uniformly <kind>-<value>; `branch` (not a bare `main`) is what makes
 # that uniform — so downstream slot parsing/generation never special-cases the main tip.
 DEPLOY_TYPES: dict[str, DeployTypeSpec] = {

@@ -382,13 +382,6 @@ DEPLOY_SECRETS = frozenset(
     }
 )
 ALLOWED_POST_SPLIT_OPERATION_SECRETS = frozenset({"INFRA2_RELEASE_BOT_PRIVATE_KEY"})
-ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS = frozenset(
-    {"PROD_SMOKE_EMAIL", "PROD_SMOKE_PASSWORD"}
-)
-#: The Staging account of the deploy gate, read by `post` and by a single Staging gate.
-ALLOWED_STAGING_SMOKE_SECRETS = frozenset(
-    {"STAGING_SMOKE_EMAIL", "STAGING_SMOKE_PASSWORD"}
-)
 
 
 def test_the_contract_gates_a_production_run_through_the_same_single_job() -> None:
@@ -407,21 +400,16 @@ def test_the_contract_gates_a_production_run_through_the_same_single_job() -> No
     assert reads["pre"] == set()
     assert (
         set().union(*reads.values())
-        == set(BEFORE_SECRETS)
-        | ALLOWED_POST_SPLIT_OPERATION_SECRETS
-        | ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS
-        | ALLOWED_STAGING_SMOKE_SECRETS
+        == set(BEFORE_SECRETS) | ALLOWED_POST_SPLIT_OPERATION_SECRETS
     )
     assert reads["sync-inputs"] == ALLOWED_POST_SPLIT_OPERATION_SECRETS
     # every deploy secret and `contents: write` stay in the gated job
     assert DEPLOY_SECRETS <= reads["operation"]
     for name in ("pre", "post", "alert", "sync-inputs"):
         assert not DEPLOY_SECRETS & reads[name], name
-        assert not ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS & reads[name], name
         assert not contract._writes_contents(workflow, jobs[name]), name
     assert contract._writes_contents(workflow, jobs["operation"])
     assert ALLOWED_POST_SPLIT_OPERATION_SECRETS <= reads["operation"]
-    assert ALLOWED_POST_SPLIT_OPERATION_ONLY_SECRETS <= reads["operation"]
     # every ungated job reads only what its limit names, and nothing is unclassified
     for name in ("post", "alert", "sync-inputs"):
         assert reads[name] <= contract.UNGATED_SECRET_LIMITS[(NAME, name)], name
@@ -491,8 +479,6 @@ def test_a_production_run_passes_post_no_hook_secret() -> None:
     env = _load()["jobs"]["post"]["env"]
     hook = {k: v for k, v in env.items() if "secrets." in str(v)}
     secret_of = {name: name for name in ("TA_EMAIL", "TA_MEMBER_EMAIL", "TA_PASSWORD")}
-    secret_of["PROD_SMOKE_EMAIL"] = "STAGING_SMOKE_EMAIL"
-    secret_of["PROD_SMOKE_PASSWORD"] = "STAGING_SMOKE_PASSWORD"
     assert set(hook) == set(secret_of)
     for name, value in hook.items():
         assert (

@@ -968,7 +968,7 @@ def test_a_closed_pr_costs_no_comparison_round_trip():
 
 def test_a_prod_reaching_deploy_needs_the_owner_and_a_canary_does_not():
     # Owner approval is scoped by environment (owner, 2026-09-21): staging, the
-    # reserved pr-0 canary slot and the report-branch-main preview are the
+    # reserved pr-0 canary slot and the truealpha-branch-main preview are the
     # agent's to merge; prod is not. apply-observability is folded into the tag
     # release train (#1416) with no on.push trigger, so merging observability
     # files does not trigger a deploy on merge.
@@ -1059,16 +1059,14 @@ def test_the_observability_apply_is_deploy_triggering(tmp_path, monkeypatch):
     # observability files do not trigger a deploy on merge; if a workflow does
     # declare on.push with an observability marker, _deploy_triggering derives it.
     gate._declared_deploy_globs.cache_clear()
-    assert not gate._deploy_triggering(
-        "finance_report/finance_report/observability/x.yaml"
-    )
+    assert not gate._deploy_triggering("truealpha/truealpha/observability/x.yaml")
     assert not gate._deploy_triggering("common/alerting/signoz.py")
 
     wf_dir = tmp_path / "workflows"
     wf_dir.mkdir()
     (wf_dir / "apply-observability.yml").write_text(
         "on:\n  push:\n    branches: [main]\n    paths:\n"
-        '      - "finance_report/finance_report/observability/**"\n'
+        '      - "truealpha/truealpha/observability/**"\n'
         '      - "common/alerting/**"\n'
         "jobs:\n  apply:\n    steps:\n      - run: invoke fr-observability.shared.apply-alerts\n",
         encoding="utf-8",
@@ -1077,9 +1075,7 @@ def test_the_observability_apply_is_deploy_triggering(tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "WORKFLOW_DIR", wf_dir)
     try:
         assert (
-            gate._deploy_triggering(
-                "finance_report/finance_report/observability/x.yaml"
-            )
+            gate._deploy_triggering("truealpha/truealpha/observability/x.yaml")
             == "apply-observability.yml"
         )
         assert (
@@ -1217,7 +1213,7 @@ def test_a_required_check_that_never_reported_is_not_absence_of_a_problem():
 def test_a_truncated_file_list_cannot_be_trusted_for_the_owner_gates():
     # gh pr view --json files caps at 100. Both the protected-file and the
     # deploy-triggering checks read that list, so a larger PR would silently
-    # drop the owner gate. Real shape: finance_report#2042, 163 changed, 100
+    # drop the owner gate. Real shape: truealpha#2042, 163 changed, 100
     # returned, with every deploy-triggering path past the cut.
     # Under common/, not at the root: a root-level module shadows imports (#1138).
     verdict = gate.evaluate(

@@ -92,7 +92,7 @@ def test_not_in_production_derivation_matches_deploy_side_facts() -> None:
 
 def test_duplicate_derived_inventory_ids_fail_closed() -> None:
     facet = SecretsFacet(
-        service_id="finance_report/preview",  # already declared by fr/app
+        service_id="truealpha/preview",  # already declared by fr/app
         compose_path="x/compose.yaml",
         vault_agent_container="x-vault-agent",
         app_containers=("x",),

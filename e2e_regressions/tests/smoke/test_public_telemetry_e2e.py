@@ -46,7 +46,7 @@ async def test_openpanel_public_health_and_script(config: TestConfig) -> None:
 async def test_browser_otlp_cors_post(page: Page, config: TestConfig) -> None:
     """Verify browser-origin OTLP POST succeeds over CORS and Traefik routing."""
     _, otel_url = _public_telemetry_urls(config)
-    await page.goto(config.FINANCE_REPORT_URL, wait_until="domcontentloaded")
+    await page.goto(config.TRUEALPHA_URL, wait_until="domcontentloaded")
     status = await page.evaluate(
         """async (endpoint) => {
             const response = await fetch(endpoint, {

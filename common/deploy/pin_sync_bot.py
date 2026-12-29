@@ -743,11 +743,7 @@ def check_app_preview_verified(
     app_map = (
         preview_apps(apps_yaml)
         if apps_yaml.is_file()
-        else {
-            k: v
-            for k, v in APP_SOURCES.items()
-            if k in ("finance_report/app", "truealpha/app")
-        }
+        else {k: v for k, v in APP_SOURCES.items() if k == "truealpha/app"}
     )
     app_repo = app_map.get(service)
     if app_repo is None:

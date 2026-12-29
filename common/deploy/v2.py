@@ -89,14 +89,10 @@ from common.deploy.git_refs import (
     short_sha,
 )
 
-_APP_SERVICE = "finance_report/app"
 BINDING_GAP_EXIT_CODE = 3
 _SERVICE_REPOS: dict[str, str] = {
     service: f"https://github.com/{repo}.git" for service, repo in APP_SOURCES.items()
 }
-_APP_REPO = _SERVICE_REPOS.get(
-    _APP_SERVICE, "https://github.com/wangzitian0/finance_report.git"
-)
 _INFRA2_REPO = "https://github.com/wangzitian0/infra2"
 __all__ = [
     "DeployDeps",
@@ -163,7 +159,10 @@ def _default_iac_ref(env: str) -> str:
 
 def _repo_for_service(service: str) -> str:
     """The git repo a service's ``version_ref`` (tag/sha/branch) resolves against."""
-    return _SERVICE_REPOS.get(service, _APP_REPO)
+    repo = _SERVICE_REPOS.get(service)
+    if repo is None:
+        raise ValueError(f"no App repository registered for service {service!r}")
+    return repo
 
 
 def _resolve_for_type(spec, version_ref, *, repo: str):
@@ -1116,7 +1115,7 @@ def _resolve_control_plane_iac_ref(
 
 
 def deploy_v2(
-    service: str = _APP_SERVICE,
+    service: str,
     deploy_type: str = "staging",
     version_ref: Any = "",
     *,
@@ -1277,7 +1276,7 @@ def deploy_v2(
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="unified deploy_v2 front door")
-    parser.add_argument("--service", default=_APP_SERVICE, help="service key")
+    parser.add_argument("--service", required=True, help="service key")
     parser.add_argument(
         "--type",
         required=True,

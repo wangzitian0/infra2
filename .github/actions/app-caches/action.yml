@@ -15,7 +15,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # The key is the hash of each App lockfile at the pinned `release_tag` from `harness/repos.yaml`.
+    # The key is the hash of the App lockfile at the pinned `release_tag` from `harness/repos.yaml`.
     # When a file cannot be read, the key holds the run id so the cache misses.
     - name: Fingerprint App lockfiles
       id: keys
@@ -70,7 +70,7 @@ runs:
         restore-keys: |
           bun-${{ runner.os }}-ta-
 
-    # The same commands as the bootstrap of each App manifest, run in a scratch directory
+    # The same commands as the bootstrap of the App manifest, run in a scratch directory
     # that holds only the manifest and the lockfile.
     - name: Fill the caches
       if: ${{ inputs.warm == 'true' && (steps.browsers.outputs.cache-hit != 'true' || steps.bun.outputs.cache-hit != 'true') && !startsWith(steps.keys.outputs.truealpha, 'unknown') }}

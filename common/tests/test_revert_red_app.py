@@ -13,12 +13,12 @@ import yaml
 
 import tools.revert_red_app as rra
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
+# alpha_lab is the second App of this module (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("second_app")
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/reconcile-iac-inputs.yml"
-FR, TA, CANARY = "finance_report/app", "truealpha/app", "todo_v4_16/app"
+FR, TA, CANARY = "alpha_lab/app", "truealpha/app", "todo_v4_16/app"
 STAGING = rra.STAGING_ENV
 # v1.0.5 and v1.0.4 carry the same releases (the unit was gated again); older tags differ.
 PINS = {
@@ -107,7 +107,7 @@ def test_a_gate_red_in_two_records_moves_only_that_pin_to_its_last_green_release
     ]
     assert plans[0].red_tag == "v1.0.5" and plans[0].green_tag == "v1.0.3"
     assert plans[0].confirmed_tags == ("v1.0.5", "v1.0.4")
-    assert plans[0].branch == "chore/revert-red-app-finance-report-app"
+    assert plans[0].branch == "chore/revert-red-app-alpha-lab-app"
     assert held == []
 
 
@@ -125,9 +125,7 @@ def test_one_red_gate_is_not_enough() -> None:
 
 def test_two_apps_red_with_a_429_that_names_each_app_revert_nothing() -> None:
     posts = red_twice(
-        fr=gate(
-            FR, "v0.3.5", ok=False, detail="429 Too Many Requests for finance_report"
-        ),
+        fr=gate(FR, "v0.3.5", ok=False, detail="429 Too Many Requests for alpha_lab"),
         ta=gate(TA, "v0.2.5", ok=False, detail="429 Too Many Requests for truealpha"),
     )
     plans, held = plan(posts)
@@ -203,7 +201,7 @@ def test_a_red_canary_line_reverts_nothing_and_leaves_the_app_gates_green() -> N
         "the train stopped before any deploy: host_admission",
         "its prover todo_v4_16/app is red in operation",
         "red in operation: platform/postgres:smoke",
-        "red in operation: finance_report/app:smoke, platform/x:smoke",
+        "red in operation: alpha_lab/app:smoke, platform/x:smoke",
         "the operation job failed and its record was not read",
     ],
 )
@@ -247,7 +245,7 @@ def test_two_deploy_failures_that_name_each_app_are_not_attributable() -> None:
     )
     op = {
         "checks": [
-            {"name": f"staging:{FR}", "ok": False, "detail": "429 for finance_report"},
+            {"name": f"staging:{FR}", "ok": False, "detail": "429 for alpha_lab"},
             {"name": f"staging:{TA}", "ok": False, "detail": "429 for truealpha"},
         ]
     }
@@ -296,10 +294,9 @@ def test_no_green_release_and_no_marker_pin_names_the_reason() -> None:
     assert plans == []
     assert held[0].service == FR
     assert (
-        "no Staging-green release of finance_report/app older than v1.0.5"
-        in held[0].reason
+        "no Staging-green release of alpha_lab/app older than v1.0.5" in held[0].reason
     )
-    assert "the production marker v1.0.1 pins no release of finance_report/app" in (
+    assert "the production marker v1.0.1 pins no release of alpha_lab/app" in (
         held[0].reason
     )
 
@@ -394,7 +391,7 @@ def test_a_green_gate_newer_than_the_marker_beats_the_marker_pin() -> None:
 def test_no_marker_pin_readable_plans_nothing() -> None:
     plans, held = plan(_real_case_posts(), marker="v1.0.1", pins=_no_marker_pin())
     assert plans == []
-    assert "pins no release of finance_report/app" in held[0].reason
+    assert "pins no release of alpha_lab/app" in held[0].reason
 
 
 def test_an_unread_production_marker_fails_closed() -> None:
@@ -466,7 +463,7 @@ def test_an_unread_record_plans_nothing() -> None:
 
 REPOS_YAML = """\
 repositories:
-  - id: finance-report
+  - id: alpha-lab
     checkout: remote
     role: external-application
     release_tag: v0.3.5
@@ -543,7 +540,7 @@ def test_the_pr_moves_only_the_red_apps_pin_and_says_what_it_does_not_do(
 
     def fake_copies(refs, *, root, fetcher=None):
         copies.append(dict(refs))
-        return ["finance_report/x/env.manifest.json"]
+        return ["alpha_lab/x/env.manifest.json"]
 
     monkeypatch.setattr(rra, "write_manifest_copies", fake_copies)
     result = rra.apply_plan(
@@ -556,14 +553,12 @@ def test_the_pr_moves_only_the_red_apps_pin_and_says_what_it_does_not_do(
     assert copies == [{FR: "v0.3.3"}]
     assert result["pr_created"] is True
     kw = opened[0]
-    assert kw["pr_branch"] == "chore/revert-red-app-finance-report-app"
+    assert kw["pr_branch"] == "chore/revert-red-app-alpha-lab-app"
     assert kw["paths_to_add"] == [
         "harness/repos.yaml",
-        "finance_report/x/env.manifest.json",
+        "alpha_lab/x/env.manifest.json",
     ]
-    assert kw["commit_msg"].startswith(
-        "fix(train): revert finance_report/app to v0.3.3"
-    )
+    assert kw["commit_msg"].startswith("fix(train): revert alpha_lab/app to v0.3.3")
     body = kw["pr_body"]
     assert "does not mark `v0.3.5` green" in body
     assert "x gate is red" in body and "https://r/1" in body
@@ -612,7 +607,7 @@ def test_a_closed_revert_pr_for_the_same_red_release_is_not_recreated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _checkout(tmp_path)
-    closed = '[{"number": 9, "url": "https://pr/9", "title": "fix(train): revert finance_report/app to v0.3.3 (v0.3.5 is red at Staging in v1.0.5)"}]'
+    closed = '[{"number": 9, "url": "https://pr/9", "title": "fix(train): revert alpha_lab/app to v0.3.3 (v0.3.5 is red at Staging in v1.0.5)"}]'
     seen: list[list[str]] = []
 
     def runner(argv, **kw):
@@ -705,7 +700,7 @@ def test_the_hold_on_a_reverted_release_outlives_the_commit_window(
         return root
 
     current = {FR: "v0.3.3", TA: "v0.2.5"}
-    marked = history("fix(train): revert finance_report/app to v0.3.3 (v0.3.5 is red)")
+    marked = history("fix(train): revert alpha_lab/app to v0.3.3 (v0.3.5 is red)")
     assert pin_sync_bot._reverted_app_tags(marked, current) == {FR: {"v0.3.5"}}
     plain = history("chore: pin moved back by hand")
     assert pin_sync_bot._reverted_app_tags(plain, current) == {}
@@ -726,7 +721,7 @@ def test_a_stale_red_record_after_the_owner_pinned_a_reverted_release_again(
 
     commit("v0.3.5", "chore(train): advance app release tags")
     _git(root, "tag", "v1.0.4")  # the red record is of this tag
-    commit("v0.3.3", "fix(train): revert finance_report/app to v0.3.3 (v0.3.5 is red)")
+    commit("v0.3.3", "fix(train): revert alpha_lab/app to v0.3.3 (v0.3.5 is red)")
     commit("v0.3.5", "chore: the owner pins v0.3.5 again")
     commit("v0.3.5", "chore: touch", "# x\n")
     _git(root, "tag", "v1.0.6")  # a tag cut after the re-pin
@@ -801,7 +796,7 @@ def test_main_plans_from_the_tags_of_a_git_checkout(
     )
     out = capsys.readouterr().out
     assert code == 0
-    assert "finance_report/app: v0.3.3 -> v0.3.2" in out
+    assert "alpha_lab/app: v0.3.3 -> v0.3.2" in out
     assert '"dry_run": true' in out
     repos = (root / "harness" / "repos.yaml").read_text(encoding="utf-8")
     assert repos.count("v0.3.3") == 1

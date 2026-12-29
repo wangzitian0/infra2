@@ -156,7 +156,7 @@ def calls(monkeypatch):
 
 def _deploy(
     *,
-    service: str = "finance_report/app",
+    service: str = "truealpha/app",
     deploy_type: str = "staging",
     version_ref="",
     iac_ref: str | None = None,
@@ -223,15 +223,15 @@ def test_the_manifests_are_verified_unless_a_caller_passed_the_verified_template
 
 
 def test_repo_for_service_maps_known_services():
-    assert dv2._repo_for_service("finance_report/app") == dv2._APP_REPO
     assert (
         dv2._repo_for_service("truealpha/app")
         == "https://github.com/wangzitian0/truealpha.git"
     )
 
 
-def test_repo_for_service_falls_back_to_app_repo_for_unknown_service():
-    assert dv2._repo_for_service("some/unregistered-service") == dv2._APP_REPO
+def test_repo_for_service_refuses_an_unknown_service():
+    with pytest.raises(ValueError, match="no App repository registered"):
+        dv2._repo_for_service("some/unregistered-service")
 
 
 @pytest.mark.parametrize(
@@ -239,7 +239,7 @@ def test_repo_for_service_falls_back_to_app_repo_for_unknown_service():
     [
         ("truealpha/app", None, "https://github.com/wangzitian0/truealpha.git"),
         (
-            "finance_report/app",
+            "truealpha/app",
             "https://example.invalid/other.git",
             "https://example.invalid/other.git",
         ),
@@ -704,12 +704,12 @@ def test_staging_rejects_code_forms_fail_closed(calls, bad):
 def test_preview_branch(calls):
     res = _deploy(deploy_type="preview/branch", version_ref="main")
     assert res.backend == "sync-pipeline"
-    assert res.target.sub_domain == "report-branch-main"
+    assert res.target.sub_domain == "truealpha-branch-main"
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
     assert calls["preview"]["image_ref"] == SHA_CODE[:7]
     assert calls["image_waits"][-1]["repositories"] == (
-        "ghcr.io/wangzitian0/finance_report-backend",
-        "ghcr.io/wangzitian0/finance_report-frontend",
+        "ghcr.io/wangzitian0/truealpha-app-web",
+        "ghcr.io/wangzitian0/truealpha-llm-service",
     )
 
 
@@ -730,21 +730,19 @@ def test_preview_deploys_a_commit_of_app_main_into_the_main_slot(
         ),
     )
     res = _deploy(deploy_type=deploy_type, version_ref=SHA_MAIN_COMMIT)
-    assert res.target.sub_domain == "report-branch-main"
+    assert res.target.sub_domain == "truealpha-branch-main"
     assert (calls["preview"]["kind"], calls["preview"]["value"]) == ("branch", "main")
     assert calls["preview"]["code"] == SHA_MAIN_COMMIT
     assert calls["image_waits"][-1]["image_ref"] == SHA_MAIN_COMMIT[:7]
-    assert checked == [(SHA_MAIN_COMMIT, "preview/branch", "finance_report/app")]
+    assert checked == [(SHA_MAIN_COMMIT, "preview/branch", "truealpha/app")]
 
 
 def test_preview_refuses_a_commit_off_app_main_before_side_effects(calls, monkeypatch):
     def off_main(ref, deploy_type, **kw):
-        raise ValueError(
-            f"version_ref {ref!r} is not on wangzitian0/finance_report main"
-        )
+        raise ValueError(f"version_ref {ref!r} is not on wangzitian0/truealpha main")
 
     monkeypatch.setattr(dv2, "assert_app_version_ref_on_main", off_main)
-    with pytest.raises(ValueError, match="is not on wangzitian0/finance_report main"):
+    with pytest.raises(ValueError, match="is not on wangzitian0/truealpha main"):
         _deploy(deploy_type="preview", version_ref=SHA_MAIN_COMMIT)
     assert calls["preview"] is None
     assert calls["image_waits"] == []
@@ -817,7 +815,7 @@ def test_image_readiness_failure_stops_before_side_effects(
 def test_preview_branch_defaults_version_ref_to_main(calls):
     # CF2: branch is definitionally a tip — version_ref omitted defaults to main
     res = _deploy(deploy_type="preview/branch", version_ref="")
-    assert res.target.sub_domain == "report-branch-main"
+    assert res.target.sub_domain == "truealpha-branch-main"
 
 
 @pytest.mark.parametrize("retired_type", ["preview/commit", "preview/tag", "canary"])
@@ -998,7 +996,7 @@ def test_resolve_data_lane_by_env():
 
     def t(env, **kw):
         return make_deploy_target(
-            service="finance_report/app",
+            service="truealpha/app",
             env=env,
             code_version=SHA_CODE,
             iac_ref=SHA_IAC,
@@ -1017,44 +1015,9 @@ def test_enforce_returns_data_lane():
     from common.deploy.contract import make_deploy_target
 
     target = make_deploy_target(
-        service="finance_report/app", env="prod", code_version=SHA_CODE, iac_ref=SHA_IAC
+        service="truealpha/app", env="prod", code_version=SHA_CODE, iac_ref=SHA_IAC
     )
     assert enforce_data_lane_red_lines(target, code_reviewed=True) == "prod"
-
-
-def test_enforce_data_lane_snapshot_freshness_warning(monkeypatch, tmp_path, caplog):
-    import json
-    import logging
-    from datetime import datetime, timezone, timedelta
-    from common.deploy.contract import make_deploy_target
-
-    old_time = (datetime.now(timezone.utc) - timedelta(days=8)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"generated_at": old_time}), encoding="utf-8")
-
-    target = make_deploy_target(
-        service="finance_report/app",
-        env="staging",
-        code_version=SHA_CODE,
-        iac_ref=SHA_IAC,
-    )
-    with monkeypatch.context() as m:
-        orig_path = _preflight.Path
-
-        def fake_path(p):
-            return (
-                manifest
-                if str(p) == "/data/backups/anonymized/manifest.json"
-                else orig_path(p)
-            )
-
-        m.setattr(_preflight, "Path", fake_path)
-        with caplog.at_level(logging.WARNING, logger="deploy_v2"):
-            lane = enforce_data_lane_red_lines(target)
-            assert lane == "staging"
-            assert "older than 7 days" in caplog.text
 
 
 # --- CLI entry (the cutover seam) ------------------------------------------
@@ -1094,6 +1057,8 @@ def test_cli_passes_surface_through(cli, capsys, monkeypatch):
     rec, json = cli
     rc = dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1215,6 +1180,8 @@ def test_cli_dokploy_host_falls_back_to_the_known_org_domain_without_internal_do
     monkeypatch.delenv("INTERNAL_DOMAIN", raising=False)
     rc = dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1233,6 +1200,8 @@ def test_cli_passes_image_wait_overrides(cli):
     rec, _json = cli
     rc = dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1257,6 +1226,8 @@ def test_cli_code_reviewed_flag_maps_to_true_else_none(cli):
     rec, _ = cli
     dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1270,6 +1241,8 @@ def test_cli_code_reviewed_flag_maps_to_true_else_none(cli):
     assert rec["code_reviewed"] is None  # omitted stays deny-by-default
     dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "prod",
             "--version-ref",
@@ -1295,6 +1268,8 @@ def test_cli_reports_deploy_failure(monkeypatch, capsys):
     monkeypatch.setattr(dv2, "deploy_v2", boom)
     rc = dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "prod",
             "--version-ref",
@@ -1361,7 +1336,16 @@ def test_cli_down_exits_nonzero_when_slot_containers_survive(monkeypatch, capsys
             )
         ),
     )
-    argv = ["--type", "preview/branch", "--version-ref", "main", "--iac-ref", "main"]
+    argv = [
+        "--service",
+        "truealpha/app",
+        "--type",
+        "preview/branch",
+        "--version-ref",
+        "main",
+        "--iac-ref",
+        "main",
+    ]
     rc = dv2.main([*argv, "--domain", "zp.io", "--down"])
     assert rc == 1
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is False
@@ -1384,7 +1368,16 @@ def test_cli_down_of_a_main_commit_removes_the_main_slot(monkeypatch, capsys):
             )
         ),
     )
-    argv = ["--type", "preview", "--version-ref", SHA_MAIN_COMMIT, "--iac-ref", "main"]
+    argv = [
+        "--service",
+        "truealpha/app",
+        "--type",
+        "preview",
+        "--version-ref",
+        SHA_MAIN_COMMIT,
+        "--iac-ref",
+        "main",
+    ]
     assert dv2.main([*argv, "--domain", "zp.io", "--down"]) == 0
     assert downs == [("branch", "main")]
 
@@ -1425,7 +1418,16 @@ def test_cli_down_via_iac_runner_fails_closed_when_runner_fails_or_empty(
     )
 
     rc = dv2.main(
-        ["--type", "preview/branch", "--version-ref", "main", "--domain", "zp.io"]
+        [
+            "--service",
+            "truealpha/app",
+            "--type",
+            "preview/branch",
+            "--version-ref",
+            "main",
+            "--domain",
+            "zp.io",
+        ]
         + ["--down"]
     )
     assert rc == 1
@@ -1474,7 +1476,16 @@ def test_cli_down_via_iac_runner_reads_the_task_result_of_the_public_reply(
         lambda *a, **kw: ({"status": "completed", "cached": cached}, reply),
     )
 
-    argv = ["--type", "preview", "--version-ref", "main", "--domain", "zp.io"]
+    argv = [
+        "--service",
+        "truealpha/app",
+        "--type",
+        "preview",
+        "--version-ref",
+        "main",
+        "--domain",
+        "zp.io",
+    ]
     assert dv2.main([*argv, "--down"]) == rc
     assert json.loads(capsys.readouterr().out)["containers_cleared"] is (rc == 0)
 
@@ -1502,7 +1513,7 @@ def test_run_sync_spec_fixed_summarizes_real_app_rollout_plan(monkeypatch):
         {
             "mode": "fixed",
             "action": "up",
-            "service": "finance_report/app",
+            "service": "truealpha/app",
             "env": "staging",
             "code": "v1.0.0",
         },
@@ -1543,7 +1554,7 @@ def test_run_sync_spec_fixed_summarizes_real_app_rollout_plan(monkeypatch):
         {
             "mode": "fixed",
             "action": "up",
-            "service": "finance_report/app",
+            "service": "truealpha/app",
             "env": "staging",
             "code": "v1.0.0",
         },
@@ -1584,6 +1595,8 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
 
     rc = dv2.main(
         [
+            "--service",
+            "todo_v4_16/app",
             "--type",
             "preview/branch",
             "--version-ref",
@@ -1602,7 +1615,7 @@ def test_cli_down_tears_down_the_selected_preview_alias(monkeypatch, capsys):
         "value": "main",
         "domain": "zp.io",
         "client": "client@cloud.zitian.party",
-        "service": "finance_report/app",
+        "service": "todo_v4_16/app",
     }
     out = json.loads(capsys.readouterr().out)
     assert out["action"] == "down" and out["alias"] == "branch-main"
@@ -1634,6 +1647,8 @@ def test_cli_down_rejects_invalid_targets_before_client(
     )
     rc = dv2.main(
         [
+            "--service",
+            "todo_v4_16/app",
             "--type",
             deploy_type,
             "--version-ref",
@@ -1653,6 +1668,8 @@ def test_cli_verify_flags_default_on_and_flip(cli):
     rec, _ = cli
     dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1666,6 +1683,8 @@ def test_cli_verify_flags_default_on_and_flip(cli):
     assert rec["verify_config"] is True and rec["verify_smoke"] is True
     dv2.main(
         [
+            "--service",
+            "truealpha/app",
             "--type",
             "staging",
             "--version-ref",
@@ -1856,7 +1875,7 @@ def test_deploy_phases_report_their_duration_on_stderr(calls, monkeypatch, capsy
     )
     err = capsys.readouterr().err
     assert (
-        "deploy_v2 progress: iac-runner SyncPipeline of finance_report/app to staging: completed after"
+        "deploy_v2 progress: iac-runner SyncPipeline of truealpha/app to staging: completed after"
         in err
     )
     # never mistaken for the verdict line or the runner record reconcile parses
@@ -2170,13 +2189,13 @@ def test_a_service_with_no_image_repository_logs_that_the_image_is_not_evaluated
 
 
 def test_wait_for_image_dependencies_retries_until_all_artifacts_exist(monkeypatch):
-    spec = dv2.service_spec("finance_report/app")
+    spec = dv2.service_spec("truealpha/app")
     attempts = {"backend": 0, "frontend": 0}
     sleeps = []
 
     def exists(image, image_ref):
         assert image_ref == "abcdef0"
-        if image.endswith("-backend"):
+        if image.endswith("-app-web"):
             attempts["backend"] += 1
             return True
         attempts["frontend"] += 1
@@ -2194,7 +2213,7 @@ def test_wait_for_image_dependencies_retries_until_all_artifacts_exist(monkeypat
 
 
 def test_wait_for_image_dependencies_reports_missing_artifact(monkeypatch):
-    spec = dv2.service_spec("finance_report/app")
+    spec = dv2.service_spec("truealpha/app")
 
     monkeypatch.setattr(
         _preflight, "_image_manifest_exists", lambda *_args, **_kw: False
@@ -2211,7 +2230,7 @@ def test_wait_for_image_dependencies_reports_missing_artifact(monkeypatch):
 def test_wait_for_image_dependencies_rejects_non_finite_overrides(
     timeout, poll_seconds
 ):
-    spec = dv2.service_spec("finance_report/app")
+    spec = dv2.service_spec("truealpha/app")
 
     with pytest.raises(ValueError, match="must be finite"):
         dv2._wait_for_image_dependencies(
@@ -2220,7 +2239,7 @@ def test_wait_for_image_dependencies_rejects_non_finite_overrides(
 
 
 def test_wait_for_image_dependencies_rejects_non_finite_env(monkeypatch):
-    spec = dv2.service_spec("finance_report/app")
+    spec = dv2.service_spec("truealpha/app")
 
     monkeypatch.setenv("DEPLOY_V2_IMAGE_WAIT_SECONDS", "nan")
     with pytest.raises(ValueError, match="must be finite"):
@@ -2242,7 +2261,7 @@ def test_fixed_deploy_uses_the_services_own_domain_over_the_caller_input(calls):
 
 
 def test_fixed_deploy_keeps_the_shared_domain_for_services_without_an_override(calls):
-    _deploy(deploy_type="staging", version_ref="v0.0.10")
+    _deploy(service="todo_v4_16/app", deploy_type="staging", version_ref="v4.16.10")
     assert calls["fixed"] is not None
     assert calls["fixed"]["domain"] == "zitian.party"
 
@@ -2288,12 +2307,12 @@ def test_orthogonal_preview_type_resolves_branch_and_defaults_iac_ref(
 ):
     """#1781: callers can pass deploy_type='preview' with version_ref='main'."""
     res_branch = deploy_v2(
-        service="finance_report/app",
+        service="truealpha/app",
         deploy_type="preview",
         version_ref="main",
         deps=DeployDeps(client=object()),
     )
-    assert res_branch.target.sub_domain == "report-branch-main"
+    assert res_branch.target.sub_domain == "truealpha-branch-main"
     assert calls["preview"]["kind"] == "branch" and calls["preview"]["value"] == "main"
 
     res_todo = deploy_v2(
@@ -2327,10 +2346,10 @@ def test_deploy_v2_signature_collapsed_rejects_flat_legacy_kwargs(calls):
         {"iac_runner_url": "https://iac.example"},
     ):
         with pytest.raises(TypeError, match="unexpected keyword argument"):
-            deploy_v2("finance_report/app", "staging", "v1.2.3", **bad_kw)
+            deploy_v2("truealpha/app", "staging", "v1.2.3", **bad_kw)
 
     res = deploy_v2(
-        "finance_report/app",
+        "truealpha/app",
         "prod",
         "v1.2.3",
         iac_ref="v1.0.0",
@@ -2382,7 +2401,7 @@ def test_fixed_app_deploy_routes_through_runner_when_client_is_none(calls, monke
     assert kinds == ["trigger", "poll"]
     trigger_kw = order[0][1]
     assert trigger_kw["action"] == "up"
-    assert trigger_kw["services"] == ["finance_report/app"]
+    assert trigger_kw["services"] == ["truealpha/app"]
     assert trigger_kw["env"] == "staging"
     assert trigger_kw["sync_spec"]["mode"] == "fixed"
     assert order[1][1]["action"] == "up"
@@ -2392,7 +2411,7 @@ def test_fixed_app_deploy_routes_through_runner_when_client_is_none(calls, monke
 
 def test_fixed_app_deploy_fails_closed_when_runner_deploy_fails(calls, monkeypatch):
     _runner_fakes(monkeypatch, final_status="failed")
-    with pytest.raises(RuntimeError, match="app deploy of finance_report/app"):
+    with pytest.raises(RuntimeError, match="app deploy of truealpha/app"):
         _deploy(
             deploy_type="staging",
             version_ref="v1.2.3",
@@ -2740,7 +2759,7 @@ def test_cli_threads_force_promote_pause_rollback_and_max_rollback_attempts(
     rc = dv2.main(
         [
             "--service",
-            "finance_report/app",
+            "truealpha/app",
             "--type",
             "prod",
             "--version-ref",
@@ -2769,7 +2788,6 @@ def test_cli_threads_force_promote_pause_rollback_and_max_rollback_attempts(
     assert payload["detail"]["max_rollback_attempts"] == 3
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_preview_and_promote_derive_repo_when_repo_is_none(monkeypatch):
     """#1416: preview_slot and app_rollout pass non-empty repo to resolve_to_sha."""
     import common.deploy.steps.app_rollout as promote_mod
@@ -2786,7 +2804,7 @@ def test_preview_and_promote_derive_repo_when_repo_is_none(monkeypatch):
     monkeypatch.setattr(promote_mod, "resolve_to_sha", fake_resolve_to_sha)
 
     sha, _cfg, _data, _env = promote_mod.validate_fixed_preconditions(
-        "finance_report/app",
+        "truealpha/app",
         "staging",
         "zitian.party",
         SHA_CODE,
@@ -2795,7 +2813,7 @@ def test_preview_and_promote_derive_repo_when_repo_is_none(monkeypatch):
         break_glass=False,
     )
     assert sha == SHA_CODE
-    assert seen_repos == ["https://github.com/wangzitian0/finance_report.git"]
+    assert seen_repos == ["https://github.com/wangzitian0/truealpha.git"]
 
     monkeypatch.setattr(
         preview_mod,
@@ -2964,13 +2982,13 @@ def test_assert_app_version_ref_on_main_falls_back_to_local_git_on_api_error(
     )
     with pytest.raises(
         RuntimeError,
-        match="cannot prove version_ref 'v0.2.47' is on wangzitian0/finance_report main",
+        match="cannot prove version_ref 'v0.2.47' is on wangzitian0/truealpha main",
     ):
         assert_app_version_ref_on_main(
             "v0.2.47",
             "staging",
-            service="finance_report/app",
-            repo="https://github.com/wangzitian0/finance_report.git",
+            service="truealpha/app",
+            repo="https://github.com/wangzitian0/truealpha.git",
             transport=fake_transport,
             sleep=lambda _s: None,
             max_attempts=1,
@@ -2994,8 +3012,8 @@ def test_github_compare_status_retries_transient_5xx_then_succeeds(transient_cod
     assert_app_version_ref_on_main(
         "v0.2.58",
         "staging",
-        service="finance_report/app",
-        repo="https://github.com/wangzitian0/finance_report.git",
+        service="truealpha/app",
+        repo="https://github.com/wangzitian0/truealpha.git",
         token="tok",
         transport=lambda _url, **_kw: answers.pop(0),
         sleep=slept.append,
@@ -3337,6 +3355,5 @@ def test_component_digest_resolution_and_compose_compilation(monkeypatch):
     assert app_rollout.service_exposes_health_digest("todo_v4_16/app") is True
     assert app_rollout.service_exposes_health_digest("todo_v4_17/app") is True
     assert app_rollout.service_exposes_health_digest("truealpha/app") is True
-    assert app_rollout.service_exposes_health_digest("finance_report/app") is True
     # A Canary line below 4.16 does not expose the digest (the version threshold).
     assert app_rollout.service_exposes_health_digest("todo_v4_14/app") is False

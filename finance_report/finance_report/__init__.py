@@ -1,1 +1,0 @@
-"""Finance Report application layer."""

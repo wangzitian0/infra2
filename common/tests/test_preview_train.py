@@ -12,9 +12,6 @@ import pytest
 
 from common.deploy import preview_train as train
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
-
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
@@ -190,7 +187,7 @@ def test_ci_ready_waits_for_open_app_ci_and_for_a_ci_that_has_not_started():
 
 def test_candidates_pass_over_a_red_commit_and_take_the_next() -> None:
     commits = {
-        "finance_report/app": (
+        "truealpha/app": (
             "o/fr",
             _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
         ),
@@ -199,7 +196,7 @@ def test_candidates_pass_over_a_red_commit_and_take_the_next() -> None:
 
     def pick(red_shas: set[str], *, tagged: str = "", done: str = "a"):
         def red(service: str, repository: str, sha: str) -> bool:
-            assert (service, repository) == ("finance_report/app", "o/fr")
+            assert (service, repository) == ("truealpha/app", "o/fr")
             asked.append(sha[0])
             # A commit is passed over once: more questions than commits is a loop.
             assert len(asked) < 20
@@ -210,7 +207,7 @@ def test_candidates_pass_over_a_red_commit_and_take_the_next() -> None:
             for c in train.candidates(
                 commits,
                 {done * 40}.__contains__,
-                release_shas={"finance_report/app": {tagged * 40}} if tagged else {},
+                release_shas={"truealpha/app": {tagged * 40}} if tagged else {},
                 red=red,
             )
         ]
@@ -264,7 +261,7 @@ def test_only_the_ci_workflow_of_the_app_makes_a_commit_red() -> None:
         }
 
     docs = ".github/workflows/docs.yml"
-    # A failed docs deploy beside a green CI is not a red commit (finance_report fa8666a).
+    # A failed docs deploy beside a green CI is not a red commit (truealpha fa8666a).
     both = {"workflow_runs": [run(docs, "failure"), run(ci, "success")]}
     assert train.ci_red(both, ci) == ""
     assert (
@@ -287,7 +284,7 @@ def test_each_preview_app_declares_its_ci_workflow() -> None:
 
 def test_plan_passes_over_a_red_tip_without_a_record_and_says_so(monkeypatch) -> None:
     commits = {
-        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+        "truealpha/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
     }
     monkeypatch.setattr(
         train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
@@ -306,7 +303,7 @@ def test_plan_passes_over_a_red_tip_without_a_record_and_says_so(monkeypatch) ->
             conclusion = "failure" if sha in red else "success"
             run = {
                 "name": "CI",
-                "path": ".github/workflows/ci.yml",
+                "path": ".github/workflows/ci-required.yml",
                 "status": "completed",
                 "conclusion": conclusion,
             }
@@ -322,13 +319,13 @@ def test_plan_passes_over_a_red_tip_without_a_record_and_says_so(monkeypatch) ->
             return {"check_runs": [{"status": "completed"}]}
         if "/tags" in path:
             return []
-        return commits["finance_report/app"][1]
+        return commits["truealpha/app"][1]
 
     monkeypatch.setattr(train, "get_json", get_json)
 
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert picked.sha[0] == "c"
-    assert "finance_report/app ddddddd is not checked: App CI CI: failure" in reason
+    assert "truealpha/app ddddddd is not checked: App CI CI: failure" in reason
     # The push runs only: a scheduled run on the same commit is not its CI.
     assert (
         asked[0]
@@ -347,7 +344,7 @@ def test_plan_waits_while_the_ci_workflow_runs_though_each_check_run_is_done(
     """A job that waits for another one has no check run yet, so a finished list of check
     runs is not a finished CI. The App publishes its image in such a job."""
     commits = {
-        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+        "truealpha/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
     }
     monkeypatch.setattr(
         train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
@@ -371,19 +368,19 @@ def test_plan_waits_while_the_ci_workflow_runs_though_each_check_run_is_done(
             return {"check_runs": [{"status": "completed"}]}
         if "/tags" in path:
             return []
-        return commits["finance_report/app"][1]
+        return commits["truealpha/app"][1]
 
     monkeypatch.setattr(train, "get_json", get_json)
 
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert picked is None
-    assert reason == f"finance_report/app {'d' * 7}: App CI runs"
+    assert reason == f"truealpha/app {'d' * 7}: App CI runs"
 
 
 def _plan_two_commits(monkeypatch, listing) -> None:
-    """finance_report commits d (tip) and c; ``listing(sha_letter)`` gives the push runs."""
+    """truealpha commits d (tip) and c; ``listing(sha_letter)`` gives the push runs."""
     commits = {
-        "finance_report/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
+        "truealpha/app": ("o/fr", _commits(("d", "11:30"), ("c", "11:00"))),
     }
     monkeypatch.setattr(
         train, "preview_apps", lambda: {s: r for s, (r, _) in commits.items()}
@@ -400,7 +397,7 @@ def _plan_two_commits(monkeypatch, listing) -> None:
             return {"check_runs": [{"status": "completed"}]}
         if "/tags" in path:
             return []
-        return commits["finance_report/app"][1]
+        return commits["truealpha/app"][1]
 
     monkeypatch.setattr(train, "get_json", get_json)
 
@@ -445,7 +442,7 @@ def test_plan_does_not_take_a_commit_that_turns_red_between_two_reads(
     _plan_two_commits(monkeypatch, listing)
     picked, reason = train.plan("o/infra2", "t", now=NOW)
     assert picked is None
-    assert reason == f"finance_report/app {'d' * 7}: App CI runs"
+    assert reason == f"truealpha/app {'d' * 7}: App CI runs"
 
 
 @pytest.mark.parametrize("deploy_code", [0, 1])
@@ -476,7 +473,7 @@ def test_check_tears_down_and_records_whatever_the_deploy_gives(
     sha = "1" * 40
 
     code = train.check(
-        "finance_report/app", sha, domain="example.org", repo="o/r", token="t"
+        "truealpha/app", sha, domain="example.org", repo="o/r", token="t"
     )
 
     record = json.loads(next(tmp_path.glob("*.json")).read_text())
@@ -533,7 +530,7 @@ def test_check_retries_teardown_once_on_timeout_and_records_teardown_failure(
         monkeypatch.setenv(name, "staging-secret")
 
     code = train.check(
-        "finance_report/app", "2" * 40, domain="example.org", repo="o/r", token="t"
+        "truealpha/app", "2" * 40, domain="example.org", repo="o/r", token="t"
     )
 
     assert code == 1
@@ -661,7 +658,7 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
     rc = dv2.main(
         [
             "--service",
-            "finance_report/app",
+            "truealpha/app",
             "--type",
             "preview",
             "--version-ref",
@@ -672,7 +669,7 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
     deploy_stdout = capsys.readouterr().out
     marker = json.loads(deploy_stdout.strip().splitlines()[-1])
     assert marker["error"] == "BindingGap"
-    assert marker["service"] == "finance_report/app"
+    assert marker["service"] == "truealpha/app"
     assert "NEW_FLAG" in marker["message"]
 
     calls: list[list[str]] = []
@@ -691,7 +688,7 @@ def test_deploy_v2_emits_binding_gap_exit_code_and_preview_train_skips_sticky_re
     monkeypatch.delenv("GITHUB_ENV", raising=False)
 
     train_rc = train.check(
-        "finance_report/app", "3" * 40, domain="example.org", repo="o/r", token="t"
+        "truealpha/app", "3" * 40, domain="example.org", repo="o/r", token="t"
     )
     assert train_rc == dv2.BINDING_GAP_EXIT_CODE
     assert calls[-1][-1] == "--down"
@@ -790,12 +787,12 @@ def test_candidates_take_the_newest_release_commit_behind_a_checked_commit() -> 
     Before, the release b rode the check of c and never got a record: its pin was then
     judged by the record of c."""
     commits = {
-        "finance_report/app": (
+        "truealpha/app": (
             "o/fr",
             _commits(("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
         ),
     }
-    releases = {"finance_report/app": {"b" * 40, "a" * 40}}
+    releases = {"truealpha/app": {"b" * 40, "a" * 40}}
 
     picked = train.candidates(commits, {"c" * 40}.__contains__, release_shas=releases)
 
@@ -813,14 +810,14 @@ def test_candidates_take_the_newest_release_commit_behind_a_checked_commit() -> 
         train.candidates(
             commits,
             {"c" * 40}.__contains__,
-            release_shas={"finance_report/app": {"c" * 40, "a" * 40}},
+            release_shas={"truealpha/app": {"c" * 40, "a" * 40}},
         )
         == []
     )
     # The release goes before a newer unchecked tip d, as a release among the unchecked
     # commits does; it waits since its own commit. The tip is taken once b has a record.
     newer = {
-        "finance_report/app": (
+        "truealpha/app": (
             "o/fr",
             _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
         ),
@@ -838,12 +835,12 @@ def test_candidates_leave_a_release_that_was_attempted_once() -> None:
     start marker anywhere in the listing. A check that wrote no record is not dispatched again
     before a newer commit, so it cannot hold the tip of its App."""
     commits = {
-        "finance_report/app": (
+        "truealpha/app": (
             "o/fr",
             _commits(("d", "12:00"), ("c", "11:00"), ("b", "10:00"), ("a", "09:00")),
         ),
     }
-    releases = {"finance_report/app": {"b" * 40}}
+    releases = {"truealpha/app": {"b" * 40}}
     done = {"c" * 40}
 
     def pick(attempted):
@@ -1143,7 +1140,7 @@ def _rollout_error(service: str, tail: str) -> str:
 
 _GENERIC = " | Error: ❌ Docker command failed | Error occurred ❌, check the logs for details."
 _CONFLICT = (
-    'Error response from daemon: Conflict. The container name "/finance_report-app-vault-agent-'
+    'Error response from daemon: Conflict. The container name "/truealpha-app-vault-agent-'
     'branch-main" is already in use by container "d6aee7ec0a79". You have to remove (or '
     "rename) that container to be able to reuse that name."
 )
@@ -1321,7 +1318,7 @@ def test_the_gate_step_does_not_read_standard_error(monkeypatch):
         return 0, "{}", 1.0
 
     monkeypatch.setattr(train, "_run", fake_run)
-    train._gate("finance_report/app", "a" * 40, "img", "example.test")
+    train._gate("truealpha/app", "a" * 40, "img", "example.test")
     assert seen == [{}]
 
 
@@ -1471,7 +1468,7 @@ def _preview_gate_command(tmp_path, monkeypatch, *rows: dict[str, object]) -> in
             "--domain", "example.invalid",
             "--hooks-manifest", str(manifest),
             "--repo-root", str(tmp_path),
-            "--hook-service", "finance_report/app",
+            "--hook-service", "truealpha/app",
             "--target-url", "https://report-preview.example.invalid",
             "--version-ref", "abcdef1",
         ]
@@ -1507,7 +1504,7 @@ def test_preview_record_names_each_report_only_check_that_failed(
 
     assert (
         train.check(
-            "finance_report/app",
+            "truealpha/app",
             "1" * 40,
             domain="example.org",
             repo="o/r",

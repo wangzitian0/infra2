@@ -151,7 +151,6 @@ def test_every_registered_service_declares_its_store_only_keys():
     documented = {s.id: s.store_only_keys for s in SERVICES if s.store_only_keys}
     assert documented == {
         "platform/authentik": ("root_token",),
-        "finance_report/app": ("S3_BUCKET",),
         "truealpha/app": ("S3_BUCKET",),
         "truealpha/data_engine": (
             "CAPTURE_APPROVED_BY",
@@ -211,7 +210,6 @@ DEPLOYER_READS = {
         "S3_SECRET_KEY",
         "SECRET_KEY",
     ),
-    "finance_report/app": ("S3_ACCESS_KEY", "S3_BUCKET", "S3_SECRET_KEY"),
     "platform/minio": ("root_password", "root_user"),
 }
 
