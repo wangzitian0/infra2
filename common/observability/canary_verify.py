@@ -1877,7 +1877,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--slot",
         default=None,
-        help="Canary App id (e.g. todo_v4_16; default: the Canary of the newest SDK line)",
+        help="Canary App id (e.g. todo_v4_18; default: the Canary of the newest SDK line)",
     )
     parser.add_argument(
         "--all-slots",

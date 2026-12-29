@@ -34,8 +34,8 @@ MANIFEST = {
         {
             "id": "infra2-sdk",
             "app_releases": {
-                "todo_v4_16/app": {
-                    "release_tag": "v4.16.10",
+                "todo_v4_18/app": {
+                    "release_tag": "v4.18.10",
                     "health": {"staging": "https://todo-staging.example/api/health"},
                 }
             },
@@ -44,7 +44,7 @@ MANIFEST = {
 }
 APPS = [
     ("finance_report", "finance-report"),
-    ("todo_v4_16", "infra2-sdk"),
+    ("todo_v4_18", "infra2-sdk"),
     ("lost", "x"),
 ]
 
@@ -107,7 +107,7 @@ def test_each_app_gets_the_route_of_its_release_row_or_of_its_repository() -> No
             "staging": "https://report-staging.example/api/health",
             "production": "https://report.example/api/health",
         },
-        "todo_v4_16": {"staging": "https://todo-staging.example/api/health"},
+        "todo_v4_18": {"staging": "https://todo-staging.example/api/health"},
         "lost": {},
     }
 
@@ -334,7 +334,7 @@ def test_a_row_compares_the_body_with_the_newest_deploy() -> None:
         },
         "https://todo-staging.example/api/health": {
             "status": "healthy",
-            "version": "v4.16.10",
+            "version": "v4.18.10",
         },
     }
     rows = reality.probe(
@@ -347,7 +347,7 @@ def test_a_row_compares_the_body_with_the_newest_deploy() -> None:
     # No production deploy in the window: nothing to compare.
     prod = by["production", "finance_report"]
     assert (prod.deploy, prod.version_match, prod.digest_match) == (None, None, None)
-    todo = by["staging", "todo_v4_16"]
+    todo = by["staging", "todo_v4_18"]
     assert (todo.version_match, todo.digest_match) == (None, None)
 
     lines = reality.render(rows, [], NOW)

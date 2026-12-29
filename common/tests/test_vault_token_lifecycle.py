@@ -287,11 +287,11 @@ class _FirstAppDeploy:
     [
         (
             "production",
-            [{"name": "todo_v4_16", "environments": []}],
-            "todo_v4_16-app",
+            [{"name": "todo_v4_18", "environments": []}],
+            "todo_v4_18-app",
             False,
         ),
-        ("staging", [], "todo_v4_16-app-staging", True),
+        ("staging", [], "todo_v4_18-app-staging", True),
     ],
 )
 def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
@@ -308,12 +308,12 @@ def test_configure_dokploy_approle_makes_the_compose_of_an_app_with_no_deploy(
     )
 
     ok = tasks._configure_dokploy_approle(
-        FakeContext(), "app", "role-1", "secret-1", "todo_v4_16"
+        FakeContext(), "app", "role-1", "secret-1", "todo_v4_18"
     )
 
     assert ok is True
-    assert (("create_project", "todo_v4_16") in client.calls) is makes_project
-    assert ("ensure_environment", "todo_v4_16", env) in client.calls
+    assert (("create_project", "todo_v4_18") in client.calls) is makes_project
+    assert ("ensure_environment", "todo_v4_18", env) in client.calls
     assert (
         "create_compose",
         f"env-{env}",
@@ -361,7 +361,7 @@ def test_configure_dokploy_approle_does_not_deploy_a_compose_with_no_source(
     The second record is the one that a create without the raw source leaves."""
     tasks, _exit_cls = _load_vault_tasks(monkeypatch)
     client = _FirstAppDeploy(
-        [{"name": "todo_v4_16", "environments": []}],
+        [{"name": "todo_v4_18", "environments": []}],
         existing={"composeId": "c-first", **source},
     )
     _install_fake_dokploy(monkeypatch, client)
@@ -371,7 +371,7 @@ def test_configure_dokploy_approle_does_not_deploy_a_compose_with_no_source(
     )
 
     ok = tasks._configure_dokploy_approle(
-        FakeContext(), "app", "role-1", "secret-2", "todo_v4_16"
+        FakeContext(), "app", "role-1", "secret-2", "todo_v4_18"
     )
 
     assert ok is True
@@ -402,7 +402,7 @@ def test_configure_dokploy_approle_makes_no_compose_for_a_service_that_is_not_an
 class FakeApproleVault:
     """A `c` for setup_approle. It records each Vault step in a shared event list."""
 
-    ROLE = "todo_v4_16-production-app"
+    ROLE = "todo_v4_18-production-app"
 
     def __init__(
         self,
@@ -490,7 +490,7 @@ def _run_setup_approle(
     refresh_ok: bool = True,
     deploy: bool = True,
 ):
-    """Run setup_approle for todo_v4_16/app against the fakes. Returns the Exit or None."""
+    """Run setup_approle for todo_v4_18/app against the fakes. Returns the Exit or None."""
     tasks, exit_cls = _load_vault_tasks(monkeypatch)
     monkeypatch.setenv("VAULT_ROOT_TOKEN", "root-token")
     monkeypatch.setattr(
@@ -511,7 +511,7 @@ def _run_setup_approle(
     monkeypatch.setattr(tasks, "_refresh_role_consumers", refresh)
     try:
         tasks.setup_approle.body(
-            vault, project="todo_v4_16", service="app", deploy=deploy
+            vault, project="todo_v4_18", service="app", deploy=deploy
         )
     except exit_cls as exc:
         return exc
@@ -531,7 +531,7 @@ def test_reissue_destroys_earlier_secret_ids_after_every_consumer_runs_the_new_o
     assert events == [
         "list",
         "issue",
-        "configure:app:role-1:secret-new:todo_v4_16",
+        "configure:app:role-1:secret-new:todo_v4_18",
         "refresh:role-1:secret-new",
         "destroy:secret_id_accessor=acc-old-1",
         "destroy:secret_id_accessor=acc-old-2",
@@ -603,7 +603,7 @@ def test_a_failed_destroy_exits_one_and_names_the_role(monkeypatch, capsys) -> N
     assert failure is not None and failure.code == 1
     assert "destroy:secret_id_accessor=acc-old-1" in events
     out = capsys.readouterr().out
-    assert "todo_v4_16/app: secret_id_destroy_failed" in out
+    assert "todo_v4_18/app: secret_id_destroy_failed" in out
     assert (
         f"{FakeApproleVault.ROLE}: failed to destroy secret id accessor acc-old-1"
         in out
@@ -1006,12 +1006,12 @@ def test_revoke_earlier_role_tokens_logs_last_error_line_on_lookup_failure() -> 
 
     errors: list[str] = []
     ok = revoke_earlier_role_tokens(
-        _FakeCtx(), {}, "todo_v4_16-production-app", "issue-1", on_error=errors.append
+        _FakeCtx(), {}, "todo_v4_18-production-app", "issue-1", on_error=errors.append
     )
     assert ok is False
     assert errors == [
-        "   todo_v4_16-production-app: failed to inspect token accessor acc-broken: * connection reset by peer",
-        "   todo_v4_16-production-app: failed to inspect token accessor acc-empty: no error output",
+        "   todo_v4_18-production-app: failed to inspect token accessor acc-broken: * connection reset by peer",
+        "   todo_v4_18-production-app: failed to inspect token accessor acc-empty: no error output",
     ]
 
 
@@ -1044,7 +1044,7 @@ def test_setup_approle_token_lookup_logs_http_status_and_continues_on_error(
                         {
                             "data": {
                                 "meta": {
-                                    "role_name": "todo_v4_16-production-app",
+                                    "role_name": "todo_v4_18-production-app",
                                     "secret_id_issue": "old",
                                 }
                             }
@@ -1059,7 +1059,7 @@ def test_setup_approle_token_lookup_logs_http_status_and_continues_on_error(
     ok = tasks._revoke_earlier_role_tokens(
         _FakeVault(),
         {"VAULT_TOKEN": "hvs.root-secret"},
-        "todo_v4_16-production-app",
+        "todo_v4_18-production-app",
         "new-tag",
     )
     assert ok is False

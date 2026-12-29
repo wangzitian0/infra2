@@ -39,12 +39,10 @@ _LEGACY_CORS_ORIGINS = [
     "https://truealpha.club",
     "https://truealpha-staging.truealpha.club",
     "https://truealpha-branch-main.truealpha.club",
-    "https://todo-v4-16-staging.zitian.party",
-    "https://todo-v4-16.zitian.party",
-    "https://todo-v4-17-staging.zitian.party",
-    "https://todo-v4-17.zitian.party",
     "https://todo-v4-18-staging.zitian.party",
     "https://todo-v4-18.zitian.party",
+    "https://todo-v4-19-staging.zitian.party",
+    "https://todo-v4-19.zitian.party",
     "http://localhost:3000",
 ]
 
@@ -93,8 +91,8 @@ def test_cors_origins_unchanged():
 def test_cors_origins_track_the_domain():
     # Derived (not literal): a different base domain re-renders every origin.
     origins = cors_allowed_origins(domain="example.test")
-    assert "https://todo-v4-16.example.test" in origins
-    assert "https://todo-v4-16-staging.example.test" in origins
+    assert "https://todo-v4-18.example.test" in origins
+    assert "https://todo-v4-18-staging.example.test" in origins
     assert "http://localhost:3000" in origins  # local dev origin is domain-independent
 
 

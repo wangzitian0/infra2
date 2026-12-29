@@ -2083,7 +2083,7 @@ def test_truealpha_app_is_probed_inside_and_on_its_product_domain() -> None:
         in staging
     )
     # a row with no own domain keeps the shared-domain formula
-    assert "https://todo-v4-16.zitian.party/api/health" in prod
+    assert "https://todo-v4-18.zitian.party/api/health" in prod
 
     # The hosts are the ones the deploy ships as APP_HOST — one formula, two readers.
     module = load_repo_module(

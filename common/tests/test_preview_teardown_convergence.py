@@ -266,19 +266,19 @@ def test_check_containers_absent_detects_survivor_containers():
     client = ContainerListFakeDokploy(
         [
             [
-                {"name": "/todo-v4-16-preview-canary-preview"},
-                {"name": "/todo_v4_16-canary-preview"},
+                {"name": "/todo-v4-18-preview-canary-preview"},
+                {"name": "/todo_v4_18-canary-preview"},
                 {"name": "/other-service-main"},
             ]
         ]
     )
     absent, survivors = pl.check_containers_absent(
-        client, "todo_v4_16/app", "-canary-preview"
+        client, "todo_v4_18/app", "-canary-preview"
     )
     assert absent is False
     assert survivors == [
-        "/todo-v4-16-preview-canary-preview",
-        "/todo_v4_16-canary-preview",
+        "/todo-v4-18-preview-canary-preview",
+        "/todo_v4_18-canary-preview",
     ]
 
 

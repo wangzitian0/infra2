@@ -480,9 +480,9 @@ def test_remote_queries_differ_only_in_environment_value() -> None:
         traces=f"500\t{_relative_ts(60, now=FIXED_NOW)}",
         logs=f"100\t{_relative_ts(120, now=FIXED_NOW)}",
     )
-    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout, slot="todo_v4_16")
+    _r1, staging_cmds = _verify_with_canned_ssh("staging", stdout, slot="todo_v4_18")
     _r2, production_cmds = _verify_with_canned_ssh(
-        "production", stdout, slot="todo_v4_16"
+        "production", stdout, slot="todo_v4_18"
     )
 
     for marker, next_marker in (("TRACES", "LOGS"), ("LOGS", "LEDGER")):
@@ -1713,7 +1713,7 @@ def test_a_stopped_remote_script_is_one_finding(answer, finding) -> None:
             side_effect=OSError("offline"),
         ),
     ):
-        report = verify_canary("staging", expected_sdk="4.17.1")
+        report = verify_canary("staging", expected_sdk="4.19.1")
     assert report.red_pillars() == finding
 
 
@@ -1739,7 +1739,7 @@ def test_a_red_dependency_has_its_own_finding() -> None:
                 tracking=ok,
                 logs=ok,
                 monitoring=monitoring,
-                installed_sdk="4.17.1",
+                installed_sdk="4.19.1",
             ).red_pillars()
         )
 
@@ -2244,12 +2244,12 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     harness.mkdir(parents=True, exist_ok=True)
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_16\n"
+        "  - id: todo_v4_18\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.16\n",
+        "    release_line: v4.18\n",
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
@@ -2262,8 +2262,8 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         "    source: https://github.com/example/sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_16/app:\n"
-        "        release_tag: v4.16.4\n",
+        "      todo_v4_18/app:\n"
+        "        release_tag: v4.18.4\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
@@ -2275,21 +2275,21 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     subprocess.run(["git", "-C", str(repo), "tag", "v3.2.81"], check=True)
     subprocess.run(["git", "-C", str(repo), "tag", "production/v3.2.81"], check=True)
 
-    # Ahead checkout (`main`) adds todo_v4_17 (4.17.0).
+    # Ahead checkout (`main`) adds todo_v4_19 (4.19.0).
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_16\n"
+        "  - id: todo_v4_18\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.16\n"
-        "  - id: todo_v4_17\n"
+        "    release_line: v4.18\n"
+        "  - id: todo_v4_19\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.17\n",
+        "    release_line: v4.19\n",
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
@@ -2302,10 +2302,10 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         "    source: https://github.com/example/sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_16/app:\n"
-        "        release_tag: v4.16.4\n"
-        "      todo_v4_17/app:\n"
-        "        release_tag: v4.17.0\n",
+        "      todo_v4_18/app:\n"
+        "        release_tag: v4.18.4\n"
+        "      todo_v4_19/app:\n"
+        "        release_tag: v4.19.0\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
@@ -2341,7 +2341,7 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         resp = MagicMock()
         resp.status = 200
         resp.read.return_value = json.dumps(
-            {"status": "healthy", "ok": True, "sdk_version": "4.16.4"}
+            {"status": "healthy", "ok": True, "sdk_version": "4.18.4"}
         ).encode()
         resp.__enter__.return_value = resp
         resp.__exit__.return_value = False
@@ -2353,10 +2353,10 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             release_ref="v3.2.81",
         )
 
-    assert report.expected_sdk == "4.16.4"
+    assert report.expected_sdk == "4.18.4"
     assert report.all_ok is True
-    assert "todo_v4_16-app" in captured[0]
-    assert "todo_v4_17-app" not in captured[0]
+    assert "todo_v4_18-app" in captured[0]
+    assert "todo_v4_19-app" not in captured[0]
 
     # CLI `--env production` resolves served release ref even when `--expected-sdk` is passed,
     # and fails closed when no served production marker can be resolved.
@@ -2366,7 +2366,7 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         tracking=PillarResult(ok=True, summary="t"),
         logs=PillarResult(ok=True, summary="l"),
         monitoring=PillarResult(ok=True, summary="m"),
-        installed_sdk="4.16.4",
+        installed_sdk="4.18.4",
     )
     with (
         patch(
@@ -2378,20 +2378,20 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
             return_value=pass_report,
         ) as mock_cli_verify,
     ):
-        assert main(["--env", "production", "--expected-sdk", "4.16.4"]) == 0
+        assert main(["--env", "production", "--expected-sdk", "4.18.4"]) == 0
     assert mock_cli_verify.call_args.kwargs["release_ref"] == "production/v3.2.81"
 
     with patch(
         "common.observability.canary_verify._resolve_served_release_ref",
         return_value="",
     ):
-        assert main(["--env", "production", "--expected-sdk", "4.16.4"]) == 1
+        assert main(["--env", "production", "--expected-sdk", "4.18.4"]) == 1
 
     # Invalid explicit release_ref fails closed in both verify_canary and CLI `--all-slots`.
     with pytest.raises(ValueError, match="nonexistent-ref"):
         verify_canary(
             "staging",
-            expected_sdk="4.17.0",
+            expected_sdk="4.19.0",
             repo_root=repo,
             now=FIXED_NOW,
             release_ref="nonexistent-ref",
@@ -2413,7 +2413,7 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     with pytest.raises(ValueError):
         verify_canary(
             "staging",
-            expected_sdk="4.17.0",
+            expected_sdk="4.19.0",
             repo_root=repo,
             now=FIXED_NOW,
             release_ref="v3.2.83",
@@ -2421,12 +2421,12 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
 
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: todo_v4_17\n"
+        "  - id: todo_v4_19\n"
         "    repository: sdk-repo\n"
         "    path: canary/todo\n"
         "    stores: {postgres: shared, redis: shared}\n"
         "    images: [infra2-canary-todo]\n"
-        "    release_line: v4.17\n",
+        "    release_line: v4.19\n",
         encoding="utf-8",
     )
     (harness / "repos.yaml").write_text(
@@ -2439,8 +2439,8 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
         "    source: https://github.com/example/sdk\n"
         "    release_identity: sdk-semver\n"
         "    app_releases:\n"
-        "      todo_v4_17/app:\n"
-        "        release_tag: v4.16.4\n",
+        "      todo_v4_19/app:\n"
+        "        release_tag: v4.18.4\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(repo), "add", "harness"], check=True)
@@ -2453,7 +2453,7 @@ def test_verify_canary_resolves_primary_slot_from_release_ref_not_ahead_checkout
     with pytest.raises(ValueError, match="release_line"):
         verify_canary(
             "staging",
-            expected_sdk="4.17.0",
+            expected_sdk="4.19.0",
             repo_root=repo,
             now=FIXED_NOW,
             release_ref="v3.2.84",
@@ -2645,7 +2645,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
         traces=ts_tr,
         logs=ts_lg,
         environment="staging",
-        sdk="4.17.7",
+        sdk="4.19.7",
     )
 
     good_op = (
@@ -2656,7 +2656,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
         "CH_EVENT_COUNT=1\n"
     )
     ok_report, cmds = _verify_with_canned_ssh(
-        "staging", base + good_op, expected_sdk="4.17.7"
+        "staging", base + good_op, expected_sdk="4.19.7"
     )
     assert ok_report.all_ok is True
     assert ok_report.openpanel.ok is True
@@ -2671,7 +2671,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
         "CH_EVENT_COUNT=0\n"
     )
     fail_legacy, _ = _verify_with_canned_ssh(
-        "staging", base + bad_legacy, expected_sdk="4.17.7"
+        "staging", base + bad_legacy, expected_sdk="4.19.7"
     )
     assert fail_legacy.all_ok is False
     assert fail_legacy.openpanel.ok is False
@@ -2688,7 +2688,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
         "CH_EVENT_COUNT=0\n"
     )
     fail_ch, _ = _verify_with_canned_ssh(
-        "staging", base + bad_ch, expected_sdk="4.17.7"
+        "staging", base + bad_ch, expected_sdk="4.19.7"
     )
     assert fail_ch.all_ok is False
     assert fail_ch.openpanel.ok is False
@@ -2713,7 +2713,7 @@ def test_canary_verify_openpanel_pillar_staging_pass_and_failures() -> None:
         openpanel="",
     )
     empty_report, _ = _verify_with_canned_ssh(
-        "staging", empty_op_base, expected_sdk="4.17.7"
+        "staging", empty_op_base, expected_sdk="4.19.7"
     )
     assert empty_report.all_ok is False
     assert empty_report.openpanel.ok is False
@@ -2728,7 +2728,7 @@ def test_canary_verify_openpanel_pillar_production_read_only() -> None:
         traces=ts_tr,
         logs=ts_lg,
         environment="production",
-        sdk="4.17.7",
+        sdk="4.19.7",
     )
     prod_ok_sec = (
         "=== OPENPANEL ===\n"
@@ -2738,7 +2738,7 @@ def test_canary_verify_openpanel_pillar_production_read_only() -> None:
         "CH_ROUNDTRIP_COUNT=2\n"
     )
     prod_ok, cmds = _verify_with_canned_ssh(
-        "production", base + prod_ok_sec, expected_sdk="4.17.7"
+        "production", base + prod_ok_sec, expected_sdk="4.19.7"
     )
     assert prod_ok.all_ok is True
     assert prod_ok.openpanel.ok is True
@@ -2748,7 +2748,7 @@ def test_canary_verify_openpanel_pillar_production_read_only() -> None:
 
     prod_fail_sec = prod_ok_sec.replace("CH_ROUNDTRIP_COUNT=2", "CH_ROUNDTRIP_COUNT=0")
     prod_fail, _ = _verify_with_canned_ssh(
-        "production", base + prod_fail_sec, expected_sdk="4.17.7"
+        "production", base + prod_fail_sec, expected_sdk="4.19.7"
     )
     assert prod_fail.all_ok is False
     assert prod_fail.openpanel.ok is False
@@ -2788,11 +2788,11 @@ def test_sdk_reads_health_payload_and_omits_legacy_ssh_sections() -> None:
     ok_report, commands = _verify_with_canned_ssh(
         "staging",
         stdout,
-        health_body={"ok": True, "sdk_version": "4.17.8"},
-        expected_sdk="4.17.8",
+        health_body={"ok": True, "sdk_version": "4.19.8"},
+        expected_sdk="4.19.8",
     )
     assert ok_report.sdk.ok is True
-    assert ok_report.installed_sdk == "4.17.8"
+    assert ok_report.installed_sdk == "4.19.8"
     for marker in (
         "=== SDK ===",
         "=== ALERT_BRIDGE ===",
@@ -2803,7 +2803,7 @@ def test_sdk_reads_health_payload_and_omits_legacy_ssh_sections() -> None:
         assert marker not in commands[0]
 
     missing_sdk, _ = _verify_with_canned_ssh(
-        "staging", stdout, health_body={"ok": True}, expected_sdk="4.17.8"
+        "staging", stdout, health_body={"ok": True}, expected_sdk="4.19.8"
     )
     assert missing_sdk.installed_sdk == "unknown"
     assert missing_sdk.sdk.ok is False
@@ -2812,7 +2812,7 @@ def test_sdk_reads_health_payload_and_omits_legacy_ssh_sections() -> None:
         "staging",
         stdout,
         health_error=OSError("connection refused"),
-        expected_sdk="4.17.8",
+        expected_sdk="4.19.8",
     )
     assert err_sdk.installed_sdk == "unknown"
     assert err_sdk.sdk.ok is False
@@ -2824,7 +2824,7 @@ def test_all_slots_rejects_single_expected_sdk_and_resolves_per_slot(
     """#2280: --all-slots cannot share one --expected-sdk and passes expected_sdk=None per slot."""
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--env", "staging", "--all-slots", "--expected-sdk", "4.17.8"])
+        main(["--env", "staging", "--all-slots", "--expected-sdk", "4.19.8"])
     assert excinfo.value.code != 0
 
     monkeypatch.setattr(
@@ -2859,12 +2859,12 @@ def test_canary_verify_openpanel_disabled_returns_ok_and_preserves_enabled_check
     )
     from common.observability.openpanel import openpanel_env
 
-    assert openpanel_env("staging", app="todo_v4_16")["OPENPANEL_CLIENT_ID"] == ""
+    assert openpanel_env("staging", app="todo_v4_18")["OPENPANEL_CLIENT_ID"] == ""
 
     cmd = _openpanel_probe_command(
-        "todo_v4_16-app-staging",
+        "todo_v4_18-app-staging",
         environment="production",
-        service_name="todo-v4-16-app",
+        service_name="todo-v4-18-app",
     )
     assert "openpanel_disabled" in cmd
 

@@ -29,7 +29,7 @@ TAGS = {
         for row in load_app_rows()
         if row.release_line
     },
-    "todo_v4_16/app": "v4.16.9",
+    "todo_v4_18/app": "v4.18.9",
 }
 SETS = {"pinned": TAGS, "production": TAGS}
 
@@ -108,11 +108,11 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
         "production": {
             **TAGS,
             "truealpha/app": "v0.2.120",
-            "todo_v4_16/app": "v4.16.8",
+            "todo_v4_18/app": "v4.18.8",
         },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []
-    assert {"v0.2.139", "v4.16.9", "v0.2.120", "v4.16.8"} <= set(seen)
+    assert {"v0.2.139", "v4.18.9", "v0.2.120", "v4.18.8"} <= set(seen)
 
 
 def test_a_missing_tag_and_an_empty_render_are_problems() -> None:
@@ -210,7 +210,7 @@ def test_the_check_derives_services_from_apps_yaml_and_covers_both_deploy_types(
         f"{row.id}/{service}" for row in load_app_rows() for service in row.services
     )
     assert verify.VERIFIED_SERVICES == expected
-    assert "todo_v4_16/app" in verify.VERIFIED_SERVICES
+    assert "todo_v4_18/app" in verify.VERIFIED_SERVICES
     assert verify.VERIFIED_DEPLOY_TYPES == ("staging", "prod")
 
 
@@ -220,14 +220,14 @@ def test_production_set_skips_service_absent_from_production_apps_yaml(
     """#2239 Slice 5: staging-only App missing in production marker does not fail prod check."""
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness/apps.yaml").write_text(
-        "schema_version: 1\napps:\n  - id: todo_v4_16\n", encoding="utf-8"
+        "schema_version: 1\napps:\n  - id: todo_v4_18\n", encoding="utf-8"
     )
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-q", "-m", "prod marker")
     _git(tmp_path, "tag", "production/v3.9.0")
 
-    sample_tags = {"todo_v4_16/app": "v4.16.9"}
+    sample_tags = {"todo_v4_18/app": "v4.18.9"}
     problems = verify.verify_all(
         {"production": sample_tags},
         root=tmp_path,
@@ -277,10 +277,10 @@ def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
     """Staging-only Canary lines (`not_yet_in_production = True` at prod marker) skip prod verification."""
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness/apps.yaml").write_text(
-        "schema_version: 1\napps:\n  - id: truealpha\n  - id: todo_v4_17\n",
+        "schema_version: 1\napps:\n  - id: truealpha\n  - id: todo_v4_19\n",
         encoding="utf-8",
     )
-    deploy_py = tmp_path / "todo_v4_17" / "todo_v4_17" / "10.app" / "deploy.py"
+    deploy_py = tmp_path / "todo_v4_19" / "todo_v4_19" / "10.app" / "deploy.py"
     deploy_py.parent.mkdir(parents=True)
     deploy_py.write_text(
         "class AppDeployer(Deployer):\n    not_yet_in_production = True\n",
@@ -301,8 +301,8 @@ def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
         {
             "production": {
                 "truealpha/app": "v0.3.62",
-                "todo_v4_16/app": "v4.16.16",
-                "todo_v4_17/app": "v4.17.2",
+                "todo_v4_18/app": "v4.18.16",
+                "todo_v4_19/app": "v4.19.2",
             }
         },
         root=tmp_path,
@@ -310,5 +310,5 @@ def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
         fetcher=_fetcher,
     )
     assert problems == []
-    assert "todo_v4_17/app" not in verified_services
-    assert "todo_v4_16/app" in verified_services
+    assert "todo_v4_19/app" not in verified_services
+    assert "todo_v4_18/app" in verified_services

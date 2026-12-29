@@ -1,4 +1,4 @@
-"""Canary Todo v4.17 Application Deployer (infra2-sdk Canary App)."""
+"""Canary Todo v4.19 Application Deployer (infra2-sdk Canary App)."""
 
 from __future__ import annotations
 
@@ -22,25 +22,27 @@ from common.observability.openpanel import openpanel_env
 
 
 class AppDeployer(Deployer):
-    """Canary Todo v4.17 Application Deployer on the standard App path."""
+    """Canary Todo v4.19 Application Deployer on the standard App path."""
 
     service = "app"
-    compose_path = "todo_v4_17/todo_v4_17/10.app/compose.yaml"
+    compose_path = "todo_v4_19/todo_v4_19/10.app/compose.yaml"
     upstream_manifests = ("canary/todo/env.manifest.json",)
     data_path = None
     secret_key = ""
-    project = "todo_v4_17"
+    project = "todo_v4_19"
     subdomain = None
     service_port = 8000
     service_name = "app"
-    telemetry_service_name = "todo-v4-17-app"
+    telemetry_service_name = "todo-v4-19-app"
     health_path = "/health"
+    # A new Canary line starts in Staging only, until its promotion (onboarding SOP).
+    not_yet_in_production = True
 
     probes = (
         ProbeFacet(
-            name="todo-v4-17-app-http",
+            name="todo-v4-19-app-http",
             kind="http",
-            target="http://todo_v4_17-app${ENV_SUFFIX}:8000/api/canary/status",
+            target="http://todo_v4_19-app${ENV_SUFFIX}:8000/api/canary/status",
             expected="200",
             severity="error",
             timeout_seconds=15,
@@ -48,8 +50,8 @@ class AppDeployer(Deployer):
     )
     public_routes = (
         PublicRouteFacet(
-            name="todo-v4-17-api-public-route",
-            subdomain="todo-v4-17",
+            name="todo-v4-19-api-public-route",
+            subdomain="todo-v4-19",
             path="/api/health",
             severity="error",
         ),
@@ -64,7 +66,7 @@ class AppDeployer(Deployer):
     )
     storage = (
         StorageFacet(
-            bucket="todo-v4-17",
+            bucket="todo-v4-19",
             lifecycle_days=0,
             versioning=False,
             encryption=True,
@@ -72,20 +74,20 @@ class AppDeployer(Deployer):
     )
     secrets = (
         SecretsFacet(
-            service_id="todo_v4_17/app",
-            compose_path="todo_v4_17/todo_v4_17/10.app/compose.yaml",
-            vault_agent_container="todo_v4_17-app-vault-agent${ENV_SUFFIX}",
+            service_id="todo_v4_19/app",
+            compose_path="todo_v4_19/todo_v4_19/10.app/compose.yaml",
+            vault_agent_container="todo_v4_19-app-vault-agent${ENV_SUFFIX}",
             app_containers=(
-                "todo_v4_17-app${ENV_SUFFIX}",
-                "todo_v4_17-worker${ENV_SUFFIX}",
+                "todo_v4_19-app${ENV_SUFFIX}",
+                "todo_v4_19-worker${ENV_SUFFIX}",
             ),
             auth_method="approle",
         ),
         SecretsFacet(
-            service_id="todo_v4_17/preview",
-            compose_path="todo_v4_17/todo_v4_17/10.app/compose.yaml",
-            vault_agent_container="todo_v4_17-app-vault-agent${ENV_SUFFIX}",
-            app_containers=("todo_v4_17-app${ENV_SUFFIX}",),
+            service_id="todo_v4_19/preview",
+            compose_path="todo_v4_19/todo_v4_19/10.app/compose.yaml",
+            vault_agent_container="todo_v4_19-app-vault-agent${ENV_SUFFIX}",
+            app_containers=("todo_v4_19-app${ENV_SUFFIX}",),
             auth_method="approle",
         ),
     )
@@ -95,7 +97,7 @@ class AppDeployer(Deployer):
         cls, *, env: str, domain: str, env_suffix: str
     ) -> dict[str, str]:
         """Set environment-scoped S3 bucket and Preview Authentik endpoint."""
-        bucket = "todo-v4-17" if env in ("production", "prod") else "todo-v4-17-staging"
+        bucket = "todo-v4-19" if env in ("production", "prod") else "todo-v4-19-staging"
         overrides = {"S3_BUCKET": bucket}
         if env not in ("production", "prod", "staging"):
             overrides["AUTHENTIK_ENDPOINT"] = (
@@ -110,7 +112,7 @@ class AppDeployer(Deployer):
         base = super().compose_env_base(e)
         deploy_env = base.get("ENV") or e.get("ENV") or "production"
         domain = str(e.get("INTERNAL_DOMAIN") or infra_domain())
-        base.update(openpanel_env(deploy_env, app="todo_v4_17", domain=infra_domain()))
+        base.update(openpanel_env(deploy_env, app="todo_v4_19", domain=infra_domain()))
         base.update(otel_env(domain=domain))
         base.update(
             cls.compose_env_overrides(
@@ -131,8 +133,8 @@ class AppDeployer(Deployer):
         e = cls._env_for(env)
         deploy_env = env or e.get("ENVIRONMENT") or e.get("ENV") or "production"
         return ensure_canary_sso_app(
-            service_id="todo_v4_17/app",
-            display_line="v4.17",
+            service_id="todo_v4_19/app",
+            display_line="v4.19",
             env_name=str(deploy_env),
             env_map=e,
             port=cls.service_port,
@@ -141,22 +143,22 @@ class AppDeployer(Deployer):
 
 @task
 def sso_setup(c):
-    """Register Canary Todo v4.17 in Authentik SSO."""
+    """Register Canary Todo v4.19 in Authentik SSO."""
     from common.deploy.instance_names import app_row, instance_names
 
     env = AppDeployer.env()
     deploy_env = env.get("ENVIRONMENT") or env.get("ENV") or "production"
     internal_domain = env.get("INTERNAL_DOMAIN") or infra_domain()
     names = instance_names(
-        app_row("todo_v4_17/app"), deploy_env, platform_domain=internal_domain
+        app_row("todo_v4_19/app"), deploy_env, platform_domain=internal_domain
     )
     domain_suffix = "" if deploy_env == "production" else f"-{deploy_env}"
-    app_name = f"Canary Todo v4.17{(' (' + domain_suffix.lstrip('-') + ')') if domain_suffix else ''}"
-    app_slug = f"todo-v4-17{domain_suffix}"
+    app_name = f"Canary Todo v4.19{(' (' + domain_suffix.lstrip('-') + ')') if domain_suffix else ''}"
+    app_slug = f"todo-v4-19{domain_suffix}"
     # Authentik rejects underscores in URL hostnames; forward_single routes via Traefik labels.
     internal_host = names.container("app").replace("_", "-")
 
-    header("Todo v4.17 SSO Setup", f"Registering {names.host} in Authentik")
+    header("Todo v4.19 SSO Setup", f"Registering {names.host} in Authentik")
     for cmd, label in (
         ("invoke authentik.shared.create-root-token", "Ensure Root Token"),
         ("invoke authentik.shared.setup-admin-group", "Ensure Admin Group"),
@@ -173,7 +175,7 @@ def sso_setup(c):
         res = run_with_status(c, cmd, label)
         if not res.ok:
             raise Exit(code=1)
-    success("Todo v4.17 SSO setup complete")
+    success("Todo v4.19 SSO setup complete")
 
 
 _tasks = make_tasks(AppDeployer, SimpleNamespace())

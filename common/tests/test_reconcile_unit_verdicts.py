@@ -21,8 +21,8 @@ UNITS = (
     "infra:platform/postgres",
     "infra:platform/redis",
     "infra:truealpha/postgres",
-    "app:todo_v4_16/app",
-    "app:todo_v4_17/app",
+    "app:todo_v4_18/app",
+    "app:todo_v4_19/app",
     "app:truealpha/app",
     "infra:truealpha/data_engine",
 )
@@ -80,7 +80,7 @@ def _staging(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("STAGE_RECORD_DIR", str(tmp_path / "records"))
     monkeypatch.setattr(reconcile, "audit_app_hooks", lambda *_a, **_kw: {"errors": []})
     monkeypatch.setattr(
-        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_kw: "4.17.2"
+        reconcile, "assert_runner_sdk_covers_ref", lambda *_a, **_kw: "4.19.2"
     )
     monkeypatch.setattr(
         reconcile, "deployed_canary_lines", lambda *_a, **_kw: canary_lines()
@@ -126,7 +126,7 @@ def test_the_edges_are_the_stores_and_companions_of_the_app_table() -> None:
     edges = reconcile.unit_dependencies()
     assert edges["truealpha/app"] == {"truealpha/postgres"}
     assert edges["truealpha/data_engine"] == {"truealpha/postgres", "truealpha/app"}
-    assert edges["todo_v4_17/app"] == {"platform/postgres", "platform/redis"}
+    assert edges["todo_v4_19/app"] == {"platform/postgres", "platform/redis"}
     # A store and a platform unit wait for nothing.
     assert "platform/alerting" not in edges and "truealpha/postgres" not in edges
 
@@ -136,7 +136,7 @@ def test_a_staging_app_waits_for_its_store_not_for_an_unrelated_app(
 ) -> None:
     shared = _cmd("platform/postgres,platform/redis")
     canary, ta, de = (
-        _cmd("todo_v4_16/app"),
+        _cmd("todo_v4_18/app"),
         _cmd("truealpha/app"),
         _cmd("truealpha/data_engine"),
     )
@@ -147,23 +147,23 @@ def test_a_staging_app_waits_for_its_store_not_for_an_unrelated_app(
     assert ran == [shared.service, "truealpha/app", "truealpha/data_engine"]
     assert [r["service"] for r in results] == ran
 
-    ran = _fake_deploys(monkeypatch, {"todo_v4_16/app"})
+    ran = _fake_deploys(monkeypatch, {"todo_v4_18/app"})
     reconcile.run_deploy_commands([canary, ta, de])
     # A red App stops no other App: the companion of truealpha still deploys, after it.
-    assert sorted(ran[:2]) == ["todo_v4_16/app", "truealpha/app"]
+    assert sorted(ran[:2]) == ["todo_v4_18/app", "truealpha/app"]
     assert ran[2:] == ["truealpha/data_engine"]
 
     ran = _fake_deploys(monkeypatch, {"truealpha/app"})
     reconcile.run_deploy_commands([canary, ta, de])
     # A companion waits for its App.
-    assert sorted(ran) == ["todo_v4_16/app", "truealpha/app"]
+    assert sorted(ran) == ["todo_v4_18/app", "truealpha/app"]
 
 
 def test_a_production_deploy_still_stops_at_the_first_red_command(monkeypatch) -> None:
     stores = _cmd("platform/postgres,platform/redis", "prod")
     ran = _fake_deploys(monkeypatch, {stores.service})
     results = reconcile.run_deploy_commands(
-        [stores, _cmd("truealpha/app", "prod"), _cmd("todo_v4_16/app", "prod")]
+        [stores, _cmd("truealpha/app", "prod"), _cmd("todo_v4_18/app", "prod")]
     )
     assert ran == [stores.service]
     assert len(results) == 1
@@ -186,9 +186,8 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
     )
     train = _train(
         _cmd(STORES),
-        _cmd("todo_v4_16/app"),
-        _cmd("todo_v4_17/app"),
         _cmd("todo_v4_18/app"),
+        _cmd("todo_v4_19/app"),
         _cmd("truealpha/app"),
         _cmd("truealpha/data_engine"),
     )
@@ -200,13 +199,13 @@ def test_a_red_app_deploy_blocks_only_itself_and_its_companion(
 
     assert outcome.ok is False, "the train is red while one unit is red"
     assert "truealpha/data_engine" not in ran
-    assert "todo_v4_16/app" in ran
-    assert ("smoke", "todo_v4_16/app") in hooks
+    assert "todo_v4_18/app" in ran
+    assert ("smoke", "todo_v4_18/app") in hooks
     assert ("smoke", "truealpha/app") not in hooks
-    assert sorted(verified) == ["todo_v4_16/app", "todo_v4_17/app", "todo_v4_18/app"]
+    assert sorted(verified) == ["todo_v4_18/app", "todo_v4_19/app"]
     record = _record(stage, "operation")
     assert record.deploy_outcomes["truealpha/app"] == "failed"
-    assert record.deploy_outcomes["todo_v4_16/app"] == "deployed"
+    assert record.deploy_outcomes["todo_v4_18/app"] == "deployed"
     blocked = next(
         c for c in record.checks if c.name == "staging:truealpha/data_engine"
     )
@@ -259,8 +258,8 @@ def test_post_after_a_red_operation_gates_every_other_unit(
     )
     train = _train(
         _cmd(STORES),
-        _cmd("todo_v4_16/app"),
-        _cmd("todo_v4_17/app"),
+        _cmd("todo_v4_18/app"),
+        _cmd("todo_v4_19/app"),
         _cmd("truealpha/app"),
         _cmd("truealpha/data_engine"),
     )
@@ -281,11 +280,7 @@ def test_post_after_a_red_operation_gates_every_other_unit(
     )
 
     gated = {svc for slot, svc in hooks if slot == "staging_gate"}
-    assert gated == {
-        "todo_v4_16/app",
-        "todo_v4_17/app",
-        "todo_v4_18/app",
-    }
+    assert gated == {"todo_v4_18/app", "todo_v4_19/app"}
     assert not {svc for _, svc in hooks} & {"truealpha/app", "truealpha/data_engine"}
     record = _record(stage, "post")
     not_evaluated = {c.name: c for c in record.checks if c.skipped}
@@ -297,7 +292,7 @@ def test_post_after_a_red_operation_gates_every_other_unit(
     }
     assert "its deploy failed" in not_evaluated["truealpha/app:post"].detail
     assert {"app:truealpha/app", "infra:truealpha/data_engine"} <= set(record.uncovered)
-    assert "app:todo_v4_16/app" not in record.uncovered
+    assert "app:todo_v4_18/app" not in record.uncovered
     assert all(c.ok for c in record.checks if not c.skipped)
     assert outcome.ok is False, "a tag with a not-evaluated unit is not green"
     assert "truealpha/app:post" in record.alert_text
@@ -314,7 +309,7 @@ def test_post_after_a_red_operation_that_names_no_unit_is_not_green(
     monkeypatch.setattr(
         reconcile, "run_canary_reality_gate", lambda **_kw: (True, "ok")
     )
-    train = _train(_cmd("todo_v4_16/app"))
+    train = _train(_cmd("todo_v4_18/app"))
     stage = _stage()
     reconcile.run_operation(
         _args(), ROOT, stage, train, promote_prod=False, target_env="staging"
@@ -341,7 +336,7 @@ def test_post_after_a_red_operation_with_no_record_gates_nothing(
 ) -> None:
     _staging(monkeypatch, tmp_path)
     hooks = _fake_hooks(monkeypatch)
-    train = _train(_cmd("todo_v4_16/app"))
+    train = _train(_cmd("todo_v4_18/app"))
     stage = _stage()
 
     outcome = reconcile.run_post(
@@ -358,7 +353,7 @@ def test_post_after_a_red_operation_with_no_record_gates_nothing(
     assert outcome.ok is False
     record = _record(stage, "post")
     assert record.verdict == "fail"
-    assert {c.name for c in record.checks} >= {"todo_v4_16/app:post"}
+    assert {c.name for c in record.checks} >= {"todo_v4_18/app:post"}
     assert all(c.skipped for c in record.checks)
 
 
@@ -437,7 +432,7 @@ def test_operation_unit_verdicts_judge_each_unit_by_its_own_checks() -> None:
         {"name": "digest:a/app:ghcr.io/x", "ok": False, "skipped": True},
         {"name": "c/app:smoke", "ok": False},
         {"name": "staging:c/app", "ok": True},
-        {"name": "todo_v4_17/app:canary_verify#4.17.2", "ok": False},
+        {"name": "todo_v4_19/app:canary_verify#4.19.2", "ok": False},
     ]
     outcomes = {
         "a/postgres": "deployed",
@@ -450,14 +445,14 @@ def test_operation_unit_verdicts_judge_each_unit_by_its_own_checks() -> None:
         checks,
         outcomes,
         ["a/postgres", "a/redis", "a/app", "b/app", "b/worker", "c/app", "d/app"],
-        live=["todo_v4_16/app", "todo_v4_17/app"],
+        live=["todo_v4_18/app", "todo_v4_19/app"],
     )
     assert got["a/postgres"] == got["a/redis"] == got["a/app"] == ""
-    assert got["todo_v4_16/app"] == "", "a live line with no red check is gated"
+    assert got["todo_v4_18/app"] == "", "a live line with no red check is gated"
     assert got["b/app"] == "its deploy failed"
     assert got["b/worker"] == "waits"
     assert got["c/app"] == "red in operation: c/app:smoke"
-    assert "canary_verify" in got["todo_v4_17/app"]
+    assert "canary_verify" in got["todo_v4_19/app"]
     assert got["d/app"] == "not deployed: no deploy outcome"
 
 
@@ -466,7 +461,7 @@ def test_a_red_train_check_leaves_every_unit_unjudged() -> None:
         [{"name": "runner_sdk", "ok": False}],
         {},
         ["a/app"],
-        live=["todo_v4_17/app"],
+        live=["todo_v4_19/app"],
     )
     assert all("runner_sdk" in why for why in got.values())
 
@@ -491,11 +486,11 @@ def test_the_alert_of_a_red_operation_also_names_the_red_units_of_post() -> None
     text, _ = page_dedup.resolve_stage_failure_alert(
         [
             record("operation", False, "- staging truealpha/app: boom"),
-            record("post", False, "- todo_v4_16/app [staging_gate]: red"),
+            record("post", False, "- todo_v4_18/app [staging_gate]: red"),
         ],
         after="v9.9.9",
         promote_prod=False,
         run_url="https://github.com/o/r/actions/runs/1",
         failed_job="operation",
     )
-    assert "truealpha/app" in text and "todo_v4_16/app" in text
+    assert "truealpha/app" in text and "todo_v4_18/app" in text

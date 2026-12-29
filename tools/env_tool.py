@@ -24,6 +24,7 @@ from typing import cast
 from invoke import task
 
 from common.console import console, error, header, success
+from common.security.backends import op_item
 from common.security.store import CredentialType, OpSecrets, get_secrets
 
 
@@ -32,8 +33,8 @@ VALID_TYPES: tuple[CredentialType, ...] = ("bootstrap", "root_vars", "app_vars")
 
 def vault_write_guidance(project: str, service: str | None, env: str, key: str) -> str:
     """Why a hand write to Vault is refused, and what to do instead."""
-    item = f"{project}/{env}/{service or '<service>'}"
-    shared = f"{project}/shared/{service or '<service>'}"
+    item = op_item(project, env, service or "<service>")
+    shared = op_item(project, env, service or "<service>", scope="project")
     return (
         f"Refusing to write {key} into Vault {project}/{env}/{service or '<service>'} by hand.\n"
         f"  human value  → edit the 1Password item '{item}' (or '{shared}' for project-scoped "

@@ -108,8 +108,8 @@ def test_error_log_levels_have_one_definition() -> None:
 
 def test_resolve_services_expands_app_aliases_and_lists() -> None:
     # An App alias is its id or the dash form of its id.
-    assert diagnose.resolve_services("todo_v4_16") == ("todo-v4-16-app",)
-    assert diagnose.resolve_services("todo-v4-16") == ("todo-v4-16-app",)
+    assert diagnose.resolve_services("todo_v4_18") == ("todo-v4-18-app",)
+    assert diagnose.resolve_services("todo-v4-18") == ("todo-v4-18-app",)
     # truealpha has a telemetry exception (instance_names.EXCEPTIONS).
     assert diagnose.resolve_services("truealpha") == (
         "truealpha-app",

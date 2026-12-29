@@ -567,3 +567,85 @@ def test_ensure_store_keys_uses_atomic_set_many_and_s3_uses_minio_lookup(
     )
     assert _S3Like.apply_secret_supply(object(), env="staging") is True
     assert looked_up == [("platform", "minio")]
+
+
+class _MemoryStore:
+    """A secret store in memory that records the items or paths that are read."""
+
+    def __init__(self, items: dict[str, dict[str, str]]) -> None:
+        self.items = {k: dict(v) for k, v in items.items()}
+        self.reads: list[str] = []
+
+    def read(self, path: str) -> dict[str, str]:
+        self.reads.append(path)
+        return dict(self.items.get(path, {}))
+
+    def write(self, path, values):
+        from common.security.backends import WriteResult
+
+        current = self.items.setdefault(path, {})
+        changed = tuple(sorted(k for k, v in values.items() if current.get(k) != v))
+        current.update(values)
+        return WriteResult(changed)
+
+
+def _canary_app_ids() -> set[str]:
+    """The App ids of ``harness/apps.yaml`` that have a ``release_line``."""
+    import yaml
+
+    from common.core.constants import REPO_ROOT
+
+    text = (REPO_ROOT / "harness" / "apps.yaml").read_text(encoding="utf-8")
+    return {row["id"] for row in yaml.safe_load(text)["apps"] if "release_line" in row}
+
+
+def test_every_canary_row_and_no_other_row_reads_the_shared_item() -> None:
+    from common.security.backends import op_project
+    from common.security.registry import SERVICES
+
+    canaries = _canary_app_ids()
+    assert canaries
+    for service in SERVICES:
+        shared = "todo" if service.project in canaries else service.project
+        assert op_project(service.project) == shared, service.id
+    # A mirrored value would be written by every line into the same item.
+    assert not [
+        s.id for s in SERVICES if s.project in canaries and s.mirror_to_1password_keys
+    ]
+
+
+def test_canary_lines_read_one_item_and_keep_their_own_vault_paths() -> None:
+    """A row that is not registered yet (``todo_v4_99``) needs no item of its own."""
+    import dataclasses
+
+    from common.security.registry import lookup
+
+    registered = [lookup(app_id, "app") for app_id in sorted(_canary_app_ids())]
+    new_row = dataclasses.replace(registered[-1], project="todo_v4_99")
+    human = _MemoryStore({"todo/staging/app": {"LLM_API_KEY": "shared-key"}})
+    store = _MemoryStore({})
+
+    for service in (*registered, new_row):
+        resolver = secrets_supply.resolver_for(
+            service, "staging", store=store, human=human
+        )
+        assert secrets_supply.apply(service, "staging", resolver=resolver).ok
+        path = f"{service.project}/staging/app"
+        assert store.items[path]["LLM_API_KEY"] == "shared-key"
+
+    assert set(human.reads) == {"todo/staging/app"}
+    assert len(store.items) == len(registered) + 1
+
+
+def test_canary_deploy_without_the_shared_item_keeps_the_key_vault_holds() -> None:
+    from common.security.registry import lookup
+
+    service = lookup("todo_v4_18", "app")
+    path = "todo_v4_18/production/app"
+    for items in ({}, {"todo/production/app": {"LLM_API_KEY": ""}}):
+        store = _MemoryStore({path: {"LLM_API_KEY": "live-key"}})
+        resolver = secrets_supply.resolver_for(
+            service, "production", store=store, human=_MemoryStore(items)
+        )
+        assert secrets_supply.apply(service, "production", resolver=resolver).ok
+        assert store.items[path]["LLM_API_KEY"] == "live-key"

@@ -21,6 +21,13 @@ from common.core.http_transport import HttpResponse, HttpTransport, urllib_trans
 # address and may rename it, so every `op` call and `op://` reference uses this id.
 OP_VAULT_ID = "b6jjxbogutjxnlbepbdkrpxdbu"
 
+# Every Canary line (project ``todo_vX_Y``) reads the values that a person enters from the
+# 1Password items of project ``todo``: a new line needs no item of its own. Vault paths stay
+# per line. A Canary row must not mirror a value back to 1Password: lines would overwrite
+# each other there.
+_CANARY_LINE_PROJECT_RE = re.compile(r"todo_v[0-9]+_[0-9]+")
+_CANARY_ITEM_PROJECT = "todo"
+
 _VAULT_USER_AGENT = "infra2-sdk/secrets (+https://github.com/wangzitian0/infra2-sdk)"
 _WRITE_MODES = ("patch", "update")
 
@@ -47,11 +54,18 @@ def vault_path(project: str, env: str, service: str) -> str:
     return f"{project}/{env}/{service}"
 
 
+def op_project(project: str) -> str:
+    """The project part of the 1Password item names of ``project``."""
+    if _CANARY_LINE_PROJECT_RE.fullmatch(project):
+        return _CANARY_ITEM_PROJECT
+    return project
+
+
 def op_item(project: str, env: str, service: str, *, scope: str = "env") -> str:
     return (
         f"bootstrap/{service}"
         if project == "bootstrap"
-        else f"{project}/{'shared' if scope == 'project' else env}/{service}"
+        else f"{op_project(project)}/{'shared' if scope == 'project' else env}/{service}"
     )
 
 

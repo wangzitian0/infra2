@@ -6,6 +6,7 @@ Three credential types, two stores:
 
 - bootstrap: 1Password ``{project}/{service}`` — provisioning credentials, no env layer
 - root_vars: 1Password ``{project}/{env}/{service}`` — human-entered values per env
+  (``common.security.backends.op_project``: all Canary lines share one project name)
 - app_vars:  Vault ``secret/{project}/{env}/{service}`` — what services read at runtime
 
 The Vault token comes from ``VAULT_TOKEN`` (the runner's bounded AppRole token, or a
@@ -33,6 +34,7 @@ from common.security.backends import (
     OnePasswordBackend,
     SecretsError,
     VaultKvBackend,
+    op_project,
     vault_token_status,
 )
 
@@ -243,10 +245,11 @@ def get_secrets(
             else validated_project
         )
     if resolved_type == "root_vars":
+        item_project = op_project(validated_project)
         item = (
-            f"{validated_project}/{validated_env}/{validated_service}"
+            f"{item_project}/{validated_env}/{validated_service}"
             if validated_service
-            else f"{validated_project}/{validated_env}"
+            else f"{item_project}/{validated_env}"
         )
         return OpSecrets(item=item)
     path = (

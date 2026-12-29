@@ -46,8 +46,10 @@ def canary_health_problem(body: object) -> str:
     The body ``status`` is the verdict (infra2-sdk#413). A todo from before the SDK
     health route (the 4.16 line) also reports ``ok`` and ``canary.ok``: when
     the body has them they must be true. A body with neither is the SDK health body,
-    whose ``checks`` must name at least one check and each must be ok. Drop the legacy
-    branch when the last such line leaves the App table.
+    whose ``checks`` must name at least one check and each must be ok. The 4.16 line
+    left the App table, but ``check_prod_canary_health`` reads the lines of the release
+    that production serves: drop the legacy branch only after that release has no
+    4.16 line.
     """
     if not isinstance(body, dict):
         return "body is not a JSON object"

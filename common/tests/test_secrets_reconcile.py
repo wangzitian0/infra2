@@ -616,7 +616,7 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
             assert "svcs = tuple(s for s in SERVICES" in cmd
             payload = {
                 "ok": True,
-                "stores": [{"service": "todo_v4_16/app", "env": "staging", "ok": True}],
+                "stores": [{"service": "todo_v4_18/app", "env": "staging", "ok": True}],
                 "capacity": None,
                 "rendered": "stg ok",
             }
@@ -649,7 +649,7 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
     assert report["ok"] is False
     assert [(r["service"], r["env"]) for r in report["stores"]] == [
         ("platform/redis", "production"),
-        ("todo_v4_16/app", "staging"),
+        ("todo_v4_18/app", "staging"),
     ]
     assert "- platform/redis production: missing=['REDIS_PASSWORD']" in (
         secrets_reconcile_check.page_worthy_summary(report)
@@ -659,15 +659,15 @@ def test_check_runs_prod_and_staging_in_separate_runners_and_merges(
 def test_reconcile_excludes_production_for_not_yet_in_production_services(
     tmp_path, monkeypatch
 ) -> None:
-    """#2314/#2464: todo_v4_16/app includes production; any service with not_yet_in_production=True skips production."""
-    todo_v4_16 = next(s for s in SERVICES if s.id == "todo_v4_16/app")
-    assert todo_v4_16.environments == ("production", "staging")
+    """#2314/#2464: todo_v4_18/app includes production; any service with not_yet_in_production=True skips production."""
+    todo_v4_18 = next(s for s in SERVICES if s.id == "todo_v4_18/app")
+    assert todo_v4_18.environments == ("production", "staging")
 
     manifest = {"contract_version": 2, "source": "t", "fields": []}
     (tmp_path / "m.json").write_text(json.dumps(manifest), encoding="utf-8")
     unpromoted = Service(
         str(tmp_path),
-        "todo_v4_16",
+        "todo_v4_18",
         "app",
         (str(tmp_path / "m.json"),),
         environments=("production", "staging"),
@@ -676,7 +676,7 @@ def test_reconcile_excludes_production_for_not_yet_in_production_services(
     monkeypatch.setattr(
         secrets_reconcile,
         "_not_yet_in_production_ids",
-        lambda: frozenset({"todo_v4_16/app"}),
+        lambda: frozenset({"todo_v4_18/app"}),
     )
 
     rows = secrets_reconcile.reconcile_stores(
@@ -684,7 +684,7 @@ def test_reconcile_excludes_production_for_not_yet_in_production_services(
         store=MemoryBackend(),
         human=MemoryBackend(),
     )
-    assert [(r["service"], r["env"]) for r in rows] == [("todo_v4_16/app", "staging")]
+    assert [(r["service"], r["env"]) for r in rows] == [("todo_v4_18/app", "staging")]
 
 
 def test_reconcile_vault_read_error_emits_structured_finding_without_retry(

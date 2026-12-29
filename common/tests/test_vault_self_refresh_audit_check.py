@@ -125,9 +125,9 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     # The run checks each inventory service that is in production, and no other. A new
     # Canary line is in `excluded` until its Deployer drops the flag.
     assert captured["ids"] == {s.id for s in load_inventory()} - excluded
-    # todo_v4_16/app graduated to production (#2464).
-    assert "todo_v4_16/app" not in excluded
-    assert "todo_v4_16/app" in captured["ids"]
+    # todo_v4_18/app graduated to production (#2464).
+    assert "todo_v4_18/app" not in excluded
+    assert "todo_v4_18/app" in captured["ids"]
     assert "truealpha/app" in captured["ids"]  # in prod since 2026-07-19 -> now swept
     assert "truealpha/preview" in captured["ids"]  # a preview id follows its owner
     assert (
@@ -142,7 +142,7 @@ def test_production_run_excludes_services_not_yet_in_production(monkeypatch) -> 
     check.run(env="production")
     assert "truealpha/app" not in captured["ids"]
     assert mock_excluded.isdisjoint(captured["ids"])
-    assert "todo_v4_16/app" in captured["ids"]
+    assert "todo_v4_18/app" in captured["ids"]
 
 
 def test_staging_run_does_not_exclude_anything(monkeypatch) -> None:

@@ -319,7 +319,7 @@ def test_truealpha_app_carries_the_data_engine_as_its_companion():
     assert spec.companions == ("truealpha/data_engine",)
     for companion in spec.companions:
         assert service_spec(companion).iac_pinned is True
-    assert service_spec("todo_v4_16/app").companions == ()
+    assert service_spec("todo_v4_18/app").companions == ()
 
 
 def test_preview_capability_is_the_config_registry():
@@ -332,7 +332,7 @@ def test_preview_capability_is_the_config_registry():
     )
 
     assert "supports_preview" not in {f.name for f in dataclasses.fields(ServiceSpec)}
-    assert "todo_v4_16/app" in _PREVIEW_SERVICE_CONFIGS
+    assert "todo_v4_18/app" in _PREVIEW_SERVICE_CONFIGS
     for key in _PREVIEW_SERVICE_CONFIGS:
         assert preview_service_config(key) is _PREVIEW_SERVICE_CONFIGS[key]
         service_spec(key)  # every registered unit is a known service
@@ -363,7 +363,7 @@ def test_every_preview_type_checks_its_version_ref(deploy_type):
 
 
 def test_service_spec_artifact_source_and_companion_inheritance():
-    assert service_spec("todo_v4_16/app").artifact_source == "app"
+    assert service_spec("todo_v4_18/app").artifact_source == "app"
     assert service_spec("truealpha/app").artifact_source == "app"
     assert service_spec("truealpha/data_engine").artifact_source == "app"
     assert service_spec("platform/alerting").artifact_source == "infra2"

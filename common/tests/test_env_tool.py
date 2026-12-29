@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tools.env_tool import vault_write_guidance, write_secret
 
 
@@ -114,3 +116,13 @@ def test_env_set_accepts_the_documented_type_spelling(monkeypatch) -> None:
         None, "K=v", project="platform", service="app", env="staging", type="root_vars"
     )
     assert seen == ["root_vars", ("K", "v")]
+
+
+@pytest.mark.parametrize("project", ["todo", "todo_v4_18", "todo_v4_19"])
+def test_env_tasks_reach_the_item_that_a_canary_deploy_reads(project: str) -> None:
+    from common.security.store import get_secrets
+
+    item = get_secrets(project, "app", "staging", credential_type="root_vars").item
+    assert item == "todo/staging/app"
+    assert f"'{item}'" in vault_write_guidance(project, "app", "staging", "LLM_API_KEY")
+    assert get_secrets(project, "app", "staging").path == f"{project}/staging/app"
