@@ -49,6 +49,7 @@ from common.core.constants import (
     APP_REPO_ID_TO_SERVICE,
     APP_SDK_LOCKS,
     APP_SOURCES,
+    DETACHED_APPS,
     NO_CANARY_SERVICE,
     REPO_ROOT,
     load_app_sdk_locks,
@@ -2873,6 +2874,12 @@ def build_plan(
 
     if manifest_selected_any and MANIFEST_PATH in dropped:
         dropped.remove(MANIFEST_PATH)
+
+    # No smoke of its own can prove a deploy of a detached App's stack, and another App's
+    # smoke would report green for a service that it does not use.
+    for service in [s for s in selected if s.split("/", 1)[0] in DETACHED_APPS]:
+        del selected[service]
+        ignored[service] = "detached App (DETACHED_APPS): the train does not deploy it"
 
     staging_services: list[str] = []
     prod_services: list[str] = []

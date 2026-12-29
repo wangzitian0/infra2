@@ -7,7 +7,11 @@ from common.core import constants
 from common.core.registry import service_attrs
 from common.deploy import app_manifest_verify, preview_train
 from common.deploy.instance_names import load_app_rows
-from common.deploy.reconcile_iac_inputs import build_plan, load_app_release_tags
+from common.deploy.reconcile_iac_inputs import (
+    SOURCE_HASH_FORMULA_PATHS,
+    build_plan,
+    load_app_release_tags,
+)
 from common.observability.portal_apps import application_items
 from common.observability.probe_specs import render_public_route_spec_text
 
@@ -46,6 +50,22 @@ def test_no_change_of_an_app_release_input_selects_it() -> None:
     assert SERVICE not in plan.prod_services
     assert SERVICE not in plan.app_release_tags
     assert "not iac_pinned" in plan.ignored[SERVICE]
+
+
+def test_the_train_deploys_none_of_its_services() -> None:
+    """A detached App has no smoke of its own, so a deploy of its stack would be proved by
+    another App: the train leaves the stack as it runs."""
+    plan = build_plan(
+        [
+            "finance_report/finance_report/01.postgres/compose.yaml",
+            "finance_report/finance_report/02.redis/compose.yaml",
+            SOURCE_HASH_FORMULA_PATHS[0],
+        ]
+    )
+    for service in ("finance_report/postgres", "finance_report/redis"):
+        assert service not in plan.services
+        assert "detached App" in plan.ignored[service]
+    assert {"truealpha/postgres", "platform/portal"} <= set(plan.services)
 
 
 def test_the_running_stack_stays_watched_backed_up_and_listed() -> None:

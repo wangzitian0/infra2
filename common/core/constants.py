@@ -60,8 +60,9 @@ GITHUB_REPO = "infra2"
 GITHUB_BRANCH = "main"
 
 #: App ids of ``harness/apps.yaml`` that have no repository in ``harness/repos.yaml``: infra2
-#: does not read or release their repository. Their stacks, probes, alerts, backups and
-#: portal link stay as they are; to remove those is a retirement (``app_retire``).
+#: does not read or release their repository, and the train deploys none of their services.
+#: What runs, and its probes, alerts, backups and portal link, stay as they are; to remove
+#: those is a retirement (``app_retire``).
 DETACHED_APPS: frozenset[str] = frozenset({"finance_report"})
 
 _DEFAULT_APP_SOURCES: dict[str, str] = {

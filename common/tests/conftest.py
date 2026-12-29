@@ -52,7 +52,13 @@ def finance_report_attached(monkeypatch):
         rows = {key: value, **mapping}
         mapping.clear()
         mapping.update(rows)
-    for module in (constants, app_manifest_sync, app_manifest_verify, portal_apps):
+    for module in (
+        constants,
+        app_manifest_sync,
+        app_manifest_verify,
+        portal_apps,
+        reconcile_iac_inputs,
+    ):
         monkeypatch.setattr(module, "DETACHED_APPS", frozenset())
     # These two copy a registry mapping when they are imported.
     monkeypatch.setitem(v2._SERVICE_REPOS, service, f"https://github.com/{repo}.git")
