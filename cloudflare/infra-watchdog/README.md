@@ -14,7 +14,7 @@ Every 30 minutes, from Cloudflare, outside the VPS:
 | Production probe-runner heartbeat older than `maxAgeSeconds` (or missing) | P0 "VPS 或它的出网中断" (the VPS or its egress is down) | host-reachability |
 | Production `ops-checks-scheduler` heartbeat older than `maxAgeSeconds` (`93600` s / 26 h, or missing) | P0 "`ops-checks` 定时调度未按期心跳" (`ops-checks.yml` scheduler stopped ticking) | ops-scheduler |
 | Production v2 heartbeat fresh with `ok=false` (the probe loop or its delivery is unhealthy) for 2 consecutive runs; resolves after 2 healthy runs | P1, naming the runner's `detail` | alert-pipeline |
-| One external entrypoint per product (`dokploy`, `finance-report-web`, `truealpha-web`, production) fails 2 consecutive runs | P0 | host-reachability |
+| One external entrypoint per product (`dokploy`, `truealpha-web`, production) fails 2 consecutive runs | P0 | host-reachability |
 | Staging heartbeat | never; shown on `/status` | — |
 
 - **One GET per entrypoint per run.** No in-run retry or sleep; the debounce is

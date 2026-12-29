@@ -17,7 +17,7 @@
 | `sync_pipeline.py` | Unified SyncPipeline v2 orchestrator and CLI spec runner | `SyncPipeline`, `run_sync_spec()` |
 | `steps/app_rollout.py` | Fixed-compose staging & production rollout steps | `execute_fixed_rollout()`, `AppRolloutOptions`, `AppRolloutDeps` |
 | `steps/preview_slot.py` | Dynamic preview slot lifecycle steps | `execute_preview_up()`, `execute_preview_down()`, `PreviewSlotOptions` |
-| `stack_presets.py` | App PostgreSQL/Redis stack presets; facts come from `common/core/stack_preset_facts.py` | `PostgresStackDeployer`, `RedisStackDeployer`, `stack_tasks()` |
+| `stack_presets.py` | App PostgreSQL stack preset; facts come from `common/core/stack_preset_facts.py` | `PostgresStackDeployer`, `stack_tasks()` |
 | `schema_gate.py` | Pre-deploy enum schema gate against live DB (`python -m infra2_sdk.delivery check-schema` in the app image) | `SchemaCheckSpec`, `SchemaGateError`, `gate_applies()`, `run_schema_gate()` |
 | `in_service.py` | Container health & liveness verification | `ContainerObservation`, `InServiceVerdict`, `expected_running_services()`, `parse_docker_ps()`, `in_service_verdict()`, `container_names()` |
 | `rollout.py` | Dokploy rollout polling & terminal status | `RolloutError`, `RolloutResult`, `wait_for_deployment()`, `TERMINAL_SUCCESS_STATUSES` |
@@ -74,7 +74,7 @@ from common.deploy.sync_pipeline import SyncPipeline
 plan = SyncPipeline.run_fixed(
     "staging",
     "v1.1.96",
-    options=AppRolloutOptions(service="finance_report/app", iac_ref="v1.1.96"),
+    options=AppRolloutOptions(service="truealpha/app", iac_ref="v1.1.96"),
     deps=AppRolloutDeps(client=get_dokploy(), domain="zitian.party"),
 )
 assert plan.env == "staging"

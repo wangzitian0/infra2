@@ -26,7 +26,7 @@ from common.backup.verification import (
 )
 
 #: `--service-id all`: every Postgres service that has rehearsal invariants.
-ALL_SERVICES = ("finance_report/postgres", "truealpha/postgres")
+ALL_SERVICES = ("truealpha/postgres",)
 #: The last line of a run in which every service passed. The out-of-band watchdog
 #: reads it from the weekly cron's log (#895), so it is a contract, not prose.
 PASS_SUMMARY_PREFIX = "[+] restore rehearsal passed for: "

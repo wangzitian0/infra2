@@ -1837,7 +1837,7 @@ def test_probe_runner_loop_survives_an_unreadable_env_file(
     assert len(reads) == 3  # startup, then once per iteration
 
 
-def test_finance_report_health_route_is_probed_without_full_query() -> None:
+def test_truealpha_health_route_is_probed_without_full_query() -> None:
     """SDK 4.15.10+ /api/health always returns 200 without needing `?full=1`."""
     from common.observability.probe_specs import render_public_route_spec_text
 
@@ -1845,12 +1845,12 @@ def test_finance_report_health_route_is_probed_without_full_query() -> None:
     staging = render_public_route_spec_text("staging", "zitian.party").splitlines()
 
     assert (
-        "finance-report-api-public-route|health|"
-        "https://report.zitian.party/api/health|200|critical|10||finance_report/app"
+        "truealpha-api-public-route|health|"
+        "https://truealpha.club/api/health|200|critical|10||truealpha/app"
     ) in prod
     assert (
-        "finance-report-api-public-route|health|"
-        "https://report-staging.zitian.party/api/health|200|warning|10||finance_report/app"
+        "truealpha-api-public-route|health|"
+        "https://truealpha-staging.truealpha.club/api/health|200|warning|10||truealpha/app"
     ) in staging
     assert not any("?full=1" in line for line in [*prod, *staging])
 
@@ -2082,8 +2082,8 @@ def test_truealpha_app_is_probed_inside_and_on_its_product_domain() -> None:
         "truealpha-web-public-route|http|https://truealpha-staging.truealpha.club/|200|warning"
         in staging
     )
-    # finance_report keeps the shared-domain formula
-    assert "https://report.zitian.party/api/health" in prod
+    # a row with no own domain keeps the shared-domain formula
+    assert "https://todo-v4-16.zitian.party/api/health" in prod
 
     # The hosts are the ones the deploy ships as APP_HOST — one formula, two readers.
     module = load_repo_module(

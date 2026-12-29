@@ -24,6 +24,10 @@ from common.backup.restore_rehearsal_cli import (
     wait_for_postgres,
 )
 
+TA = "truealpha/postgres"
+# A second service of `--service-id all`, so one failure has another service to stop.
+TWO_SERVICES = ("alpha_lab/postgres", TA)
+
 
 def test_wait_for_postgres_ignores_temporary_init_server() -> None:
     """The image's init server can pass pg_isready before the final server starts."""
@@ -69,11 +73,11 @@ def mock_manifest_file(tmp_path: Path) -> Path:
         "verified_at": now_ts,
         "artifacts": [
             {
-                "service_id": "finance_report/postgres",
+                "service_id": "truealpha/postgres",
                 "created_at": now_ts,
                 "size_bytes": 1024,
                 "sha256": "0123456789abcdef" * 4,
-                "remote_uri": "gdrive-backup:infra2/weekly/20260921T033000Z/finance_report/postgres/dump.sql.gz",
+                "remote_uri": "gdrive-backup:infra2/weekly/20260921T033000Z/truealpha/postgres/dump.sql.gz",
                 "method": "pg_dumpall_gz",
             }
         ],
@@ -92,7 +96,7 @@ def test_rehearsal_rejects_staging_manifest_before_starting_container(
 
     with patch("subprocess.run") as run_command:
         with pytest.raises(ValueError, match="expected 'production'"):
-            run_rehearsal(manifest_path=str(mock_manifest_file))
+            run_rehearsal(manifest_path=str(mock_manifest_file), service_id=TA)
     run_command.assert_not_called()
 
 
@@ -129,14 +133,14 @@ def test_run_rehearsal_docker_args_and_invariants(
     ):
         report = run_rehearsal(
             manifest_path=str(mock_manifest_file),
-            service_id="finance_report/postgres",
-            database="finance_report",
+            service_id="truealpha/postgres",
+            database="truealpha",
             download_dir=str(dl_dir),
             keep_container=False,
         )
 
         assert report["status"] == "PASS"
-        assert report["service_id"] == "finance_report/postgres"
+        assert report["service_id"] == "truealpha/postgres"
         assert report["teardown"] is True
 
         # Assert docker run command has network isolation and trust auth
@@ -165,10 +169,6 @@ def test_run_rehearsal_docker_args_and_invariants(
         ]
         assert len(floors) >= 2
         assert all(floor > 1 for floor in floors), f"tautological floor in {floors}"
-        assert "unexpected alembic_version" in invariants
-        assert "substring(version_num FROM '^([0-9]{4})')::int >= 62" in invariants
-        assert "version_num ~ '^[0-9]{4}_[a-z0-9_]+$'" in invariants
-        assert "0065_user_soft_delete" not in invariants
 
         # Assert container teardown
         rm_cmds = [
@@ -193,7 +193,7 @@ def test_failed_sandbox_start_removes_container_and_volume(
 
     with patch("subprocess.run", side_effect=fake_run):
         with pytest.raises(subprocess.CalledProcessError):
-            run_rehearsal(manifest_path=str(mock_manifest_file))
+            run_rehearsal(manifest_path=str(mock_manifest_file), service_id=TA)
 
     assert len([c for c in commands if c[:2] == ["docker", "run"]]) == 1
     cleanup = [c for c in commands if c[:2] == ["docker", "rm"]]
@@ -213,7 +213,7 @@ def test_failed_cleanup_is_reported_even_when_start_fails(
 
     with patch("subprocess.run", side_effect=fake_run):
         with pytest.raises(RuntimeError, match="removal failed"):
-            run_rehearsal(manifest_path=str(mock_manifest_file))
+            run_rehearsal(manifest_path=str(mock_manifest_file), service_id=TA)
 
 
 def test_start_failure_before_container_exists_keeps_original_error(
@@ -230,7 +230,7 @@ def test_start_failure_before_container_exists_keeps_original_error(
 
     with patch("subprocess.run", side_effect=fake_run):
         with pytest.raises(subprocess.CalledProcessError) as exc:
-            run_rehearsal(manifest_path=str(mock_manifest_file))
+            run_rehearsal(manifest_path=str(mock_manifest_file), service_id=TA)
 
     assert exc.value.returncode == 125
 
@@ -259,7 +259,11 @@ def test_failed_restore_respects_keep_container(
         ),
     ):
         with pytest.raises(RuntimeError, match="restore failed"):
-            run_rehearsal(manifest_path=str(mock_manifest_file), keep_container=True)
+            run_rehearsal(
+                manifest_path=str(mock_manifest_file),
+                service_id=TA,
+                keep_container=True,
+            )
 
     assert not any(cmd[:2] == ["docker", "rm"] for cmd in commands)
 
@@ -286,6 +290,7 @@ def test_sequential_runs_use_separate_download_directories(
         for _ in range(2):
             run_rehearsal(
                 manifest_path=str(mock_manifest_file),
+                service_id=TA,
                 download_dir=str(download_root),
             )
 
@@ -306,8 +311,8 @@ def test_teardown_safety_guard_rejects_arbitrary_path(
         with pytest.raises(ValueError, match="unsafe download_dir"):
             run_rehearsal(
                 manifest_path=str(mock_manifest_file),
-                service_id="finance_report/postgres",
-                database="finance_report",
+                service_id="truealpha/postgres",
+                database="truealpha",
                 download_dir=str(unsafe_dir),
                 keep_container=False,
             )
@@ -320,8 +325,8 @@ def test_main_cli_success(
 ) -> None:
     fake_report = {
         "status": "PASS",
-        "service_id": "finance_report/postgres",
-        "database": "finance_report",
+        "service_id": "truealpha/postgres",
+        "database": "truealpha",
         "duration_seconds": 1.2,
     }
     with (
@@ -376,14 +381,14 @@ def test_run_restore_rehearsal_rejects_unsafe_database_name() -> None:
     with pytest.raises(ValueError, match="Invalid database name"):
         run_rehearsal(
             manifest_path="/dummy/manifest.json",
-            service_id="finance_report/postgres",
-            database="finance_report'; DROP TABLE accounts; --",
+            service_id="truealpha/postgres",
+            database="truealpha'; DROP TABLE accounts; --",
         )
 
     with pytest.raises(ValueError, match="Invalid database name: ''"):
         run_rehearsal(
             manifest_path="/dummy/manifest.json",
-            service_id="finance_report/postgres",
+            service_id="truealpha/postgres",
             database="",
         )
 
@@ -402,19 +407,20 @@ def test_rehearsal_all_attempts_every_service_when_one_fails(
         assert environment == "production"
         assert manifest_path == "/data/backups/infra2/production-manifest.json"
         attempted.append(service_id)
-        if service_id == "finance_report/postgres":
+        if service_id == "alpha_lab/postgres":
             raise RuntimeError("sandbox container failed to become ready")
         return {"status": "PASS", "service_id": service_id}
 
+    monkeypatch.setattr(rrr, "ALL_SERVICES", TWO_SERVICES)
     monkeypatch.setattr(rrr, "run_rehearsal", fake_run_rehearsal)
     monkeypatch.setattr("sys.argv", ["run_restore_rehearsal", "--service-id", "all"])
 
     rc = rrr.main()
 
-    assert attempted == ["finance_report/postgres", "truealpha/postgres"]
+    assert attempted == ["alpha_lab/postgres", "truealpha/postgres"]
     assert rc == 1
     out = capsys.readouterr().out
-    assert "finance_report/postgres" in out
+    assert "alpha_lab/postgres" in out
     assert "RESTORE_PROOF: FAIL" in out
     assert "RESTORE_PROOF: PASS" in out
 
@@ -431,27 +437,19 @@ def test_rehearsal_all_survives_a_malformed_report(monkeypatch, capsys) -> None:
         assert environment == "production"
         assert manifest_path == "/data/backups/infra2/production-manifest.json"
         attempted.append(service_id)
-        if service_id == "finance_report/postgres":
+        if service_id == "alpha_lab/postgres":
             return {"service_id": service_id}  # no "status" key
         return {"status": "PASS", "service_id": service_id}
 
+    monkeypatch.setattr(rrr, "ALL_SERVICES", TWO_SERVICES)
     monkeypatch.setattr(rrr, "run_rehearsal", fake_run_rehearsal)
     monkeypatch.setattr("sys.argv", ["run_restore_rehearsal", "--service-id", "all"])
 
     rc = rrr.main()
 
-    assert attempted == ["finance_report/postgres", "truealpha/postgres"]
+    assert attempted == ["alpha_lab/postgres", "truealpha/postgres"]
     assert rc == 1
     assert "KeyError" in capsys.readouterr().out
-
-
-def test_finance_report_alembic_invariant_uses_monotonic_floor() -> None:
-    """Verify finance_report alembic invariant enforces monotonic floor >= 62."""
-    invariants = " ".join(
-        _build_rehearsal_invariants("finance_report/postgres", "finance_report")
-    )
-    assert "substring(version_num FROM '^([0-9]{4})')::int >= 62" in invariants
-    assert "0065_user_soft_delete" not in invariants
 
 
 def test_default_fallback_rehearsal_invariants_pass_restore_scalar_check(
@@ -698,7 +696,7 @@ def test_main_writes_atomic_status_file_on_pass(tmp_path: Path) -> None:
     data = json.loads(status_file.read_text(encoding="utf-8"))
     assert data["ok"] is True
     assert data["environment"] == "production"
-    assert data["passed_services"] == ["finance_report/postgres", "truealpha/postgres"]
+    assert data["passed_services"] == [TA]
     assert data["failed_services"] == []
     assert isinstance(data["checked_at_epoch"], int)
     assert isinstance(data["infra2_sha"], str)
@@ -712,11 +710,12 @@ def test_main_writes_failed_status_file_when_one_service_fails(tmp_path: Path) -
     def fake_rehearsal(**kwargs):
         return {
             "status": (
-                "FAIL" if kwargs["service_id"] == "finance_report/postgres" else "PASS"
+                "FAIL" if kwargs["service_id"] == "alpha_lab/postgres" else "PASS"
             )
         }
 
     with (
+        patch.object(rrr, "ALL_SERVICES", TWO_SERVICES),
         patch.object(rrr, "run_rehearsal", side_effect=fake_rehearsal),
         patch.object(
             sys,
@@ -735,7 +734,7 @@ def test_main_writes_failed_status_file_when_one_service_fails(tmp_path: Path) -
     assert rc == 1
     data = json.loads(status_file.read_text(encoding="utf-8"))
     assert data["ok"] is False
-    assert data["failed_services"] == ["finance_report/postgres"]
+    assert data["failed_services"] == ["alpha_lab/postgres"]
     assert data["passed_services"] == ["truealpha/postgres"]
 
 

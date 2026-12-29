@@ -87,7 +87,7 @@ export VAULT_ROOT_TOKEN=$(op read "op://$OP_VAULT_ID/dexluuvzg5paff3cltmtnlnosm/
 # 全部服务（按 deploy.py 注册派生），先在 staging 执行
 DEPLOY_ENV=staging invoke vault.setup-approle --deploy
 # 单个服务 / staging 修复
-DEPLOY_ENV=staging invoke vault.setup-approle --project=finance_report --service=app --deploy
+DEPLOY_ENV=staging invoke vault.setup-approle --project=truealpha --service=app --deploy
 ```
 
 说明：

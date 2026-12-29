@@ -32,7 +32,7 @@ def test_passes_when_deployed_version_logs_and_traces_are_queryable() -> None:
     )
     passed = smoke.verify_deploy_ingestion(
         clickhouse_url="http://clickhouse:8123",
-        service_name="finance-report-backend",
+        service_name="truealpha-app",
         environment="production",
         expected_version="v0.1.20",
         counter=counter,
@@ -54,7 +54,7 @@ def test_fails_distinctly_on_zero_ingestion() -> None:
     with pytest.raises(smoke.IngestionSmokeError, match="zero logs"):
         smoke.verify_deploy_ingestion(
             clickhouse_url="http://clickhouse:8123",
-            service_name="finance-report-backend",
+            service_name="truealpha-app",
             environment="production",
             expected_version="v0.1.20",
             counter=counter,
@@ -75,7 +75,7 @@ def test_fails_distinctly_on_stale_image() -> None:
     with pytest.raises(smoke.IngestionSmokeError, match="stale image"):
         smoke.verify_deploy_ingestion(
             clickhouse_url="http://clickhouse:8123",
-            service_name="finance-report-backend",
+            service_name="truealpha-app",
             environment="production",
             expected_version="v0.1.20",
             counter=counter,
@@ -96,7 +96,7 @@ def test_fails_distinctly_on_absent_traces() -> None:
     with pytest.raises(smoke.IngestionSmokeError, match="zero traces"):
         smoke.verify_deploy_ingestion(
             clickhouse_url="http://clickhouse:8123",
-            service_name="finance-report-backend",
+            service_name="truealpha-app",
             environment="production",
             expected_version="v0.1.20",
             counter=counter,
@@ -107,14 +107,14 @@ def test_fails_distinctly_on_absent_traces() -> None:
 
 def test_logs_query_uses_nanosecond_bound_and_resource_filters() -> None:
     q = smoke.logs_query(
-        service_name="finance-report-backend",
+        service_name="truealpha-app",
         environment="staging",
         version="v0.1.20",
         window_seconds=900,
     )
     assert "distributed_logs_v2" in q
     assert "toUnixTimestamp64Nano(" in q  # avoids the DateTime64 overflow
-    assert "resources_string['service.name'] = 'finance-report-backend'" in q
+    assert "resources_string['service.name'] = 'truealpha-app'" in q
     assert "resources_string['deployment.environment.name'] = 'staging'" in q
     assert "resources_string['service.version'] = 'v0.1.20'" in q
 
@@ -125,10 +125,6 @@ def test_resolve_trace_seed_url_targets_app_backend_openapi() -> None:
     assert (
         _resolve_trace_seed_url("truealpha/app", "-staging")
         == "http://truealpha-llm-staging:8000/openapi.json"
-    )
-    assert (
-        _resolve_trace_seed_url("finance_report/app", "-staging")
-        == "http://finance_report-backend-staging:8000/openapi.json"
     )
     assert (
         _resolve_trace_seed_url("todo_v4_16/app", "-staging")

@@ -152,6 +152,15 @@ def _default_url(url_name: str, env_suffix: str, internal_domain: str) -> str:
     return f"https://{_service_host(url_name, env_suffix, internal_domain)}"
 
 
+def _truealpha_host(env_suffix: str, internal_domain: str) -> str:
+    """Return the public host of truealpha/app, from the App table."""
+    from common.deploy.instance_names import app_row, instance_names
+
+    env = "staging" if env_suffix == "-staging" else "production"
+    names = instance_names(app_row("truealpha"), env, platform_domain=internal_domain)
+    return names.host
+
+
 class TestConfig:
     """Test configuration from environment variables.
 
@@ -188,17 +197,9 @@ class TestConfig:
         "S3_API_URL", _default_url("S3_API_URL", ENV_SUFFIX, INTERNAL_DOMAIN)
     )
 
-    # App domain (e.g., report.zitian.party, report-staging.zitian.party)
-    FINANCE_REPORT_BASE = os.getenv(
-        "FINANCE_REPORT_BASE",
-        _host_for_subdomain("report", ENV_SUFFIX, INTERNAL_DOMAIN),
-    )
-    FINANCE_REPORT_URL = os.getenv(
-        "FINANCE_REPORT_URL", f"https://{FINANCE_REPORT_BASE}"
-    )
-    FINANCE_REPORT_API_URL = os.getenv(
-        "FINANCE_REPORT_API_URL",
-        f"https://{FINANCE_REPORT_BASE}/api",
+    # An App origin that the OTLP collector's CORS allow-list holds (browser telemetry).
+    TRUEALPHA_URL = os.getenv(
+        "TRUEALPHA_URL", f"https://{_truealpha_host(ENV_SUFFIX, INTERNAL_DOMAIN)}"
     )
 
     # Portal (Homer homepage)
@@ -235,33 +236,18 @@ class TestConfig:
             "S3_CONSOLE_URL": cls.S3_CONSOLE_URL,
             "S3_API_URL": cls.S3_API_URL,
             "PORTAL_URL": cls.PORTAL_URL,
-            "FINANCE_REPORT_URL": cls.FINANCE_REPORT_URL,
-            "FINANCE_REPORT_API_URL": cls.FINANCE_REPORT_API_URL,
+            "TRUEALPHA_URL": cls.TRUEALPHA_URL,
         }
         for name, url in required_urls.items():
             _validate_url(name, url)
-
-        finance_host = urlparse(cls.FINANCE_REPORT_URL).hostname
-        api_host = urlparse(cls.FINANCE_REPORT_API_URL).hostname
-        api_path = urlparse(cls.FINANCE_REPORT_API_URL).path.rstrip("/")
-        if not finance_host or not api_host:
-            raise RuntimeError(
-                "FINANCE_REPORT_URL and FINANCE_REPORT_API_URL must include hosts"
-            )
-        if finance_host != api_host:
-            raise RuntimeError(
-                "FINANCE_REPORT_URL and FINANCE_REPORT_API_URL must share the same host"
-            )
-        if api_path != "/api":
-            raise RuntimeError("FINANCE_REPORT_API_URL must end with /api")
 
         if not allow_custom_domain:
             expected_domains = {
                 name: _service_host(name, cls.ENV_SUFFIX, cls.INTERNAL_DOMAIN)
                 for name in URL_SUBDOMAIN_KEYS
             }
-            expected_domains["FINANCE_REPORT_URL"] = _host_for_subdomain(
-                "report", cls.ENV_SUFFIX, cls.INTERNAL_DOMAIN
+            expected_domains["TRUEALPHA_URL"] = _truealpha_host(
+                cls.ENV_SUFFIX, cls.INTERNAL_DOMAIN
             )
             for name, expected_host in expected_domains.items():
                 actual_host = urlparse(required_urls[name]).hostname

@@ -24,7 +24,7 @@ invoke s3.status
   - No secrets in Dokploy env vars or on unencrypted disk.
 - **Downstream Compatibility**:
   - Container maintains Docker network aliases: `platform-s3` and `platform-rustfs`.
-  - Zero code modifications required for existing downstream consumers (`truealpha`, `finance_report`).
+  - Zero code modifications required for existing downstream consumers (`truealpha`).
   - Supports standard AWS S3 SDK, boto3, `mc`, and `rc`.
 
 ## Files

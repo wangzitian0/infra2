@@ -62,7 +62,7 @@ _AMBIGUOUS_CREATE_RECOVERY_INTERVAL_SECONDS = 2
 class PreviewSlotOptions:
     """Service, git-source, and readiness flags for preview SyncPipeline."""
 
-    service: str = "finance_report/app"
+    service: str = ""
     image_ref: str | None = None
     iac_ref: str = ""
     branch: str = "main"
@@ -193,15 +193,6 @@ def build_preview_env_vars(
     if not config.throwaway_secrets:
         env_vars["S3_ENDPOINT"] = f"http://platform-s3-{config.secret_env}:9000"
         env_vars["S3_PUBLIC_ENDPOINT"] = f"https://s3-{config.secret_env}.{domain}"
-        if service == "finance_report/app":
-            env_vars.update(
-                deployer_cls.compose_env_overrides(
-                    env=config.secret_env,
-                    domain=domain,
-                    env_suffix=coords.env_domain_suffix,
-                )
-            )
-            env_vars["PREFECT_API_URL"] = ""
     vault_template = os.environ.get("VAULT_SECRETS_TEMPLATE", "")
     if vault_template and not config.throwaway_secrets:
         env_vars["VAULT_SECRETS_TEMPLATE"] = vault_template
@@ -675,7 +666,7 @@ def execute_preview_down(
     *,
     domain: str,
     client,
-    service: str = "finance_report/app",
+    service: str,
     attempts: int = 6,
     _sleep=None,
 ) -> PreviewSlotResult:

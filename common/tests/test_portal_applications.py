@@ -21,8 +21,6 @@ ENVIRONMENTS = {
     "staging": {"INTERNAL_DOMAIN": DOMAIN, "ENV_DOMAIN_SUFFIX": "-staging"},
 }
 DASHBOARDS = {
-    "Finance Report Dashboard": ROOT
-    / "finance_report/finance_report/observability/dashboard.json",
     "Truealpha Dashboard": ROOT / "truealpha/truealpha/observability/dashboard.json",
 }
 
@@ -113,26 +111,22 @@ def _application_urls(environment: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("environment", sorted(ENVIRONMENTS))
-def test_applications_group_lists_both_apps_from_the_registry(environment: str) -> None:
+def test_applications_group_lists_the_apps_from_the_registry(environment: str) -> None:
     config = _config(environment)
     assert "Applications" in _groups(config)
     urls = _application_urls(environment)
-    assert urls["Finance Report"] == _probe_target(
-        environment, "finance-report-web-public-route"
-    )
+    assert set(urls) == {"Truealpha", "Truealpha Dashboard"}
     assert urls["Truealpha"] == _probe_target(environment, "truealpha-web-public-route")
 
 
 def test_production_application_links_equal_the_watchdog_urls() -> None:
     """Oracle outside the Deployer facets: the hand-kept watchdog signal table."""
     urls = _application_urls("production")
-    assert urls["Finance Report"] == _signal_url("finance-report-web-public-route")
     assert urls["Truealpha"] == _signal_url("truealpha-web-public-route")
 
 
 def test_staging_application_links_use_the_staging_hosts() -> None:
     urls = _application_urls("staging")
-    assert urls["Finance Report"] == "https://report-staging.zitian.party/"
     assert urls["Truealpha"] == "https://truealpha-staging.truealpha.club/"
 
 
@@ -181,7 +175,7 @@ def test_dashboard_links_follow_the_dashboard_files(tmp_path: Path) -> None:
         )
         return {item["name"] for item in items}
 
-    assert {"Truealpha Dashboard", "Finance Report Dashboard"} <= names(_LAYERS)
+    assert "Truealpha Dashboard" in names(_LAYERS)
     assert "Truealpha Dashboard" not in names({**_LAYERS, "truealpha": tmp_path})
 
     layout = tmp_path / "observability"
@@ -191,21 +185,35 @@ def test_dashboard_links_follow_the_dashboard_files(tmp_path: Path) -> None:
     )
     added = names({**_LAYERS, "truealpha": tmp_path})
     assert "Truealpha Dashboard" in added
-    assert "Finance Report Dashboard" in added
 
-    without = names({**_LAYERS, "finance_report": tmp_path / "missing"})
-    assert "Finance Report Dashboard" not in without
-    assert "Finance Report" in without
+    without = names({**_LAYERS, "truealpha": tmp_path / "missing"})
+    assert "Truealpha Dashboard" not in without
+    assert "Truealpha" in without
 
 
-def test_env_shared_application_has_no_staging_link() -> None:
-    """A env_shared service has no staging host, so only the production portal links it."""
+def _with_a_second_app(monkeypatch) -> dict:
+    """The registry with a synthetic second business App, so that dropping one App from a
+    portal leaves a portal to read."""
     import dataclasses
 
     from common.core.registry import service_attrs
-    from common.observability.portal_apps import application_items
+    from common.observability import portal_apps
 
     attrs = dict(service_attrs())
+    attrs["alpha_lab/app"] = dataclasses.replace(
+        attrs["truealpha/app"], service_id="alpha_lab/app"
+    )
+    monkeypatch.setitem(portal_apps.APP_SOURCES, "alpha_lab/app", "o/alpha_lab")
+    return attrs
+
+
+def test_env_shared_application_has_no_staging_link(monkeypatch) -> None:
+    """A env_shared service has no staging host, so only the production portal links it."""
+    import dataclasses
+
+    from common.observability.portal_apps import application_items
+
+    attrs = _with_a_second_app(monkeypatch)
     attrs["truealpha/app"] = dataclasses.replace(
         attrs["truealpha/app"], env_shared=True
     )
@@ -218,7 +226,7 @@ def test_env_shared_application_has_no_staging_link() -> None:
 
     assert "Truealpha" in names("")
     assert "Truealpha" not in names("-staging")
-    assert "Finance Report" in names("-staging")
+    assert "Alpha Lab" in names("-staging")
 
 
 def _canary_rows() -> list:
@@ -257,16 +265,15 @@ def test_each_canary_row_has_a_link_to_the_host_that_its_probe_reads(
         assert item["url"] == f"https://{probed.hostname}"
 
 
-def test_an_app_not_yet_in_production_has_no_production_link() -> None:
+def test_an_app_not_yet_in_production_has_no_production_link(monkeypatch) -> None:
     """The production portal links no host that has no production deployment."""
     import dataclasses
 
-    from common.core.registry import service_attrs
     from common.observability.portal_apps import application_items, canary_items
 
     canary = _canary_rows()[0]
     flagged = {"Truealpha", f"Canary Todo {canary.release_line}"}
-    attrs = dict(service_attrs())
+    attrs = _with_a_second_app(monkeypatch)
     for service_id in ("truealpha/app", f"{canary.id}/app"):
         attrs[service_id] = dataclasses.replace(
             attrs[service_id], not_yet_in_production=True
@@ -283,7 +290,7 @@ def test_an_app_not_yet_in_production_has_no_production_link() -> None:
 
     assert flagged <= names("-staging")
     assert not flagged & names("")
-    assert "Finance Report" in names("")
+    assert "Alpha Lab" in names("")
 
 
 def test_a_new_canary_row_gets_a_link_and_a_missing_fact_fails_closed() -> None:
@@ -409,10 +416,8 @@ def test_portal_hash_reads_every_file_that_shapes_the_applications() -> None:
     assert {
         "common/observability/portal_apps.py",
         "common/observability/probe_specs.py",
-        "finance_report/finance_report/10.app/deploy.py",
         "truealpha/truealpha/10.app/deploy.py",
         "platform/11.signoz/deploy.py",
-        "finance_report/finance_report/observability/dashboard.json",
         "truealpha/truealpha/observability/dashboard.json",
         "harness/apps.yaml",
     } <= hashed

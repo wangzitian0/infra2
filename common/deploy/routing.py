@@ -90,7 +90,6 @@ OOM_SCORE_ADJ_BY_TIER: dict[EnvironmentTier, int] = {
 STAGING_CPU_LIMIT_BY_COMPOSE_PATH: dict[str, str] = {
     "platform/03.s3/compose.yaml": "1.0",
     "truealpha/truealpha/01.postgres/compose.yaml": "2.0",
-    "finance_report/finance_report/01.postgres/compose.yaml": "2.0",
     "truealpha/truealpha/20.data_engine/compose.yaml": "1.5",
     "platform/23.prefect/compose.yaml": "1.5",
 }

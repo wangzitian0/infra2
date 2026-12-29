@@ -1,7 +1,7 @@
 """Facts of the app data-store presets (#1825 Slice 1).
 
-An App's PostgreSQL or Redis stack subclasses ``PostgresStackDeployer`` or
-``RedisStackDeployer`` (``common/deploy/stack_presets.py``) and sets only
+An App's PostgreSQL stack subclasses ``PostgresStackDeployer``
+(``common/deploy/stack_presets.py``) and sets only
 ``project``. This module is the one definition of the facts that the preset
 derives from ``project``.
 
@@ -34,34 +34,17 @@ _KINDS: dict[str, dict[str, Any]] = {
         "backup_method": "pg_dump_plus_data_archive",
         "restore_command": "restore latest {project} pg_dump, then reattach DATA_PATH if needed.",
     },
-    "redis": {
-        "dir": "02.redis",
-        "port": 6379,
-        "secret_key": "PASSWORD",
-        "uid": "999",
-        "chmod": "755",
-        "backup_method": "redis_rdb_archive",
-        "restore_command": "stop Redis, restore dump.rdb, then start Redis.",
-    },
 }
 
 #: The preset base class name -> preset kind.
 PRESET_BASES: dict[str, str] = {
     "PostgresStackDeployer": "postgres",
-    "RedisStackDeployer": "redis",
 }
 
-#: Authenticated, like the compose healthcheck: the server runs --requirepass, and a
-#: bare `redis-cli ping` answers NOAUTH with exit 0, which check_service reads as
-#: ready (#713). check_service runs this under `sh -lc` inside the container.
-REDIS_HEALTH_COMMAND = '. /secrets/.env && redis-cli -a "$PASSWORD" ping'
 
-
-def health_command(kind: str, project: str) -> str:
+def health_command(project: str) -> str:
     """The `status` task command; it matches the compose healthcheck of the stack."""
-    if kind == "postgres":
-        return f"pg_isready -U postgres -d {project}"
-    return REDIS_HEALTH_COMMAND
+    return f"pg_isready -U postgres -d {project}"
 
 
 def preset_attrs(kind: str, project: str) -> dict[str, Any]:

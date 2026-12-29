@@ -21,7 +21,7 @@ import yaml
 from common.deploy.compose_compile import has_x_infra2, load_stack
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPOSE_ROOTS = ("bootstrap", "platform", "finance_report", "truealpha")
+COMPOSE_ROOTS = ("bootstrap", "platform", "truealpha")
 
 
 def _compose_files() -> list[Path]:
@@ -60,11 +60,11 @@ def env_without_environment(text: str) -> list[str]:
 
 def test_scope_is_not_empty() -> None:
     files = _compose_files()
-    # Measured after removing platform/30.todo:
-    # 21 files, 13 of them x-infra2 sources.
-    assert len(files) >= 21, [str(p.relative_to(ROOT)) for p in files]
+    # Measured after removing the three finance_report stacks:
+    # 18 files, 10 of them x-infra2 sources.
+    assert len(files) >= 18, [str(p.relative_to(ROOT)) for p in files]
     x_infra2 = [p for p in files if has_x_infra2(p.read_text(encoding="utf-8"))]
-    assert len(x_infra2) >= 13, [str(p.relative_to(ROOT)) for p in x_infra2]
+    assert len(x_infra2) >= 10, [str(p.relative_to(ROOT)) for p in x_infra2]
     with_env = [p for p in files if "ENV: ${ENV" in _deployed_text(p)]
     # The platform sidecars set ENVIRONMENT only, as the compiled sidecar does (#1822
     # step A), and preview stacks moved into x-infra2, so 4 deployed files still set ENV.

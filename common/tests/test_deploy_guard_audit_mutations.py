@@ -195,7 +195,7 @@ def test_truncating_service_roots_fails_audit(
     monkeypatch.setattr(
         deploy_guard_audit,
         "_SERVICE_ROOTS",
-        ("platform", "finance_report", "truealpha", "bootstrap"),
+        ("platform", "truealpha", "bootstrap"),
     )
     monkeypatch.setattr(deploy_guard_audit, "_SERVICE_ROOT_FLOORS", {})
     floor_errs = deploy_guard_audit.audit()
@@ -211,7 +211,6 @@ def test_truncating_service_roots_fails_audit(
         "_SERVICE_ROOT_FLOORS",
         {
             "platform": (0, 0),
-            "finance_report": (4, 8),
             "truealpha": (4, 9),
             "bootstrap": (4, 12),
         },
@@ -228,7 +227,6 @@ def test_truncating_service_roots_fails_audit(
         "_SERVICE_ROOT_FLOORS",
         {
             "platform": (13, 350),
-            "finance_report": (4, 8),
             "truealpha": (4, 9),
             "bootstrap": (4, 12),
         },
@@ -359,7 +357,7 @@ def test_rewriting_mounts_and_contexts_to_bare_var_fails_dockerfile_canary_and_f
 ) -> None:
     """Case 6: Rewriting `./` bind mounts and `context:` to bare `${VAR}` (no default) drops inputs
     to 0 and triggers both `dockerfile_canary_violations` and per-root input floor failures."""
-    for sr in ("platform", "finance_report", "truealpha", "bootstrap"):
+    for sr in ("platform", "truealpha", "bootstrap"):
         shutil.copytree(
             deploy_guard_audit.ROOT / sr,
             tmp_path / sr,
@@ -424,13 +422,12 @@ def test_audit_cli_includes_vault_agent_template_and_prints_per_root_breakdown(
     composes = deploy_guard_audit.find_service_composes()
     rels = {c.relative_to(deploy_guard_audit.ROOT).as_posix() for c in composes}
     assert "bootstrap/templates/vault-agent.compose.yaml" in rels
-    assert "finance_report/finance_report/10.app/compose.yaml" in rels
     assert "truealpha/truealpha/10.app/compose.yaml" in rels
     assert deploy_guard_audit.find_unmapped_composes() == []
 
     assert deploy_guard_audit.main() == 0
     out = capsys.readouterr().out
-    for sr in ("platform", "finance_report", "truealpha", "bootstrap"):
+    for sr in ("platform", "truealpha", "bootstrap"):
         assert f"  {sr}: " in out
         assert "compose files," in out
         assert "inputs" in out

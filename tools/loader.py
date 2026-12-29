@@ -80,8 +80,8 @@ def _load_project(ns, root, project_name, prefix=""):
     Args:
         ns: Root namespace collection
         root: Root directory path
-        project_name: Name of the project (e.g., 'platform', 'finance_report')
-        prefix: Optional task-name prefix (e.g. 'fr-') to avoid conflicts with
+        project_name: Name of the project (e.g., 'platform', 'truealpha')
+        prefix: Optional task-name prefix (e.g. 'ta-') to avoid conflicts with
             platform services. Must match discover_services() in common/deploy/deployer.py.
     """
     project_dir = root / project_name
@@ -93,7 +93,7 @@ def _load_project(ns, root, project_name, prefix=""):
             continue
 
         name = comp_dir.name.split(".")[-1]
-        # Prefix service name if needed (e.g., fr-postgres, ta-postgres)
+        # Prefix service name if needed (e.g., ta-postgres)
         task_name = f"{prefix}{name}"
         coll = Collection()
         loaded = False
@@ -147,6 +147,16 @@ def _load_tools(ns, root):
         tools_dir / "vault_audit.py", "tools.vault_audit", coll
     ):
         ns.add_collection(coll, name="vault-audit")
+
+    # The namespace the observability workflows call (tools/observability_tasks.py).
+    coll = Collection()
+    if _load_tasks_into_collection(
+        tools_dir / "observability_tasks.py",
+        "tools.observability_tasks",
+        coll,
+        sub_name="shared",
+    ):
+        ns.add_collection(coll, name="fr-observability")
 
     coll = Collection()
     _load_tasks_into_collection(

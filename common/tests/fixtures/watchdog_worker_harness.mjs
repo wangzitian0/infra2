@@ -281,11 +281,11 @@ const results = {};
 // route, the Worker pages it at once.
 {
   const world = new World();
-  const down = url("finance-report-web-public-route");
+  const down = url("truealpha-web-public-route");
   world.routes[down] = 503;
   const runs = [];
   for (const at of [START, START + CRON_MS, START + 2 * CRON_MS]) {
-    freshHeartbeats(world, at, { failingPublicRoutes: ["finance-report-web-public-route"] });
+    freshHeartbeats(world, at, { failingPublicRoutes: ["truealpha-web-public-route"] });
     runs.push(await world.cron(at));
   }
   const status = await world.status(START + 2 * CRON_MS + MIN);
@@ -302,7 +302,7 @@ const results = {};
 
 // When the Worker must not believe the list (#911 review). Each case: the
 // entrypoint fails two runs while the fresh v2 heartbeat says what it says.
-const FR = "finance-report-web-public-route";
+const FR = "truealpha-web-public-route";
 async function twoFailingRuns(fields) {
   const world = new World();
   world.routes[url(FR)] = 503;
@@ -339,7 +339,7 @@ results.notSuppressed = {
   }
   results.suppressedThenVpsDies = runs.map((run) => ({
     minutes: (run.at - START) / MIN,
-    entrypointFiring: run.messages.some((m) => m.includes(`环境：production\n对象：finance_report/app · ${FR}\n现象：从 Cloudflare 访问不到外部入口`)),
+    entrypointFiring: run.messages.some((m) => m.includes(`环境：production\n对象：truealpha/app · ${FR}\n现象：从 Cloudflare 访问不到外部入口`)),
     vpsDown: run.messages.some((m) => m.includes("现象：VPS 或它的出网中断")),
   }));
 }
@@ -353,10 +353,10 @@ results.deliveryAfterLastHealthyRun = await twoFailingRuns({
 // Unknown is not "the VPS has it": a v1 heartbeat or a stale one never suppresses.
 for (const [label, fields, age] of [
   ["v1Heartbeat", { schema: 1, failingPublicRoutes: null }, MIN],
-  ["staleHeartbeat", { failingPublicRoutes: ["finance-report-web-public-route"] }, 2 * HOUR],
+  ["staleHeartbeat", { failingPublicRoutes: ["truealpha-web-public-route"] }, 2 * HOUR],
 ]) {
   const world = new World();
-  world.routes[url("finance-report-web-public-route")] = 503;
+  world.routes[url("truealpha-web-public-route")] = 503;
   const messages = [];
   for (const at of [START, START + CRON_MS]) {
     world.heartbeat(PROD_HB, record(at - age, fields));

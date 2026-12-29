@@ -19,9 +19,10 @@ def test_staging_config():
     assert cfg.data_default == "staging"
     assert cfg.gates_prod is True
     assert cfg.requires_staging_first is False
-    app_cfg = ec.app_compose_env_config("finance_report/app", "staging")
+    app_cfg = ec.app_compose_env_config("truealpha/app", "staging")
     assert (
-        app_cfg.app_url(domain="zitian.party") == "https://report-staging.zitian.party"
+        app_cfg.app_url(domain="truealpha.club")
+        == "https://truealpha-staging.truealpha.club"
     )
 
 
@@ -30,8 +31,8 @@ def test_prod_config():
     assert cfg.env_suffix == ""
     assert cfg.data_default == "prod"  # prod is always real prod data
     assert cfg.requires_staging_first is True
-    app_cfg = ec.app_compose_env_config("finance_report/app", "prod")
-    assert app_cfg.app_url(domain="zitian.party") == "https://report.zitian.party"
+    app_cfg = ec.app_compose_env_config("truealpha/app", "prod")
+    assert app_cfg.app_url(domain="truealpha.club") == "https://truealpha.club"
 
 
 def test_production_alias_is_normalized_to_prod():
@@ -52,11 +53,6 @@ def test_preview_is_dynamic_and_defaults_to_staging_data():
     cfg = ec.env_config("preview")
     assert cfg.dynamic is True
     assert cfg.data_default == "staging"  # non-prod default (operator choice)
-    app_cfg = ec.app_compose_env_config("finance_report/app", "preview")
-    assert (
-        app_cfg.app_url(domain="zitian.party")
-        == "https://report-branch-main.zitian.party"
-    )
     ta_cfg = ec.app_compose_env_config("truealpha/app", "preview")
     assert (
         ta_cfg.app_url(domain="truealpha.club")
@@ -83,16 +79,16 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
     targets = ec.app_compose_targets()
     assert targets[:2] == (
         ec.ComposeTarget(
-            service="finance_report/app",
+            service="truealpha/app",
             env="staging",
-            project_name="finance_report",
+            project_name="truealpha",
             compose_name="app",
             dokploy_env_name="staging",
         ),
         ec.ComposeTarget(
-            service="finance_report/app",
+            service="truealpha/app",
             env="prod",
-            project_name="finance_report",
+            project_name="truealpha",
             compose_name="app",
             dokploy_env_name="production",
         ),
@@ -122,12 +118,12 @@ def test_app_compose_targets_name_each_app_in_staging_and_prod():
 def test_app_compose_target_refuses_preview_and_a_service_that_is_not_an_app():
     # Preview is per alias: it has no fixed compose.
     with pytest.raises(ValueError, match="per-alias dynamic env"):
-        ec.app_compose_target("finance_report/app", "preview")
+        ec.app_compose_target("truealpha/app", "preview")
     # Only the service "app" of an App row has a target.
     with pytest.raises(ValueError, match="no compose target for service"):
         ec.app_compose_target("platform/redis", "staging")
     with pytest.raises(ValueError, match="no compose target for service"):
-        ec.app_compose_target("finance_report/postgres", "staging")
+        ec.app_compose_target("truealpha/postgres", "staging")
 
 
 # --- preview alias model (multi-alias preview env) -------------------------------
@@ -140,9 +136,11 @@ def test_preview_alias_branch_main():
     assert a.alias == "branch-main"  # uniform <kind>-<value>, no bare special case
     assert a.env_suffix == "-branch-main"
     assert a.domain_suffix == "-branch-main"
-    assert a.compose_name == "finance-report-preview-branch-main"
+    assert a.compose_name == "truealpha-preview-branch-main"
     assert a.deployment_environment == "branch-main"
-    assert a.app_url(domain="zitian.party") == "https://report-branch-main.zitian.party"
+    assert a.app_url(domain="truealpha.club", base_subdomain="truealpha") == (
+        "https://truealpha-branch-main.truealpha.club"
+    )
 
 
 def test_preview_alias_branch_defaults_to_main():

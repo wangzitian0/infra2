@@ -69,10 +69,6 @@ def test_dokploy_adapter_handles_staging_suffix() -> None:
 
     # Database containers must have -staging suffix
     assert targets["platform/postgres"].primary_target == "platform-postgres-staging"
-    assert (
-        targets["finance_report/postgres"].primary_target
-        == "finance_report-postgres-staging"
-    )
     assert targets["truealpha/postgres"].primary_target == "truealpha-postgres-staging"
 
     # Redis containers and paths must have -staging suffix
@@ -89,7 +85,7 @@ def test_dokploy_adapter_handles_staging_suffix() -> None:
 def test_runner_lines_format() -> None:
     """Generated lines must conform to the runner pipe-delimited format."""
     lines = emit_runner_lines()
-    assert len(lines) == 17
+    assert len(lines) == 15
     for line in lines:
         parts = line.split("|")
         assert len(parts) in (3, 4)
@@ -108,7 +104,7 @@ def test_staging_inventory_and_emitter_exclude_env_shared_services() -> None:
         target.service_id for target in emit_backup_targets(environment="staging")
     }
 
-    assert len(staging_entries) == 14
+    assert len(staging_entries) == 12
     assert env_shared.isdisjoint(staging_entry_ids)
     assert staging_target_ids == staging_entry_ids
 
@@ -116,7 +112,7 @@ def test_staging_inventory_and_emitter_exclude_env_shared_services() -> None:
 def test_emitter_includes_availability_ledger_when_present_and_keeps_s3_last(
     tmp_path: Path,
 ) -> None:
-    """#1694: emitter owns observability/availability_ledger so staging emits 15 targets with s3 last."""
+    """#1694: emitter owns observability/availability_ledger so staging emits 13 targets with s3 last."""
     ledger_dir = tmp_path / "ledger"
     ledger_dir.mkdir()
     (ledger_dir / "availability-ledger.json").write_text("{}", encoding="utf-8")
@@ -124,6 +120,6 @@ def test_emitter_includes_availability_ledger_when_present_and_keeps_s3_last(
     targets = emit_backup_targets(environment="staging", ledger_dir=ledger_dir)
     ids = {target.service_id for target in targets}
 
-    assert len(targets) == 15
+    assert len(targets) == 13
     assert "observability/availability_ledger" in ids
     assert targets[-1].service_id == "platform/s3"

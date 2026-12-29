@@ -34,14 +34,12 @@ def test_reader_extracts_known_deployer_facts() -> None:
     assert postgres.env_shared is False
     assert postgres.subdomain is None
 
-    app = attrs["finance_report/app"]
-    assert app.telemetry_service_name == "finance-report-backend"
-    assert app.telemetry_component == "backend"
-    # finance_report has no dedicated domain — it stays on the shared INTERNAL_DOMAIN
+    # a Canary has no dedicated domain — it stays on the shared INTERNAL_DOMAIN
     # a deploy request passes in, unlike truealpha below.
-    assert app.domain is None
+    assert attrs["todo_v4_16/app"].domain is None
 
     truealpha_app = attrs["truealpha/app"]
+    assert truealpha_app.telemetry_service_name == "truealpha-app"
     # TrueAlpha is an independent product with its own registered domain, not a
     # shared-platform service (Infra-021: truealpha.club, not zitian.party).
     assert truealpha_app.domain == "truealpha.club"
@@ -49,29 +47,29 @@ def test_reader_extracts_known_deployer_facts() -> None:
 
 def test_domain_for_service_returns_override_or_none() -> None:
     assert reg.domain_for_service("truealpha/app") == "truealpha.club"
-    assert reg.domain_for_service("finance_report/app") is None
+    assert reg.domain_for_service("todo_v4_16/app") is None
     assert reg.domain_for_service("platform/does-not-exist") is None
 
 
 def test_registry_builds_cross_plane_identity_from_deployer_facts() -> None:
     identity = reg.service_identity(
-        "finance_report/app",
+        "truealpha/app",
         "staging",
-        component="backend",
+        component="web",
         version="abc1234",
         iac_ref="a" * 40,
     )
 
-    assert identity.service_id == "finance_report/app"
-    assert identity.namespace == "finance-report"
-    assert identity.service_name == "finance-report-backend"
-    assert identity.component == "backend"
+    assert identity.service_id == "truealpha/app"
+    assert identity.namespace == "truealpha"
+    assert identity.service_name == "truealpha-app"
+    assert identity.component == "web"
 
 
 def test_monitoring_components_resolve_to_canonical_service_ids() -> None:
     assert reg.service_id_for_component("alerting") == "platform/alerting"
     assert reg.service_id_for_component("vault") == "bootstrap/vault"
-    assert reg.service_id_for_component("finance-report-api") == "finance_report/app"
+    assert reg.service_id_for_component("truealpha-postgres") == "truealpha/postgres"
     assert (
         reg.service_id_for_component("postgres", signal="platform-postgres-tcp")
         == "platform/postgres"
@@ -83,10 +81,7 @@ def test_monitoring_components_resolve_to_canonical_service_ids() -> None:
 
 def test_dokploy_coordinates_resolve_inside_project_namespace() -> None:
     assert reg.service_id_for_dokploy("platform", "postgres") == "platform/postgres"
-    assert (
-        reg.service_id_for_dokploy("finance_report", "postgres")
-        == "finance_report/postgres"
-    )
+    assert reg.service_id_for_dokploy("truealpha", "postgres") == "truealpha/postgres"
     assert reg.service_id_for_dokploy("bootstrap", "vault") == "bootstrap/vault"
     assert reg.service_id_for_dokploy("manual", "postgres") is None
 
@@ -289,7 +284,6 @@ def test_redis_dependents_are_the_services_that_break_on_a_redis_recreate() -> N
     ("service_id", "bucket", "lifecycle_days", "encryption"),
     [
         ("truealpha/app", "truealpha-raw", 0, True),
-        ("finance_report/app", "statements", 0, False),
     ],
 )
 def test_storage_facet_declared_on_apps(

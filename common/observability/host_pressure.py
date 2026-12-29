@@ -29,15 +29,10 @@ SCOPE_NAME = "infra2.host_pressure"
 
 PSI_RESOURCES = ("cpu", "io", "memory")
 #: The containers that get a per-container series. Every other container stays unread.
-#: The two App stacks and the shared Postgres, each with its ``-staging`` twin.
+#: The truealpha stacks and the shared Postgres, each with its ``-staging`` twin.
 MEASURED_CONTAINERS: tuple[str, ...] = tuple(
     f"{name}{suffix}"
     for name in (
-        "finance_report-backend",
-        "finance_report-frontend",
-        "finance_report-prefect-worker",
-        "finance_report-postgres",
-        "finance_report-redis",
         "truealpha-web",
         "truealpha-llm",
         "truealpha-dagster-code-server",

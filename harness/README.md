@@ -9,7 +9,7 @@ their ownership models.
 - `infra2-sdk` owns versioned contracts and explicitly invoked protocol adapters;
   importing it remains free of network and global-provider side effects.
 - Shared rules, collaboration procedures, and flow skills live in `cornerstone` (not duplicated in `infra2`).
-- `finance_report` and `truealpha` are autonomous application repositories (`checkout: remote`). Their
+- `truealpha` is an autonomous application repository (`checkout: remote`). Its
   local agent, architecture, CI, and release rules remain authoritative.
 
 The machine-readable inventories are [`repos.yaml`](./repos.yaml) and [`apps.yaml`](./apps.yaml). Validate with:
@@ -41,13 +41,11 @@ navigation pointers to local authority, not a second copy of its policy.
 |---|---|---|
 | infra2 | `init.md`, `AGENTS.md`, `docs/ssot/` | `uv run python -m tools.harness check`; `pytest -n0 --no-cov -o addopts= <file>::<test> -x`; relevant SSOT's The Proof |
 | infra2-sdk | `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `pyproject.toml`, module contracts | The command line of its `CONTRIBUTING.md` (ruff check, ruff format check, one pytest file) |
-| Finance Report (`finance-report` in `repos.yaml`) | `vision.md`, `common/<pkg>/readme.md`, `docs/agents/orchestration.md` | `python -m common.testing.preflight --tier=static` through its documented Python environment |
 | TrueAlpha | `init.md`, `AGENTS.md`, issue-owned acceptance checks | `make check FILES=<test paths>`; `make test-python FILES=<test paths>` |
 
-Finance Report's `docs/ssot/` is retired. Its package roadmap owns new ACs; EPIC files
-contain shrink-only residue. TrueAlpha's issue and capability model remains independent.
-SDK pins may differ between consumers: compatibility, not equal version strings, is
-the requirement. Neither App imports SDK source from the workspace checkout.
+TrueAlpha's issue and capability model remains independent. SDK pins may differ between
+consumers: compatibility, not equal version strings, is the requirement. No App imports
+SDK source from the workspace checkout.
 
 ## Reuse when starting an app
 

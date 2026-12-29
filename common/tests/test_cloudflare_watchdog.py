@@ -96,7 +96,7 @@ def _names(message: str, section: str) -> list[str]:
 
 
 @needs_node
-def test_a_quiet_run_is_three_gets_three_reads_one_write_and_the_deadman(world) -> None:
+def test_a_quiet_run_is_two_gets_three_reads_one_write_and_the_deadman(world) -> None:
     quiet = world["quiet"]
     assert quiet["error"] is None
     assert quiet["fetched"] == [
@@ -105,7 +105,7 @@ def test_a_quiet_run_is_three_gets_three_reads_one_write_and_the_deadman(world) 
     ]
     assert (quiet["kvGets"], quiet["kvPuts"], quiet["kvDeletes"]) == (3, 1, 0)
     assert quiet["putKeys"] == ["watchdog:last-run"]
-    assert quiet["subrequests"] == 8
+    assert quiet["subrequests"] == 7
     assert quiet["messages"] == []
 
 
@@ -115,7 +115,7 @@ def test_no_run_sleeps_or_retries_inside_the_invocation(world) -> None:
     assert world["quiet"]["firedTimers"] == []
     assert [run["firedTimers"] for run in world["allDown"]] == [[], [], []]
     # each entrypoint once, plus the dead-man ping, plus token and send on alert runs
-    assert [run["fetched"] for run in world["allDown"]] == [6, 6, 4]
+    assert [run["fetched"] for run in world["allDown"]] == [5, 5, 3]
 
 
 @needs_node
@@ -187,7 +187,7 @@ def test_the_worker_targets_are_exactly_the_registry_entrypoints() -> None:
     }
     assert targets == entrypoints
     assert {environment for environment, _, _ in targets} == {"production"}
-    assert len(targets) == 3
+    assert len(targets) == 2
 
 
 def test_wrangler_config_drops_retries_and_the_archive() -> None:
@@ -277,12 +277,12 @@ def test_a_network_error_counts_as_a_failure(world) -> None:
 def test_a_route_the_vps_already_reports_failing_is_suppressed(world) -> None:
     suppressed = world["suppressed"]
     assert suppressed["messages"] == []
-    assert suppressed["lastRunSuppressed"] == ["finance-report-web-public-route"]
+    assert suppressed["lastRunSuppressed"] == ["truealpha-web-public-route"]
     (entry,) = suppressed["entrypoints"]
-    assert entry["key"] == "production:finance-report-web-public-route"
+    assert entry["key"] == "production:truealpha-web-public-route"
     assert entry["suppressedReason"] == (
         "production/platform-alerting-probes heartbeat: "
-        "finance-report-web-public-route paged in-band and still failing"
+        "truealpha-web-public-route paged in-band and still failing"
     )
     # recorded once, not rewritten every run
     assert suppressed["stateWrites"] == 2
@@ -292,7 +292,7 @@ def test_a_route_the_vps_already_reports_failing_is_suppressed(world) -> None:
 def test_a_suppressed_entrypoint_pages_as_soon_as_suppression_stops(world) -> None:
     """Re-evaluated every run: no second debounce once the VPS stops listing it."""
     (message,) = world["suppressed"]["released"]
-    assert _names(message, "firing") == ["finance-report-web-public-route"]
+    assert _names(message, "firing") == ["truealpha-web-public-route"]
 
 
 @needs_node
@@ -312,7 +312,7 @@ def test_the_worker_does_not_take_the_vps_at_its_word(world, case) -> None:
     list (maintenance) or a list without the route (never paged) never suppresses."""
     messages = world["notSuppressed"][case]
     assert len(messages) == 1
-    assert "finance-report-web-public-route" in _names(messages[0], "firing")
+    assert "truealpha-web-public-route" in _names(messages[0], "firing")
 
 
 @needs_node
@@ -337,8 +337,8 @@ def test_a_delivery_after_the_last_healthy_run_is_recent_enough(world) -> None:
 def test_an_unknown_route_list_never_suppresses(world) -> None:
     """A v1 heartbeat carries no route list; a stale one is not evidence of anything."""
     (v1,) = world["v1Heartbeat"]
-    assert _names(v1, "firing") == ["finance-report-web-public-route"]
-    assert "finance-report-web-public-route" in [
+    assert _names(v1, "firing") == ["truealpha-web-public-route"]
+    assert "truealpha-web-public-route" in [
         name
         for message in world["staleHeartbeat"]
         for name in _names(message, "firing")
@@ -457,12 +457,12 @@ def test_a_feishu_outage_escalates_to_email(world) -> None:
     (email,) = escalation["messages"]
     assert email.startswith("EMAIL 🔴 [P0 告警] Cloudflare 带外 watchdog")
     assert "primary Feishu delivery failed" in email
-    # token refused, email sent: 8 + token + email
-    assert escalation["subrequests"] == 10
+    # token refused, email sent: 7 + token + email
+    assert escalation["subrequests"] == 9
     # the dearest run of all: token ok, send refused, email sent
     assert escalation["sendFailedError"] is None
     assert escalation["sendFailedMessages"] == 1
-    assert escalation["sendFailedSubrequests"] == 11
+    assert escalation["sendFailedSubrequests"] == 10
 
 
 # ---- read endpoints ----------------------------------------------------------------
@@ -477,7 +477,7 @@ def test_status_reports_the_workers_own_health_not_the_targets(world) -> None:
     assert status["alertActive"] is True
     last_run = status["lastRun"]
     assert last_run["ok"] is True
-    assert last_run["routeTargetCount"] == 3
+    assert last_run["routeTargetCount"] == 2
     assert last_run["heartbeatTargetCount"] == 3
     assert last_run["failureCount"] == 1
     assert last_run["activeAlertCount"] == 1

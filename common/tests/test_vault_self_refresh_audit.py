@@ -37,13 +37,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _service():
-    """The real `finance_report/app` inventory row -- `auth_method="approle"`.
+    """The real `truealpha/app` inventory row -- `auth_method="approle"`.
 
     Every registered service is AppRole now (#531); this fixture is the exact
     production case the AppRole regression tests exercise.
     """
     services = load_inventory()
-    return next(service for service in services if service.id == "finance_report/app")
+    return next(service for service in services if service.id == "truealpha/app")
 
 
 def _token_service():
@@ -186,7 +186,7 @@ def test_token_classifier_approle_service_passes_on_role_and_secret_id() -> None
     """#531: an AppRole service with VAULT_ROLE_ID + VAULT_SECRET_ID present and NO
     VAULT_APP_TOKEN must report PASS -- the exact case that was silently broken in
     production (classify_token still hardcoded the legacy vault_token_env_key)."""
-    service = _service()  # finance_report/app, auth_method="approle"
+    service = _service()  # truealpha/app, auth_method="approle"
     assert service.auth_method == "approle"
 
     result = classify_token(
@@ -344,7 +344,7 @@ def test_audit_from_observations_stays_pass_with_only_stale_render_and_healthy_c
                     },
                     "vault_agent_logs": "template rendered successfully",
                     "vault_agent_container": {
-                        "name": "finance_report-app-vault-agent",
+                        "name": "truealpha-app-vault-agent",
                         "exists": True,
                         "state": "running",
                         "health": "healthy",
@@ -352,7 +352,7 @@ def test_audit_from_observations_stays_pass_with_only_stale_render_and_healthy_c
                     },
                     "app_containers": [
                         {
-                            "name": "finance_report-backend",
+                            "name": "truealpha-backend",
                             "exists": True,
                             "state": "running",
                             "health": "healthy",
@@ -656,7 +656,7 @@ def test_container_classifier_restart_count_is_recency_bounded() -> None:
 def test_audit_report_schema_and_redaction() -> None:
     """#166: audit output is machine-readable and redacts secrets.
 
-    #531: `_service()` (finance_report/app) is auth_method="approle" in the real
+    #531: `_service()` (truealpha/app) is auth_method="approle" in the real
     inventory, so the env carries AppRole credentials, not a legacy VAULT_APP_TOKEN.
     """
     service = _service()
@@ -678,7 +678,7 @@ def test_audit_report_schema_and_redaction() -> None:
                     },
                     "vault_agent_logs": "template rendered successfully",
                     "vault_agent_container": {
-                        "name": "finance_report-app-vault-agent",
+                        "name": "truealpha-app-vault-agent",
                         "exists": True,
                         "state": "running",
                         "health": "healthy",
@@ -686,7 +686,7 @@ def test_audit_report_schema_and_redaction() -> None:
                     },
                     "app_containers": [
                         {
-                            "name": "finance_report-backend",
+                            "name": "truealpha-backend",
                             "exists": True,
                             "state": "running",
                             "health": "healthy",
@@ -706,7 +706,7 @@ def test_audit_report_schema_and_redaction() -> None:
     assert report["results"]
     assert "test-role-id-not-a-real-secret" not in str(report)
     assert "test-secret-id-not-a-real-secret" not in str(report)
-    assert "- PASS P0 finance_report/app::dokploy-env-approle" in write_report(report)
+    assert "- PASS P0 truealpha/app::dokploy-env-approle" in write_report(report)
 
 
 def test_redact_masks_nested_secret_like_keys() -> None:
@@ -867,7 +867,7 @@ def test_collect_live_observations_skips_token_lookup_for_approle_service(
     """#531: the duplicate live token-read/lookup in collect_live_observations must be
     a no-op for AppRole services -- there is no static token to look up, mirroring the
     classify_token skip."""
-    service = _service()  # finance_report/app, auth_method="approle"
+    service = _service()  # truealpha/app, auth_method="approle"
     assert service.auth_method == "approle"
 
     class FakeDokployClient:
@@ -979,7 +979,7 @@ def test_the_audit_does_not_fail_on_age_but_does_on_a_template_mismatch(
                     "deployed_template_sha256": template_sha,
                     "vault_agent_logs": "template rendered successfully",
                     "vault_agent_container": {
-                        "name": "finance_report-app-vault-agent",
+                        "name": "truealpha-app-vault-agent",
                         "exists": True,
                         "state": "running",
                         "health": "healthy",
@@ -987,7 +987,7 @@ def test_the_audit_does_not_fail_on_age_but_does_on_a_template_mismatch(
                     },
                     "app_containers": [
                         {
-                            "name": "finance_report-backend",
+                            "name": "truealpha-backend",
                             "exists": True,
                             "state": "running",
                             "health": "healthy",
@@ -1024,14 +1024,12 @@ def test_a_preview_stack_is_reported_as_skipped_not_measured_on_the_fixed_stack(
     monkeypatch,
 ) -> None:
     """A preview facet names its containers with ``${ENV_SUFFIX}``, which the audit
-    resolves per fixed env — so `finance_report/preview` was measured on
-    `finance_report-app-vault-agent`, the PRODUCTION agent: trivially green for months,
+    resolves per fixed env — so an App preview was measured on
+    its `-app-vault-agent`, the PRODUCTION agent: trivially green for months,
     then a P1 template mismatch on 2026-09-15 once #692 compared the preview template
     against the fixed agent's. The audit now says what it cannot measure."""
     services = {service.id: service for service in load_inventory()}
-    assert services["finance_report/preview"].ephemeral
     assert services["truealpha/preview"].ephemeral
-    assert not services["finance_report/app"].ephemeral
     assert not services["truealpha/app"].ephemeral
 
     monkeypatch.setattr(
@@ -1039,7 +1037,7 @@ def test_a_preview_stack_is_reported_as_skipped_not_measured_on_the_fixed_stack(
         "_release_template_sha256",
         lambda _service: "a" * 64,
     )
-    preview = services["finance_report/preview"]
+    preview = services["truealpha/preview"]
     # No observation at all for the preview (the collector skips it) — and no
     # observation must never read as a mismatch or a missing container.
     report = audit_from_observations([preview], {"services": {}}, env="production")

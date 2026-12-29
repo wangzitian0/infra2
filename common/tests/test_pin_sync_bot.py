@@ -15,14 +15,14 @@ import common.deploy.reconcile_iac_inputs as reconcile
 from common.deploy.dependencies import explain_fanout, load_dependency_manifest
 from common.deploy.reconcile_iac_inputs import MANIFEST_PATH
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
+# alpha_lab is the second App of this module (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("second_app")
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 SHA = "a" * 40
-_FAKE_COPY = "finance_report/finance_report/10.app/env.manifest.json"
+_FAKE_COPY = "alpha_lab/alpha_lab/10.app/env.manifest.json"
 _CANARY_COPY = "todo_v4_99/todo_v4_99/10.app/env.manifest.json"
 
 
@@ -73,7 +73,7 @@ def test_sync_app_releases_updates_repos_yaml_when_remote_tag_advances(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    # keep this comment\n"
         "    release_tag: v0.2.46\n"
@@ -84,7 +84,7 @@ def test_sync_app_releases_updates_repos_yaml_when_remote_tag_advances(
     )
 
     def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
         return ("2" * 40, {"v0.2.80": "2" * 40})
 
@@ -103,9 +103,9 @@ def test_sync_app_releases_updates_repos_yaml_when_remote_tag_advances(
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["needs_update"] is True
-    assert out["updates"] == {"finance_report/app": "v0.2.47"}
+    assert out["updates"] == {"alpha_lab/app": "v0.2.47"}
     assert out["repos_yaml_updated"] is True
-    assert writes == [{"refs": {"finance_report/app": SHA}, "root": tmp_path}]
+    assert writes == [{"refs": {"alpha_lab/app": SHA}, "root": tmp_path}]
     assert out["manifests_updated"] == [_FAKE_COPY]
     assert out["next_infra_tag"] == "v3.1.23"
 
@@ -124,7 +124,7 @@ def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_up
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n"
         "  - id: truealpha\n"
@@ -134,7 +134,7 @@ def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_up
     )
 
     def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
         return ("2" * 40, {"v0.2.80": "2" * 40})
 
@@ -190,16 +190,14 @@ def test_sync_app_releases_create_pr_pushes_branch_restores_head_and_opens_or_up
     created = next(c for c in calls if c[:3] == ["gh", "pr", "create"])
     title = created[created.index("--title") + 1]
     body = created[created.index("--body") + 1]
-    assert (
-        title == "chore(train): advance app release tags (finance_report/app=v0.2.47)"
-    )
+    assert title == "chore(train): advance app release tags (alpha_lab/app=v0.2.47)"
     assert "### Updated App Release Pins" in body
     assert "SDK lock" not in body
 
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n"
         "  - id: truealpha\n"
@@ -235,7 +233,7 @@ def test_sync_app_releases_create_pr_surfaces_gh_stderr_on_failure(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n"
         "  - id: truealpha\n"
@@ -245,7 +243,7 @@ def test_sync_app_releases_create_pr_surfaces_gh_stderr_on_failure(
     )
 
     def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
         return ("2" * 40, {"v0.2.80": "2" * 40})
 
@@ -300,10 +298,10 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
     initial_yaml = (
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    path: repos/alpha_lab\n"
+        "    source: https://github.com/wangzitian0/alpha_lab\n"
         "    release_tag: v0.2.69\n"
         "    sdk_lock: apps/backend/" + lock_rel + "\n"
         "  - id: truealpha\n"
@@ -316,7 +314,7 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
     repos_yaml.write_text(initial_yaml, encoding="utf-8")
 
     def _fake_refs(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.2.69": "1" * 40, "v0.2.70": SHA})
         return ("2" * 40, {"v0.2.96": "2" * 40})
 
@@ -341,7 +339,7 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
     assert held_res["updates"] == {}
     assert held_res["repos_yaml_updated"] is False
     assert "red checks staging_gate#test" in str(
-        held_res["apps"]["finance_report/app"]["sdk_held_reason"]
+        held_res["apps"]["alpha_lab/app"]["sdk_held_reason"]
     )
     assert repos_yaml.read_text(encoding="utf-8") == initial_yaml
     assert "::warning::" in capsys.readouterr().err
@@ -352,7 +350,7 @@ def test_sync_app_releases_holds_tag_with_unverified_sdk_version(
         sdk_verdicts_override={locked_ver: (True, "proved")},
         runner=_runner,
     )
-    assert ok_res["updates"] == {"finance_report/app": "v0.2.70"}
+    assert ok_res["updates"] == {"alpha_lab/app": "v0.2.70"}
     assert ok_res["repos_yaml_updated"] is True
 
 
@@ -368,10 +366,10 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    path: repos/alpha_lab\n"
+        "    source: https://github.com/wangzitian0/alpha_lab\n"
         "    release_tag: v0.2.69\n"
         "    sdk_lock: apps/backend/" + lock_rel + "\n",
         encoding="utf-8",
@@ -394,7 +392,7 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
     with pytest.raises(ValueError, match="requires repo and token"):
         pin_sync_bot.sync_app_releases(
             tmp_path,
-            services=("finance_report/app",),
+            services=("alpha_lab/app",),
             create_pr=True,
             runner=_runner,
         )
@@ -411,7 +409,7 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
                 str(tmp_path),
                 "--sync-app-releases",
                 "--sync-service",
-                "finance_report/app",
+                "alpha_lab/app",
                 "--create-pr",
             ]
         )
@@ -428,7 +426,7 @@ def test_sync_app_releases_missing_token_sdk_record_fails_not_held(
     with pytest.raises(json.JSONDecodeError):
         pin_sync_bot.sync_app_releases(
             tmp_path,
-            services=("finance_report/app",),
+            services=("alpha_lab/app",),
             create_pr=True,
             runner=_runner,
         )
@@ -461,7 +459,7 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
         repos_yaml.write_text(
             "schema_version: 1\n"
             "repositories:\n"
-            "  - id: finance-report\n"
+            "  - id: alpha-lab\n"
             "    role: external-application\n"
             f"    release_tag: {step_tag}\n"
             "  - id: truealpha\n"
@@ -492,7 +490,7 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
             capture_output=True,
         )
         subprocess.run(
-            ["git", "commit", "-m", f"pin finance_report {step_tag}"],
+            ["git", "commit", "-m", f"pin alpha_lab {step_tag}"],
             cwd=tmp_path,
             check=True,
             capture_output=True,
@@ -501,7 +499,7 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
     remote_fr_tag = {"tag": "v0.3.20"}
 
     def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.3.19": "1" * 40, remote_fr_tag["tag"]: SHA})
         return ("2" * 40, {"v0.3.41": "3" * 40, "v0.3.42": "2" * 40})
 
@@ -511,13 +509,13 @@ def test_sync_app_releases_holds_previously_reverted_tag_until_newer_release(
 
     res = pin_sync_bot.sync_app_releases(tmp_path, apply_repos_yaml=True)
     assert res["updates"] == {"truealpha/app": "v0.3.42"}
-    assert "reverted" in str(res["apps"]["finance_report/app"]["reverted_held_reason"])
+    assert "reverted" in str(res["apps"]["alpha_lab/app"]["reverted_held_reason"])
     assert "::warning::" in capsys.readouterr().err
     assert writes == [{"refs": {"truealpha/app": "2" * 40}, "root": tmp_path}]
 
     remote_fr_tag["tag"] = "v0.3.21"
     res2 = pin_sync_bot.sync_app_releases(tmp_path, apply_repos_yaml=True)
-    assert res2["updates"] == {"finance_report/app": "v0.3.21"}
+    assert res2["updates"] == {"alpha_lab/app": "v0.3.21"}
 
 
 @pytest.mark.parametrize("service", sorted(reconcile.SERVICE_TO_APP_REPO_ID))
@@ -555,7 +553,7 @@ def test_update_repos_yaml_release_tags_never_reads_a_tag_of_the_next_entry(
         "repositories:\n"
         "  - id: truealpha\n"
         "    path: repos/truealpha\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    release_tag: v0.1.0\n",
         encoding="utf-8",
     )
@@ -1128,11 +1126,11 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: finance_report\n"
-        "    repository: finance-report\n"
+        "  - id: alpha_lab\n"
+        "    repository: alpha-lab\n"
         "    path: .\n"
         "    stores: {postgres: own, redis: own}\n"
-        "    images: [finance_report-backend]\n"
+        "    images: [alpha_lab-backend]\n"
         "  - id: todo_v4_99\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
@@ -1144,7 +1142,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     (harness / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n"
         "  - id: infra2-sdk\n"
@@ -1163,7 +1161,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         pin_sync_bot,
         "APP_SOURCES",
         {
-            "finance_report/app": "wangzitian0/finance_report",
+            "alpha_lab/app": "wangzitian0/alpha_lab",
             "todo_v4_99/app": "wangzitian0/infra2-sdk",
         },
     )
@@ -1173,7 +1171,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         "_query_remote_app_refs",
         lambda repo_url, **_kw: (
             (SHA, {"v0.2.46": "1" * 40, "v0.2.47": SHA})
-            if "finance_report" in repo_url
+            if "alpha_lab" in repo_url
             else ("c" * 40, {"v4.99.0": "2" * 40, "v4.99.2": "c" * 40})
         ),
     )
@@ -1185,7 +1183,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     assert unreadable_tok["updates"] == {}
     assert unreadable_tok["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
     assert "GITHUB_TOKEN" in str(
-        unreadable_tok["apps"]["finance_report/app"]["preview_held_reason"]
+        unreadable_tok["apps"]["alpha_lab/app"]["preview_held_reason"]
     )
     assert "GITHUB_TOKEN" in str(
         unreadable_tok["apps"]["todo_v4_99/app"]["preview_held_reason"]
@@ -1198,7 +1196,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
 
     def _preview_opener(base_gh):
         def _open(request, timeout=0):
-            if "/repos/wangzitian0/finance_report/compare/" in request.full_url:
+            if "/repos/wangzitian0/alpha_lab/compare/" in request.full_url:
                 from common.tests.test_stage_records import _Raw
 
                 return _Raw(b'{"status": "identical"}')
@@ -1215,12 +1213,10 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
             fromlist=["read_preview_ancestor_record"],
         ).read_preview_ancestor_record(*a, opener=_preview_opener(gh), **kw),
     )
-    missing_res = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",)
-    )
+    missing_res = pin_sync_bot.sync_app_releases(tmp_path, services=("alpha_lab/app",))
     assert missing_res["updates"] == {}
     assert "no artifact of that name" in str(
-        missing_res["apps"]["finance_report/app"]["preview_held_reason"]
+        missing_res["apps"]["alpha_lab/app"]["preview_held_reason"]
     )
     assert "::warning::" in capsys.readouterr().err
 
@@ -1230,7 +1226,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     )
     red_rec["ref"] = "refs/heads/main"
     red_rec["event"] = "dispatch"
-    red_rec["units"] = [f"app:finance_report@{SHA}", "sdk:4.99.0"]
+    red_rec["units"] = [f"app:alpha_lab@{SHA}", "sdk:4.99.0"]
     red_rec["checks"] = [
         {"name": "deploy", "ok": True},
         {"name": "preview_gate", "ok": False},
@@ -1244,10 +1240,10 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         head_branch="main",
         head_sha="b" * 40,
     )
-    red_res = pin_sync_bot.sync_app_releases(tmp_path, services=("finance_report/app",))
+    red_res = pin_sync_bot.sync_app_releases(tmp_path, services=("alpha_lab/app",))
     assert red_res["updates"] == {}
     assert "failed check preview_gate" in str(
-        red_res["apps"]["finance_report/app"]["preview_held_reason"]
+        red_res["apps"]["alpha_lab/app"]["preview_held_reason"]
     )
     assert "::warning::" in capsys.readouterr().err
 
@@ -1257,11 +1253,9 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
         "read_preview_ancestor_record",
         lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("api 503")),
     )
-    err_res = pin_sync_bot.sync_app_releases(tmp_path, services=("finance_report/app",))
+    err_res = pin_sync_bot.sync_app_releases(tmp_path, services=("alpha_lab/app",))
     assert err_res["updates"] == {}
-    assert "api 503" in str(
-        err_res["apps"]["finance_report/app"]["preview_held_reason"]
-    )
+    assert "api 503" in str(err_res["apps"]["alpha_lab/app"]["preview_held_reason"])
     assert "::warning::" in capsys.readouterr().err
 
     # 5. FakeGitHub passing preview.runtime -> advances cleanly.
@@ -1269,7 +1263,7 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
     ok_rec = _record(env="preview.runtime", phase="post", subject=f"sha:{SHA}", run=902)
     ok_rec["ref"] = "refs/heads/main"
     ok_rec["event"] = "dispatch"
-    ok_rec["units"] = [f"app:finance_report@{SHA}", "sdk:4.99.0"]
+    ok_rec["units"] = [f"app:alpha_lab@{SHA}", "sdk:4.99.0"]
     ok_rec["checks"] = [
         {"name": "deploy", "ok": True},
         {"name": "preview_gate", "ok": True},
@@ -1291,29 +1285,27 @@ def test_sync_app_releases_preview_runtime_passing_red_missing_and_unreadable(
             fromlist=["read_preview_ancestor_record"],
         ).read_preview_ancestor_record(*a, opener=_preview_opener(gh_ok), **kw),
     )
-    pass_res = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",)
-    )
-    assert pass_res["updates"] == {"finance_report/app": "v0.2.47"}
-    assert pass_res["apps"]["finance_report/app"]["preview_held_reason"] == ""
+    pass_res = pin_sync_bot.sync_app_releases(tmp_path, services=("alpha_lab/app",))
+    assert pass_res["updates"] == {"alpha_lab/app": "v0.2.47"}
+    assert pass_res["apps"]["alpha_lab/app"]["preview_held_reason"] == ""
 
     # 6. preview_verdicts_override also drives pass and hold cleanly.
     override_held = pin_sync_bot.sync_app_releases(
         tmp_path,
-        services=("finance_report/app",),
+        services=("alpha_lab/app",),
         preview_verdicts_override={SHA: (False, "preview gate red")},
     )
     assert override_held["updates"] == {}
     assert "preview gate red" in str(
-        override_held["apps"]["finance_report/app"]["preview_held_reason"]
+        override_held["apps"]["alpha_lab/app"]["preview_held_reason"]
     )
     override_ok = pin_sync_bot.sync_app_releases(
         tmp_path,
-        services=("finance_report/app",),
+        services=("alpha_lab/app",),
         preview_verdicts_override={SHA: (True, "passed")},
     )
-    assert override_ok["updates"] == {"finance_report/app": "v0.2.47"}
-    assert override_ok["apps"]["finance_report/app"]["preview_held_reason"] == ""
+    assert override_ok["updates"] == {"alpha_lab/app": "v0.2.47"}
+    assert override_ok["apps"]["alpha_lab/app"]["preview_held_reason"] == ""
 
 
 def test_sync_holds_a_pin_whose_schema_check_the_staging_gate_would_refuse(
@@ -1328,7 +1320,7 @@ def test_sync_holds_a_pin_whose_schema_check_the_staging_gate_would_refuse(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n",
         encoding="utf-8",
@@ -1349,11 +1341,11 @@ def test_sync_holds_a_pin_whose_schema_check_the_staging_gate_would_refuse(
         )
 
     held = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",), schema_problem=empty_repository
+        tmp_path, services=("alpha_lab/app",), schema_problem=empty_repository
     )
-    entry = held["apps"]["finance_report/app"]
+    entry = held["apps"]["alpha_lab/app"]
     assert held["updates"] == {}
-    assert seen == [("finance_report/app", SHA)]
+    assert seen == [("alpha_lab/app", SHA)]
     assert "image_repository must be a non-empty string" in entry["schema_held_reason"]
     assert entry["schema_held_reason"].endswith("holding")
 
@@ -1361,18 +1353,18 @@ def test_sync_holds_a_pin_whose_schema_check_the_staging_gate_would_refuse(
         raise RuntimeError("HTTP 503")
 
     unread = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",), schema_problem=unreadable
+        tmp_path, services=("alpha_lab/app",), schema_problem=unreadable
     )
     assert unread["updates"] == {}
     assert "unreadable (RuntimeError: HTTP 503)" in str(
-        unread["apps"]["finance_report/app"]["schema_held_reason"]
+        unread["apps"]["alpha_lab/app"]["schema_held_reason"]
     )
 
     ok = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",), schema_problem=lambda *_a: ""
+        tmp_path, services=("alpha_lab/app",), schema_problem=lambda *_a: ""
     )
-    assert ok["updates"] == {"finance_report/app": "v0.2.47"}
-    assert ok["apps"]["finance_report/app"]["schema_held_reason"] == ""
+    assert ok["updates"] == {"alpha_lab/app": "v0.2.47"}
+    assert ok["apps"]["alpha_lab/app"]["schema_held_reason"] == ""
 
 
 def test_sync_reads_the_manifest_of_the_release_commit_through_the_fetcher(
@@ -1392,7 +1384,7 @@ def test_sync_reads_the_manifest_of_the_release_commit_through_the_fetcher(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n",
         encoding="utf-8",
@@ -1411,27 +1403,27 @@ def test_sync_reads_the_manifest_of_the_release_commit_through_the_fetcher(
         return json.dumps(
             {
                 "schema_version": 3,
-                "service": "finance_report/app",
+                "service": "alpha_lab/app",
                 "checks": [],
                 "schema_check": schema_check,
             }
         ).encode()
 
     held = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",), manifest_fetcher=fetch
+        tmp_path, services=("alpha_lab/app",), manifest_fetcher=fetch
     )
     assert held["updates"] == {}
     assert urls and urls[0].endswith(f"/{SHA}/runtime-hooks.manifest.json")
     assert "image_repository" in str(
-        held["apps"]["finance_report/app"]["schema_held_reason"]
+        held["apps"]["alpha_lab/app"]["schema_held_reason"]
     )
 
-    schema_check["image_repository"] = "ghcr.io/example/finance_report-backend"
+    schema_check["image_repository"] = "ghcr.io/example/alpha_lab-backend"
     passed = pin_sync_bot.sync_app_releases(
-        tmp_path, services=("finance_report/app",), manifest_fetcher=fetch
+        tmp_path, services=("alpha_lab/app",), manifest_fetcher=fetch
     )
-    assert passed["updates"] == {"finance_report/app": "v0.2.47"}
-    assert passed["apps"]["finance_report/app"]["schema_held_reason"] == ""
+    assert passed["updates"] == {"alpha_lab/app": "v0.2.47"}
+    assert passed["apps"]["alpha_lab/app"]["schema_held_reason"] == ""
 
 
 def test_check_canary_sdk_ci_verified_checks_runs_and_ghcr_digest(

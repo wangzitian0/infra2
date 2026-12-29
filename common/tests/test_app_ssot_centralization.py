@@ -18,18 +18,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _app_table_sources() -> dict[str, str]:
-    """``<id>/app`` -> repository slug: each App row with the ``source`` of its repository.
-    A detached App has no repository row."""
+    """``<id>/app`` -> repository slug: each App row with the ``source`` of its repository."""
     repos = yaml.safe_load((ROOT / "harness" / "repos.yaml").read_text("utf-8"))
     slug = {
         repo["id"]: repo["source"].removeprefix("https://github.com/")
         for repo in repos["repositories"]
     }
-    return {
-        f"{row.id}/app": slug[row.repository]
-        for row in load_app_rows()
-        if row.id not in constants.DETACHED_APPS
-    }
+    return {f"{row.id}/app": slug[row.repository] for row in load_app_rows()}
 
 
 def test_app_sources_derives_dynamically_from_repos_yaml(
@@ -39,7 +34,6 @@ def test_app_sources_derives_dynamically_from_repos_yaml(
     includes it automatically without editing common/core/constants.py."""
     # harness/repos.yaml gives the sources; they must cover each row of harness/apps.yaml.
     table_sources = _app_table_sources()
-    assert "finance_report/app" not in table_sources
     assert table_sources["truealpha/app"] == "wangzitian0/truealpha"
     assert constants.APP_SOURCES == table_sources
     assert constants.APP_REPO_ID_TO_SERVICE == {"truealpha": "truealpha/app"}
@@ -100,9 +94,6 @@ def test_app_upstream_manifests_derives_from_service_registry() -> None:
     }
     assert canary_rows
     assert derived == {
-        "finance_report": (
-            ("finance_report/app", "common/runtime/required-env.generated.json"),
-        ),
         "truealpha": (
             ("truealpha/app", "apps/app-web/required-env.manifest.json"),
             ("truealpha/app", "apps/llm-service/required-env.generated.json"),
@@ -145,7 +136,7 @@ def test_observability_files_are_dynamically_discovered_from_service_dirs(
     assert obs._discover_dashboard_files(ROOT) == obs.DASHBOARD_FILES
     # Each App row ships both files; the discovery follows the order of the App table.
     apps = tuple(app_layers())
-    assert apps[:2] == ("finance_report", "truealpha")
+    assert apps[:2] == ("truealpha", "todo_v4_16")
     assert tuple(
         p.relative_to(ROOT).as_posix() for p in obs.ALERT_RULES_FILES
     ) == tuple(f"{app}/{app}/observability/alert_rules.json" for app in apps)

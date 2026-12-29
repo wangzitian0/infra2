@@ -106,7 +106,7 @@ def host(tmp_path: Path):
         shim.write_text(body)
         shim.chmod(0o755)
     data = tmp_path / "data"
-    for sub in ("platform/redis", "finance_report/redis"):
+    for sub in ("platform/redis",):
         (data / sub).mkdir(parents=True)
         (data / sub / "dump.rdb").write_text("rdb")
         (data / sub / "appendonly.aof").write_text("aof")
@@ -225,7 +225,7 @@ def test_staging_run_covers_all_declared_services(host) -> None:
     data_root = Path(host["env"]["BACKUP_DATA_ROOT"])
     staging_inventory = load_backup_inventory(environment="staging")
     staging_services = {entry.service_id for entry in staging_inventory}
-    assert len(staging_services) == 14
+    assert len(staging_services) == 12
     assert {
         "platform/clickhouse",
         "platform/openpanel",
@@ -268,15 +268,15 @@ def test_a_failing_service_does_not_stop_the_rest(host) -> None:
         run_dir.mkdir()
     proc, manifest, _ = _run(
         host,
-        FAKE_PG_FAIL="finance_report-postgres",
+        FAKE_PG_FAIL="truealpha-postgres",
         FAKE_TAR_EXIT="clickhouse=2",
     )
     assert proc.returncode == 1
     assert _ids(manifest) == ALL_SERVICES - {
-        "finance_report/postgres",
+        "truealpha/postgres",
         "platform/clickhouse",
     }
-    assert "FAILED finance_report/postgres" in proc.stderr
+    assert "FAILED truealpha/postgres" in proc.stderr
     assert "FAILED platform/clickhouse" in proc.stderr
     assert "2 service(s) FAILED" in proc.stderr
     latest = json.loads(
@@ -285,7 +285,7 @@ def test_a_failing_service_does_not_stop_the_rest(host) -> None:
     assert _ids(latest) == _ids(manifest), "latest must expose the failed run"
     run_dir = Path(proc.stdout.strip().splitlines()[-1]).parent
     # a failed dump or tar leaves no half-written archive behind
-    assert not list(run_dir.glob("finance_report_postgres_*"))
+    assert not list(run_dir.glob("truealpha_postgres_*"))
     assert not list(run_dir.glob("platform_clickhouse_*"))
     # a failed run keeps its own directory and never touches another run
     assert run_dir.is_dir()
@@ -376,7 +376,7 @@ def test_redis_save_authenticates_and_only_dump_rdb_is_archived(host) -> None:
     assert proc.returncode == 0, proc.stderr
     assert REDIS_SERVICES <= _ids(manifest)
     saves = [call for call in calls if "redis-cli SAVE" in call]
-    assert len(saves) == 2
+    assert len(saves) == 1
     assert all(
         'REDISCLI_AUTH="$PASSWORD"' in call and ". /secrets/.env" in call
         for call in saves
@@ -384,18 +384,18 @@ def test_redis_save_authenticates_and_only_dump_rdb_is_archived(host) -> None:
     redis_tars = [
         call for call in calls if call.startswith("tar ") and "/redis" in call
     ]
-    assert len(redis_tars) == 2
+    assert len(redis_tars) == 1
     assert all(call.endswith(" dump.rdb") for call in redis_tars), redis_tars
     # an unauthenticated reply is not a snapshot: say so
     assert "WARN platform/redis: SAVE not confirmed" in proc.stderr
 
 
 def test_redis_without_a_snapshot_fails_that_service(host) -> None:
-    (Path(host["env"]["BACKUP_DATA_ROOT"]) / "finance_report/redis/dump.rdb").unlink()
+    (Path(host["env"]["BACKUP_DATA_ROOT"]) / "platform/redis/dump.rdb").unlink()
     proc, manifest, _ = _run(host)
     assert proc.returncode == 1
-    assert "finance_report/redis" not in _ids(manifest)
-    assert "FAILED finance_report/redis" in proc.stderr
+    assert "platform/redis" not in _ids(manifest)
+    assert "FAILED platform/redis" in proc.stderr
 
 
 def test_missing_path_directory_fails_that_service(host) -> None:

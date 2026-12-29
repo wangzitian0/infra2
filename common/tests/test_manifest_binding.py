@@ -38,9 +38,6 @@ from common.security.manifest_model import (
     render_binding,
 )
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
-
 PROJECTED = sync.projected_services()
 SHA = "a" * 40
 #: An infra2 release that is not ``main``: a read at another ref is then visible.
@@ -440,8 +437,8 @@ def _to_version_3(manifest: dict[str, object]) -> dict[str, object]:
 
 def _app_fetcher(backend: dict[str, object], frontend: dict[str, object]):
     bodies = {
-        "common/runtime/required-env.generated.json": json.dumps(backend).encode(),
-        "apps/frontend/required-env.manifest.json": json.dumps(frontend).encode(),
+        "apps/app-web/required-env.manifest.json": json.dumps(backend).encode(),
+        "apps/llm-service/required-env.generated.json": json.dumps(frontend).encode(),
     }
 
     def fetch(url: str) -> bytes:
@@ -453,14 +450,14 @@ def _app_fetcher(backend: dict[str, object], frontend: dict[str, object]):
     return fetch
 
 
-def _finance_report():
-    return next(s for s in PROJECTED if s.id == "finance_report/app")
+def _truealpha_app():
+    return next(s for s in PROJECTED if s.id == "truealpha/app")
 
 
 def test_the_projection_of_a_version_3_release_joins_the_binding(
     tmp_path: Path,
 ) -> None:
-    service = _finance_report()
+    service = _truealpha_app()
     version_2 = _app_fetcher(_APP_V2, _FRONTEND_V2)
     version_3 = _app_fetcher(_to_version_3(_APP_V2), _to_version_3(_FRONTEND_V2))
     expected = sync.project(service, SHA, fetcher=version_2, root=tmp_path)
@@ -487,7 +484,7 @@ def test_the_projection_of_a_version_3_release_joins_the_binding(
 
 def test_write_keeps_the_entries_of_a_version_3_app(tmp_path: Path) -> None:
     """The projection reads the entries that infra2 wrote, and writes them again."""
-    service = _finance_report()
+    service = _truealpha_app()
     version_3 = _app_fetcher(_to_version_3(_APP_V2), _to_version_3(_FRONTEND_V2))
     (tmp_path / service.directory).mkdir(parents=True)
     binding_file = tmp_path / sync.binding_path(service)
@@ -503,7 +500,7 @@ def test_write_keeps_the_entries_of_a_version_3_app(tmp_path: Path) -> None:
         **kept,
     }
     binding_file.write_text(render_binding(lead_ahead), encoding="utf-8")
-    refs = {"finance_report/app": SHA}
+    refs = {"truealpha/app": SHA}
 
     def check() -> list[str]:
         return sync.check(refs, root=tmp_path, services=(service,), fetcher=version_3)
@@ -538,7 +535,7 @@ def test_a_version_2_manifest_of_a_mixed_stack_sets_its_own_entries(
     tmp_path: Path,
 ) -> None:
     """The frontend stays on version 2: a different entry for its variable is replaced."""
-    service = _finance_report()
+    service = _truealpha_app()
     mixed = _app_fetcher(_to_version_3(_APP_V2), _FRONTEND_V2)
     (tmp_path / service.directory).mkdir(parents=True)
     binding_file = tmp_path / sync.binding_path(service)
@@ -547,7 +544,7 @@ def test_a_version_2_manifest_of_a_mixed_stack_sets_its_own_entries(
         render_binding({"NEXT_PUBLIC_GIT_SHA": {"source": "decision"}, **secret}),
         encoding="utf-8",
     )
-    refs = {"finance_report/app": SHA}
+    refs = {"truealpha/app": SHA}
 
     problems = sync.check(refs, root=tmp_path, services=(service,), fetcher=mixed)
     assert any(sync.binding_path(service) in problem for problem in problems)
@@ -616,7 +613,7 @@ def _reader(
     return read
 
 
-@pytest.mark.parametrize("service_id", ["finance_report/app", "truealpha/app"])
+@pytest.mark.parametrize("service_id", ["truealpha/app", "truealpha/data_engine"])
 def test_the_release_check_renders_the_same_templates_for_both_versions(
     service_id: str,
 ) -> None:
@@ -648,7 +645,7 @@ def test_the_release_check_renders_the_same_templates_for_both_versions(
 
 def test_the_release_check_reads_the_compose_contract_through_the_binding() -> None:
     """The binding of ``iac_ref`` decides if a new version 3 variable is a contract field."""
-    service_id = "finance_report/app"
+    service_id = "truealpha/app"
     binding_path = service_binding_path(service_id)
 
     def verify(**reader_options: object) -> dict[str, str]:

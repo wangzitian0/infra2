@@ -11,14 +11,14 @@ from common.deploy import compose_id_drift as drift
 from common.deploy.env_config import ComposeTarget, app_compose_targets
 from common.tests.fakes import FakeDokployProjects
 
-STAGING = ("finance_report", "staging")
+STAGING = ("truealpha", "staging")
 
 
 def _target(
     *,
-    service="finance_report/app",
+    service="truealpha/app",
     env="staging",
-    project_name="finance_report",
+    project_name="truealpha",
     compose_name="app",
     dokploy_env_name="staging",
 ) -> ComposeTarget:
@@ -41,8 +41,8 @@ def test_one_compose_with_the_names_passes_silently():
     client = FakeDokployProjects(
         {
             STAGING: [("postgres", "other-name-id"), ("app", "live-id")],
-            ("finance_report", "production"): [("app", "other-environment-id")],
-            ("truealpha", "staging"): [("app", "other-project-id")],
+            ("truealpha", "production"): [("app", "other-environment-id")],
+            ("todo_v4_16", "staging"): [("app", "other-project-id")],
         }
     )
     row = drift.check_target(client, _target())
@@ -62,7 +62,7 @@ def test_two_composes_with_one_name_are_drift_and_the_note_gives_each_id():
     assert row.verdict == "DRIFT"
     assert row.live_compose_id is None  # the check selects none of the two
     # The note gives the names and each id, so an operator can remove one compose.
-    assert "finance_report/staging/app" in row.note
+    assert "truealpha/staging/app" in row.note
     assert "first-id" in row.note
     assert "second-id" in row.note
 
@@ -70,7 +70,7 @@ def test_two_composes_with_one_name_are_drift_and_the_note_gives_each_id():
     assert drift.blockers(rows) == [row]
     report = drift.format_report(rows)
     assert "DRIFT" in report
-    assert "finance_report/app" in report
+    assert "truealpha/app" in report
     assert "first-id" in report
     assert "second-id" in report
 
@@ -79,7 +79,7 @@ def test_missing_compose_fails_with_a_clear_message():
     target = _target(service="truealpha/app", project_name="truealpha")
     client = FakeDokployProjects(
         {
-            ("truealpha", "staging"): [("postgres", "other-name-id")],
+            ("todo_v4_16", "staging"): [("postgres", "other-name-id")],
             ("truealpha", "production"): [("app", "other-environment-id")],
         }
     )
@@ -146,14 +146,14 @@ def test_resolve_compose_id_reads_the_id_by_the_names_of_the_app_service():
     client = FakeDokployProjects(
         {
             STAGING: [("postgres", "other-name-id"), ("app", "staging-id")],
-            ("finance_report", "production"): [("app", "production-id")],
-            ("truealpha", "staging"): [("app", "other-project-id")],
+            ("truealpha", "production"): [("app", "production-id")],
+            ("todo_v4_16", "staging"): [("app", "other-project-id")],
         }
     )
-    assert drift.resolve_compose_id(client, "finance_report/app", "staging") == (
+    assert drift.resolve_compose_id(client, "truealpha/app", "staging") == (
         "staging-id"
     )
-    assert drift.resolve_compose_id(client, "finance_report/app", "prod") == (
+    assert drift.resolve_compose_id(client, "truealpha/app", "prod") == (
         "production-id"
     )
 
@@ -162,12 +162,12 @@ def test_an_environment_with_a_blank_or_invalid_name_is_no_target():
     # A blank name must not count as production, and an invalid name must not stop the lookup.
     client = FakeDokployProjects(
         {
-            ("finance_report", ""): [("app", "blank-name-id")],
-            ("finance_report", "scratch env"): [("app", "invalid-name-id")],
-            ("finance_report", "production"): [("app", "production-id")],
+            ("truealpha", ""): [("app", "blank-name-id")],
+            ("truealpha", "scratch env"): [("app", "invalid-name-id")],
+            ("truealpha", "production"): [("app", "production-id")],
         }
     )
-    assert drift.resolve_compose_id(client, "finance_report/app", "prod") == (
+    assert drift.resolve_compose_id(client, "truealpha/app", "prod") == (
         "production-id"
     )
 
@@ -178,8 +178,8 @@ def test_resolve_compose_id_refuses_zero_composes_and_two_composes(ids):
     client = FakeDokployProjects(
         {
             STAGING: [("app", compose_id) for compose_id in ids],
-            ("finance_report", "production"): [("app", "production-id")],
+            ("truealpha", "production"): [("app", "production-id")],
         }
     )
     with pytest.raises(ValueError, match=f"Dokploy has {len(ids)} composes named"):
-        drift.resolve_compose_id(client, "finance_report/app", "staging")
+        drift.resolve_compose_id(client, "truealpha/app", "staging")

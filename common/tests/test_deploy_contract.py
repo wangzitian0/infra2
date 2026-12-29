@@ -27,11 +27,11 @@ from common.deploy.contract import (
 SHA_A = "a" * 40
 SHA_B = "b" * 40
 
-REPORT = SERVICES["finance_report/app"]
+REPORT = SERVICES["truealpha/app"]
 # Synthetic specs to exercise the env_shared / backing branches that the
 # seed registry does not yet contain (those services join when the front door unifies).
 SIGNOZ = ServiceSpec("platform/signoz", "signoz", web_facing=True, env_shared=True)
-REPORT_PG = ServiceSpec("finance_report/postgres", "report-pg", web_facing=False)
+REPORT_PG = ServiceSpec("truealpha/postgres", "truealpha-pg", web_facing=False)
 
 
 def _target(service, env, code=SHA_A, iac=SHA_B, **alias):
@@ -44,16 +44,16 @@ def _target(service, env, code=SHA_A, iac=SHA_B, **alias):
 
 
 def test_staging_prod_sub_domain_pinned_by_env():
-    assert _target("finance_report/app", "prod").sub_domain == "report"
-    assert _target("finance_report/app", "staging").sub_domain == "report-staging"
+    assert _target("truealpha/app", "prod").sub_domain == "truealpha"
+    assert _target("truealpha/app", "staging").sub_domain == "truealpha-staging"
 
 
 def test_sub_domain_for_reuses_env_config_and_preview_alias():
-    assert sub_domain_for(REPORT, "prod") == "report"
-    assert sub_domain_for(REPORT, "staging") == "report-staging"
+    assert sub_domain_for(REPORT, "prod") == "truealpha"
+    assert sub_domain_for(REPORT, "staging") == "truealpha-staging"
     assert (
         sub_domain_for(REPORT, "preview", alias_kind="branch", alias_value="main")
-        == "report-branch-main"
+        == "truealpha-branch-main"
     )
 
 
@@ -61,10 +61,8 @@ def test_sub_domain_for_reuses_env_config_and_preview_alias():
 
 
 def test_preview_slots():
-    t = _target(
-        "finance_report/app", "preview", alias_kind="branch", alias_value="main"
-    )
-    assert t.env == "preview" and t.sub_domain == "report-branch-main"
+    t = _target("truealpha/app", "preview", alias_kind="branch", alias_value="main")
+    assert t.env == "preview" and t.sub_domain == "truealpha-branch-main"
 
 
 @pytest.mark.parametrize(
@@ -79,38 +77,32 @@ def test_preview_slots():
 )
 def test_a_preview_sub_domain_must_be_a_branch_slot(sub_domain):
     validate_deploy_target(
-        DeployTarget(
-            "finance_report/app", "preview", "report-branch-main", SHA_A, SHA_B
-        ),
+        DeployTarget("truealpha/app", "preview", "truealpha-branch-main", SHA_A, SHA_B),
         REPORT,
     )
     with pytest.raises(ValueError, match="not a valid preview slot"):
         validate_deploy_target(
-            DeployTarget("finance_report/app", "preview", sub_domain, SHA_A, SHA_B),
+            DeployTarget("truealpha/app", "preview", sub_domain, SHA_A, SHA_B),
             REPORT,
         )
 
 
 def test_preview_requires_alias():
     with pytest.raises(ValueError, match="preview requires an alias"):
-        _target("finance_report/app", "preview")
+        _target("truealpha/app", "preview")
 
 
 def test_preview_rejects_bad_alias_value():
     with pytest.raises(ValueError, match="needs a branch name"):
-        _target("finance_report/app", "preview", alias_kind="branch", alias_value="a b")
+        _target("truealpha/app", "preview", alias_kind="branch", alias_value="a b")
     with pytest.raises(ValueError, match="unknown preview kind"):
-        _target("finance_report/app", "preview", alias_kind="pr", alias_value=5)
+        _target("truealpha/app", "preview", alias_kind="pr", alias_value=5)
     with pytest.raises(ValueError, match="unknown preview kind"):
-        _target(
-            "finance_report/app", "preview", alias_kind="commit", alias_value="1ab32d5"
-        )
+        _target("truealpha/app", "preview", alias_kind="commit", alias_value="1ab32d5")
     with pytest.raises(ValueError, match="unknown preview kind"):
-        _target("finance_report/app", "preview", alias_kind="tag", alias_value="v1.2.3")
+        _target("truealpha/app", "preview", alias_kind="tag", alias_value="v1.2.3")
     with pytest.raises(ValueError, match="unknown preview kind"):
-        _target(
-            "finance_report/app", "preview", alias_kind="canary", alias_value="preview"
-        )
+        _target("truealpha/app", "preview", alias_kind="canary", alias_value="preview")
 
 
 # --- sha shapes ------------------------------------------------------------
@@ -118,13 +110,13 @@ def test_preview_rejects_bad_alias_value():
 
 def test_code_version_and_iac_ref_must_be_sha():
     with pytest.raises(ValueError, match="code_version"):
-        _target("finance_report/app", "prod", code="main")
+        _target("truealpha/app", "prod", code="main")
     with pytest.raises(ValueError, match="iac_ref"):
-        _target("finance_report/app", "prod", iac="v1.2.3")
+        _target("truealpha/app", "prod", iac="v1.2.3")
 
 
 def test_shas_are_lowercased():
-    t = _target("finance_report/app", "prod", code="A" * 40, iac="B" * 40)
+    t = _target("truealpha/app", "prod", code="A" * 40, iac="B" * 40)
     assert t.code_version == SHA_A and t.iac_ref == SHA_B
 
 
@@ -137,13 +129,13 @@ def test_unknown_service_rejected():
 
 
 def test_service_spec_lookup():
-    assert service_spec("finance_report/app").base_subdomain == "report"
+    assert service_spec("truealpha/app").base_subdomain == "truealpha"
 
 
 def test_app_service_declares_image_artifact_dependencies():
-    assert service_spec("finance_report/app").image_repositories == (
-        "ghcr.io/wangzitian0/finance_report-backend",
-        "ghcr.io/wangzitian0/finance_report-frontend",
+    assert service_spec("truealpha/app").image_repositories == (
+        "ghcr.io/wangzitian0/truealpha-app-web",
+        "ghcr.io/wangzitian0/truealpha-llm-service",
     )
 
 
@@ -180,7 +172,7 @@ def test_backing_service_pins_like_stack_not_routed():
     assert REPORT_PG.web_facing is False
     validate_deploy_target(
         DeployTarget(
-            "finance_report/postgres", "staging", "report-pg-staging", SHA_A, SHA_B
+            "truealpha/postgres", "staging", "truealpha-pg-staging", SHA_A, SHA_B
         ),
         REPORT_PG,
     )
@@ -189,7 +181,7 @@ def test_backing_service_pins_like_stack_not_routed():
 def test_wrong_subdomain_for_env_rejected():
     with pytest.raises(ValueError, match="requires sub_domain"):
         validate_deploy_target(
-            DeployTarget("finance_report/app", "prod", "report-staging", SHA_A, SHA_B),
+            DeployTarget("truealpha/app", "prod", "truealpha-staging", SHA_A, SHA_B),
             REPORT,
         )
 
@@ -207,24 +199,22 @@ def test_unknown_deploy_type_rejected():
 
 def test_type_first_derives_env_and_sub_domain():
     # `type` is the input; env + sub_domain are DERIVED (env is no longer a separate axis).
-    t = make_target(
-        "staging", service="finance_report/app", version=SHA_A, iac_ref=SHA_B
-    )
-    assert (t.env, t.sub_domain) == ("staging", "report-staging")
-    p = make_target("prod", service="finance_report/app", version=SHA_A, iac_ref=SHA_B)
-    assert (p.env, p.sub_domain) == ("prod", "report")
+    t = make_target("staging", service="truealpha/app", version=SHA_A, iac_ref=SHA_B)
+    assert (t.env, t.sub_domain) == ("staging", "truealpha-staging")
+    p = make_target("prod", service="truealpha/app", version=SHA_A, iac_ref=SHA_B)
+    assert (p.env, p.sub_domain) == ("prod", "truealpha")
 
 
 def test_type_first_preview_aliases():
     t = make_target(
         "preview/branch",
-        service="finance_report/app",
+        service="truealpha/app",
         version=SHA_A,
         iac_ref=SHA_B,
         alias_value="main",
     )
     assert t.env == "preview"
-    assert t.sub_domain == "report-branch-main"
+    assert t.sub_domain == "truealpha-branch-main"
 
 
 @pytest.mark.parametrize("retired_type", ["preview/commit", "preview/tag", "canary"])
@@ -240,13 +230,13 @@ def test_validate_iac_ref_form_rejects_sha_for_preview():
         validate_iac_ref_form("preview/branch", "sha")
 
 
-@pytest.mark.usefixtures("finance_report_attached")
+@pytest.mark.usefixtures("second_app")
 def test_default_version_ref_reads_repos_yaml(tmp_path):
     repos_dir = tmp_path / "harness"
     repos_dir.mkdir()
     (repos_dir / "repos.yaml").write_text(
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.51\n"
         "  - id: truealpha\n"
@@ -254,7 +244,7 @@ def test_default_version_ref_reads_repos_yaml(tmp_path):
         "    release_tag: v0.2.83\n",
         encoding="utf-8",
     )
-    assert default_version_ref("finance_report/app", repo_root=tmp_path) == "v0.2.51"
+    assert default_version_ref("alpha_lab/app", repo_root=tmp_path) == "v0.2.51"
     assert default_version_ref("truealpha/app", repo_root=tmp_path) == "v0.2.83"
     assert default_version_ref("platform/redis", repo_root=tmp_path) is None
 
@@ -266,7 +256,7 @@ def test_alias_value_rejected_for_fixed_envs(deploy_type):
     with pytest.raises(ValueError, match="takes no alias_value"):
         make_target(
             deploy_type,
-            service="finance_report/app",
+            service="truealpha/app",
             version=SHA_A,
             iac_ref=SHA_B,
             alias_value=7,
@@ -287,10 +277,10 @@ def test_type_is_fail_closed_like_the_axes():
 
 
 def test_to_dict():
-    assert _target("finance_report/app", "prod").to_dict() == {
-        "service": "finance_report/app",
+    assert _target("truealpha/app", "prod").to_dict() == {
+        "service": "truealpha/app",
         "env": "prod",
-        "sub_domain": "report",
+        "sub_domain": "truealpha",
         "code_version": SHA_A,
         "iac_ref": SHA_B,
     }
@@ -299,7 +289,7 @@ def test_to_dict():
 def test_platform_specs_are_derived_from_service_registry():
     # Infra-013: every non-bespoke service is DERIVED from its deploy.py
     # (service_registry), never hand-copied. env_shared must equal the Deployer's
-    # declared value. Bespoke SERVICES entries (finance_report/app; truealpha/app since
+    # declared value. Bespoke SERVICES entries (truealpha/app; truealpha/app since
     # #500) win over their service_registry Deployer registration — see
     # deploy_contract._iac_pinned_specs' "the app's bespoke spec wins" comment. A bespoke
     # service can still have a (now-dormant, for deploy_v2 purposes) Deployer class
@@ -329,7 +319,7 @@ def test_truealpha_app_carries_the_data_engine_as_its_companion():
     assert spec.companions == ("truealpha/data_engine",)
     for companion in spec.companions:
         assert service_spec(companion).iac_pinned is True
-    assert service_spec("finance_report/app").companions == ()
+    assert service_spec("todo_v4_16/app").companions == ()
 
 
 def test_preview_capability_is_the_config_registry():
@@ -373,7 +363,7 @@ def test_every_preview_type_checks_its_version_ref(deploy_type):
 
 
 def test_service_spec_artifact_source_and_companion_inheritance():
-    assert service_spec("finance_report/app").artifact_source == "app"
+    assert service_spec("todo_v4_16/app").artifact_source == "app"
     assert service_spec("truealpha/app").artifact_source == "app"
     assert service_spec("truealpha/data_engine").artifact_source == "app"
     assert service_spec("platform/alerting").artifact_source == "infra2"

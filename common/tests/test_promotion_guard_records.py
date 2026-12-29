@@ -62,7 +62,7 @@ def repo(tmp_path) -> Path:
     )
     (root / "harness" / "repos.yaml").write_text(
         "schema_version: 1\nrepositories:\n"
-        "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.61\n"
+        "  - id: truealpha\n    role: external-application\n    release_tag: v0.2.61\n"
         "  - id: sdk-repo\n    role: cross-repository-contract\n    release_identity: sdk-semver\n"
         "    app_releases:\n"
         + "".join(
@@ -149,7 +149,7 @@ def _staging_digests(
     op["checks"] = [
         {"name": f"digest:{svc}:{image}", "ok": True, "detail": DIGEST, "seconds": 0.0}
         for svc in (
-            "finance_report/app",
+            "truealpha/app",
             *(line.service for line in canary_lines(repo)),
         )
         for image in service_spec(svc).image_repositories
@@ -360,7 +360,7 @@ def _app_post(tag: str, version: str, *, ok: bool = True, run: int = 1) -> dict:
     record = _record(subject=f"tag:{tag}", run=run)
     record["checks"] = [
         {
-            "name": "finance_report/app:staging_gate",
+            "name": "truealpha/app:staging_gate",
             "ok": ok,
             "detail": f"[{version}] journey",
             "seconds": 1.0,
@@ -379,11 +379,10 @@ def _app_post(tag: str, version: str, *, ok: bool = True, run: int = 1) -> dict:
     return record
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_pre_requires_a_green_staging_gate_of_each_app_release_since_the_marker(
     world, monkeypatch
 ) -> None:
-    """The release v3.1.22 -> v3.1.23 carries finance_report v0.2.61. Its `staging_gate` must
+    """The release v3.1.22 -> v3.1.23 carries truealpha v0.2.61. Its `staging_gate` must
     be green, at that version, in a post record of a tag since the marker."""
     _green(world)
     _git(world.repo, "tag", "v3.1.22", "HEAD")
@@ -391,10 +390,12 @@ def test_pre_requires_a_green_staging_gate_of_each_app_release_since_the_marker(
         "--repo-root", str(world.repo), "--phase", "pre", "--before", "v3.1.22",
         "--after", TAG, "--promote-prod", "--changed-file", "harness/repos.yaml",
     ]  # fmt: skip
-    # the staging record of v3.1.23 has no staging_gate of finance_report
+    # the staging record of v3.1.23 has no staging_gate of truealpha
     with pytest.raises(SystemExit) as missing:
         reconcile.main(argv)
-    assert "missing staging_gate for finance_report/app@v0.2.61" in str(missing.value)
+    assert re.search(
+        r"missing staging_gate for [^|]*truealpha/app@v0\.2\.61", str(missing.value)
+    )
 
 
 def test_pre_passes_when_the_app_release_has_a_green_staging_gate(
@@ -430,7 +431,7 @@ def test_pre_passes_when_the_app_release_has_a_green_staging_gate(
 
 
 def _pre_with_staging_post(world, monkeypatch, record: dict):
-    """`require_upstream_post` for the release that carries finance_report v0.2.61, with
+    """`require_upstream_post` for the release that carries truealpha v0.2.61, with
     ``record`` as the Staging ``post`` record of the tag."""
     world.add(record, run=1)
     _staging_digests(world, world.repo, monkeypatch)
@@ -458,7 +459,6 @@ def _pre_with_staging_post(world, monkeypatch, record: dict):
     )
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_a_post_record_with_no_unit_is_not_the_proof_of_an_app_release(
     world, monkeypatch
 ) -> None:
@@ -480,7 +480,9 @@ def test_a_post_record_with_no_unit_is_not_the_proof_of_an_app_release(
     assert not empty.get("units")
     assert [c["name"] for c in empty["checks"]] == ["post_plan"]
     assert all(c["ok"] for c in empty["checks"])
-    with pytest.raises(SystemExit, match="missing staging_gate for finance_report/app"):
+    with pytest.raises(
+        SystemExit, match=r"missing staging_gate for [^|]*truealpha/app"
+    ):
         _pre_with_staging_post(world, monkeypatch, empty)
 
 
@@ -492,18 +494,18 @@ def test_an_app_unit_left_uncovered_by_a_red_prover_is_not_accepted(
     not ok, so the promotion is refused; it also holds no ``staging_gate`` of the unit."""
     record = _app_post(TAG, "v0.2.61")
     record["checks"] = [
-        c for c in record["checks"] if c["name"] != "finance_report/app:staging_gate"
+        c for c in record["checks"] if c["name"] != "truealpha/app:staging_gate"
     ]
     record["checks"].append(
         {
-            "name": "finance_report/app:post",
+            "name": "truealpha/app:post",
             "ok": False,
             "skipped": True,
             "detail": "not evaluated: its prover is red",
             "seconds": 0.0,
         }
     )
-    record["uncovered"] = ["finance_report/app"]
+    record["uncovered"] = ["truealpha/app"]
     with pytest.raises(SystemExit, match="staging soak"):
         _pre_with_staging_post(world, monkeypatch, record)
 
@@ -517,14 +519,14 @@ def test_a_not_evaluated_check_refuses_even_beside_a_green_gate_of_the_unit(
     record = _app_post(TAG, "v0.2.61")
     record["checks"].append(
         {
-            "name": "finance_report/app:post",
+            "name": "truealpha/app:post",
             "ok": False,
             "skipped": True,
             "detail": "not evaluated: its prover is red",
             "seconds": 0.0,
         }
     )
-    record["uncovered"] = ["finance_report/app"]
+    record["uncovered"] = ["truealpha/app"]
     with pytest.raises(SystemExit, match="staging soak"):
         _pre_with_staging_post(world, monkeypatch, record)
 
@@ -557,7 +559,7 @@ def test_pre_refuses_a_red_staging_gate_of_an_app_release_at_that_version(
                 "harness/repos.yaml",
             ]  # fmt: skip
         )
-    assert "failed check finance_report/app:staging_gate" in str(refused.value)
+    assert "failed check truealpha/app:staging_gate" in str(refused.value)
 
 
 def _window_run(world: FakeGitHub, *, red: bool) -> list[str]:
@@ -587,14 +589,15 @@ def test_the_window_since_the_marker_supplies_the_staging_gate_of_an_earlier_tag
     assert reconcile.main(argv) == 0
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_a_red_staging_gate_of_an_earlier_tag_leaves_the_release_without_evidence(
     world,
 ) -> None:
     """A red soak is not evidence (#1563): the App release since the marker is missing."""
     with pytest.raises(SystemExit) as refused:
         reconcile.main(_window_run(world, red=True))
-    assert "missing staging_gate for finance_report/app@v0.2.61" in str(refused.value)
+    assert re.search(
+        r"missing staging_gate for [^|]*truealpha/app@v0\.2\.61", str(refused.value)
+    )
 
 
 # -- the run listing is gone --------------------------------------------------------------
@@ -791,7 +794,7 @@ def test_require_upstream_post_checks_the_canary_of_the_release_that_production_
                 TAG,
                 repo,
                 before=before,
-                required={"finance_report/app": "v0.2.61"},
+                required={"truealpha/app": "v0.2.61"},
                 releases=lambda *_a, **_k: [],
                 env=env,
             )
@@ -833,7 +836,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
             TAG,
             repo,
             before="",
-            required={"finance_report/app": "v0.2.61"},
+            required={"truealpha/app": "v0.2.61"},
             releases=lambda *_a, **_k: [],
             env=env,
         )
@@ -856,7 +859,7 @@ def test_require_upstream_post_checks_prod_canary_health_without_recovery_deadlo
             TAG,
             repo,
             before="",
-            required={"finance_report/app": "v0.2.61"},
+            required={"truealpha/app": "v0.2.61"},
             releases=lambda *_a, **_k: [],
             env=env,
         )
@@ -995,7 +998,7 @@ def test_check_staging_nightly_verdicts_skips_unrelated_services() -> None:
 
     assert (
         guard.check_staging_nightly_verdicts(
-            {"finance_report/app": "v0.3.35"}, http_get=fake_get
+            {"todo_v4_16/app": "v0.3.35"}, http_get=fake_get
         )
         == []
     )
@@ -1109,7 +1112,6 @@ def test_require_upstream_post_blocks_on_failing_staging_nightly_verdicts(
         )
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     tmp_path: Path,
 ) -> None:
@@ -1119,11 +1121,11 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     (repo / "harness" / "apps.yaml").write_text(
         "schema_version: 1\n"
         "apps:\n"
-        "  - id: finance_report\n"
-        "    repository: finance-report\n"
+        "  - id: truealpha\n"
+        "    repository: truealpha\n"
         "    path: .\n"
         "    stores: {postgres: own, redis: own}\n"
-        "    images: [finance_report-backend]\n"
+        "    images: [truealpha-backend]\n"
         "  - id: todo_v4_16\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
@@ -1153,12 +1155,12 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     _git(repo, "commit", "-q", "-m", "canary staging only")
     _git(repo, "tag", "v4.10.28")
 
-    # Blocking case: finance_report locks 4.16.2 while todo_v4_16 is staging-only.
+    # Blocking case: truealpha locks 4.16.2 while todo_v4_16 is staging-only.
     with pytest.raises(SystemExit, match="not_yet_in_production=True"):
         guard.assert_promoted_apps_canary_in_production(
             "v4.10.28",
             repo,
-            required={"finance_report/app": "v0.3.54"},
+            required={"truealpha/app": "v0.3.54"},
             sdk_resolver=lambda _svc, _tag: "4.16.2",
         )
 
@@ -1166,7 +1168,7 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     guard.assert_promoted_apps_canary_in_production(
         "v4.10.28",
         repo,
-        required={"finance_report/app": "v0.3.40"},
+        required={"truealpha/app": "v0.3.40"},
         sdk_resolver=lambda _svc, _tag: "4.17.16",
     )
 
@@ -1182,7 +1184,7 @@ def test_assert_promoted_apps_canary_in_production_blocks_ungraduated_line(
     guard.assert_promoted_apps_canary_in_production(
         "v4.10.29",
         repo,
-        required={"finance_report/app": "v0.3.54"},
+        required={"truealpha/app": "v0.3.54"},
         sdk_resolver=lambda _svc, _tag: "4.16.2",
     )
 
@@ -1191,7 +1193,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
     repo, monkeypatch
 ) -> None:
     """#2485: changed App versions require a real staging_gate; unchanged versions allow hash_skip."""
-    # Tag the initial release (v0.2.61) as v3.1.22, then bump finance_report to v0.2.62 on v3.1.24.
+    # Tag the initial release (v0.2.61) as v3.1.22, then bump truealpha to v0.2.62 on v3.1.24.
     _git(repo, "tag", "v3.1.22", TAG)
     repos_yaml = repo / "harness" / "repos.yaml"
     repos_yaml.write_text(
@@ -1199,7 +1201,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         encoding="utf-8",
     )
     _git(repo, "add", "harness/repos.yaml")
-    _git(repo, "commit", "-q", "-m", "bump finance_report to v0.2.62")
+    _git(repo, "commit", "-q", "-m", "bump truealpha to v0.2.62")
     _git(repo, "tag", "v3.1.24")
     commit_after = _git(repo, "rev-parse", "v3.1.24^{commit}")
 
@@ -1212,14 +1214,14 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
         rec["checks"] = checks
         return rec
 
-    # Staging record for v3.1.24 has only hash_skip for changed finance_report@v0.2.62
+    # Staging record for v3.1.24 has only hash_skip for changed truealpha@v0.2.62
     # and hash_skip for unchanged todo_v4_16@v4.16.13 + real gate for todo_v4_17@v4.17.1.
     gh.add(
         _staging_record(
             "v3.1.24",
             [
                 {
-                    "name": "finance_report/app:hash_skip",
+                    "name": "truealpha/app:hash_skip",
                     "ok": True,
                     "detail": "[v0.2.62] skipped",
                     "seconds": 0.0,
@@ -1250,14 +1252,14 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
     monkeypatch.setattr(guard, "check_staging_nightly_verdicts", lambda *_a, **_k: [])
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok"}
     required = {
-        "finance_report/app": "v0.2.62",
+        "truealpha/app": "v0.2.62",
         "todo_v4_16/app:staging_gate#4.16.13": "v4.16.13",
         "todo_v4_17/app:staging_gate#4.17.1": "v4.17.1",
     }
 
-    # Changed finance_report@v0.2.62 with hash_skip only -> refused!
+    # Changed truealpha@v0.2.62 with hash_skip only -> refused!
     with pytest.raises(
-        SystemExit, match=r"missing staging_gate for finance_report/app@v0.2\.62"
+        SystemExit, match=r"missing staging_gate for [^|]*truealpha/app@v0\.2\.62"
     ):
         guard.require_upstream_post(
             "v3.1.24",
@@ -1270,7 +1272,7 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
 
     # Zero-SHA before also fails closed on changed_gates (even for unchanged versions).
     with pytest.raises(
-        SystemExit, match=r"missing staging_gate for finance_report/app@v0\.2\.62"
+        SystemExit, match=r"missing staging_gate for [^|]*truealpha/app@v0\.2\.62"
     ):
         guard.require_upstream_post(
             "v3.1.24",
@@ -1281,14 +1283,14 @@ def test_require_upstream_post_refuses_hash_skip_when_app_version_changed_and_al
             env=env,
         )
 
-    # Once a real staging_gate for changed finance_report@v0.2.62 exists in window,
+    # Once a real staging_gate for changed truealpha@v0.2.62 exists in window,
     # unchanged Canary line todo_v4_16/app:hash_skip is still accepted.
     gh.add(
         _staging_record(
             "v3.1.23",
             [
                 {
-                    "name": "finance_report/app:staging_gate",
+                    "name": "truealpha/app:staging_gate",
                     "ok": True,
                     "detail": "[v0.2.62] real gate ok",
                     "seconds": 2.0,
@@ -1463,7 +1465,7 @@ def test_a_red_staging_operation_record_speaks_through_its_failed_digest_check(
     red["checks"] = [
         {"name": f"digest:{svc}:{image}", "ok": False, "detail": "bad", "seconds": 0.0}
         for svc in (
-            "finance_report/app",
+            "truealpha/app",
             *(line.service for line in canary_lines(world.repo)),
         )
         for image in service_spec(svc).image_repositories

@@ -79,10 +79,6 @@ Components and ports: the `compose.yaml` files of `platform/03.clickhouse`, `pla
 - One SigNoz instance serves all environments. `deployment.environment.name` separates them: [core.environments.md](core.environments.md) section 4.5. `GIT_COMMIT_SHA` of each service class: [core.environments.md](core.environments.md#commit-identity).
 - `OTEL_SERVICE_NAME` of a service: `telemetry_service_name` of its Deployer (`common/deploy/deployer.py`). A compose file only references the issued values. `common/tests/compose_env.py` proves that each container gets them.
 
-### 4.3 finance_report 接入(BE + 浏览器 FE,Infra-014)
-
-Backend and browser settings: `finance_report/finance_report/10.app/compose.yaml`. The browser sends to the public ingest of §4.4.
-
 ### 4.4 公网浏览器 OTLP ingest:`otel.${INTERNAL_DOMAIN}`(Infra-014)
 
 This domain is the one public surface of the collector. It has no bearer token. Design, CORS and abuse limits: [`platform/11.signoz/README.md`](../../platform/11.signoz/README.md).
@@ -96,7 +92,7 @@ This domain is the one public surface of the collector. It has no bearer token. 
 ### 4.5b Host and container pressure facts (one point per minute)
 
 - These are facts, not alerts and not a report: no pager and no card read them (§2, §1.1). The one host reader is `common.observability.probes.collect_host_facts`, run by the production probe runner each round (60 s); `common/observability/host_pressure.py` reads the cgroup files of the containers in `MEASURED_CONTAINERS` and sends all of it to SigNoz as OTLP metrics over the runner's collector path (`SIGNOZ_OTLP_METRICS_URL`, default `platform-signoz-otel-collector:4318`). The runner's log line prints `pressure sent, <n> points, containers <k>/<all>` and names each unreadable file. Facts no longer ride in the Cloudflare heartbeat: nothing read them there.
-- Series (`signoz_metrics`): `pressure.stall.total` (cumulative stalled microseconds), `pressure.stall.avg60` and `pressure.stall.avg300` (percent), with `pressure.scope` (`host`, `container`), `pressure.resource` (`cpu`, `io`, `memory`), `pressure.kind` (`some`, `full`) and, for a container, `container.name`. For the containers in `MEASURED_CONTAINERS` (both App stacks and the platform Postgres, each with its `-staging` twin) also `container.cpu.usage`, `container.io.read_bytes`, `container.io.write_bytes` (cumulative) and `container.memory.current`. `deployment.environment.name` is `host` for the shared host, `staging` for names ending in `-staging`, else `production`. No other container has a series.
+- Series (`signoz_metrics`): `pressure.stall.total` (cumulative stalled microseconds), `pressure.stall.avg60` and `pressure.stall.avg300` (percent), with `pressure.scope` (`host`, `container`), `pressure.resource` (`cpu`, `io`, `memory`), `pressure.kind` (`some`, `full`) and, for a container, `container.name`. For the containers in `MEASURED_CONTAINERS` (the truealpha stacks and the platform Postgres, each with its `-staging` twin) also `container.cpu.usage`, `container.io.read_bytes`, `container.io.write_bytes` (cumulative) and `container.memory.current`. `deployment.environment.name` is `host` for the shared host, `staging` for names ending in `-staging`, else `production`. No other container has a series.
 - Question it answers: was the host or a measured container under CPU or IO pressure in a window. Read `pressure.stall.avg60` (one point per minute) between the window's start and end; the difference of `pressure.stall.total` is the exact stalled time.
 - Container files come from the read-only mount `/sys/fs/cgroup/system.slice` at `/host-cgroup` in `platform/12.alerting/compose.yaml`; without it the host series still flow and the log line names the containers it could not read. The host PSI files (`/proc/pressure/*`) are global and need no mount.
 
@@ -147,7 +143,7 @@ Steps: [`platform/12.alerting/README.md`](../../platform/12.alerting/README.md) 
 
 ### SOP-004 / SOP-004B / SOP-004C: 应用 OTEL 错误告警 + 全栈告警目录 config-as-code(#373 / #1106 / #1389)
 1. Change a rule file or a dashboard file of §1 (constraints: §4.6). Channel routing: `common/alerting/signoz.py`.
-2. The threshold, window, severity and no-data decision of a rule are in its rule file, for example `finance_report/finance_report/observability/alert_rules.json`.
+2. The threshold, window, severity and no-data decision of a rule are in its rule file, for example `truealpha/truealpha/observability/alert_rules.json`.
 3. Read the payload offline: `uv run python -m invoke fr-observability.shared.print-alerts`.
 4. Before an apply, run `.github/workflows/apply-observability.yml` with `mode=canary` (`tools/signoz_alert_rule_probe.py`). It is a `production` environment run, so the owner approves it. It sends one disabled rule and deletes it again. Cleanup contract (#1435): the docstring of `common/signoz_alert_rule_probe.py`.
 5. Apply in production with the owner present (Root section `Production reservation`). Apply a rule only after the App emits each metric name that the rule reads. When a catalog file changes, the production promotion (`reconcile-iac-inputs.yml`, `promote_prod=true`) runs `fr-observability.shared.apply-alerts` and `fr-observability.shared.apply-dashboard`. The manual path is `mode=apply` of the same workflow, after the canary of step 4.

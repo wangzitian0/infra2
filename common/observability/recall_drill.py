@@ -23,7 +23,7 @@ def _default_service_health_target() -> str:
     from common.deploy.instance_names import app_row, instance_names
 
     return instance_names(
-        app_row("finance_report"), "production", platform_domain="zitian.party"
+        app_row("truealpha"), "production", platform_domain="zitian.party"
     ).telemetry_name("app")
 
 

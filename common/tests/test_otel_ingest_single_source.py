@@ -36,9 +36,6 @@ DOMAIN = "zitian.party"
 # point is that the de-hardcoded code must still produce exactly these.
 _LEGACY_ENDPOINT = "https://otel.zitian.party/v1/traces"
 _LEGACY_CORS_ORIGINS = [
-    "https://report.zitian.party",
-    "https://report-staging.zitian.party",
-    "https://report-branch-main.zitian.party",
     "https://truealpha.club",
     "https://truealpha-staging.truealpha.club",
     "https://truealpha-branch-main.truealpha.club",
@@ -96,8 +93,8 @@ def test_cors_origins_unchanged():
 def test_cors_origins_track_the_domain():
     # Derived (not literal): a different base domain re-renders every origin.
     origins = cors_allowed_origins(domain="example.test")
-    assert "https://report.example.test" in origins
-    assert "https://report-branch-main.example.test" in origins
+    assert "https://todo-v4-16.example.test" in origins
+    assert "https://todo-v4-16-staging.example.test" in origins
     assert "http://localhost:3000" in origins  # local dev origin is domain-independent
 
 
@@ -122,29 +119,6 @@ def test_rendered_collector_config_applies_env_suffix():
     doc = yaml.safe_load(D._render_collector_config(env))
     dsn = doc["exporters"]["clickhousetraces"]["datasource"]
     assert "platform-clickhouse-staging:9000" in dsn
-
-
-# --------------------------------------------------------------------------- #
-# 4. Both compose files consume the injected endpoint (no inline re-construction)
-# --------------------------------------------------------------------------- #
-COMPOSE_FILES = [
-    ROOT / "finance_report/finance_report/10.app/compose.yaml",
-]
-
-
-def test_compose_files_parse_and_consume_injected_endpoint():
-    for path in COMPOSE_FILES:
-        doc = yaml.safe_load(path.read_text())
-        assert doc, f"{path} did not parse"
-        env = doc["services"]["frontend"]["environment"]
-        value = env["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"]
-        # Consumes ONLY the injected var (single source: common.core.environ via otel_env).
-        assert value == "${NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT:-}", (
-            f"{path} must consume the injected endpoint with an empty default, not "
-            "re-construct an otel.<domain>/v1/traces literal"
-        )
-        # No inline reconstruction of the subdomain/path that common.core.environ owns.
-        assert "otel." not in value and "/v1/traces" not in value
 
 
 def test_raw_collector_config_template_is_valid_yaml():

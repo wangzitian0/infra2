@@ -5,7 +5,7 @@ from common.tests.test_vault_token_lifecycle import _load_vault_tasks
 
 
 def test_vault_token_targets_contains_all_core_services(monkeypatch):
-    """Verify dynamic discovery finds all platform, finance_report, and truealpha targets."""
+    """Verify dynamic discovery finds all platform and truealpha targets."""
     tasks, _exit_cls = _load_vault_tasks(monkeypatch)
     targets = tasks._vault_token_targets(str(REPO_ROOT))
 
@@ -19,9 +19,6 @@ def test_vault_token_targets_contains_all_core_services(monkeypatch):
         ("platform", "alerting"),
         ("platform", "prefect"),
         ("platform", "openpanel"),
-        ("finance_report", "postgres"),
-        ("finance_report", "redis"),
-        ("finance_report", "app"),
         ("truealpha", "postgres"),
         ("truealpha", "app"),
         ("truealpha", "data_engine"),
@@ -32,7 +29,6 @@ def test_vault_token_targets_contains_all_core_services(monkeypatch):
         assert expected in found, f"Missing target: {expected}"
 
     # Preview and bootstrap services must never be standalone AppRole targets
-    assert ("finance_report", "preview") not in found
     assert ("truealpha", "preview") not in found
     assert ("bootstrap", "vault") not in found
     assert ("bootstrap", "1password") not in found

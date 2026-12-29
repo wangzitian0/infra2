@@ -1,7 +1,7 @@
 # TrueAlpha PostgreSQL
 
 Dedicated Postgres 16 for the TrueAlpha app (github.com/wangzitian0/truealpha).
-Follows the `finance_report/01.postgres` pattern exactly: vault-agent sidecar
+It follows one pattern: a vault-agent sidecar
 (AppRole) renders `POSTGRES_PASSWORD` from `secret/truealpha/<env>/postgres`;
 data persists on the VPS host bind mount `/data/truealpha/postgres` (uid 70,
 chmod 700), prepared by `Deployer._prepare_dirs()` before deploy.

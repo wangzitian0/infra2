@@ -30,7 +30,7 @@ from common.tests.compose_env import (
     raw_environment,
 )
 
-FR_SHA = "f" * 40
+APP_SHA = "f" * 40
 
 
 def _body(source: str, *fields: dict[str, object]) -> bytes:
@@ -64,8 +64,8 @@ _FRONTEND = _body(
 
 def _fetcher(seen: list[str]):
     bodies = {
-        "common/runtime/required-env.generated.json": _BACKEND,
-        "apps/frontend/required-env.manifest.json": _FRONTEND,
+        "apps/app-web/required-env.manifest.json": _BACKEND,
+        "apps/llm-service/required-env.generated.json": _FRONTEND,
     }
 
     def fetch(url: str) -> bytes:
@@ -83,15 +83,11 @@ def test_projected_services_are_each_service_of_each_app_row() -> None:
     from common.deploy.instance_names import load_app_rows
 
     table = [f"{row.id}/{svc}" for row in load_app_rows() for svc in row.services]
-    assert {"finance_report/app", "truealpha/data_engine"} <= set(table)
+    assert {"truealpha/app", "truealpha/data_engine"} <= set(table)
     assert [s.id for s in sync.projected_services()] == table
 
 
 def test_upstream_paths_follow_app_upstream_manifests_plus_compose_only() -> None:
-    assert sync.upstream_paths("finance_report/app") == (
-        "common/runtime/required-env.generated.json",
-        "apps/frontend/required-env.manifest.json",
-    )
     assert sync.upstream_paths("truealpha/app") == (
         "apps/app-web/required-env.manifest.json",
         "apps/llm-service/required-env.generated.json",
@@ -107,18 +103,17 @@ def test_manifest_url_reads_a_tag_as_a_tag_ref_and_a_sha_as_is() -> None:
     assert sync.manifest_url("o/r", "v0.2.95", "a/b.json") == (
         "https://raw.githubusercontent.com/o/r/refs/tags/v0.2.95/a/b.json"
     )
-    assert sync.manifest_url("o/r", FR_SHA, "a/b.json") == (
-        f"https://raw.githubusercontent.com/o/r/{FR_SHA}/a/b.json"
+    assert sync.manifest_url("o/r", APP_SHA, "a/b.json") == (
+        f"https://raw.githubusercontent.com/o/r/{APP_SHA}/a/b.json"
     )
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_project_merges_backend_then_frontend_under_the_infra2_source() -> None:
     seen: list[str] = []
     manifest = sync.project(
-        service_for_id("finance_report/app"), FR_SHA, fetcher=_fetcher(seen)
+        service_for_id("truealpha/app"), APP_SHA, fetcher=_fetcher(seen)
     )
-    assert manifest.source == "infra2/finance_report/app"
+    assert manifest.source == "infra2/truealpha/app"
     assert [f.env for f in manifest.fields] == [
         "SECRET_KEY",
         "LLM_SMALL_MODEL",
@@ -126,10 +121,10 @@ def test_project_merges_backend_then_frontend_under_the_infra2_source() -> None:
     ]
     assert [f.source for f in manifest.fields] == ["runtime", "code", "release"]
     assert seen == [
-        f"https://raw.githubusercontent.com/wangzitian0/finance_report/{FR_SHA}/"
-        "common/runtime/required-env.generated.json",
-        f"https://raw.githubusercontent.com/wangzitian0/finance_report/{FR_SHA}/"
-        "apps/frontend/required-env.manifest.json",
+        f"https://raw.githubusercontent.com/wangzitian0/truealpha/{APP_SHA}/"
+        "apps/app-web/required-env.manifest.json",
+        f"https://raw.githubusercontent.com/wangzitian0/truealpha/{APP_SHA}/"
+        "apps/llm-service/required-env.generated.json",
     ]
 
 
@@ -184,30 +179,24 @@ def test_compiled_vault_template_fails_closed_when_x_infra2_sidecar_lacks_inline
 
 def _seed(root: Path, text: str) -> None:
     for service in SERVICES:
-        if (
-            "finance_report/finance_report/10.app/env.manifest.json"
-            in service.manifests
-        ):
+        if "truealpha/truealpha/10.app/env.manifest.json" in service.manifests:
             (root / service.directory).mkdir(parents=True, exist_ok=True)
-    (root / "finance_report/finance_report/10.app/env.manifest.json").write_text(
+    (root / "truealpha/truealpha/10.app/env.manifest.json").write_text(
         text, encoding="utf-8"
     )
     # The stack compose file is an x-infra2 source, so secrets_render commits no template.
-    (root / "finance_report/finance_report/10.app/compose.yaml").write_text(
-        (ROOT / "finance_report/finance_report/10.app/compose.yaml").read_text(
-            encoding="utf-8"
-        ),
+    (root / "truealpha/truealpha/10.app/compose.yaml").write_text(
+        (ROOT / "truealpha/truealpha/10.app/compose.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -> None:
     fetch = _fetcher([])
-    services = (service_for_id("finance_report/app"),)
+    services = (service_for_id("truealpha/app"),)
     projection = sync.project(services[0], "v0.2.95", fetcher=fetch)
     expected = sync.render(projection)
-    tags = {"finance_report/app": "v0.2.95"}
+    tags = {"truealpha/app": "v0.2.95"}
     binding = tmp_path / sync.binding_path(services[0])
 
     # The App manifests are contract version 2: the binding is a projection too.
@@ -235,30 +224,29 @@ def test_check_reports_a_drifted_copy_and_passes_an_equal_copy(tmp_path: Path) -
     _seed(tmp_path, expected)
     assert sync.check(tags, root=tmp_path, services=services, fetcher=fetch) == []
     assert sync.check({}, root=tmp_path, services=services, fetcher=fetch) == [
-        "finance_report/app: harness/repos.yaml pins no release tag"
+        "truealpha/app: harness/repos.yaml pins no release tag"
     ]
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     tmp_path: Path,
 ) -> None:
     fetch = _fetcher([])
     _seed(tmp_path, "{}\n")
+    # the App alone: its companion projects from the same tag into its own directory
+    services = (service_for_id("truealpha/app"),)
     changed = sync.write_copies(
-        {"finance_report/app": FR_SHA}, root=tmp_path, fetcher=fetch
+        {"truealpha/app": APP_SHA}, root=tmp_path, services=services, fetcher=fetch
     )
     assert changed == [
-        "finance_report/finance_report/10.app/env.manifest.json",
-        "finance_report/finance_report/10.app/env.binding.json",
-        "finance_report/finance_report/10.app/vault-policy.hcl",
+        "truealpha/truealpha/10.app/env.manifest.json",
+        "truealpha/truealpha/10.app/env.binding.json",
+        "truealpha/truealpha/10.app/vault-policy.hcl",
     ]
-    copy = tmp_path / "finance_report/finance_report/10.app/env.manifest.json"
-    projection = sync.project(
-        service_for_id("finance_report/app"), FR_SHA, fetcher=fetch
-    )
+    copy = tmp_path / "truealpha/truealpha/10.app/env.manifest.json"
+    projection = sync.project(service_for_id("truealpha/app"), APP_SHA, fetcher=fetch)
     assert copy.read_text(encoding="utf-8") == sync.render(projection)
-    binding = tmp_path / "finance_report/finance_report/10.app/env.binding.json"
+    binding = tmp_path / "truealpha/truealpha/10.app/env.binding.json"
     assert json.loads(binding.read_text(encoding="utf-8")) == {
         "binding_version": 1,
         "fields": {
@@ -268,17 +256,19 @@ def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     }
     # The x-infra2 stack commits neither file: the deploy compiles them.
     for name in ("secrets.ctmpl", "vault-agent.hcl"):
-        assert not (tmp_path / "finance_report/finance_report/10.app" / name).exists()
-    template = compiled_vault_template(ROOT / "finance_report/finance_report/10.app")
-    assert 'SECRET_KEY={{ printf "%q" .Data.data.SECRET_KEY }}' in template
+        assert not (tmp_path / "truealpha/truealpha/10.app" / name).exists()
+    template = compiled_vault_template(ROOT / "truealpha/truealpha/10.app")
+    assert 'TA_PASSWORD={{ printf "%q" . }}' in template
     preview = secrets_render.render(
-        service_for_id("finance_report/app", preview=True), root=tmp_path
+        service_for_id("truealpha/app", preview=True), root=tmp_path
     )
     assert "DATABASE_URL=" not in preview["secrets.ctmpl"]
     assert '"staging"' in preview["secrets.ctmpl"]
     # A second run finds nothing to change.
     assert (
-        sync.write_copies({"finance_report/app": FR_SHA}, root=tmp_path, fetcher=fetch)
+        sync.write_copies(
+            {"truealpha/app": APP_SHA}, root=tmp_path, services=services, fetcher=fetch
+        )
         == []
     )
 

@@ -19,8 +19,8 @@ import pytest
 
 from common.deploy import schema_gate as sg
 
-FIXED_FINANCE_REPORT_COMPOSE = (
-    Path(__file__).parents[2] / "finance_report/finance_report/10.app/compose.yaml"
+FIXED_TRUEALPHA_COMPOSE = (
+    Path(__file__).parents[2] / "truealpha/truealpha/10.app/compose.yaml"
 )
 
 
@@ -75,7 +75,7 @@ def test_gate_applies_true_for_a_service_whose_manifest_declares_schema_check():
 
 def test_gate_applies_false_for_an_unregistered_service():
     # Without source_sha + a manifest declaration no service is gated (#2464).
-    assert sg.gate_applies("finance_report/app") is False
+    assert sg.gate_applies("truealpha/app") is False
     assert sg.gate_applies("todo_v4_16/app") is False
     assert sg.gate_applies("todo_v4_17/app") is False
     assert sg.gate_applies("truealpha/app") is False
@@ -142,17 +142,17 @@ def test_vault_agent_container_resolves_from_the_real_compose_file():
     from common.deploy.in_service import container_names
 
     # The compiled text holds the sidecar of the x-infra2 stack (#1822 Slice 3).
-    text = load_stack(FIXED_FINANCE_REPORT_COMPOSE).compiled
+    text = load_stack(FIXED_TRUEALPHA_COMPOSE).compiled
 
     assert container_names(text, "-staging")["vault-agent"] == (
-        "finance_report-app-vault-agent-staging"
+        "truealpha-app-vault-agent-staging"
     )
     name = sg._vault_agent_container(
-        "finance_report/app",
-        "finance_report/finance_report/10.app/compose.yaml",
+        "truealpha/app",
+        "truealpha/truealpha/10.app/compose.yaml",
         "-staging",
     )
-    assert name == "finance_report-app-vault-agent-staging"
+    assert name == "truealpha-app-vault-agent-staging"
 
 
 def test_vault_agent_container_raises_when_compose_declares_none(tmp_path):
@@ -224,7 +224,7 @@ def test_read_database_url_raises_when_key_is_absent():
 
 
 _FINANCE_TEST_SPEC = sg.SchemaCheckSpec(
-    image_repository="ghcr.io/wangzitian0/finance_report-backend",
+    image_repository="ghcr.io/wangzitian0/truealpha-backend",
     metadata="src.database:Base.metadata",
     imports=(
         "src.counter.extension.sql",
@@ -238,8 +238,8 @@ _FINANCE_TEST_SPEC = sg.SchemaCheckSpec(
 
 def _gate_kwargs(**overrides):
     kwargs = dict(
-        service="finance_report/app",
-        compose_path="finance_report/finance_report/10.app/compose.yaml",
+        service="truealpha/app",
+        compose_path="truealpha/truealpha/10.app/compose.yaml",
         env_suffix="-staging",
         image_ref="abc1234",
         host="1.2.3.4",
@@ -290,7 +290,7 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "--cpus=1",
         "--entrypoint",
         "python3",
-        "ghcr.io/wangzitian0/finance_report-backend:abc1234",
+        "ghcr.io/wangzitian0/truealpha-backend:abc1234",
         "-c",
         sg._LAUNCHER,
         "--metadata",
@@ -306,7 +306,7 @@ def test_run_schema_gate_docker_command_runs_the_sdk_check_with_the_spec_options
         "--alembic-config",
         "alembic.ini",
         "--label",
-        "finance_report/app",
+        "truealpha/app",
         "--timeout",
         "30",
     ]
@@ -348,7 +348,7 @@ def test_run_schema_gate_blocks_on_exit_1_discrepancy():
         ]
     )
     with pytest.raises(
-        sg.SchemaGateError, match="BLOCKED finance_report/app \\(exit 1\\)"
+        sg.SchemaGateError, match="BLOCKED truealpha/app \\(exit 1\\)"
     ) as exc_info:
         sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
     assert exc_info.value.verdict == sg.VERDICT_BLOCKED == "BLOCKED"
@@ -364,7 +364,7 @@ def test_run_schema_gate_blocks_on_exit_3_not_evaluated():
         ]
     )
     with pytest.raises(
-        sg.SchemaGateError, match="NOT EVALUATED finance_report/app \\(exit 3\\)"
+        sg.SchemaGateError, match="NOT EVALUATED truealpha/app \\(exit 3\\)"
     ) as exc_info:
         sg.run_schema_gate(**_gate_kwargs(runner=runner, timeout=5))
     assert exc_info.value.verdict == sg.VERDICT_NOT_EVALUATED == "NOT EVALUATED"
@@ -405,8 +405,8 @@ def test_run_schema_gate_pulls_the_image_before_the_check_under_the_pull_timeout
     pull_call, check_call = runner.calls[1], runner.calls[2]
     assert pull_call["args"][-2] == "root@1.2.3.4"
     assert pull_call["args"][-1] == (
-        "docker image inspect ghcr.io/wangzitian0/finance_report-backend:abc1234 >/dev/null 2>&1 || "
-        "timeout -k 10 3300 docker pull --quiet ghcr.io/wangzitian0/finance_report-backend:abc1234"
+        "docker image inspect ghcr.io/wangzitian0/truealpha-backend:abc1234 >/dev/null 2>&1 || "
+        "timeout -k 10 3300 docker pull --quiet ghcr.io/wangzitian0/truealpha-backend:abc1234"
     )
     assert pull_call["timeout"] == 3300
     assert "--pull=never" in shlex.split(check_call["args"][-1])
@@ -475,7 +475,7 @@ def test_run_schema_gate_blocks_on_ssh_transport_failure():
 
 # --- first deploy: no sidecar, the URL comes from the secret store --------------------
 
-_SIDECAR = "finance_report-app-vault-agent-staging"
+_SIDECAR = "truealpha-app-vault-agent-staging"
 _NO_SIDECAR = f"Error response from daemon: No such container: {_SIDECAR}"
 
 
@@ -583,7 +583,7 @@ def test_database_url_from_store_stops_for_a_url_from_the_store_of_another_servi
     )
     with pytest.raises(sg.SchemaGateError, match="from its own store"):
         sg.database_url_from_store(
-            "finance_report/app", "staging", env_suffix="-staging"
+            "truealpha/data_engine", "staging", env_suffix="-staging"
         )
     assert environments == []
 
@@ -854,7 +854,7 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
         "--import",
         "x_mod",
         "--label",
-        "finance_report/app",
+        "truealpha/app",
     ]
     url = "postgresql+asyncpg://u:p@h:5432/db"
     result = _run_launcher(tmp_path, spec_argv, f"{url}\n", stub)
@@ -868,7 +868,7 @@ def test_launcher_passes_the_spec_options_and_stdin_url_as_db_url(tmp_path):
         "--import",
         "x_mod",
         "--label",
-        "finance_report/app",
+        "truealpha/app",
         "--db-url",
         url,
         "--json",
@@ -913,7 +913,7 @@ def test_launcher_keeps_the_return_code_of_main(tmp_path, code):
 def test_launcher_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
     """On blocked exit, _LAUNCHER prints ROLLBACK_CLASS to stdout and SCHEMA_DIFF JSON to stderr."""
     payload = {
-        "label": "finance_report/app",
+        "label": "truealpha/app",
         "rollback_class": "C",
         "migrations_pending": False,
         "dropped_tables": [["public", "legacy_tbl"]],
@@ -929,12 +929,12 @@ def test_launcher_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
     )
     result = _run_launcher(
         tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app"],
+        ["--metadata", "m:x", "--label", "truealpha/app"],
         "postgresql://h/db\n",
         stub,
     )
     assert result.returncode == sg.EXIT_BLOCKED == 1, result.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: C pending=False" in result.stdout
+    assert "[truealpha/app] ROLLBACK_CLASS: C pending=False" in result.stdout
     assert "SCHEMA_DIFF:" in result.stderr
     assert "legacy_tbl" in result.stderr
 
@@ -942,7 +942,7 @@ def test_launcher_emits_rollback_class_and_diff_details_on_blocked(tmp_path):
 def test_launcher_omits_diff_details_on_ok(tmp_path):
     """On exit 0 pass, _LAUNCHER prints ROLLBACK_CLASS and emits no SCHEMA_DIFF on stderr."""
     payload = {
-        "label": "finance_report/app",
+        "label": "truealpha/app",
         "rollback_class": "A",
         "migrations_pending": False,
         "dropped_tables": [],
@@ -958,12 +958,12 @@ def test_launcher_omits_diff_details_on_ok(tmp_path):
     )
     result = _run_launcher(
         tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app"],
+        ["--metadata", "m:x", "--label", "truealpha/app"],
         "postgresql://h/db\n",
         stub,
     )
     assert result.returncode == sg.EXIT_OK == 0, result.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in result.stdout
+    assert "[truealpha/app] ROLLBACK_CLASS: A pending=False" in result.stdout
     assert "SCHEMA_DIFF:" not in result.stderr
 
 
@@ -988,17 +988,17 @@ class _Parent(BaseModel):
 
 if __name__ == "__main__":
     _Parent(children=(_Child(name="ok"),))
-    print(json.dumps({"label": "finance_report/app", "rollback_class": "A", "migrations_pending": False}))
+    print(json.dumps({"label": "truealpha/app", "rollback_class": "A", "migrations_pending": False}))
 """
     stub = _stub_sdk(tmp_path, delivery_source=delivery_source)
     result = _run_launcher(
         tmp_path,
-        ["--metadata", "m:x", "--label", "finance_report/app"],
+        ["--metadata", "m:x", "--label", "truealpha/app"],
         "postgresql://h/db\n",
         stub,
     )
     assert result.returncode == sg.EXIT_OK == 0, result.stderr
-    assert "[finance_report/app] ROLLBACK_CLASS: A pending=False" in result.stdout
+    assert "[truealpha/app] ROLLBACK_CLASS: A pending=False" in result.stdout
 
 
 def test_launcher_accepts_import_modules_against_real_delivery_cli(tmp_path):
@@ -1014,7 +1014,7 @@ def test_launcher_accepts_import_modules_against_real_delivery_cli(tmp_path):
             "--import",
             "mod_a",
             "--label",
-            "finance_report/app",
+            "truealpha/app",
             "--timeout",
             "30",
         ],
@@ -1041,7 +1041,7 @@ def test_launcher_fails_closed_when_import_module_fails(tmp_path):
             "--import",
             "nonexistent_schema_mod",
             "--label",
-            "finance_report/app",
+            "truealpha/app",
             "--timeout",
             "30",
         ],
@@ -1061,7 +1061,7 @@ def test_run_schema_gate_parses_labeled_delivery_cli_rollback_class():
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
             _PULLED,
-            _ok(stdout="[finance_report/app] ROLLBACK_CLASS: A pending=0\n"),
+            _ok(stdout="[truealpha/app] ROLLBACK_CLASS: A pending=0\n"),
         ]
     )
     assert sg.run_schema_gate(**_gate_kwargs(runner=pass_runner, timeout=5)) == "A"
@@ -1070,7 +1070,7 @@ def test_run_schema_gate_parses_labeled_delivery_cli_rollback_class():
         [
             _ok(stdout='DATABASE_URL="postgresql://u:p@h:5432/db"\n'),
             _PULLED,
-            _fail(1, stdout="[finance_report/app] ROLLBACK_CLASS: C pending=1\n"),
+            _fail(1, stdout="[truealpha/app] ROLLBACK_CLASS: C pending=1\n"),
         ]
     )
     with pytest.raises(sg.SchemaGateError) as exc_info:
@@ -1395,7 +1395,7 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
     ]
 
     # A manifest that omits schema_check leaves the service ungated (no legacy fallback
-    # table remains): todo_v4_16/app, finance_report/app & truealpha/app return None.
+    # table remains): todo_v4_16/app & truealpha/app return None.
     no_block_todo = json.dumps(
         {"schema_version": 3, "service": "todo_v4_16/app", "checks": []}
     ).encode("utf-8")
@@ -1407,14 +1407,14 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         )
         is None
     )
-    no_block_fr = json.dumps(
-        {"schema_version": 3, "service": "finance_report/app", "checks": []}
+    no_block_ta = json.dumps(
+        {"schema_version": 3, "service": "truealpha/app", "checks": []}
     ).encode("utf-8")
     assert (
         sg.resolve_schema_check_spec(
-            "finance_report/app",
+            "truealpha/app",
             source_sha="a" * 40,
-            manifest_fetcher=lambda _url: no_block_fr,
+            manifest_fetcher=lambda _url: no_block_ta,
         )
         is None
     )
@@ -1422,7 +1422,7 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
         sg.gate_applies(
             "truealpha/app",
             source_sha="a" * 40,
-            manifest_fetcher=lambda _url: no_block_fr,
+            manifest_fetcher=lambda _url: no_block_ta,
         )
         is False
     )
@@ -1453,7 +1453,7 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
     )
     res = sg.run_schema_gate(
         "newapp/app",
-        compose_path="finance_report/finance_report/10.app/compose.yaml",
+        compose_path="truealpha/truealpha/10.app/compose.yaml",
         env_suffix="-staging",
         image_ref="abc1234",
         host="1.2.3.4",
@@ -1494,7 +1494,7 @@ def test_schema_gate_reads_self_declared_schema_check_from_hooks_manifest() -> N
     )
     assert (
         sg.resolve_schema_check_spec(
-            "finance_report/app",
+            "truealpha/app",
             source_sha=sha_with_404,
             manifest_fetcher=_fetch_404,
         )
@@ -1540,37 +1540,37 @@ def test_ssh_control_path_is_pid_scoped(monkeypatch) -> None:
     [
         (
             "sha256:" + "a" * 64,
-            "ghcr.io/wangzitian0/finance_report-backend@sha256:" + "a" * 64,
+            "ghcr.io/wangzitian0/truealpha-backend@sha256:" + "a" * 64,
             True,
         ),
         (
             "@sha256:" + "b" * 64,
-            "ghcr.io/wangzitian0/finance_report-backend@sha256:" + "b" * 64,
+            "ghcr.io/wangzitian0/truealpha-backend@sha256:" + "b" * 64,
             True,
         ),
         (
             "v1.2.3",
-            "ghcr.io/wangzitian0/finance_report-backend:v1.2.3",
+            "ghcr.io/wangzitian0/truealpha-backend:v1.2.3",
             True,
         ),
         (
             "sha-deadbee",
-            "ghcr.io/wangzitian0/finance_report-backend:sha-deadbee",
+            "ghcr.io/wangzitian0/truealpha-backend:sha-deadbee",
             True,
         ),
         (
             "ci-sha-deadbee",
-            "ghcr.io/wangzitian0/finance_report-backend:ci-sha-deadbee",
+            "ghcr.io/wangzitian0/truealpha-backend:ci-sha-deadbee",
             True,
         ),
         (
             "main",
-            "ghcr.io/wangzitian0/finance_report-backend:main",
+            "ghcr.io/wangzitian0/truealpha-backend:main",
             False,
         ),
         (
             "latest",
-            "ghcr.io/wangzitian0/finance_report-backend:latest",
+            "ghcr.io/wangzitian0/truealpha-backend:latest",
             False,
         ),
     ],

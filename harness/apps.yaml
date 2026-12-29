@@ -8,14 +8,6 @@ schema_version: 1
 # starts a deploy of each service whose depends_on in docs/ssot/deploy-dependencies.yaml
 # names this file. An App service reads the table at its own deploy.
 apps:
-  - id: finance_report
-    repository: finance-report
-    path: .
-    stores: {postgres: own, redis: own}
-    images: [finance_report-backend, finance_report-frontend]
-    host: {label: report}
-    task_prefix: fr-
-
   - id: truealpha
     repository: truealpha
     path: .

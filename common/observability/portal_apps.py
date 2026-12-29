@@ -2,7 +2,7 @@
 
 The portal template (`platform/21.portal/config.yml.tmpl`) holds no application
 host. For one environment this module derives, for every business application in
-``APP_SOURCES`` or ``DETACHED_APPS``:
+``APP_SOURCES``:
 
 - the application link, from the web-root ``PublicRouteFacet`` of its Deployer,
   through ``public_route_host``, the function the public-route probes use;
@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from urllib.parse import quote
 
-from common.core.constants import APP_SOURCES, DETACHED_APPS
+from common.core.constants import APP_SOURCES
 from common.observability.probe_specs import public_route_host
 
 SIGNOZ_SERVICE_ID = "platform/signoz"
@@ -93,8 +93,7 @@ def application_items(
 
     items: list[dict[str, str]] = []
     signoz_base: str | None = None
-    # A detached App still runs, so its link stays.
-    for service_id in sorted({*APP_SOURCES, *(f"{a}/app" for a in DETACHED_APPS)}):
+    for service_id in sorted(APP_SOURCES):
         if service_id in canary_apps:
             continue
         meta = attrs.get(service_id)

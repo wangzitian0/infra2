@@ -63,7 +63,7 @@ SMOKE_POLL_INTERVAL_SECONDS = 5.0
 class AppRolloutOptions:
     """Policy, ref, and verification flags for fixed-compose SyncPipeline rollout."""
 
-    service: str = "finance_report/app"
+    service: str = ""
     staging_validated: bool = False
     break_glass: bool = False
     force_promote: bool = False
@@ -282,7 +282,7 @@ _TODO_CANARY_SVC_RE = re.compile(r"todo_v(\d+)_(\d+)/app")
 
 def service_exposes_health_digest(service: str) -> bool:
     """Return True when ``service`` exposes ``image_digest`` on its public health payload."""
-    if service in ("truealpha/app", "finance_report/app"):
+    if service == "truealpha/app":
         return True
     match = _TODO_CANARY_SVC_RE.fullmatch(service.strip())
     if match is None:

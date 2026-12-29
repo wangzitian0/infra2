@@ -56,10 +56,6 @@ _BUILT_IN_DATABASES = frozenset({"postgres", "template0", "template1"})
 # (each environment). Each value is the live value. A data path or Vault Agent value is
 # the part before the suffix.
 EXCEPTIONS: dict[tuple[str, str, str], str] = {
-    ("finance_report", "bucket", "production"): "statements",
-    # The identity of the service ``<id>/app`` is the telemetry name of component ``app``.
-    ("finance_report", "telemetry", "app"): "finance-report-backend",
-    ("finance_report", "telemetry", "prefect-worker"): "finance-report-worker",
     ("truealpha", "host", "production"): "truealpha.club",
     # The code default of truealpha/truealpha/10.app/deploy.py; S3_BUCKET in Vault wins.
     ("truealpha", "bucket", "*"): "truealpha-raw",
@@ -97,7 +93,7 @@ class AppRow:
 
     @property
     def tasks(self) -> str:
-        """The prefix of the invoke tasks of the App layer, such as ``fr-``."""
+        """The prefix of the invoke tasks of the App layer, such as ``ta-``."""
         return self.task_prefix or f"{self.dash}-"
 
     @property

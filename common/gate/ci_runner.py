@@ -196,12 +196,6 @@ def _resolve_changed_test_targets(
                     selected.add(candidate)
             if "common/tests/test_deployer_contract_light.py" in all_tests_set:
                 selected.add("common/tests/test_deployer_contract_light.py")
-        elif rel.startswith("finance_report/"):
-            for candidate in all_tests:
-                if "finance_report" in Path(candidate).name:
-                    selected.add(candidate)
-            if "common/tests/test_deployer_contract_light.py" in all_tests_set:
-                selected.add("common/tests/test_deployer_contract_light.py")
         elif rel.startswith(("platform/", "bootstrap/")):
             if "common/tests/test_deployer_contract_light.py" in all_tests_set:
                 selected.add("common/tests/test_deployer_contract_light.py")
@@ -624,7 +618,6 @@ def run_lint(verbose: bool = False) -> int:
                 "common/",
                 "bootstrap/",
                 "platform/",
-                "finance_report/",
                 "truealpha/",
                 "tools/",
             ]
@@ -640,7 +633,6 @@ def run_lint(verbose: bool = False) -> int:
         "common/",
         "bootstrap/",
         "platform/",
-        "finance_report/",
         "truealpha/",
         "tools/",
     )

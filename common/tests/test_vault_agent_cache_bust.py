@@ -32,7 +32,6 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_ROOTS = (
     "bootstrap",
     "platform",
-    "finance_report",
     "truealpha",
     *(row.id for row in load_app_rows() if row.release_line),
 )
@@ -41,12 +40,9 @@ COMPOSE_ROOTS = (
 CACHE_BUST_VARIABLES = ("CONFIGURATION_SHA256",)
 
 # Promote-tier app compose files: the ones common.deploy.promote.deploy() governs for
-# finance_report/app and truealpha/app, fixed envs and preview alike. Their app services
+# truealpha/app, fixed envs and preview alike. Its app services
 # source the rendered file at boot, so they must be recreated alongside the agent.
-PROMOTE_TIER_COMPOSE_FILES = (
-    "finance_report/finance_report/10.app/compose.yaml",
-    "truealpha/truealpha/10.app/compose.yaml",
-)
+PROMOTE_TIER_COMPOSE_FILES = ("truealpha/truealpha/10.app/compose.yaml",)
 
 
 def _services(compose_path: Path) -> dict[str, dict]:

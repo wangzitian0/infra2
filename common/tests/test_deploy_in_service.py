@@ -930,14 +930,11 @@ def test_verify_in_service_still_reports_an_unlistable_host_as_a_failure(
 
 
 def test_container_names_resolve_the_env_suffix_for_the_promote_tier():
-    compose = (ROOT / "finance_report/finance_report/10.app/compose.yaml").read_text()
+    compose = (ROOT / "truealpha/truealpha/10.app/compose.yaml").read_text()
     staging = expected_running_containers(compose, "-staging")
-    assert staging["frontend"] == "finance_report-frontend-staging"
-    assert staging["backend"] == "finance_report-backend-staging"
-    assert (
-        expected_running_containers(compose, "")["frontend"]
-        == "finance_report-frontend"
-    )
+    assert staging["web"] == "truealpha-web-staging"
+    assert staging["llm"] == "truealpha-llm-staging"
+    assert expected_running_containers(compose, "")["web"] == "truealpha-web"
     assert (
         expected_running_containers(
             "services:\n  x:\n    healthcheck: {test: [CMD, true]}\n", ""

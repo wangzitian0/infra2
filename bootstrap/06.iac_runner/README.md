@@ -77,7 +77,7 @@ invoke vault.setup-approle
 ```
 
 This creates a `{bootstrap, env, iac_runner}` AppRole and injects `VAULT_ROLE_ID`/`VAULT_SECRET_ID`
-into Dokploy. The runner reads/repairs platform/finance_report service runtime secret fields
+into Dokploy. The runner reads/repairs platform and App service runtime secret fields
 during sync (via a per-deploy AppRole login), but cannot delete secrets or mutate bootstrap
 root credentials. See docs/ssot/bootstrap.iac_runner.md §6.4.
 
@@ -198,7 +198,6 @@ IaC Runner manages deployer-discovered, explicitly selected services. Bootstrap 
 | `platform/10.authentik/*` | `authentik.sync` | Auto-sync |
 | `common/*`, `tools/*` | Declared dependents only | `deploy-dependencies.yaml`; unrelated tooling is no-op |
 | `bootstrap/*` | Skipped | Manual only |
-| `finance_report/*` | Skipped | Use finance_report CI |
 | `finance/*` | Skipped | Use app-specific CI |
 
 ## Security Considerations

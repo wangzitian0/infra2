@@ -18,15 +18,12 @@ from common.security.manifest_model import EnvironmentField, EnvironmentManifest
 from infra2_sdk.delivery import RuntimeHooksManifest
 
 TA_REPO = "wangzitian0/truealpha"
-FR_REPO = "wangzitian0/finance_report"
 RELEASE_SHA = "dd066f62" + "0" * 32
 UPSTREAM_PATH = "apps/data-engine/required-env.generated.json"
 APP_WEB_UPSTREAM = "apps/app-web/required-env.manifest.json"
 LLM_UPSTREAM = "apps/llm-service/required-env.generated.json"
-FR_UPSTREAM = "common/runtime/required-env.generated.json"
 STACK_PATH = "truealpha/truealpha/20.data_engine/env.manifest.json"
 APP_STACK_PATH = "truealpha/truealpha/10.app/env.manifest.json"
-FR_STACK_PATH = "finance_report/finance_report/10.app/env.manifest.json"
 RELEASE_URL = (
     f"https://raw.githubusercontent.com/{TA_REPO}/{RELEASE_SHA}/{UPSTREAM_PATH}"
 )
@@ -34,9 +31,6 @@ APP_WEB_URL = (
     f"https://raw.githubusercontent.com/{TA_REPO}/{RELEASE_SHA}/{APP_WEB_UPSTREAM}"
 )
 LLM_URL = f"https://raw.githubusercontent.com/{TA_REPO}/{RELEASE_SHA}/{LLM_UPSTREAM}"
-FR_RELEASE_URL = (
-    f"https://raw.githubusercontent.com/{FR_REPO}/{RELEASE_SHA}/{FR_UPSTREAM}"
-)
 
 TA_APP_POLICY = (
     'path "secret/data/truealpha/{{env}}/app" { capabilities = ["read"] }\n'
@@ -45,14 +39,6 @@ TA_APP_POLICY = (
     'path "secret/metadata/truealpha/staging/app" { capabilities = ["read", "list"] }\n'
     'path "secret/data/truealpha/{{env}}/data_engine" { capabilities = ["read"] }\n'
     'path "secret/metadata/truealpha/{{env}}/data_engine" { capabilities = ["read", "list"] }\n'
-    'path "auth/token/renew-self" { capabilities = ["update"] }\n'
-    'path "auth/token/lookup-self" { capabilities = ["read"] }\n'
-)
-FR_POLICY = (
-    'path "secret/data/finance_report/{{env}}/app" { capabilities = ["read"] }\n'
-    'path "secret/metadata/finance_report/{{env}}/app" { capabilities = ["read", "list"] }\n'
-    'path "secret/data/finance_report/staging/app" { capabilities = ["read"] }\n'
-    'path "secret/metadata/finance_report/staging/app" { capabilities = ["read", "list"] }\n'
     'path "auth/token/renew-self" { capabilities = ["update"] }\n'
     'path "auth/token/lookup-self" { capabilities = ["read"] }\n'
 )
@@ -93,7 +79,6 @@ def _infra2_checkout(
             for path, content in (
                 (STACK_PATH, stack_bytes),
                 (APP_STACK_PATH, default_app_stack),
-                (FR_STACK_PATH, _manifest(DATABASE)),
             ):
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -101,7 +86,6 @@ def _infra2_checkout(
             for policy_path, text in (
                 ("truealpha/truealpha/10.app/vault-policy.hcl", policy),
                 ("truealpha/truealpha/20.data_engine/vault-policy.hcl", policy),
-                ("finance_report/finance_report/10.app/vault-policy.hcl", FR_POLICY),
             ):
                 target = root / policy_path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,13 +132,11 @@ def _manifest_map(
     *,
     app_web: bytes | None = None,
     llm: bytes | None = None,
-    fr: bytes | None = None,
 ) -> dict[str, bytes]:
     return {
         RELEASE_URL: release,
         APP_WEB_URL: app_web if app_web is not None else _manifest(DATABASE),
         LLM_URL: llm if llm is not None else _manifest(DATABASE),
-        FR_RELEASE_URL: fr if fr is not None else _manifest(DATABASE),
     }
 
 
@@ -173,10 +155,9 @@ def _preflight(
     production: bool = False,
     app_web: bytes | None = None,
     llm: bytes | None = None,
-    fr: bytes | None = None,
     **overrides,
 ) -> tuple[str, dict[str, str]]:
-    bodies = _manifest_map(release, app_web=app_web, llm=llm, fr=fr)
+    bodies = _manifest_map(release, app_web=app_web, llm=llm)
     req_dict = _request(production=production, **overrides)
     request = DeployRequest.from_dict(req_dict)
     iac_ref = _select_ref(root, request.deploy_type.value)
@@ -243,27 +224,19 @@ def test_replay_2026_10_19_sec_user_agent_renders_into_vault_template(
     assert "VAULT_SECRETS_TEMPLATE" not in os.environ
 
 
-@pytest.mark.parametrize(
-    "service, repo, secret_name",
-    [
-        ("truealpha/app", TA_REPO, "TA_NEW_VAULT_SECRET"),
-        ("finance_report/app", FR_REPO, "FR_NEW_VAULT_SECRET"),
-    ],
-)
 def test_release_manifest_adding_vault_variable_renders_without_manual_sync(
-    tmp_path: Path, service: str, repo: str, secret_name: str
+    tmp_path: Path,
 ) -> None:
     root = _infra2_checkout(tmp_path, [(_manifest(DATABASE), ("v1.0.0",))])
-    added = _manifest(DATABASE, _field(secret_name, "human"))
+    added = _manifest(DATABASE, _field("TA_NEW_VAULT_SECRET", "human"))
     _, rendered = _preflight(
         root,
         _manifest(DATABASE),
-        app_web=added if service == "truealpha/app" else None,
-        fr=added if service == "finance_report/app" else None,
-        service=service,
-        source_repository=repo,
+        app_web=added,
+        service="truealpha/app",
+        source_repository=TA_REPO,
     )
-    assert secret_name in rendered[service]
+    assert "TA_NEW_VAULT_SECRET" in rendered["truealpha/app"]
 
 
 def test_preflight_refuses_when_release_manifest_needs_vault_path_outside_policy(
@@ -707,7 +680,7 @@ def test_unmet_rejects_unmigrated_legacy_primary_names_and_attribute_mismatch() 
 
 def test_render_release_template_renders_canonical_release_field() -> None:
     stack_manifest = EnvironmentManifest(
-        source="infra2/finance_report/app",
+        source="infra2/truealpha/app",
         fields=(
             DATABASE,
             _field(
@@ -730,10 +703,10 @@ def test_render_release_template_renders_canonical_release_field() -> None:
         ),
     )
     post_tpl, _ = app_contract.render_release_template(
-        "finance_report/app",
-        [("fr-post", post_migration)],
+        "truealpha/app",
+        [("ta-post", post_migration)],
         stack_manifest_body=stack_manifest,
-        committed_policy=FR_POLICY,
+        committed_policy=TA_APP_POLICY,
     )
     assert "LLM_API_KEY=" in post_tpl
     assert "AI_API_KEY=" not in post_tpl
@@ -886,7 +859,7 @@ def test_parse_manifest_rejects_retired_mirror_to_1password_and_registry_owns_mi
         )
 
 
-@pytest.mark.usefixtures("finance_report_attached")
+@pytest.mark.usefixtures("second_app")
 def test_app_hook_sdk_requirement_reads_the_lock_of_the_checkout(
     tmp_path: Path,
 ) -> None:
@@ -898,13 +871,10 @@ def test_app_hook_sdk_requirement_reads_the_lock_of_the_checkout(
     (tmp_path / "apps/backend/uv.lock").write_text(lock_text, "utf-8")
     expected = sdk_requirement_from_lock_text(lock_text)
     assert expected.startswith("infra2-sdk @ https://") and "#sha256=" in expected
-    assert (
-        app_contract.app_hook_sdk_requirement("finance_report/app", tmp_path)
-        == expected
-    )
+    assert app_contract.app_hook_sdk_requirement("alpha_lab/app", tmp_path) == expected
     # No App lock for the service, no checkout, or no lock file: the runner Python.
     assert app_contract.app_hook_sdk_requirement("platform/todo", tmp_path) == ""
-    assert app_contract.app_hook_sdk_requirement("finance_report/app", None) == ""
+    assert app_contract.app_hook_sdk_requirement("alpha_lab/app", None) == ""
     assert app_contract.app_hook_sdk_requirement("truealpha/app", tmp_path) == ""
 
 

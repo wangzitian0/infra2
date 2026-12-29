@@ -203,7 +203,7 @@ def test_preview_keeps_the_github_source_and_the_bytes_of_every_plain_slot(
     assert client.github_reads == 1
 
 
-@pytest.mark.parametrize("service", ["finance_report/app", "truealpha/app"])
+@pytest.mark.parametrize("service", ["truealpha/app"])
 def test_app_preview_slots_compile_x_infra2_as_raw(monkeypatch, service: str) -> None:
     from common.deploy.env_config import preview_service_config
 

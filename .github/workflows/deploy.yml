@@ -1,7 +1,7 @@
 name: Deploy (deploy_v2)
 
-# The infra2-owned deploy entrypoint for the finance_report and truealpha apps (Infra-009,
-# finance_report#883: "infra2 owns every deploy"). Wraps `python -m tools.deploy_v2` —
+# The infra2-owned deploy entrypoint for the Apps (Infra-009: "infra2 owns every deploy").
+# Wraps `python -m tools.deploy_v2` —
 # the unified (service, type, version_ref, iac_ref) front door — for staging and
 # preview deploys (direct prod dispatch is retired; prod promotions use
 # reconcile-iac-inputs.yml promote_prod=true).
@@ -19,9 +19,8 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service key. Use bootstrap/iac-runner to run the IaC Runner bootstrap update."
-        required: false
-        default: finance_report/app
+        description: "Service key, e.g. truealpha/app. Use bootstrap/iac-runner to run the IaC Runner bootstrap update."
+        required: true
       type:
         description: "Deploy type (staging | preview)"
         required: false
@@ -153,7 +152,7 @@ jobs:
       - name: Run deploy_v2
         if: ${{ !inputs.check }}
         env:
-          SERVICE_INPUT: ${{ github.event.inputs.service || 'finance_report/app' }}
+          SERVICE_INPUT: ${{ github.event.inputs.service }}
           TYPE_INPUT: ${{ github.event.inputs.type }}
           VERSION_REF_INPUT: ${{ github.event.inputs.version_ref || '' }}
           IAC_REF_INPUT: ${{ github.event.inputs.iac_ref || '' }}

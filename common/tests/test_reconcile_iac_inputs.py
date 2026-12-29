@@ -38,8 +38,8 @@ from common.deploy.reconcile_iac_inputs import (
     run_deploy_commands,
 )
 
-# finance_report is this module's example App (common/tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("finance_report_attached")
+# alpha_lab is the second App of this module (common/tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("second_app")
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "reconcile-iac-inputs.yml"
@@ -55,7 +55,7 @@ CANARY_PINS = {"todo_v4_16/app": "v4.16.10", "todo_v4_17/app": "v4.17.0"}
 AUDIT_CANARY_PINS = {"todo_v4_16/app": "v4.16.8", "todo_v4_17/app": "v4.17.0"}
 #: The business Apps of the scheduled-audit tests: staging URL and release tag.
 AUDIT_APPS = {
-    "finance_report/app": ("https://report-staging.zitian.party", "v0.2.50"),
+    "alpha_lab/app": ("https://alpha-staging.zitian.party", "v0.2.50"),
     "truealpha/app": ("https://truealpha-staging.truealpha.club", "v0.2.83"),
 }
 
@@ -106,7 +106,7 @@ def _newest(lines):
 
 
 #: The copy path that ``_record_manifest_writes`` reports as rewritten.
-_FAKE_COPY = "finance_report/finance_report/10.app/env.manifest.json"
+_FAKE_COPY = "alpha_lab/alpha_lab/10.app/env.manifest.json"
 
 
 def _record_manifest_writes(monkeypatch) -> list[dict[str, object]]:
@@ -215,11 +215,11 @@ def test_plan_selects_alerting_when_baked_tooling_changes() -> None:
 
 def test_plan_ignores_app_fixed_deploy_without_version_ref() -> None:
     plan = build_plan(
-        ["finance_report/finance_report/10.app/compose.yaml"],
+        ["truealpha/truealpha/10.app/compose.yaml"],
         app_release_tags={},
     )
 
-    assert "finance_report/app" in plan.ignored
+    assert "truealpha/app" in plan.ignored
     assert plan.services == []
 
 
@@ -256,7 +256,7 @@ def test_companion_service_promoted_once_after_app_and_excluded_from_platform_ba
             "truealpha/truealpha/30.data_engine/compose.yaml",
         ],
         app_release_tags={
-            "finance_report/app": "v0.2.46",
+            "alpha_lab/app": "v0.2.46",
             "truealpha/app": "v0.2.77",
         },
     )
@@ -313,7 +313,7 @@ def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> N
         {
             "repos": [
                 {
-                    "id": "finance-report",
+                    "id": "alpha-lab",
                     "role": "external-application",
                     "release_tag": "v0.2.46",
                 },
@@ -329,7 +329,7 @@ def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> N
         {
             "repos": [
                 {
-                    "id": "finance-report",
+                    "id": "alpha-lab",
                     "role": "external-application",
                     "release_tag": "v0.2.46",
                 },
@@ -359,33 +359,32 @@ def test_changed_app_services_from_repos_yaml_detects_single_app_tag_bump() -> N
 def test_a_pin_that_differs_from_what_staging_runs_is_selected_for_staging_only() -> (
     None
 ):
-    """v4.10.52: finance_report v0.3.63 equals the pin of the green base and of the tag
+    """v4.10.52: alpha_lab v0.3.63 equals the pin of the green base and of the tag
     before, but Staging runs v0.3.67 (applied by v4.10.50). The App is selected for Staging,
     not for production (production is cumulative from its own marker)."""
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63", "truealpha/app": "v0.3.70"},
+        app_release_tags={"alpha_lab/app": "v0.3.63", "truealpha/app": "v0.3.70"},
         staging_served={
-            "finance_report/app": ("v0.3.67", "applied by tag:v4.10.50"),
+            "alpha_lab/app": ("v0.3.67", "applied by tag:v4.10.50"),
             "truealpha/app": ("v0.3.70", "applied by tag:v4.10.50"),
         },
     )
 
-    assert list(plan.selected) == ["finance_report/app"]
+    assert list(plan.selected) == ["alpha_lab/app"]
     assert (
-        "v0.3.67 -> v0.3.63, applied by tag:v4.10.50"
-        in plan.selected["finance_report/app"]
+        "v0.3.67 -> v0.3.63, applied by tag:v4.10.50" in plan.selected["alpha_lab/app"]
     )
-    assert plan.staging_services == ["finance_report/app"]
+    assert plan.staging_services == ["alpha_lab/app"]
     assert plan.prod_services == []
-    assert plan.app_release_tags["finance_report/app"] == "v0.3.63"
+    assert plan.app_release_tags["alpha_lab/app"] == "v0.3.63"
 
 
 def test_a_pin_equal_to_what_staging_runs_adds_no_selection() -> None:
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
-        staging_served={"finance_report/app": ("v0.3.63", "applied by tag:v4.10.52")},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
+        staging_served={"alpha_lab/app": ("v0.3.63", "applied by tag:v4.10.52")},
     )
 
     assert plan.selected == {}
@@ -395,15 +394,15 @@ def test_a_pin_equal_to_what_staging_runs_adds_no_selection() -> None:
 def test_an_unknown_staging_release_selects_the_app_and_says_why() -> None:
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
-        staging_served={"finance_report/app": ("", "the deploy of x failed in tag:v1")},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
+        staging_served={"alpha_lab/app": ("", "the deploy of x failed in tag:v1")},
     )
 
     assert (
         "Staging's release is unknown: the deploy of x failed"
-        in (plan.selected["finance_report/app"])
+        in (plan.selected["alpha_lab/app"])
     )
-    assert plan.staging_services == ["finance_report/app"]
+    assert plan.staging_services == ["alpha_lab/app"]
     assert plan.prod_services == []
 
 
@@ -415,24 +414,24 @@ def test_the_staging_rule_keeps_the_selection_of_a_pin_that_differs_from_the_bas
         reconcile,
         "changed_app_services_from_repos_yaml",
         lambda *_a, **_kw: {
-            "finance_report/app": "release_tag in harness/repos.yaml (v0.3.63 -> v0.3.67)"
+            "alpha_lab/app": "release_tag in harness/repos.yaml (v0.3.63 -> v0.3.67)"
         },
     )
     plan = build_plan(
         ["harness/repos.yaml"],
-        app_release_tags={"finance_report/app": "v0.3.67"},
-        staging_served={"finance_report/app": ("v0.3.67", "applied by tag:v4.10.50")},
+        app_release_tags={"alpha_lab/app": "v0.3.67"},
+        staging_served={"alpha_lab/app": ("v0.3.67", "applied by tag:v4.10.50")},
     )
 
-    assert plan.selected["finance_report/app"].endswith("(v0.3.63 -> v0.3.67)")
-    assert "finance_report/app" in plan.staging_services
-    assert "finance_report/app" in plan.prod_services
+    assert plan.selected["alpha_lab/app"].endswith("(v0.3.63 -> v0.3.67)")
+    assert "alpha_lab/app" in plan.staging_services
+    assert "alpha_lab/app" in plan.prod_services
 
 
 @pytest.mark.parametrize(
     ("promote_prod", "target_env", "before", "changed_file", "expected"),
     [
-        (False, "staging", "", [], {"finance_report/app": ("v0.3.67", "x")}),
+        (False, "staging", "", [], {"alpha_lab/app": ("v0.3.67", "x")}),
         (True, "staging", "", [], None),
         (False, "prod", "", [], None),
         (False, "staging", "v4.10.45", [], None),
@@ -445,7 +444,7 @@ def test_the_served_release_is_read_for_a_staging_train_with_its_own_base_only(
     monkeypatch.setattr(
         reconcile,
         "staging_served_pins",
-        lambda *_a: {"finance_report/app": ("v0.3.67", "x")},
+        lambda *_a: {"alpha_lab/app": ("v0.3.67", "x")},
     )
     args = argparse.Namespace(
         after="v4.10.51", before=before, changed_file=changed_file
@@ -454,7 +453,7 @@ def test_the_served_release_is_read_for_a_staging_train_with_its_own_base_only(
     served = reconcile._staging_served(
         args,
         ROOT,
-        {"finance_report/app": "v0.3.63"},
+        {"alpha_lab/app": "v0.3.63"},
         promote_prod=promote_prod,
         target_env=target_env,
     )
@@ -465,7 +464,7 @@ def test_the_served_release_is_read_for_a_staging_train_with_its_own_base_only(
 # --- staging_served_pins: what Staging runs, from the operation records (#2520) ---
 
 _PINS = {
-    # tag -> finance_report pin
+    # tag -> alpha_lab pin
     "v4.10.44": "v0.3.63",  # production marker
     "v4.10.45": "v0.3.63",
     "v4.10.49": "v0.3.64",
@@ -506,7 +505,7 @@ def _served_fixture(
     monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
-        lambda _root, *, rev=None, **_kw: {"finance_report/app": pins[rev]},
+        lambda _root, *, rev=None, **_kw: {"alpha_lab/app": pins[rev]},
     )
     reads: list[str] = []
 
@@ -541,22 +540,22 @@ def test_the_release_that_staging_runs_is_the_pin_of_the_newest_tag_that_applied
         monkeypatch,
         {
             "v4.10.51": {"platform/portal": "deployed"},
-            "v4.10.50": {"finance_report/app": "deployed"},
+            "v4.10.50": {"alpha_lab/app": "deployed"},
         },
     )
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served == {"finance_report/app": ("v0.3.67", "applied by tag:v4.10.50")}
+    assert served == {"alpha_lab/app": ("v0.3.67", "applied by tag:v4.10.50")}
     assert reads == ["operation:v4.10.51", "operation:v4.10.50"]
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
         staging_served=served,
     )
-    assert list(plan.selected) == ["finance_report/app"]
+    assert list(plan.selected) == ["alpha_lab/app"]
 
 
 def test_after_the_app_is_applied_again_the_next_train_selects_nothing(
@@ -564,26 +563,26 @@ def test_after_the_app_is_applied_again_the_next_train_selects_nothing(
 ) -> None:
     reads = _served_fixture(
         monkeypatch,
-        {"v4.10.52": {"finance_report/app": "deployed"}},
+        {"v4.10.52": {"alpha_lab/app": "deployed"}},
         tags=["v4.10.52", *_TAGS],
         pins={**_PINS, "v4.10.52": "v0.3.63"},
     )
     served = reconcile.staging_served_pins(
-        "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served == {"finance_report/app": ("v0.3.63", "applied by tag:v4.10.52")}
+    assert served == {"alpha_lab/app": ("v0.3.63", "applied by tag:v4.10.52")}
     assert reads == ["operation:v4.10.52"]
 
 
 def test_a_hash_skipped_deploy_counts_as_applied(monkeypatch) -> None:
-    _served_fixture(monkeypatch, {"v4.10.51": {"finance_report/app": "skipped"}})
+    _served_fixture(monkeypatch, {"v4.10.51": {"alpha_lab/app": "skipped"}})
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served == {"finance_report/app": ("v0.3.63", "applied by tag:v4.10.51")}
+    assert served == {"alpha_lab/app": ("v0.3.63", "applied by tag:v4.10.51")}
 
 
 def test_an_app_that_no_tag_applied_runs_the_pin_of_the_production_marker(
@@ -594,11 +593,11 @@ def test_an_app_that_no_tag_applied_runs_the_pin_of_the_production_marker(
     )
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served["finance_report/app"][0] == "v0.3.63"
-    assert "production tag:v4.10.44" in served["finance_report/app"][1]
+    assert served["alpha_lab/app"][0] == "v0.3.63"
+    assert "production tag:v4.10.44" in served["alpha_lab/app"][1]
 
 
 def test_an_app_with_the_same_pin_in_every_tag_since_the_marker_needs_no_read(
@@ -609,11 +608,11 @@ def test_an_app_with_the_same_pin_in_every_tag_since_the_marker_needs_no_read(
     )
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
     assert served == {
-        "finance_report/app": ("v0.3.63", "unchanged since production tag:v4.10.44")
+        "alpha_lab/app": ("v0.3.63", "unchanged since production tag:v4.10.44")
     }
     assert reads == []
 
@@ -623,10 +622,10 @@ def test_an_app_with_the_same_pin_in_every_tag_since_the_marker_needs_no_read(
     [
         ({"v4.10.51": "unreadable"}, "tok", ("v4.10.44",), "cannot read"),
         (
-            {"v4.10.51": {"finance_report/app": "failed"}},
+            {"v4.10.51": {"alpha_lab/app": "failed"}},
             "tok",
             ("v4.10.44",),
-            "deploy of finance_report/app failed in tag:v4.10.51",
+            "deploy of alpha_lab/app failed in tag:v4.10.51",
         ),
         ({}, "", ("v4.10.44",), "no GitHub token"),
         ({}, "tok", (), "production marker is out of reach"),
@@ -640,32 +639,32 @@ def test_a_release_that_cannot_be_told_is_unknown_never_assumed_equal(
     _served_fixture(monkeypatch, records, token=token, markers=markers, pre=_TAGS)
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    release, how = served["finance_report/app"]
+    release, how = served["alpha_lab/app"]
     assert release == "" and why in how
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
         staging_served=served,
     )
-    assert list(plan.selected) == ["finance_report/app"]
+    assert list(plan.selected) == ["alpha_lab/app"]
 
 
 def test_a_tag_whose_pre_was_refused_deployed_nothing(monkeypatch) -> None:
     """No operation record, but a refused ``pre`` record: the tag is passed over."""
     reads = _served_fixture(
         monkeypatch,
-        {"v4.10.50": {"finance_report/app": "deployed"}},
+        {"v4.10.50": {"alpha_lab/app": "deployed"}},
         pre=("v4.10.51",),
     )
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served == {"finance_report/app": ("v0.3.67", "applied by tag:v4.10.50")}
+    assert served == {"alpha_lab/app": ("v0.3.67", "applied by tag:v4.10.50")}
     assert reads == ["operation:v4.10.51", "pre:v4.10.51", "operation:v4.10.50"]
 
 
@@ -673,24 +672,22 @@ def test_a_tag_with_no_operation_and_no_refused_pre_record_is_unknown(
     monkeypatch,
 ) -> None:
     """A deploy may have run and left no record (a crash, an expired artifact)."""
-    _served_fixture(monkeypatch, {"v4.10.50": {"finance_report/app": "deployed"}})
+    _served_fixture(monkeypatch, {"v4.10.50": {"alpha_lab/app": "deployed"}})
 
     served = reconcile.staging_served_pins(
-        "v4.10.52", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.52", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    release, how = served["finance_report/app"]
+    release, how = served["alpha_lab/app"]
     assert release == "" and "tag:v4.10.51 has no operation record" in how
 
 
 def test_a_dry_run_after_that_is_not_a_release_tag_does_not_crash(monkeypatch) -> None:
     _served_fixture(monkeypatch, {}, token="")
 
-    served = reconcile.staging_served_pins(
-        "HEAD", ROOT, {"finance_report/app": "v0.3.63"}
-    )
+    served = reconcile.staging_served_pins("HEAD", ROOT, {"alpha_lab/app": "v0.3.63"})
 
-    assert served["finance_report/app"][0] == ""
+    assert served["alpha_lab/app"][0] == ""
 
 
 def test_no_earlier_release_tag_gives_no_served_release(monkeypatch) -> None:
@@ -731,7 +728,7 @@ def _production_fixture(monkeypatch, records, *, pre=None, token="tok", pins=Non
     monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
-        lambda _root, *, rev=None, **_kw: {"finance_report/app": pins[rev]},
+        lambda _root, *, rev=None, **_kw: {"alpha_lab/app": pins[rev]},
     )
     reads: list[str] = []
 
@@ -764,27 +761,26 @@ def test_a_production_run_that_deployed_and_left_no_marker_is_what_production_ru
     and no marker was written. v4.10.55 pins the App back to the marker's release, so the
     marker says nothing changed, yet production runs the v4.10.54 release."""
     reads = _production_fixture(
-        monkeypatch, {"v4.10.54": {"finance_report/app": "deployed"}}
+        monkeypatch, {"v4.10.54": {"alpha_lab/app": "deployed"}}
     )
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served == {"finance_report/app": ("v0.3.67", "applied by tag:v4.10.54")}
+    assert served == {"alpha_lab/app": ("v0.3.67", "applied by tag:v4.10.54")}
     assert reads == ["prod.release_integrity:operation:v4.10.54"]
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
         production_served=served,
     )
-    assert list(plan.selected) == ["finance_report/app"]
+    assert list(plan.selected) == ["alpha_lab/app"]
     assert (
-        "v0.3.67 -> v0.3.63, applied by tag:v4.10.54"
-        in plan.selected["finance_report/app"]
+        "v0.3.67 -> v0.3.63, applied by tag:v4.10.54" in plan.selected["alpha_lab/app"]
     )
     # Staging runs this pin already; only production runs another release.
-    assert plan.prod_services == ["finance_report/app"]
+    assert plan.prod_services == ["alpha_lab/app"]
     assert plan.staging_services == []
 
 
@@ -794,14 +790,14 @@ def test_a_tag_that_never_ran_in_production_leaves_the_marker_release(
     _production_fixture(monkeypatch, {})
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served["finance_report/app"][0] == "v0.3.63"
-    assert "production tag:v4.10.53" in served["finance_report/app"][1]
+    assert served["alpha_lab/app"][0] == "v0.3.63"
+    assert "production tag:v4.10.53" in served["alpha_lab/app"][1]
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
         production_served=served,
     )
     assert plan.selected == {}
@@ -811,10 +807,10 @@ def test_a_refused_production_pre_record_deployed_nothing(monkeypatch) -> None:
     _production_fixture(monkeypatch, {}, pre={"v4.10.54": False})
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    assert served["finance_report/app"][0] == "v0.3.63"
+    assert served["alpha_lab/app"][0] == "v0.3.63"
 
 
 @pytest.mark.parametrize(
@@ -822,10 +818,10 @@ def test_a_refused_production_pre_record_deployed_nothing(monkeypatch) -> None:
     [
         ({"v4.10.54": "unreadable"}, None, "tok", "cannot read"),
         (
-            {"v4.10.54": {"finance_report/app": "failed"}},
+            {"v4.10.54": {"alpha_lab/app": "failed"}},
             None,
             "tok",
-            "deploy of finance_report/app failed in tag:v4.10.54",
+            "deploy of alpha_lab/app failed in tag:v4.10.54",
         ),
         # the run began (pre passed) and left no operation record: a deploy may have run
         ({}, {"v4.10.54": True}, "tok", "tag:v4.10.54 has no operation record"),
@@ -838,19 +834,19 @@ def test_a_production_release_that_cannot_be_told_is_unknown_and_selects_the_app
     _production_fixture(monkeypatch, records, pre=pre, token=token)
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
-    release, how = served["finance_report/app"]
+    release, how = served["alpha_lab/app"]
     assert release == "" and why in how
     plan = build_plan(
         ["README.md"],
-        app_release_tags={"finance_report/app": "v0.3.63"},
+        app_release_tags={"alpha_lab/app": "v0.3.63"},
         production_served=served,
     )
-    assert list(plan.selected) == ["finance_report/app"]
-    assert "Production's release is unknown" in plan.selected["finance_report/app"]
-    assert plan.prod_services == ["finance_report/app"]
+    assert list(plan.selected) == ["alpha_lab/app"]
+    assert "Production's release is unknown" in plan.selected["alpha_lab/app"]
+    assert plan.prod_services == ["alpha_lab/app"]
 
 
 def test_an_app_with_one_pin_since_the_production_marker_needs_no_read(
@@ -861,11 +857,11 @@ def test_an_app_with_one_pin_since_the_production_marker_needs_no_read(
     )
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
     assert served == {
-        "finance_report/app": ("v0.3.63", "unchanged since production tag:v4.10.53")
+        "alpha_lab/app": ("v0.3.63", "unchanged since production tag:v4.10.53")
     }
     assert reads == []
 
@@ -896,11 +892,11 @@ def test_the_production_scan_does_not_read_for_an_app_with_no_production_deploym
     monkeypatch.setattr(
         reconcile,
         "_not_yet_in_production",
-        lambda svc: svc == "finance_report/app",
+        lambda svc: svc == "alpha_lab/app",
     )
 
     served = reconcile.production_served_pins(
-        "v4.10.55", "v4.10.53", ROOT, {"finance_report/app": "v0.3.63"}
+        "v4.10.55", "v4.10.53", ROOT, {"alpha_lab/app": "v0.3.63"}
     )
 
     assert served == {}
@@ -941,14 +937,14 @@ def test_the_production_scan_runs_for_a_production_promotion_only(
     monkeypatch.setattr(
         reconcile,
         "production_served_pins",
-        lambda *_a: {"finance_report/app": ("v0.3.67", "x")},
+        lambda *_a: {"alpha_lab/app": ("v0.3.67", "x")},
     )
     args = argparse.Namespace(after="v4.10.55", changed_file=changed_file)
 
     served = reconcile._production_served(
         args,
         ROOT,
-        {"finance_report/app": "v0.3.63"},
+        {"alpha_lab/app": "v0.3.63"},
         before="v4.10.53",
         promote_prod=promote_prod,
     )
@@ -1089,8 +1085,8 @@ def test_manifest_change_reconciles_all_iac_pinned_services() -> None:
     plan = build_plan([MANIFEST_PATH])
 
     assert "platform/alerting" in plan.services
-    assert "finance_report/postgres" in plan.services
-    assert "finance_report/app" not in plan.services
+    assert "truealpha/postgres" in plan.services
+    assert "truealpha/app" not in plan.services
     assert "dependency manifest changed" in plan.selected["platform/alerting"]
 
 
@@ -2531,7 +2527,7 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.47\n"
         "  - id: truealpha\n"
@@ -2565,7 +2561,7 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
         lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
     )
 
-    manifest = _hooks_v3("finance_report/app")
+    manifest = _hooks_v3("alpha_lab/app")
     fetched: list[tuple[str, str]] = []
     executed: list[tuple[str, str, str, str]] = []
 
@@ -2578,7 +2574,7 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
     ):
         executed.append((slot, app_url, environment, version_ref))
         return HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot=slot,
             environment=environment,
             app_url=app_url,
@@ -2607,7 +2603,7 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
     lines = canary_lines(tmp_path)
     assert sorted(set(fetched)) == sorted(
         [
-            ("finance_report/app", SHA),
+            ("alpha_lab/app", SHA),
             ("truealpha/app", SHA),
             *((line.service, SHA) for line in lines),
         ]
@@ -2632,10 +2628,10 @@ def test_post_deploy_app_hooks_execute_smoke_and_record_results(
     ) in canary_hooks
     assert sorted(executed) == sorted(
         [
-            ("smoke", "https://report-staging.zitian.party", "staging", "v0.2.47"),
+            ("smoke", "https://alpha-staging.zitian.party", "staging", "v0.2.47"),
             (
                 "staging_gate",
-                "https://report-staging.zitian.party",
+                "https://alpha-staging.zitian.party",
                 "staging",
                 "v0.2.47",
             ),
@@ -2677,7 +2673,7 @@ def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.47\n",
         encoding="utf-8",
@@ -2716,13 +2712,13 @@ def test_post_deploy_app_hooks_failure_blocks_prod_marker_and_returns_nonzero(
         "resolve_image_ref",
         lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
     )
-    manifest = _hooks_v3("finance_report/app", run="exit 1")
+    manifest = _hooks_v3("alpha_lab/app", run="exit 1")
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", lambda *_a, **_kw: manifest)
     monkeypatch.setattr(
         reconcile,
         "execute_app_hook_slot",
         lambda *_a, **_kw: HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot="smoke",
             environment="production",
             app_url="https://report.zitian.party",
@@ -2927,9 +2923,9 @@ def test_main_does_not_swallow_an_unrelated_error_from_the_marker_call(
 
 
 #: Compact schema-v3 test fixtures modeling the App hook manifest contracts (#1877).
-_REAL_FR_HOOKS_MANIFEST_JSON = r"""{
+_SECOND_APP_HOOKS_MANIFEST_JSON = r"""{
   "schema_version": 3,
-  "service": "finance_report/app",
+  "service": "alpha_lab/app",
   "checks": [
     {
       "id": "smoke",
@@ -3068,10 +3064,6 @@ _REAL_FR_HOOKS_MANIFEST_JSON = r"""{
       "accepts_scale": false,
       "timeout_seconds": 120,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
-      "required_env": [
-        "PROD_SMOKE_EMAIL",
-        "PROD_SMOKE_PASSWORD"
-      ],
       "cells": {
         "remove": {
           "preview.post": {
@@ -3243,24 +3235,24 @@ def _hooks_v3(
 def test_real_app_runtime_hooks_manifests_execute_unmocked_env_and_cwd(
     monkeypatch, tmp_path
 ) -> None:
-    """#1416 (Fix 2): load the real repos/finance_report/runtime-hooks.manifest.json and
-    repos/truealpha/runtime-hooks.manifest.json contracts and execute execute_app_hook_slot
+    """#1416 (Fix 2): load the runtime-hooks.manifest.json contracts of two Apps
+    (truealpha's copy and the second App's) and execute execute_app_hook_slot
     and run_post_deploy_app_hooks without mocking execute_app_hook_slot or build_hook_env."""
     from common.deploy.app_contract import execute_app_hook_slot, load_hooks_manifest
     from common.deploy.git_refs import ResolvedRef
 
-    # Prepare an isolated repo_root in tmp_path with repos/finance_report and repos/truealpha
+    # Prepare an isolated repo_root in tmp_path with repos/alpha_lab and repos/truealpha
     # containing the exact verbatim manifests, and verify against on-disk submodules if checked out.
-    fr_sub = tmp_path / "repos" / "finance_report"
+    second_sub = tmp_path / "repos" / "alpha_lab"
     ta_sub = tmp_path / "repos" / "truealpha"
-    fr_sub.mkdir(parents=True, exist_ok=True)
+    second_sub.mkdir(parents=True, exist_ok=True)
     ta_sub.mkdir(parents=True, exist_ok=True)
-    fr_manifest_path = fr_sub / "runtime-hooks.manifest.json"
+    second_manifest_path = second_sub / "runtime-hooks.manifest.json"
     ta_manifest_path = ta_sub / "runtime-hooks.manifest.json"
-    fr_manifest_path.write_text(_REAL_FR_HOOKS_MANIFEST_JSON, encoding="utf-8")
+    second_manifest_path.write_text(_SECOND_APP_HOOKS_MANIFEST_JSON, encoding="utf-8")
     ta_manifest_path.write_text(_REAL_TA_HOOKS_MANIFEST_JSON, encoding="utf-8")
 
-    fr_manifest = load_hooks_manifest(fr_manifest_path)
+    second_manifest = load_hooks_manifest(second_manifest_path)
     ta_manifest = load_hooks_manifest(ta_manifest_path)
 
     invocations: list[tuple[list[str], Path | None, dict[str, str]]] = []
@@ -3301,25 +3293,25 @@ def test_real_app_runtime_hooks_manifests_execute_unmocked_env_and_cwd(
     _, _, ta_audit_env = invocations[-1]
     assert ta_audit_env["ENVIRONMENT"] == "staging"
 
-    # 3. finance_report smoke (uses APP_URL)
-    res_fr_smoke = execute_app_hook_slot(
-        fr_manifest,
+    # 3. alpha_lab smoke (uses APP_URL)
+    res_second_smoke = execute_app_hook_slot(
+        second_manifest,
         "smoke",
-        app_url="https://report-staging.zitian.party",
+        app_url="https://alpha-staging.zitian.party",
         environment="staging",
         version_ref="v0.2.47",
-        cwd=fr_sub,
+        cwd=second_sub,
         ambient_env={"PATH": "/usr/bin:/bin"},
         runner=_capturing_runner,
     )
-    assert res_fr_smoke.status == "pass"
-    _, fr_cwd, fr_env = invocations[-1]
-    assert fr_cwd == fr_sub
-    assert fr_env["APP_URL"] == "https://report-staging.zitian.party"
-    assert fr_env["ENVIRONMENT"] == "staging"
-    assert "INFRA2_HOOK_APP_URL" not in fr_env
-    assert "BASE_URL" not in fr_env
-    assert "DEPLOY_ENV" not in fr_env
+    assert res_second_smoke.status == "pass"
+    _, second_cwd, second_env = invocations[-1]
+    assert second_cwd == second_sub
+    assert second_env["APP_URL"] == "https://alpha-staging.zitian.party"
+    assert second_env["ENVIRONMENT"] == "staging"
+    assert "INFRA2_HOOK_APP_URL" not in second_env
+    assert "BASE_URL" not in second_env
+    assert "DEPLOY_ENV" not in second_env
 
     # 4. run_post_deploy_app_hooks uses repos/<app> cwd when present, or fetches temp checkout
     (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
@@ -3336,13 +3328,13 @@ def test_real_app_runtime_hooks_manifests_execute_unmocked_env_and_cwd(
         ["harness/repos.yaml"],
         repo_root=tmp_path,
         app_release_tags={
-            "finance_report/app": "v0.2.47",
+            "alpha_lab/app": "v0.2.47",
             "truealpha/app": "v0.2.80",
         },
     )
     applied = [
         reconcile.DeployCommand(
-            service="finance_report/app", deploy_type="staging", argv=["true"]
+            service="alpha_lab/app", deploy_type="staging", argv=["true"]
         ),
         reconcile.DeployCommand(
             service="truealpha/app", deploy_type="staging", argv=["true"]
@@ -3358,19 +3350,19 @@ def test_real_app_runtime_hooks_manifests_execute_unmocked_env_and_cwd(
         after="v3.1.24",
         target_env="staging",
         manifest_fetcher=lambda url: (
-            fr_manifest_path.read_bytes()
-            if "finance_report" in url
+            second_manifest_path.read_bytes()
+            if "alpha_lab" in url
             else ta_manifest_path.read_bytes()
         ),
         runner=_capturing_runner,
     )
     assert [r["status"] for r in hook_results] == ["pass", "pass"]
-    assert hook_results[0]["cwd"] != str(fr_sub)
+    assert hook_results[0]["cwd"] != str(second_sub)
     assert hook_results[1]["cwd"] != str(ta_sub)
 
 
 def test_audit_app_hooks_cli_validates_both_apps(monkeypatch, capsys, tmp_path) -> None:
-    """#1416 (Fix 3): --audit-app-hooks validates both finance_report/app and truealpha/app
+    """#1416 (Fix 3): --audit-app-hooks validates both alpha_lab/app and truealpha/app
     runtime-hooks.manifest.json files (both from local checkouts and via remote fetch when
     submodules are absent in CI) and exits 0."""
     from common.deploy.git_refs import ResolvedRef
@@ -3390,8 +3382,8 @@ def test_audit_app_hooks_cli_validates_both_apps(monkeypatch, capsys, tmp_path) 
         "fetch_hooks_manifest",
         lambda svc, sha, **_kw: reconcile.RuntimeHooksManifest.from_dict(
             json.loads(
-                _REAL_FR_HOOKS_MANIFEST_JSON
-                if svc == "finance_report/app"
+                _SECOND_APP_HOOKS_MANIFEST_JSON
+                if svc == "alpha_lab/app"
                 else _REAL_TA_HOOKS_MANIFEST_JSON
             )
         ),
@@ -3400,7 +3392,7 @@ def test_audit_app_hooks_cli_validates_both_apps(monkeypatch, capsys, tmp_path) 
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is True
-    assert out["services"]["finance_report/app"]["ok"] is True
+    assert out["services"]["alpha_lab/app"]["ok"] is True
     assert out["services"]["truealpha/app"]["ok"] is True
 
 
@@ -3509,7 +3501,7 @@ def test_run_post_deploy_app_hooks_executes_smoke_and_staging_gate_in_order(
         "resolve_image_ref",
         lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
     )
-    manifest = _hooks_v3("finance_report/app")
+    manifest = _hooks_v3("alpha_lab/app")
     executed_slots: list[str] = []
 
     def _fake_exec(
@@ -3517,7 +3509,7 @@ def test_run_post_deploy_app_hooks_executes_smoke_and_staging_gate_in_order(
     ):
         executed_slots.append(slot)
         return HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot=slot,
             environment=environment,
             app_url=app_url,
@@ -3531,12 +3523,12 @@ def test_run_post_deploy_app_hooks_executes_smoke_and_staging_gate_in_order(
     monkeypatch.setenv("GITHUB_TOKEN", "tok-test")
 
     plan = build_plan(
-        ["finance_report/finance_report/10.app/compose.yaml"],
-        app_release_tags={"finance_report/app": "v0.2.50"},
+        ["alpha_lab/alpha_lab/10.app/compose.yaml"],
+        app_release_tags={"alpha_lab/app": "v0.2.50"},
     )
     applied = [
         reconcile.DeployCommand(
-            service="finance_report/app", deploy_type="staging", argv=["true"]
+            service="alpha_lab/app", deploy_type="staging", argv=["true"]
         )
     ]
     results = reconcile.run_post_deploy_app_hooks(
@@ -3567,7 +3559,7 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.50\n"
         "  - id: truealpha\n"
@@ -3584,7 +3576,7 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
         lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
     )
     manifest = _hooks_v3(
-        "finance_report/app", required_env={"scheduled_audit": ["TA_EMAIL"]}
+        "alpha_lab/app", required_env={"scheduled_audit": ["TA_EMAIL"]}
     )
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", lambda *_a, **_kw: manifest)
 
@@ -3604,16 +3596,16 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
             (slot, app_url, version_ref, str((ambient_env or {}).get("TA_EMAIL", "")))
         )
         return HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot=slot,
             environment=environment,
             app_url=app_url,
             version_ref=version_ref,
-            status="fail" if "report-staging" in app_url else "pass",
-            exit_code=1 if "report-staging" in app_url else 0,
+            status="fail" if app_url.startswith("https://alpha-staging.") else "pass",
+            exit_code=1 if app_url.startswith("https://alpha-staging.") else 0,
             duration_seconds=0.25,
             summary="U7/U13 core journey failed"
-            if "report-staging" in app_url
+            if app_url.startswith("https://alpha-staging.")
             else "ok",
         )
 
@@ -3626,14 +3618,14 @@ def test_run_scheduled_app_audits_executes_scheduled_audit(
     out = json.loads(capsys.readouterr().out)
     results = out["scheduled_audit_results"]
     # One audit of each App of the App table, in the order of the service keys. Only
-    # the audit of finance_report/app fails.
+    # the audit of alpha_lab/app fails.
     apps = _audit_apps()
     assert apps["todo_v4_16/app"] == (
         "https://todo-v4-16-staging.zitian.party",
         "v4.16.8",
     )
     assert [(r["service"], r["ok"]) for r in results] == [
-        (service, service != "finance_report/app") for service in apps
+        (service, service != "alpha_lab/app") for service in apps
     ]
     assert {type(r["ok"]) for r in results} == {bool}
     assert seen_calls == [
@@ -3683,8 +3675,8 @@ def test_every_declared_hook_slot_is_wired_into_workflows() -> None:
         "unwired_slot"
     ]
 
-    # Also verify each realApp runtime-hooks.manifest.json slot is covered by HOOK_SLOTS and workflows.
-    for raw_manifest in (_REAL_FR_HOOKS_MANIFEST_JSON, _REAL_TA_HOOKS_MANIFEST_JSON):
+    # Also verify each App runtime-hooks.manifest.json slot is covered by HOOK_SLOTS and workflows.
+    for raw_manifest in (_SECOND_APP_HOOKS_MANIFEST_JSON, _REAL_TA_HOOKS_MANIFEST_JSON):
         manifest = reconcile.RuntimeHooksManifest.from_dict(json.loads(raw_manifest))
         for slot in HOOK_SLOTS:
             assert app_contract.schema3_empty_cells(manifest, slot) == (), slot
@@ -3704,7 +3696,7 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.46\n"
         "  - id: truealpha\n"
@@ -3714,7 +3706,7 @@ def test_reconcile_rejects_off_main_app_release_tag_in_sync_and_deploy(
     )
 
     def _fake_remote(repo_url: str, **_kw):
-        if "finance_report" in repo_url:
+        if "alpha_lab" in repo_url:
             return (SHA, {"v0.2.46": "1" * 40, "v0.2.47": "bad" + "0" * 37})
         return ("2" * 40, {"v0.2.80": "2" * 40})
 
@@ -4193,42 +4185,22 @@ def _load_workflows() -> dict[str, dict]:
 
 
 def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> None:
-    """#1529 / #2474: gated `operation` gets every HOOK_RUNNER_SECRET_NAMES secret, while
-    ungated `post` and `scheduled-app-audit` never read a PROD_ONLY_HOOK_SECRET_NAMES secret.
-    A Staging run gets the PROD_SMOKE_* env names from the STAGING_SMOKE_* secrets."""
+    """#1529: each job that runs a hook slot gets every HOOK_RUNNER_SECRET_NAMES secret."""
     from common.deploy import app_contract
 
-    staging = {
-        name: name.replace("PROD_", "STAGING_")
-        for name in app_contract.PROD_ONLY_HOOK_SECRET_NAMES
-    }
-    all_table = {name: name for name in app_contract.HOOK_RUNNER_SECRET_NAMES}
-    all_table |= {name: f"{name}|{other}" for name, other in staging.items()}
-    ungated_table = {name: name for name in app_contract.PREVIEW_WALK_SECRET_NAMES}
+    table = {name: name for name in app_contract.HOOK_RUNNER_SECRET_NAMES}
     table_by_runner = {
-        ("reconcile-iac-inputs.yml", "operation"): all_table,
-        ("reconcile-iac-inputs.yml", "post"): ungated_table | staging,
-        ("ops-checks.yml", "scheduled-app-audit"): ungated_table,
+        ("reconcile-iac-inputs.yml", "operation"): table,
+        ("reconcile-iac-inputs.yml", "post"): table,
+        ("ops-checks.yml", "scheduled-app-audit"): table,
     }
     workflows = _load_workflows()
 
     # The scan must find all known runners. An empty scan would pass without checking.
     runners = {(file_name, job) for file_name, job, _, _ in _hook_slot_steps(workflows)}
     assert set(table_by_runner) <= runners
-    assert all_table and ungated_table
+    assert table
     assert _unsupplied_runner_env(workflows, table_by_runner) == []
-
-    # Ungated hook runners must never receive prod-only smoke secrets.
-    for file_name, job_id, step_name, env in _hook_slot_steps(workflows):
-        if (file_name, job_id) != ("reconcile-iac-inputs.yml", "operation"):
-            for name in app_contract.PROD_ONLY_HOOK_SECRET_NAMES:
-                for value in env.values():
-                    assert f"secrets.{name}" not in str(value), (
-                        file_name,
-                        job_id,
-                        step_name,
-                        name,
-                    )
 
     # Mutation proof 1: a job env without the name fails, in each train job that runs hooks.
     for job in ("operation", "post"):
@@ -4239,11 +4211,11 @@ def test_workflow_steps_that_run_hook_slots_supply_every_runner_secret_env() -> 
         assert f"reconcile-iac-inputs.yml job {job!r}" in problems[0]
         assert "TA_EMAIL must be ${{ secrets.TA_EMAIL }}" in problems[0]
 
-    # Mutation proof 2: the name from another secret fails (including PROD_SMOKE_EMAIL on operation).
+    # Mutation proof 2: the name from another secret fails.
     mutated = yaml.safe_load(yaml.safe_dump(workflows))
-    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"][
-        "PROD_SMOKE_EMAIL"
-    ] = "${{ secrets.OTHER_API_KEY }}"
+    mutated["reconcile-iac-inputs.yml"]["jobs"]["operation"]["env"]["TA_PASSWORD"] = (
+        "${{ secrets.OTHER_API_KEY }}"
+    )
     assert len(_unsupplied_runner_env(mutated, table_by_runner)) == 1
 
 
@@ -4252,7 +4224,7 @@ def _manifest_required_names() -> set[str]:
     from common.deploy import app_contract
 
     names: set[str] = set()
-    for raw in (_REAL_FR_HOOKS_MANIFEST_JSON, _REAL_TA_HOOKS_MANIFEST_JSON):
+    for raw in (_SECOND_APP_HOOKS_MANIFEST_JSON, _REAL_TA_HOOKS_MANIFEST_JSON):
         manifest = reconcile.RuntimeHooksManifest.from_dict(json.loads(raw))
         for slot in HOOK_SLOTS:
             names.update(app_contract.schema3_required_env(manifest, slot))
@@ -4638,7 +4610,7 @@ def test_hook_slot_steps_install_the_bun_that_manifest_commands_call() -> None:
     Each step that can run a slot calling bun or bunx needs an earlier step of the same job
     that installs bun at an exact version. The job env holds secrets, so the setup action
     is pinned to a 40-hex commit SHA, not to a movable tag."""
-    raw_manifests = (_REAL_TA_HOOKS_MANIFEST_JSON, _REAL_FR_HOOKS_MANIFEST_JSON)
+    raw_manifests = (_REAL_TA_HOOKS_MANIFEST_JSON, _SECOND_APP_HOOKS_MANIFEST_JSON)
     workflows = _load_workflows()
 
     # The scan must find the known bun slots. An empty scan would pass without checking.
@@ -4730,7 +4702,7 @@ def test_hook_slot_steps_install_the_bun_that_manifest_commands_call() -> None:
     assert _hook_steps_without_bun(mutated, raw_manifests) == []
 
     # Mutation proof 6: the word match finds bun and bunx, and no other word.
-    word_manifest = json.loads(_REAL_FR_HOOKS_MANIFEST_JSON)
+    word_manifest = json.loads(_SECOND_APP_HOOKS_MANIFEST_JSON)
     (word_check,) = [c for c in word_manifest["checks"] if c["id"] == "smoke"]
     for check in word_manifest["checks"]:
         check["bootstrap"] = ""
@@ -4769,7 +4741,7 @@ def _required_env_without_source(raw_manifest: dict) -> dict[str, tuple[str, ...
 @pytest.mark.parametrize(
     "raw_manifest",
     [
-        pytest.param(_REAL_FR_HOOKS_MANIFEST_JSON, id="finance_report"),
+        pytest.param(_SECOND_APP_HOOKS_MANIFEST_JSON, id="alpha_lab"),
         pytest.param(_REAL_TA_HOOKS_MANIFEST_JSON, id="truealpha"),
     ],
 )
@@ -4780,7 +4752,7 @@ def test_app_hook_manifest_required_env_has_an_infra2_source(raw_manifest: str) 
 
 def test_required_env_check_names_an_unknown_required_env() -> None:
     """#1529: the check returns the slot and name of a ``required_env`` entry without source."""
-    manifest = json.loads(_REAL_FR_HOOKS_MANIFEST_JSON)
+    manifest = json.loads(_SECOND_APP_HOOKS_MANIFEST_JSON)
     (check,) = [c for c in manifest["checks"] if c["id"] == "staging_core_e2e"]
     check.setdefault("required_env", []).append("NEW_REQUIRED_NAME")
     assert _required_env_without_source(manifest) == {
@@ -4810,7 +4782,7 @@ def test_hook_runner_context_env_names_reach_a_slot_without_ambient_values(
     from common.deploy import app_contract
 
     def _manifest(required: list[str]) -> reconcile.RuntimeHooksManifest:
-        return _hooks_v3("finance_report/app", manifest_required_env=required)
+        return _hooks_v3("alpha_lab/app", manifest_required_env=required)
 
     seen: list[dict[str, str]] = []
 
@@ -4995,15 +4967,15 @@ def test_audit_app_hooks_fails_closed_on_unsupplied_required_env(
     bad_ta = json.loads(_REAL_TA_HOOKS_MANIFEST_JSON)
     (ta_walk,) = [c for c in bad_ta["checks"] if c["id"] == "walk_tree"]
     ta_walk["required_env"].append("UNSUPPLIED_TA_SECRET")
-    bad_fr = json.loads(_REAL_FR_HOOKS_MANIFEST_JSON)
-    (fr_smoke,) = [c for c in bad_fr["checks"] if c["id"] == "smoke"]
-    fr_smoke["required_env"] = ["UNSUPPLIED_SMOKE_SECRET"]
+    bad_second = json.loads(_SECOND_APP_HOOKS_MANIFEST_JSON)
+    (second_smoke,) = [c for c in bad_second["checks"] if c["id"] == "smoke"]
+    second_smoke["required_env"] = ["UNSUPPLIED_SMOKE_SECRET"]
 
     monkeypatch.setattr(
         reconcile,
         "fetch_hooks_manifest",
         lambda svc, _sha, **_kw: reconcile.RuntimeHooksManifest.from_dict(
-            bad_fr if svc == "finance_report/app" else bad_ta
+            bad_second if svc == "alpha_lab/app" else bad_ta
         ),
     )
 
@@ -5015,7 +4987,7 @@ def test_audit_app_hooks_fails_closed_on_unsupplied_required_env(
         "truealpha/app: unsupplied required_env 'UNSUPPLIED_TA_SECRET'" in out["errors"]
     )
     assert (
-        "finance_report/app: unsupplied required_env 'UNSUPPLIED_SMOKE_SECRET'"
+        "alpha_lab/app: unsupplied required_env 'UNSUPPLIED_SMOKE_SECRET'"
         in out["errors"]
     )
 
@@ -5087,7 +5059,7 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
         results=deploy_ok,
         hook_results=[
             {
-                "service": "finance_report/app",
+                "service": "alpha_lab/app",
                 "slot": "smoke",
                 "version_ref": "",
                 "status": "fail",
@@ -5100,7 +5072,7 @@ def test_failure_alert_text_classifies_deploy_failure_hook_failure_and_success()
     )
     assert state2_prod == (
         "⚠️ Post-deploy hook FAILED for v3.1.46 (PRODUCTION promotion; container deploys succeeded).\n"
-        "- finance_report/app [smoke @ v3.1.46]: hook failed\n"
+        "- alpha_lab/app [smoke @ v3.1.46]: hook failed\n"
         "Run: https://x/runs/3"
     )
 
@@ -5136,7 +5108,7 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
         "Timeout 30000ms exceeded while waiting for event " + '"response"' * 8
     )
     failed_tasks = {
-        "service": "finance_report/app",
+        "service": "alpha_lab/app",
         "slot": "staging_gate",
         "version_ref": "v0.3.17",
         "status": "fail",
@@ -5165,7 +5137,7 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
     }
     text = reconcile.failure_alert_text(
         after="v3.2.84",
-        results=[{"service": "finance_report/app", "type": "staging", "returncode": 0}],
+        results=[{"service": "alpha_lab/app", "type": "staging", "returncode": 0}],
         hook_results=[failed_tasks, failed_bootstrap],
         run_url="https://x/runs/5",
         promote_prod=False,
@@ -5176,7 +5148,7 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
     assert (
         lines[1]
         == (
-            "- finance_report/app [staging_gate @ v0.3.17]: "
+            "- alpha_lab/app [staging_gate @ v0.3.17]: "
             "failed=[staging_core_e2e, staging_ai_ocr]; " + e2e_error
         )[:200]
     )
@@ -5188,7 +5160,7 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
     assert all(len(line) <= 200 for line in lines[1:3])
 
     rows = {c.name: c for c in reconcile.post_checks([failed_tasks])}
-    row = rows["finance_report/app:staging_gate"]
+    row = rows["alpha_lab/app:staging_gate"]
     assert not row.ok
     assert row.detail.startswith(
         "[v0.3.17] failed=[staging_core_e2e, staging_ai_ocr]; E   playwright"
@@ -5213,7 +5185,7 @@ def test_failed_hook_alert_names_each_failed_task_and_one_error_line() -> None:
         promote_prod=False,
     ).splitlines()[1]
     assert many_line == (
-        "- finance_report/app [staging_gate @ v0.3.17]: failed=[task_00_with_a_long_name, "
+        "- alpha_lab/app [staging_gate @ v0.3.17]: failed=[task_00_with_a_long_name, "
         "task_01_with_a_long_name, task_02_with_a_long_name, +4 more]; E   x"
     )
 
@@ -5550,7 +5522,7 @@ def _record_hook_checkouts(monkeypatch, tmp_path) -> list[tuple[str, str]]:
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.50\n"
         "  - id: truealpha\n"
@@ -5566,13 +5538,13 @@ def _record_hook_checkouts(monkeypatch, tmp_path) -> list[tuple[str, str]]:
         "resolve_image_ref",
         lambda ref, **_kw: ResolvedRef(sha=SHA, image_ref=ref, form="tag"),
     )
-    manifest = _hooks_v3("finance_report/app", lineage=("scheduled_audit",))
+    manifest = _hooks_v3("alpha_lab/app", lineage=("scheduled_audit",))
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", lambda *_a, **_kw: manifest)
     monkeypatch.setattr(
         reconcile,
         "execute_app_hook_slot",
         lambda _m, slot, *, app_url, environment, version_ref, **_kw: HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot=slot,
             environment=environment,
             app_url=app_url,
@@ -5610,12 +5582,12 @@ def test_post_deploy_smoke_asks_for_no_release_tag(monkeypatch, tmp_path) -> Non
     """A production smoke run must not gain a fetch, whereas a lineage slot in post-deploy does."""
     seen = _record_hook_checkouts(monkeypatch, tmp_path)
     plan = build_plan(
-        ["finance_report/finance_report/10.app/compose.yaml"],
-        app_release_tags={"finance_report/app": "v0.2.50"},
+        ["alpha_lab/alpha_lab/10.app/compose.yaml"],
+        app_release_tags={"alpha_lab/app": "v0.2.50"},
     )
     applied = [
         reconcile.DeployCommand(
-            service="finance_report/app", deploy_type="prod", argv=["true"]
+            service="alpha_lab/app", deploy_type="prod", argv=["true"]
         )
     ]
     reconcile.run_post_deploy_app_hooks(
@@ -5626,7 +5598,7 @@ def test_post_deploy_smoke_asks_for_no_release_tag(monkeypatch, tmp_path) -> Non
         target_env="production",
         slot="smoke",
     )
-    assert seen == [("finance_report/app", "")]
+    assert seen == [("alpha_lab/app", "")]
 
     seen.clear()
     reconcile.run_post_deploy_app_hooks(
@@ -5637,7 +5609,7 @@ def test_post_deploy_smoke_asks_for_no_release_tag(monkeypatch, tmp_path) -> Non
         target_env="staging",
         slot="smoke,scheduled_audit",
     )
-    assert seen == [("finance_report/app", "v0.2.50")]
+    assert seen == [("alpha_lab/app", "v0.2.50")]
 
 
 @pytest.mark.parametrize(
@@ -5656,12 +5628,12 @@ def test_post_deploy_asks_for_the_release_tag_whichever_slot_reads_the_lineage(
     wherever it stands in the list (a "last slot only" or "first slot only" rule fails)."""
     seen = _record_hook_checkouts(monkeypatch, tmp_path)
     plan = build_plan(
-        ["finance_report/finance_report/10.app/compose.yaml"],
-        app_release_tags={"finance_report/app": "v0.2.50"},
+        ["alpha_lab/alpha_lab/10.app/compose.yaml"],
+        app_release_tags={"alpha_lab/app": "v0.2.50"},
     )
     applied = [
         reconcile.DeployCommand(
-            service="finance_report/app", deploy_type="staging", argv=["true"]
+            service="alpha_lab/app", deploy_type="staging", argv=["true"]
         )
     ]
     reconcile.run_post_deploy_app_hooks(
@@ -5672,7 +5644,7 @@ def test_post_deploy_asks_for_the_release_tag_whichever_slot_reads_the_lineage(
         target_env="staging",
         slot=slot,
     )
-    assert seen == [("finance_report/app", expected)]
+    assert seen == [("alpha_lab/app", expected)]
 
 
 @pytest.mark.parametrize("with_source_sha", [True, False])
@@ -5691,7 +5663,7 @@ def test_run_hook_slot_passes_the_release_tag_only_for_the_audit_slot(
         "--run-hook-slot",
         slot,
         "--hook-service",
-        "finance_report/app",
+        "alpha_lab/app",
         "--version-ref",
         "v0.2.50",
         "--target-url",
@@ -5701,7 +5673,7 @@ def test_run_hook_slot_passes_the_release_tag_only_for_the_audit_slot(
         argv += ["--hook-source-sha", SHA]
     rc = main(argv)
     assert rc == 0
-    assert seen == [("finance_report/app", expected)]
+    assert seen == [("alpha_lab/app", expected)]
 
 
 @pytest.mark.parametrize("with_source_sha", [True, False])
@@ -5759,7 +5731,7 @@ def test_pre_apply_guard_runs_train_version_match_before_any_unit_deploys(
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.61\n"
         "  - id: truealpha\n"
@@ -5825,7 +5797,7 @@ def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_cha
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.61\n"
         "  - id: truealpha\n"
@@ -5864,7 +5836,7 @@ def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_cha
         _time.sleep(0.05)
         with lock:
             running[0] -= 1
-        failed = manifest.service == "finance_report/app" and slot == "smoke"
+        failed = manifest.service == "alpha_lab/app" and slot == "smoke"
         return HookRunResult(
             service=manifest.service,
             slot=slot,
@@ -5886,14 +5858,14 @@ def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_cha
         ["todo_v4_16/todo_v4_16/10.app/compose.yaml", "harness/repos.yaml"],
         repo_root=tmp_path,
         app_release_tags={
-            "finance_report/app": "v0.2.61",
+            "alpha_lab/app": "v0.2.61",
             "truealpha/app": "v0.2.89",
             **canaries,
         },
     )
     applied = [
         *(reconcile.DeployCommand(svc, "staging", ["true"]) for svc in canaries),
-        reconcile.DeployCommand("finance_report/app", "staging", ["true"]),
+        reconcile.DeployCommand("alpha_lab/app", "staging", ["true"]),
         reconcile.DeployCommand("truealpha/app", "staging", ["true"]),
     ]
     results = reconcile.run_post_deploy_app_hooks(
@@ -5908,15 +5880,15 @@ def test_run_post_deploy_app_hooks_runs_services_concurrently_and_stops_slot_cha
     assert most_running[0] >= 2
     result_services = [str(r["service"]) for r in results]
     assert result_services == sorted(result_services)
-    assert slots_by_service["finance_report/app"] == ["smoke"]
-    # finance_report/app stopped after its failed smoke; Canaries and truealpha/app
+    assert slots_by_service["alpha_lab/app"] == ["smoke"]
+    # alpha_lab/app stopped after its failed smoke; Canaries and truealpha/app
     # ran smoke and staging_gate and reported each verdict.
     by_svc_slot = {(r["service"], r["slot"]): r["ok"] for r in results}
     # Each Canary runs smoke and staging_gate once for its SDK line (#2239).
     todo_lines = [r["line"] for r in results if r["service"] in canaries]
     assert len(todo_lines) == 2 * len(canary_lines(tmp_path))
     assert by_svc_slot == {
-        ("finance_report/app", "smoke"): False,
+        ("alpha_lab/app", "smoke"): False,
         **{
             (service, slot): True
             for service in canaries
@@ -5978,10 +5950,10 @@ def test_run_post_deploy_app_hooks_serial_max_workers_one_and_staging_post_wirin
     plan = build_plan(
         ["harness/repos.yaml"],
         repo_root=tmp_path,
-        app_release_tags={"finance_report/app": "v0.2.61", "truealpha/app": "v0.2.89"},
+        app_release_tags={"alpha_lab/app": "v0.2.61", "truealpha/app": "v0.2.89"},
     )
     applied = [
-        reconcile.DeployCommand("finance_report/app", "staging", ["true"]),
+        reconcile.DeployCommand("alpha_lab/app", "staging", ["true"]),
         reconcile.DeployCommand("truealpha/app", "staging", ["true"]),
     ]
     results = reconcile.run_post_deploy_app_hooks(
@@ -5994,7 +5966,7 @@ def test_run_post_deploy_app_hooks_serial_max_workers_one_and_staging_post_wirin
         max_workers=1,
     )
     assert most_running[0] == 1
-    assert [r["service"] for r in results] == ["finance_report/app", "truealpha/app"]
+    assert [r["service"] for r in results] == ["alpha_lab/app", "truealpha/app"]
 
     seen_max_workers: list[object] = []
 
@@ -6009,7 +5981,7 @@ def test_run_post_deploy_app_hooks_serial_max_workers_one_and_staging_post_wirin
         env="staging.release_validation",
         subject="tag:v3.1.50",
         dry_run=False,
-        units=["infra:finance_report/app"],
+        units=["infra:alpha_lab/app"],
     )
     train = reconcile.TrainPlan(
         plan=plan,
@@ -6033,7 +6005,7 @@ def test_run_post_deploy_app_hooks_serial_max_workers_one_and_staging_post_wirin
         train,
         [applied[0]],
         skipped_services=set(),
-        active_services={"finance_report/app"},
+        active_services={"alpha_lab/app"},
         force_explicit_services=False,
         repo_root=ROOT,
         after="v3.1.50",
@@ -6064,7 +6036,7 @@ def test_required_staging_gates_name_every_app_release_since_the_marker(
     (repo / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.60\n"
         "  - id: truealpha\n"
@@ -6076,11 +6048,11 @@ def test_required_staging_gates_name_every_app_release_since_the_marker(
     _git(repo, "commit", "-q", "-m", "v3.1.48")
     _git(repo, "tag", "v3.1.48")
 
-    # v3.1.49 bumps finance-report
+    # v3.1.49 bumps alpha-lab
     (repo / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.61\n"
         "  - id: truealpha\n"
@@ -6095,7 +6067,7 @@ def test_required_staging_gates_name_every_app_release_since_the_marker(
     (repo / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.61\n"
         "  - id: truealpha\n"
@@ -6113,7 +6085,7 @@ def test_required_staging_gates_name_every_app_release_since_the_marker(
         after="v3.1.50",
     )
     assert guard.required_staging_gates(plan, repo) == {
-        "finance_report/app": "v0.2.61",
+        "alpha_lab/app": "v0.2.61",
         "truealpha/app": "v0.2.89",
     }
 
@@ -6349,10 +6321,10 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: truealpha\n"
         "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    path: repos/truealpha\n"
+        "    source: https://github.com/wangzitian0/truealpha\n"
         "    release_tag: v0.2.69\n"
         "    sdk_lock: apps/backend/" + lock_rel + "\n",
         encoding="utf-8",
@@ -6367,7 +6339,7 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
     monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
-        lambda *_a, **_kw: {"finance_report/app": "v0.2.69"},
+        lambda *_a, **_kw: {"truealpha/app": "v0.2.69"},
     )
     monkeypatch.setattr(
         reconcile, "audit_app_hooks", lambda *_a, **_kw: {"ok": True, "errors": []}
@@ -6376,7 +6348,7 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
         reconcile,
         "run_post_deploy_app_hooks",
         lambda *_a, slot, **_kw: [
-            {"service": "finance_report/app", "slot": slot, "status": "pass"}
+            {"service": "truealpha/app", "slot": slot, "status": "pass"}
         ],
     )
     deploy_calls: list[list[object]] = []
@@ -6415,9 +6387,9 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
                 "--after",
                 "v3.1.74",
                 "--changed-file",
-                "finance_report/finance_report/10.app/compose.yaml",
+                "truealpha/truealpha/10.app/compose.yaml",
                 "--app-release-tag",
-                "finance_report/app=v0.2.70",
+                "truealpha/app=v0.2.70",
             ]
         )
     assert deploy_calls == []
@@ -6435,9 +6407,9 @@ def test_staging_deploy_rejects_app_tag_with_unverified_sdk_version(
             "--after",
             "v3.1.74",
             "--changed-file",
-            "finance_report/finance_report/10.app/compose.yaml",
+            "truealpha/truealpha/10.app/compose.yaml",
             "--app-release-tag",
-            "finance_report/app=v0.2.70",
+            "truealpha/app=v0.2.70",
         ]
     )
     assert rc == 0
@@ -6637,7 +6609,7 @@ def test_preview_gate_touched_files_survives_build_hook_env(tmp_path) -> None:
     """Real execute_app_hook_slot passes INFRA2_TOUCHED_FILES to the subprocess even if manifest omits it."""
     from common.deploy import app_contract
 
-    manifest = _hooks_v3("finance_report/app")
+    manifest = _hooks_v3("alpha_lab/app")
     seen_envs: list[dict[str, str]] = []
 
     def _capture_runner(argv, **kwargs):
@@ -6863,7 +6835,7 @@ def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
     outcome, record = _run_post(
         monkeypatch,
         tmp_path,
-        "platform/redis, platform/postgres,finance_report/postgres,"
+        "platform/redis, platform/postgres,alpha_lab/postgres,"
         "truealpha/data_engine,truealpha/app",
         hooks,
     )
@@ -6872,13 +6844,13 @@ def test_post_phase_runs_the_prover_of_a_service_with_no_hooks(
     prover, canaries = _canary_prover(), _canary_services()
     assert calls == [
         ("staging_gate", None),
-        ("smoke", sorted(["finance_report/app", prover])),
+        ("smoke", sorted(["alpha_lab/app", prover])),
         ("staging_gate", canaries),
     ]
     assert outcome.ok is True
     assert [(check["name"], check["ok"]) for check in record["checks"]] == [
         ("truealpha/app:staging_gate", True),
-        ("finance_report/app:smoke", True),
+        ("alpha_lab/app:smoke", True),
         (f"{prover}:smoke", True),
         *((f"{canary}:staging_gate", True) for canary in canaries),
     ]
@@ -7176,7 +7148,7 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
     (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\nrepositories:\n"
-        "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.47\n"
+        "  - id: alpha-lab\n    role: external-application\n    release_tag: v0.2.47\n"
         "  - id: truealpha\n    role: external-application\n    release_tag: v0.2.89\n",
         encoding="utf-8",
     )
@@ -7198,7 +7170,7 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
         "fetch_hooks_manifest",
         lambda service, *_a, **_kw: _hooks_v3(service),
     )
-    locked = {"finance_report/app": "4.11.0", "truealpha/app": "4.10.0"}
+    locked = {"alpha_lab/app": "4.11.0", "truealpha/app": "4.10.0"}
     monkeypatch.setattr(
         reconcile,
         "locked_sdk_version_for_app_ref",
@@ -7244,7 +7216,7 @@ def test_app_pins_scan_the_sdk_stage_records_once_for_all_apps(
     assert isinstance(raised.value, _StopAfterPre), raised.value
     assert scans == [{"4.11.0", "4.10.0"}]
     # The two business Apps and each Canary App are checked against that one result.
-    apps = sorted(["finance_report/app", "truealpha/app", *_canary_services()])
+    apps = sorted(["alpha_lab/app", "truealpha/app", *_canary_services()])
     assert "todo_v4_16/app" in apps
     assert sorted(checked) == [(app, frozenset({"4.11.0", "4.10.0"})) for app in apps]
 
@@ -7253,7 +7225,7 @@ def test_app_sdk_pins_reject_an_unverified_locked_version_after_one_scan(
     monkeypatch,
 ) -> None:
     """One App pin with an unverified SDK fails closed. The scan ran one time for both pins."""
-    locked = {"finance_report/app": "4.11.0", "truealpha/app": "4.12.0"}
+    locked = {"alpha_lab/app": "4.11.0", "truealpha/app": "4.12.0"}
     monkeypatch.setattr(
         reconcile,
         "locked_sdk_version_for_app_ref",
@@ -7272,9 +7244,9 @@ def test_app_sdk_pins_reject_an_unverified_locked_version_after_one_scan(
     with pytest.raises(reconcile.UnverifiedSdkError, match="truealpha/app@v2 pins"):
         reconcile.assert_app_sdk_versions_verified(
             [
-                ("finance_report/app", "v1"),
+                ("alpha_lab/app", "v1"),
                 ("truealpha/app", "v2"),
-                ("finance_report/app", "v1"),
+                ("alpha_lab/app", "v1"),
             ]
         )
     assert scans == [{"4.11.0", "4.12.0"}]
@@ -7294,7 +7266,7 @@ def test_run_scheduled_app_audits_isolates_setup_failure_and_persists_hook_artif
     repos_yaml.write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
         "    release_tag: v0.2.99\n"
         "  - id: truealpha\n"
@@ -7304,7 +7276,7 @@ def test_run_scheduled_app_audits_isolates_setup_failure_and_persists_hook_artif
     )
 
     def _resolve_coords(service: str, **_kw):
-        if service == "finance_report/app":
+        if service == "alpha_lab/app":
             raise RuntimeError("transient git fetch failure")
         return (
             "v0.2.144",
@@ -7363,16 +7335,16 @@ def test_run_scheduled_app_audits_isolates_setup_failure_and_persists_hook_artif
 
     results = reconcile.run_scheduled_app_audits(
         tmp_path,
-        services=["finance_report/app", "truealpha/app"],
+        services=["alpha_lab/app", "truealpha/app"],
         artifacts_dir=artifacts_out,
         force_replay=True,
         runner=subprocess.run,
     )
     by_svc = {r["service"]: r for r in results}
-    assert by_svc["finance_report/app"]["status"] == "fail"
-    assert by_svc["finance_report/app"]["ok"] is False
+    assert by_svc["alpha_lab/app"]["status"] == "fail"
+    assert by_svc["alpha_lab/app"]["ok"] is False
     assert "transient git fetch failure" in str(
-        by_svc["finance_report/app"]["error_message"]
+        by_svc["alpha_lab/app"]["error_message"]
     )
     assert by_svc["truealpha/app"]["status"] == "pass"
     assert by_svc["truealpha/app"]["oracle_summaries"] == {
@@ -7395,11 +7367,11 @@ def test_main_run_scheduled_audit_persists_result_json_on_pass_and_partial_fail(
     """main(--run-scheduled-audit --artifacts-dir) writes scheduled-audit-result.json on both pass and fail."""
     outcomes = [
         [
-            {"service": "finance_report/app", "status": "pass", "ok": True},
+            {"service": "alpha_lab/app", "status": "pass", "ok": True},
             {"service": "truealpha/app", "status": "pass", "ok": True},
         ],
         [
-            {"service": "finance_report/app", "status": "fail", "ok": False},
+            {"service": "alpha_lab/app", "status": "fail", "ok": False},
             {"service": "truealpha/app", "status": "pass", "ok": True},
         ],
     ]
@@ -8259,7 +8231,7 @@ def test_run_deploy_commands_runs_independent_apps_in_parallel() -> None:
 
     commands = [
         DeployCommand(
-            service="finance_report/app",
+            service="alpha_lab/app",
             deploy_type="staging",
             argv=("deploy", "fr"),
         ),
@@ -8276,7 +8248,7 @@ def test_run_deploy_commands_runs_independent_apps_in_parallel() -> None:
         return subprocess.CompletedProcess(argv, 0, '{"ok": true}', "")
 
     results = run_deploy_commands(commands, runner=parallel_runner)
-    assert [r["service"] for r in results] == ["finance_report/app", "truealpha/app"]
+    assert [r["service"] for r in results] == ["alpha_lab/app", "truealpha/app"]
     assert all(r["returncode"] == 0 for r in results)
 
 
@@ -8286,7 +8258,7 @@ def test_run_deploy_commands_keeps_prod_apps_sequential_on_failure() -> None:
 
     commands = [
         DeployCommand(
-            service="finance_report/app",
+            service="alpha_lab/app",
             deploy_type="prod",
             argv=("deploy", "fr-prod"),
         ),
@@ -8304,7 +8276,7 @@ def test_run_deploy_commands_keeps_prod_apps_sequential_on_failure() -> None:
 
     results = run_deploy_commands(commands, runner=fail_first_runner)
     assert len(calls) == 1
-    assert [r["service"] for r in results] == ["finance_report/app"]
+    assert [r["service"] for r in results] == ["alpha_lab/app"]
     assert results[0]["returncode"] == 1
 
 
@@ -8323,7 +8295,7 @@ def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batc
         service="platform/alerting", deploy_type="staging", argv=("deploy", "alerting")
     )
     fr_cmd = DeployCommand(
-        service="finance_report/app", deploy_type="staging", argv=("deploy", "fr")
+        service="alpha_lab/app", deploy_type="staging", argv=("deploy", "fr")
     )
     ta_cmd = DeployCommand(
         service="truealpha/app", deploy_type="staging", argv=("deploy", "ta")
@@ -8353,7 +8325,7 @@ def test_run_deploy_commands_runs_truealpha_data_engine_in_parallel_staging_batc
     assert seen_order[0] == "alerting"
     assert [r["service"] for r in results] == [
         "platform/alerting",
-        "finance_report/app",
+        "alpha_lab/app",
         "truealpha/app",
     ]
 
@@ -8396,13 +8368,13 @@ def test_run_deploy_commands_partitions_staging_apps_into_companion_waves() -> N
 
     t16 = DeployCommand("todo_v4_16/app", "staging", ("deploy", "t16"))
     t17 = DeployCommand("todo_v4_17/app", "staging", ("deploy", "t17"))
-    fr = DeployCommand("finance_report/app", "staging", ("deploy", "fr"))
+    fr = DeployCommand("alpha_lab/app", "staging", ("deploy", "fr"))
     ta = DeployCommand("truealpha/app", "staging", ("deploy", "ta"))
     de = DeployCommand("truealpha/data_engine", "staging", ("deploy", "de"))
 
     waves = _partition_staging_app_waves([t16, t17, fr, ta, de])
     assert [[c.service for c in w] for w in waves] == [
-        ["todo_v4_16/app", "todo_v4_17/app", "finance_report/app", "truealpha/app"],
+        ["todo_v4_16/app", "todo_v4_17/app", "alpha_lab/app", "truealpha/app"],
         ["truealpha/data_engine"],
     ]
 
@@ -8419,14 +8391,14 @@ def test_run_deploy_commands_partitions_staging_apps_into_companion_waves() -> N
     assert [r["service"] for r in res] == [
         "todo_v4_16/app",
         "todo_v4_17/app",
-        "finance_report/app",
+        "alpha_lab/app",
         "truealpha/app",
         "truealpha/data_engine",
     ]
     assert order[-1] == "de"
 
     # A red App stops only the units that wait for it (#2520): truealpha/data_engine waits
-    # for truealpha/app, not for finance_report/app.
+    # for truealpha/app, not for alpha_lab/app.
     seen_on_fail: list[str] = []
 
     def wave1_fail_runner(argv, **_kwargs):
@@ -8733,7 +8705,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
     )
 
     cmd = reconcile.DeployCommand(
-        service="finance_report/app", deploy_type="staging", argv=["true"]
+        service="alpha_lab/app", deploy_type="staging", argv=["true"]
     )
     train = reconcile.TrainPlan(
         plan=build_plan([]),
@@ -8746,7 +8718,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
         env=reconcile.stage_hook_plan("staging").stage_id,
         subject="tag:v3.1.23",
         dry_run=False,
-        units=["app:finance_report/app"],
+        units=["app:alpha_lab/app"],
     )
     args = argparse.Namespace(
         after="v3.1.23", domain="zitian.party", dry_run=False, output_json=""
@@ -8780,7 +8752,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
                 None if services is None else tuple(sorted(services)),
             )
         )
-        names = ["finance_report/app"] if services is None else sorted(services)
+        names = ["alpha_lab/app"] if services is None else sorted(services)
         return [
             {"service": n, "slot": slot, "status": "pass", "summary": "ok"}
             for n in names
@@ -8812,7 +8784,7 @@ def test_staging_canary_gates_every_staging_tag_without_canary_deploy(
         env=reconcile.stage_hook_plan("prod").stage_id,
         subject="tag:v3.1.23",
         dry_run=False,
-        units=["app:finance_report/app"],
+        units=["app:alpha_lab/app"],
     )
     prod_op = reconcile.run_operation(
         args, ROOT, prod_stage, train, promote_prod=True, target_env="prod"
@@ -9093,10 +9065,10 @@ def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
     (tmp_path / "harness" / "repos.yaml").write_text(
         "schema_version: 1\n"
         "repositories:\n"
-        "  - id: finance-report\n"
+        "  - id: alpha-lab\n"
         "    role: external-application\n"
-        "    path: repos/finance_report\n"
-        "    source: https://github.com/wangzitian0/finance_report\n"
+        "    path: repos/alpha_lab\n"
+        "    source: https://github.com/wangzitian0/alpha_lab\n"
         "    release_tag: v0.3.29\n"
         "    sdk_lock: apps/backend/uv.lock\n",
         encoding="utf-8",
@@ -9114,7 +9086,7 @@ def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
     monkeypatch.setattr(
         reconcile,
         "load_app_release_tags",
-        lambda *_a, **_kw: {"finance_report/app": "v0.3.29"},
+        lambda *_a, **_kw: {"alpha_lab/app": "v0.3.29"},
     )
     monkeypatch.setattr(
         reconcile, "locked_sdk_version_for_app_ref", lambda *_a, **_kw: "4.16.10"
@@ -9149,7 +9121,7 @@ def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
         before="",
         changed_file="harness/repos.yaml",
         changed_files=[],
-        app_release_tag=["finance_report/app=v0.3.30"],
+        app_release_tag=["alpha_lab/app=v0.3.30"],
         domain="zitian.party",
         dry_run=False,
         output_json="",
@@ -9160,12 +9132,8 @@ def test_staging_run_pre_defers_red_sdk_revocation_with_prior_proof(
         "plan_train",
         lambda *_a, **_kw: reconcile.TrainPlan(
             plan=plan_obj,
-            commands=[
-                reconcile.DeployCommand("finance_report/app", "staging", ["true"])
-            ],
-            applied=[
-                reconcile.DeployCommand("finance_report/app", "staging", ["true"])
-            ],
+            commands=[reconcile.DeployCommand("alpha_lab/app", "staging", ["true"])],
+            applied=[reconcile.DeployCommand("alpha_lab/app", "staging", ["true"])],
             slots="smoke,staging_gate",
             before="v3.2.135",
         ),
@@ -9212,7 +9180,7 @@ def test_staging_run_operation_two_waves_keep_their_order_but_not_a_barrier(
         reconcile,
         "load_app_release_tags",
         lambda *_a, **_kw: {
-            "finance_report/app": "v0.3.30",
+            "alpha_lab/app": "v0.3.30",
             "todo_v4_16/app": "v4.16.11",
         },
     )
@@ -9252,7 +9220,7 @@ def test_staging_run_operation_two_waves_keep_their_order_but_not_a_barrier(
 
     wave1_platform = reconcile.DeployCommand("platform/alerting", "staging", ["true"])
     wave1_canary = reconcile.DeployCommand("todo_v4_16/app", "staging", ["true"])
-    wave2_fr = reconcile.DeployCommand("finance_report/app", "staging", ["true"])
+    wave2_fr = reconcile.DeployCommand("alpha_lab/app", "staging", ["true"])
     train = reconcile.TrainPlan(
         plan=build_plan([]),
         commands=[wave1_platform, wave1_canary, wave2_fr],
@@ -9275,8 +9243,8 @@ def test_staging_run_operation_two_waves_keep_their_order_but_not_a_barrier(
         args, ROOT, stage_fail, train, promote_prod=False, target_env="staging"
     )
     assert op_fail.ok is False
-    assert "deploy:finance_report/app" in events, events
-    assert "hooks:smoke:finance_report/app" in events, events
+    assert "deploy:alpha_lab/app" in events, events
+    assert "hooks:smoke:alpha_lab/app" in events, events
     assert any(ev.startswith("canary_verify:") for ev in events)
 
     # Wave 1 canary_verify passes -> Wave 1 deploy & verify finishes BEFORE Wave 2 deploys.
@@ -9294,7 +9262,7 @@ def test_staging_run_operation_two_waves_keep_their_order_but_not_a_barrier(
     assert op_ok.ok is True
     w1_deploy_idx = events.index("deploy:platform/alerting,todo_v4_16/app")
     cv_indices = [i for i, ev in enumerate(events) if ev.startswith("canary_verify:")]
-    w2_deploy_idx = events.index("deploy:finance_report/app")
+    w2_deploy_idx = events.index("deploy:alpha_lab/app")
     assert w1_deploy_idx < min(cv_indices) <= max(cv_indices) < w2_deploy_idx, events
 
 
@@ -9307,7 +9275,7 @@ def test_run_hook_slot_preview_gate_sets_environment_preview(
         json.dumps(
             {
                 "schema_version": 3,
-                "service": "finance_report/app",
+                "service": "alpha_lab/app",
                 "checks": [
                     {
                         "id": "preview_check",
@@ -9327,7 +9295,7 @@ def test_run_hook_slot_preview_gate_sets_environment_preview(
     def fake_execute(manifest, slot, *, environment, **_kw):
         seen_env.append(environment)
         return reconcile.HookRunResult(
-            service="finance_report/app",
+            service="alpha_lab/app",
             slot=slot,
             environment=environment,
             app_url="https://preview.example",
@@ -9365,11 +9333,11 @@ def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: finance_report\n"
-        "    repository: finance-report\n"
+        "  - id: alpha_lab\n"
+        "    repository: alpha-lab\n"
         "    path: .\n"
         "    stores: {postgres: own, redis: own}\n"
-        "    images: [finance_report-backend]\n"
+        "    images: [alpha_lab-backend]\n"
         "  - id: todo_v4_16\n"
         "    repository: infra2-sdk\n"
         "    path: canary/todo\n"
@@ -9394,10 +9362,10 @@ def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
         ),
     )
     reconcile.assert_app_preview_verified(
-        [("finance_report/app", "v0.3.50"), ("todo_v4_16/app", "v4.16.6")],
+        [("alpha_lab/app", "v0.3.50"), ("todo_v4_16/app", "v4.16.6")],
         repo_root=tmp_path,
     )
-    assert seen == [("o/r", "wangzitian0/finance_report", "a" * 40)]
+    assert seen == [("o/r", "wangzitian0/alpha_lab", "a" * 40)]
 
     monkeypatch.setattr(
         reconcile,
@@ -9410,7 +9378,7 @@ def test_assert_app_preview_verified_checks_non_canary_and_exempts_canary(
         reconcile.UnverifiedPreviewError, match="failed check preview_gate"
     ):
         reconcile.assert_app_preview_verified(
-            [("finance_report/app", "v0.3.50")], repo_root=tmp_path
+            [("alpha_lab/app", "v0.3.50")], repo_root=tmp_path
         )
 
 
@@ -9420,13 +9388,7 @@ def test_observability_dry_run_rejects_malformed_dashboard_in_pre(
     """#2464: _assert_observability_dry_run catches broken dashboard JSON before deploy."""
     from common.observability_dashboards import ObservabilityDefinitionError
 
-    bad_dash = (
-        tmp_path
-        / "finance_report"
-        / "finance_report"
-        / "observability"
-        / "dashboard.json"
-    )
+    bad_dash = tmp_path / "alpha_lab" / "alpha_lab" / "observability" / "dashboard.json"
     bad_dash.parent.mkdir(parents=True)
     bad_dash.write_text('{"title": "broken", "version": "v4"}', encoding="utf-8")
     with pytest.raises(ObservabilityDefinitionError):
@@ -9470,11 +9432,11 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
     harness.mkdir()
     (harness / "apps.yaml").write_text(
         "schema_version: 1\napps:\n"
-        "  - id: finance_report\n"
-        "    repository: finance-report\n"
+        "  - id: alpha_lab\n"
+        "    repository: alpha-lab\n"
         "    path: .\n"
         "    stores: {postgres: own, redis: own}\n"
-        "    images: [finance_report-backend]\n",
+        "    images: [alpha_lab-backend]\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
@@ -9485,7 +9447,7 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
     def _fake_verify(_svc, *, iac_ref, **_kw):
         if iac_ref == "HEAD^1":
             raise BindingGap("NEW_ENV missing on base")
-        return {"finance_report/app": "rendered"}
+        return {"alpha_lab/app": "rendered"}
 
     monkeypatch.setattr("common.deploy.app_contract.verify_app_manifests", _fake_verify)
 
@@ -9496,7 +9458,7 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
         lambda *_a, **_kw: Reading(EXIT_REFUSED, "no record"),
     )
     reconcile.assert_app_preview_verified(
-        [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+        [("alpha_lab/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
     )
     out = capsys.readouterr().out
     assert "Preview not evaluated, waived by the contract co-change exemption" in out
@@ -9504,7 +9466,7 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
     # 1b) The release runs in production: waived, and the log says it was not evaluated.
     monkeypatch.setattr(reconcile, "_is_production_pin", lambda *_a, **_k: True)
     reconcile.assert_app_preview_verified(
-        [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+        [("alpha_lab/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
     )
     assert (
         "Preview not evaluated, waived because the release runs in production"
@@ -9526,7 +9488,7 @@ def test_assert_app_preview_verified_cochange_exemption_and_failure_refusal(
         reconcile.UnverifiedPreviewError, match="failed check preview_gate"
     ):
         reconcile.assert_app_preview_verified(
-            [("finance_report/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
+            [("alpha_lab/app", "v0.3.59")], repo_root=tmp_path, base="HEAD^1"
         )
 
 
@@ -9599,14 +9561,14 @@ def test_a_deployed_image_with_no_digest_in_the_result_is_not_evaluated() -> Non
 
     web = "ghcr.io/wangzitian0/truealpha-app-web"
     llm = "ghcr.io/wangzitian0/truealpha-llm-service"
-    backend = "ghcr.io/wangzitian0/finance_report-backend"
-    frontend = "ghcr.io/wangzitian0/finance_report-frontend"
+    backend = "ghcr.io/wangzitian0/alpha_lab-backend"
+    frontend = "ghcr.io/wangzitian0/alpha_lab-frontend"
     digest = "sha256:" + "d" * 64
     checks = reconcile.component_digest_checks(
         [
             # The payload names one of the two images; one more is not a digest.
             {
-                "service": "finance_report/app",
+                "service": "alpha_lab/app",
                 "returncode": 0,
                 "deploy_v2": {"detail": {"component_digests": {backend: digest}}},
             },
@@ -9630,8 +9592,8 @@ def test_a_deployed_image_with_no_digest_in_the_result_is_not_evaluated() -> Non
     assert {
         name: (check.ok, check.skipped, check.detail) for name, check in by_name.items()
     } == {
-        f"digest:finance_report/app:{backend}": (True, False, digest),
-        f"digest:finance_report/app:{frontend}": not_evaluated,
+        f"digest:alpha_lab/app:{backend}": (True, False, digest),
+        f"digest:alpha_lab/app:{frontend}": not_evaluated,
         f"digest:truealpha/app:{web}": not_evaluated,
         f"digest:truealpha/app:{llm}": not_evaluated,
         "digest:todo_v4_16/app:ghcr.io/wangzitian0/infra2-canary-todo": not_evaluated,
@@ -9652,9 +9614,7 @@ def test_a_deployed_image_with_no_digest_in_the_result_is_not_evaluated() -> Non
         (f"digest:truealpha/app:{llm}", True, False, digest),
     ]
     # No reader takes a not evaluated digest for a digest, and it does not make the record red.
-    assert reconcile._service_digests_from_checks(checks) == {
-        "finance_report/app": digest
-    }
+    assert reconcile._service_digests_from_checks(checks) == {"alpha_lab/app": digest}
     rec = StageRecord(
         env="staging.release_validation",
         phase="operation",
@@ -9842,7 +9802,7 @@ def test_plan_scheduled_audit_segments_packs_each_service_in_manifest_order(
     segment with no check list, which runs the whole cell and reports the error."""
     long_app, broken_app, empty_app = (
         "truealpha/app",
-        "finance_report/app",
+        "alpha_lab/app",
         "todo_v4_16/app",
     )
     asked = _fake_audit_sources(
@@ -9921,7 +9881,7 @@ def test_plan_audit_segments_cli_writes_the_matrix_to_github_output(
     "extra",
     [
         [],
-        ["--sync-service", "truealpha/app", "--sync-service", "finance_report/app"],
+        ["--sync-service", "truealpha/app", "--sync-service", "alpha_lab/app"],
     ],
 )
 def test_audit_check_needs_exactly_one_sync_service(
@@ -10112,7 +10072,7 @@ def test_run_scheduled_app_audits_runs_the_checks_of_one_segment(
 
     with pytest.raises(ValueError, match="exactly one service"):
         reconcile.run_scheduled_app_audits(
-            tmp_path, services=[service, "finance_report/app"], checks=("b",)
+            tmp_path, services=[service, "alpha_lab/app"], checks=("b",)
         )
 
 

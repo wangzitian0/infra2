@@ -301,7 +301,7 @@ class SyncPipeline:
         *,
         domain: str,
         client: Any,
-        service: str = "finance_report/app",
+        service: str,
         attempts: int = 6,
         _sleep: Any = None,
     ) -> Any:
@@ -762,7 +762,9 @@ def run_sync_spec(
 
     mode = str(spec.get("mode") or "").strip().lower()
     action = str(spec.get("action") or "up").strip().lower()
-    service = str(spec.get("service") or "finance_report/app").strip()
+    service = str(spec.get("service") or "").strip()
+    if not service:
+        raise ValueError("SyncPipeline spec requires non-empty 'service'")
     domain = str(spec.get("domain") or infra_domain()).strip()
     vault_template = str(spec.get("vault_secrets_template") or "").strip()
     effective_client = (

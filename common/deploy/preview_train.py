@@ -74,7 +74,6 @@ _GREEN = frozenset({"success", "neutral", "skipped"})
 #: The workflow that is the CI of each App. Another ``push`` workflow of the commit (a docs
 #: deploy) says nothing about the commit. A test holds that each Preview App has a row.
 APP_CI_WORKFLOWS = {
-    "finance_report/app": ".github/workflows/ci.yml",
     "truealpha/app": ".github/workflows/ci-required.yml",
 }
 #: Seconds for each step of ``check``. Their sum and the job setup stay under the 25 minutes of

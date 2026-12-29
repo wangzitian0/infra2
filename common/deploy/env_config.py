@@ -36,7 +36,7 @@ from common.deploy.instance_names import AppRow, instance_names, load_app_rows
 
 # data default per env. Non-prod defaults to `staging` data (operator choice); prod is
 # always real prod data. A PR sha never runs on prod data and prod data never leaves
-# prod un-anonymized (the G2 / RL-DATA red lines, finance_report#877). deploy_v2 derives
+# prod un-anonymized (the G2 / RL-DATA red lines). deploy_v2 derives
 # data_lane from this value and enforces the red lines before any side effect.
 _DATA_STAGING = "staging"
 _DATA_PROD = "prod"
@@ -145,7 +145,7 @@ def app_compose_env_config(service: str, env: str) -> EnvConfig:
 class ComposeTarget:
     """The Dokploy compose of an App service in a fixed environment, by name."""
 
-    service: str  # e.g. "finance_report/app", "truealpha/app"
+    service: str  # e.g. "truealpha/app"
     env: str  # deploy env key, e.g. "staging", "prod"
     project_name: str  # Dokploy project name
     compose_name: str  # Dokploy compose display name
@@ -199,8 +199,8 @@ def app_compose_targets() -> tuple[ComposeTarget, ...]:
 # alias is uniformly <kind>-<value> (no bare special case), so downstream parses them the
 # same way:
 #   branch-<name>   -> <base>-branch-<name>.<domain> (App main: its tip or a main commit)
-# where <base> is the deploying service's ``base_subdomain`` (``report`` for
-# finance_report/app, ``truealpha`` for truealpha/app — common.deploy.contract.ServiceSpec).
+# where <base> is the deploying service's ``base_subdomain`` (``truealpha`` for
+# truealpha/app — common.deploy.contract.ServiceSpec).
 #
 # This is PURE config: no Dokploy calls, no resolution. common/deploy/preview.py
 # turns the slug/suffix/url here into actual create_compose/deploy calls, and
@@ -240,9 +240,7 @@ class PreviewReadinessProbe:
 class PreviewServiceConfig:
     """Per-service knobs the preview slot lifecycle needs.
 
-    Generalizes what was, pre-#522, a set of module-level constants hardwired to
-    finance_report/app — the ONLY previously-supported service. Each registered service
-    gets its own Dokploy project (composes never collide across services), compose
+    Each registered service gets its own Dokploy project (composes never collide across services), compose
     slug prefix, preview compose template path, and ephemeral-DB name. ``base_subdomain``
     must match the service's ``common.deploy.contract.ServiceSpec.base_subdomain`` (the
     preview URL is ``https://<base_subdomain>-<alias>.<domain>``); duplicated here rather
@@ -250,17 +248,13 @@ class PreviewServiceConfig:
     imports this module for the fixed-env regime).
     """
 
-    project: str  # Dokploy project name (e.g. "finance_report", "truealpha")
-    slug_prefix: (
-        str  # compose display-name / appName prefix, e.g. "finance-report-preview"
-    )
+    project: str  # Dokploy project name (e.g. "truealpha")
+    slug_prefix: str  # compose display-name / appName prefix, e.g. "truealpha-preview"
     compose_path: (
         str  # the preview compose template infra2 path, github-sourced by Dokploy
     )
     db_name: str  # default PREVIEW_DB_NAME (the ephemeral postgres database name)
-    base_subdomain: (
-        str  # e.g. "report" / "truealpha" — must match ServiceSpec.base_subdomain
-    )
+    base_subdomain: str  # e.g. "truealpha" — must match ServiceSpec.base_subdomain
     readiness_probes: tuple[PreviewReadinessProbe, ...] = (
         PreviewReadinessProbe(APP_HEALTH_PATH, ("git_sha", "version")),
     )
@@ -331,13 +325,11 @@ class PreviewAlias:
     compose_name: str  # Dokploy compose display name + appName slug
     deployment_environment: str  # telemetry display value (core.environments §4.5)
 
-    def app_url(self, *, domain: str, base_subdomain: str = "report") -> str:
+    def app_url(self, *, domain: str, base_subdomain: str) -> str:
         """Concrete public URL for this alias: https://<base_subdomain><suffix>.<domain>.
 
-        ``base_subdomain`` defaults to ``"report"`` (finance_report/app, the original
-        preview-capable service) so every pre-#522 call site is unchanged; a caller
-        deploying a different service passes its ``ServiceSpec.base_subdomain`` /
-        ``PreviewServiceConfig.base_subdomain`` explicitly.
+        ``base_subdomain`` is the ``ServiceSpec.base_subdomain`` /
+        ``PreviewServiceConfig.base_subdomain`` of the service being deployed.
         """
         return f"https://{base_subdomain}{self.env_suffix}.{domain}"
 
@@ -356,9 +348,9 @@ def _normalize_alias(kind: str, value: int | str | None) -> tuple[str, str]:
     raise ValueError(f"unknown preview kind {kind!r}: expected 'branch'")
 
 
-_DEFAULT_PREVIEW_SLUG_PREFIX = _PREVIEW_SERVICE_CONFIGS[
-    "finance_report/app"
-].slug_prefix
+# Only ``compose_name`` reads the slug. A caller that creates or finds a compose passes the
+# slug of its own service; the default is for callers that read the alias and its suffix.
+_DEFAULT_PREVIEW_SLUG_PREFIX = next(iter(_PREVIEW_SERVICE_CONFIGS.values())).slug_prefix
 
 
 def preview_alias(
@@ -374,9 +366,8 @@ def preview_alias(
 
         preview_alias("branch", "main") -> alias branch-main,     suffix -branch-main
 
-    ``slug_prefix`` defaults to finance_report/app's (the original preview-capable
-    service) so every pre-#522 call site is unchanged; a caller deploying a different
-    service passes its ``PreviewServiceConfig.slug_prefix`` explicitly.
+    ``slug_prefix`` defaults to the first App of the table; a caller deploying a service
+    passes its ``PreviewServiceConfig.slug_prefix`` explicitly.
     """
     norm_kind, norm_value = _normalize_alias(kind, value)
     # The URL/compose slug must be a single DNS label: a branch's dots and slashes

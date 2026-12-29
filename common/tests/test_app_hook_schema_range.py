@@ -39,7 +39,7 @@ def _row(check_id: str, **extra: object) -> dict[str, object]:
 def _v3(*rows: dict[str, object], **top: object) -> RuntimeHooksManifest:
     raw = {
         "schema_version": 3,
-        "service": "finance_report/app",
+        "service": "truealpha/app",
         "required_env": ["APP_URL"],
         "checks": list(rows) or [_row(name) for name in ALL_SLOTS],
         **top,
@@ -56,16 +56,16 @@ def test_the_runner_accepts_schemas_3_and_4_and_tolerates_roles() -> None:
     assert ACCEPTED_HOOK_SCHEMA_VERSIONS == (3, 4)
     with pytest.raises(ValueError, match="schema_version"):
         app_contract.parse_hooks_manifest(
-            {"service": "finance_report/app", "checks": [_row("smoke")]}
+            {"service": "truealpha/app", "checks": [_row("smoke")]}
         )
     with pytest.raises(ValueError, match="schema_version"):
         RuntimeHooksManifest.from_dict(
-            {"schema_version": 2, "service": "finance_report/app", "slots": {}}
+            {"schema_version": 2, "service": "truealpha/app", "slots": {}}
         )
     v4_manifest = app_contract.parse_hooks_manifest(
         {
             "schema_version": 4,
-            "service": "finance_report/app",
+            "service": "truealpha/app",
             "required_env": ["APP_URL"],
             "roles": {"runner": "default"},
             "checks": [_row("smoke", roles=["gate"])],
@@ -174,7 +174,7 @@ def test_audit_app_hooks_accepts_schema_3_and_reports_an_empty_cell(
     from common.deploy.git_refs import ResolvedRef
 
     monkeypatch.setattr(
-        reconcile, "APP_SOURCES", {"finance_report/app": "wangzitian0/finance_report"}
+        reconcile, "APP_SOURCES", {"truealpha/app": "wangzitian0/truealpha"}
     )
     monkeypatch.setattr(
         reconcile,
@@ -183,7 +183,7 @@ def test_audit_app_hooks_accepts_schema_3_and_reports_an_empty_cell(
     )
     good = _v3()
     monkeypatch.setattr(reconcile, "fetch_hooks_manifest", lambda *_a, **_k: good)
-    ok = reconcile.audit_app_hooks(pinned_tags={"finance_report/app": "v0.2.92"})
+    ok = reconcile.audit_app_hooks(pinned_tags={"truealpha/app": "v0.2.92"})
     assert ok["ok"] is True, ok["errors"]
 
     bad_manifest = _v3(
@@ -193,7 +193,7 @@ def test_audit_app_hooks_accepts_schema_3_and_reports_an_empty_cell(
     monkeypatch.setattr(
         reconcile, "fetch_hooks_manifest", lambda *_a, **_k: bad_manifest
     )
-    bad = reconcile.audit_app_hooks(pinned_tags={"finance_report/app": "v0.2.92"})
+    bad = reconcile.audit_app_hooks(pinned_tags={"truealpha/app": "v0.2.92"})
     assert bad["ok"] is False
     errors = json.dumps(bad["errors"])
     assert "no check runs in cell 'prod.post' (slot 'prod_gate')" in errors
@@ -234,7 +234,6 @@ def test_check_level_required_env_is_audited_and_a_missing_value_raises() -> Non
     assert env["TA_PASSWORD"] == "x"
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_the_scheduled_audit_runs_and_fails_a_schema_3_app_with_an_empty_cell(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -248,7 +247,7 @@ def test_the_scheduled_audit_runs_and_fails_a_schema_3_app_with_an_empty_cell(
     repos_yaml.parent.mkdir(parents=True, exist_ok=True)
     repos_yaml.write_text(
         "schema_version: 1\nrepositories:\n"
-        "  - id: finance-report\n    role: external-application\n    release_tag: v0.2.92\n",
+        "  - id: truealpha\n    role: external-application\n    release_tag: v0.2.92\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -269,16 +268,15 @@ def test_the_scheduled_audit_runs_and_fails_a_schema_3_app_with_an_empty_cell(
 
     results = reconcile.run_scheduled_app_audits(
         tmp_path,
-        services=["finance_report/app"],
+        services=["truealpha/app"],
         runner=runner,
         verdict_cache_path=tmp_path / "cache.json",
     )
-    assert [r.get("service") for r in results] == ["finance_report/app"], results
+    assert [r.get("service") for r in results] == ["truealpha/app"], results
     assert results[0]["ok"] is False
     assert "0 active checks" in json.dumps(results[0])
 
 
-@pytest.mark.usefixtures("finance_report_attached")
 def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -295,12 +293,12 @@ def test_the_train_runs_and_fails_a_schema_3_slot_with_an_empty_cell(
     monkeypatch.setenv("GITHUB_TOKEN", "tok-test")
     manifest = _writing_only()
     plan = reconcile.build_plan(
-        ["finance_report/finance_report/10.app/compose.yaml"],
-        app_release_tags={"finance_report/app": "v0.2.92"},
+        ["truealpha/truealpha/10.app/compose.yaml"],
+        app_release_tags={"truealpha/app": "v0.2.92"},
     )
     applied = [
         reconcile.DeployCommand(
-            service="finance_report/app", deploy_type="prod", argv=["true"]
+            service="truealpha/app", deploy_type="prod", argv=["true"]
         )
     ]
 

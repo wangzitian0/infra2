@@ -13,7 +13,6 @@ from common.observability_dashboards import (
     ObservabilityDefinitionError,
     load_alert_definitions,
     load_dashboard,
-    load_openpanel_analytics,
     render_alert_payloads,
 )
 
@@ -24,19 +23,14 @@ def test_checked_in_dashboards_have_unique_titles_and_valid_v5_structure() -> No
     assert len(titles) == len(set(titles))
 
 
-def test_checked_in_alert_rules_and_openpanel_analytics_parse_and_render() -> None:
+def test_checked_in_alert_rules_parse_and_render() -> None:
     assert ALERT_RULES_FILES
     definitions = load_alert_definitions()
     assert definitions
     names = {d.alert_name for d in definitions}
-    assert {
-        "FinanceReportLlmCallFailed",
-        "FinanceReportLowConfidenceSpike",
-    } <= names
+    assert "TrueAlphaHigh5xxRate" in names
     payloads = render_alert_payloads()
     assert len(payloads) == len(definitions)
-    spec = load_openpanel_analytics()
-    assert spec["funnels"] and spec["events_board"]["events"]
 
 
 def test_observability_loaders_reject_malformed_definitions(tmp_path: Path) -> None:
@@ -51,7 +45,7 @@ def test_observability_loaders_reject_malformed_definitions(tmp_path: Path) -> N
     bad_rules.write_text(
         json.dumps(
             {
-                "service_id": "finance_report/app",
+                "service_id": "truealpha/app",
                 "environment": "production",
                 "rules": [
                     {"alert_name": "x", "service_name": "s", "alert_on_absent": True}
@@ -97,7 +91,7 @@ def test_apply_alerts_and_dashboard_skip_unchanged_signoz_objects(
 
     calls: list[tuple[str, str]] = []
     rule_payload = {
-        "alert": "FinanceReportTestRule",
+        "alert": "TrueAlphaTestRule",
         "schemaVersion": "v2alpha1",
         "notificationSettings": {"usePolicy": False},
         "condition": {"thresholds": {"spec": [{"channels": ["feishu-bridge"]}]}},
@@ -150,7 +144,7 @@ def test_apply_alerts_and_dashboard_skip_unchanged_signoz_objects(
             raise AssertionError(f"unexpected mutating SigNoz call: {method} {path}")
 
     class _FakeDef:
-        alert_name = "FinanceReportTestRule"
+        alert_name = "TrueAlphaTestRule"
 
         @staticmethod
         def to_signoz_payload(_channels):

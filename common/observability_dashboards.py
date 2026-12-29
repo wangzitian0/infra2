@@ -2,7 +2,7 @@
 
 Infra-007 / #373: SigNoz alert rules and dashboards are config-as-code. The
 canonical definitions live next to the application they describe
-(``finance_report/finance_report/observability/``) as plain JSON so that they are
+(``truealpha/truealpha/observability/``) as plain JSON so that they are
 reviewable in a PR and can be applied idempotently by an invoke task instead of a
 one-off manual click in the SigNoz UI.
 
@@ -43,33 +43,21 @@ from common.observability.definitions import (
     load_dashboard as _load_dashboard_impl,
 )
 from common.observability.definitions import (
-    load_openpanel_analytics as _load_openpanel_analytics_impl,
-)
-from common.observability.definitions import (
     render_alert_payloads as _render_alert_payloads_impl,
 )
 
-# Canonical location of the finance_report observability definitions.
-FINANCE_REPORT_OBSERVABILITY_DIR = _LAYERS["finance_report"] / "observability"
-ALERT_RULES_FILE = FINANCE_REPORT_OBSERVABILITY_DIR / "alert_rules.json"
 TRUEALPHA_OBSERVABILITY_DIR = _LAYERS["truealpha"] / "observability"
 PLATFORM_ALERTING_DIR = _LAYERS["platform"] / "12.alerting"
 ALERT_RULES_FILES: tuple[Path, ...] = _discover_alert_rules_files()
-DASHBOARD_FILE = FINANCE_REPORT_OBSERVABILITY_DIR / "dashboard.json"
 # Every dashboard the apply path sends to SigNoz (#1464); the apply upserts by title.
 DASHBOARD_FILES: tuple[Path, ...] = _discover_dashboard_files()
-OPENPANEL_ANALYTICS_FILE = FINANCE_REPORT_OBSERVABILITY_DIR / "openpanel_analytics.json"
 
 __all__ = [
-    "ALERT_RULES_FILE",
     "ALERT_RULES_FILES",
     "AlertDefinition",
-    "DASHBOARD_FILE",
     "DASHBOARD_FILES",
-    "FINANCE_REPORT_OBSERVABILITY_DIR",
     "LogErrorAlertDefinition",
     "MetricAlertDefinition",
-    "OPENPANEL_ANALYTICS_FILE",
     "ObservabilityDefinitionError",
     "PLATFORM_ALERTING_DIR",
     "REPO_ROOT",
@@ -87,7 +75,6 @@ __all__ = [
     "find_stored_dashboards",
     "load_alert_definitions",
     "load_dashboard",
-    "load_openpanel_analytics",
     "render_alert_payloads",
     "require_rule_channel",
 ]
@@ -120,19 +107,14 @@ def render_alert_payloads(
     )
 
 
-def load_dashboard(path: Path = DASHBOARD_FILE) -> dict[str, Any]:
+def load_dashboard(path: Path) -> dict[str, Any]:
     """Load and validate the checked-in SigNoz dashboard definition."""
     return _load_dashboard_impl(path)
 
 
-def build_dashboard_import_payload(path: Path = DASHBOARD_FILE) -> dict[str, Any]:
+def build_dashboard_import_payload(path: Path) -> dict[str, Any]:
     """The ``/api/v1/dashboards`` request body: the dashboard map itself, unwrapped."""
     return _build_dashboard_import_payload_impl(path)
-
-
-def load_openpanel_analytics(path: Path = OPENPANEL_ANALYTICS_FILE) -> dict[str, Any]:
-    """Load + validate the checked-in OpenPanel analytics intent (funnels + events board)."""
-    return _load_openpanel_analytics_impl(path)
 
 
 @dataclass(frozen=True)

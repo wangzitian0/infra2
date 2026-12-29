@@ -42,9 +42,7 @@ CLEARED_ENV = (
     "SSO_URL",
     "S3_CONSOLE_URL",
     "S3_API_URL",
-    "FINANCE_REPORT_BASE",
-    "FINANCE_REPORT_URL",
-    "FINANCE_REPORT_API_URL",
+    "TRUEALPHA_URL",
     "PORTAL_URL",
     "PLATFORM_DB_HOST",
     "PLATFORM_DB_PORT",
@@ -184,14 +182,12 @@ def test_legacy_console_host_is_rejected_with_the_expected_host(load_test_config
     )
 
 
-@pytest.mark.parametrize("url_name", sorted([*VALIDATED_URLS, "FINANCE_REPORT_URL"]))
+@pytest.mark.parametrize("url_name", sorted([*VALIDATED_URLS, "TRUEALPHA_URL"]))
 def test_every_checked_url_rejects_a_foreign_host(load_test_config, url_name):
-    if url_name == "FINANCE_REPORT_URL":
-        # The API URL must share the host of the app URL, so move both together.
-        config = load_test_config("production", FINANCE_REPORT_BASE=FOREIGN_HOST)
-        expected_host = f"report.{DOMAIN}"
+    config = load_test_config("production", **{url_name: f"https://{FOREIGN_HOST}"})
+    if url_name == "TRUEALPHA_URL":
+        expected_host = "truealpha.club"
     else:
-        config = load_test_config("production", **{url_name: f"https://{FOREIGN_HOST}"})
         key = VALIDATED_URLS[url_name]
         expected_host = f"{SERVICE_SUBDOMAINS[key]}.{DOMAIN}"
 

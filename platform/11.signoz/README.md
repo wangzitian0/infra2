@@ -172,7 +172,7 @@ uses secure, IaC-managed secrets.
 uv run invoke signoz.status
 
 # OTLP connectivity (shared_tasks.py)
-uv run invoke signoz.shared.test-trace --service-name=finance-report-backend
+uv run invoke signoz.shared.test-trace --service-name=truealpha-app
 ```
 
 ## Configuration

@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from common.core.constants import DETACHED_APPS
 from common.deploy import app_manifest_verify as verify
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, service_stack_manifest
 from common.deploy.instance_names import load_app_rows
@@ -24,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[2]
 # A release tag for each App row: the verifier refuses an App with no tag. A Canary row
 # gets the first release of its line; a test that asserts a tag names it here.
 TAGS = {
-    "finance_report/app": "v0.2.95",
     "truealpha/app": "v0.2.139",
     **{
         f"{row.id}/app": f"{row.release_line}.0"
@@ -109,15 +107,12 @@ def test_pinned_and_production_tags_are_both_verified() -> None:
         "pinned": TAGS,
         "production": {
             **TAGS,
-            "finance_report/app": "v0.2.80",
             "truealpha/app": "v0.2.120",
             "todo_v4_16/app": "v4.16.8",
         },
     }
     assert verify.verify_all(sets, verifier=spy, fetcher=_fetcher) == []
     assert {"v0.2.139", "v4.16.9", "v0.2.120", "v4.16.8"} <= set(seen)
-    # A detached App: no source to verify against.
-    assert not {"v0.2.95", "v0.2.80"} & set(seen)
 
 
 def test_a_missing_tag_and_an_empty_render_are_problems() -> None:
@@ -212,13 +207,9 @@ def test_the_check_derives_services_from_apps_yaml_and_covers_both_deploy_types(
     from common.deploy.instance_names import load_app_rows
 
     expected = tuple(
-        f"{row.id}/{service}"
-        for row in load_app_rows()
-        if row.id not in DETACHED_APPS
-        for service in row.services
+        f"{row.id}/{service}" for row in load_app_rows() for service in row.services
     )
     assert verify.VERIFIED_SERVICES == expected
-    assert DETACHED_APPS == {"finance_report"}
     assert "todo_v4_16/app" in verify.VERIFIED_SERVICES
     assert verify.VERIFIED_DEPLOY_TYPES == ("staging", "prod")
 
@@ -229,14 +220,14 @@ def test_production_set_skips_service_absent_from_production_apps_yaml(
     """#2239 Slice 5: staging-only App missing in production marker does not fail prod check."""
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness/apps.yaml").write_text(
-        "schema_version: 1\napps:\n  - id: finance_report\n", encoding="utf-8"
+        "schema_version: 1\napps:\n  - id: todo_v4_16\n", encoding="utf-8"
     )
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-q", "-m", "prod marker")
     _git(tmp_path, "tag", "production/v3.9.0")
 
-    sample_tags = {"finance_report/app": "v0.2.80"}
+    sample_tags = {"todo_v4_16/app": "v4.16.9"}
     problems = verify.verify_all(
         {"production": sample_tags},
         root=tmp_path,
@@ -267,7 +258,7 @@ def test_an_unreadable_apps_yaml_at_the_marker_is_could_not_read_not_no_release_
     _git(tmp_path, "tag", "production/v3.9.0")
 
     problems = verify.verify_all(
-        {"production": {"finance_report/app": "v0.2.80"}},
+        {"production": {"truealpha/app": "v0.2.80"}},
         root=tmp_path,
         verifier=lambda service, **kw: {service: "ok"},
         fetcher=_fetcher,
@@ -286,7 +277,7 @@ def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
     """Staging-only Canary lines (`not_yet_in_production = True` at prod marker) skip prod verification."""
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness/apps.yaml").write_text(
-        "schema_version: 1\napps:\n  - id: finance_report\n  - id: todo_v4_17\n",
+        "schema_version: 1\napps:\n  - id: truealpha\n  - id: todo_v4_17\n",
         encoding="utf-8",
     )
     deploy_py = tmp_path / "todo_v4_17" / "todo_v4_17" / "10.app" / "deploy.py"
@@ -309,7 +300,6 @@ def test_production_set_skips_service_marked_not_yet_in_production_at_marker(
     problems = verify.verify_all(
         {
             "production": {
-                "finance_report/app": "v0.3.54",
                 "truealpha/app": "v0.3.62",
                 "todo_v4_16/app": "v4.16.16",
                 "todo_v4_17/app": "v4.17.2",

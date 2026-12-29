@@ -77,7 +77,7 @@ def test_authentik_resource_and_healthcheck_limits() -> None:
     assert services.get("vault-agent", {}).get("mem_limit") == "128m"
 
 
-def test_openpanel_and_finance_report_resource_bounds() -> None:
+def test_openpanel_and_truealpha_resource_bounds() -> None:
     from common.deploy.compose_compile import load_stack
 
     openpanel_path = ROOT / "platform/24.openpanel/compose.yaml"
@@ -93,12 +93,13 @@ def test_openpanel_and_finance_report_resource_bounds() -> None:
         assert svc.get("mem_limit") == "512m"
         assert svc.get("init") is True
 
-    fr_app_path = ROOT / "finance_report/finance_report/10.app/compose.yaml"
-    assert fr_app_path.exists()
-    fr_app_data = yaml.safe_load(fr_app_path.read_text(encoding="utf-8")) or {}
-    fr_app_services = fr_app_data.get("services", {})
+    ta_app_path = ROOT / "truealpha/truealpha/10.app/compose.yaml"
+    assert ta_app_path.exists()
+    ta_app_data = yaml.safe_load(ta_app_path.read_text(encoding="utf-8")) or {}
+    ta_app_services = ta_app_data.get("services", {})
 
-    assert fr_app_services.get("prefect-worker", {}).get("mem_limit") == "1g"
+    assert ta_app_services.get("web", {}).get("mem_limit") == "512m"
+    assert ta_app_services.get("llm", {}).get("mem_limit") == "512m"
 
 
 def test_container_memory_limits_and_baseline_empty() -> None:
@@ -124,7 +125,6 @@ def test_container_memory_limits_and_baseline_empty() -> None:
     # Postgres (4g)
     for pg_rel in (
         "platform/01.postgres/compose.yaml",
-        "finance_report/finance_report/01.postgres/compose.yaml",
         "truealpha/truealpha/01.postgres/compose.yaml",
     ):
         services = load_services(pg_rel)
@@ -132,10 +132,7 @@ def test_container_memory_limits_and_baseline_empty() -> None:
         assert services.get("vault-agent", {}).get("mem_limit") == "128m"
 
     # Redis (1g)
-    for redis_rel in (
-        "platform/02.redis/compose.yaml",
-        "finance_report/finance_report/02.redis/compose.yaml",
-    ):
+    for redis_rel in ("platform/02.redis/compose.yaml",):
         services = load_services(redis_rel)
         assert services.get("redis", {}).get("mem_limit") == "1g"
         assert services.get("vault-agent", {}).get("mem_limit") == "128m"

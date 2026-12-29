@@ -173,9 +173,9 @@ def test_ci_runner_vault_agents_only_succeeds() -> None:
     "stack",
     [
         # Names `vault-agent` only in depends_on.
-        "finance_report/finance_report/10.app/compose.yaml",
+        "truealpha/truealpha/10.app/compose.yaml",
         # Does not name `vault-agent` at all.
-        "finance_report/finance_report/02.redis/compose.yaml",
+        "platform/02.redis/compose.yaml",
     ],
 )
 def test_ci_runner_checks_the_compiled_sidecar_of_each_x_infra2_vault_stack(
@@ -345,8 +345,8 @@ def test_run_unit_tests_runs_the_diff_targets_in_one_process(
 def test_select_changed_compose_targets_scopes_services_and_contracts() -> None:
     redis_compose = ROOT / "platform/02.redis/compose.yaml"
     ta_compose = ROOT / "truealpha/truealpha/20.data_engine/compose.yaml"
-    fr_compose = ROOT / "finance_report/finance_report/10.app/compose.yaml"
-    all_compose = [redis_compose, ta_compose, fr_compose]
+    canary_compose = ROOT / "todo_v4_16/todo_v4_16/10.app/compose.yaml"
+    all_compose = [redis_compose, ta_compose, canary_compose]
 
     assert _select_changed_compose_targets(
         all_compose, ["platform/02.redis/compose.yaml"]
@@ -355,8 +355,8 @@ def test_select_changed_compose_targets_scopes_services_and_contracts() -> None:
         all_compose, ["truealpha/truealpha/20.data_engine/required-env.generated.json"]
     ) == [ta_compose]
     assert _select_changed_compose_targets(
-        all_compose, ["finance_report/finance_report/10.app/env.manifest.json"]
-    ) == [fr_compose]
+        all_compose, ["todo_v4_16/todo_v4_16/10.app/env.manifest.json"]
+    ) == [canary_compose]
     assert (
         _select_changed_compose_targets(all_compose, ["tools/ci_runner.py"])
         == all_compose

@@ -7,6 +7,9 @@ import json
 from common.deploy import preview_leak_check as plc
 
 
+_REPO = "wangzitian0/truealpha"
+
+
 class _FakeClient:
     def __init__(self, projects):
         self._projects = projects
@@ -51,40 +54,40 @@ def _raising_opener(request, timeout=0):
 
 
 def _projects():
-    # The current model: every preview compose lives under finance_report/preview,
-    # named finance-report-preview-<alias>. `main` is the pre-rename bare orphan.
+    # The current model: every preview compose lives under truealpha/preview,
+    # named truealpha-preview-<alias>. `main` is the pre-rename bare orphan.
     return [
         {
-            "name": "finance_report",
+            "name": "truealpha",
             "environments": [
                 {"name": "staging", "compose": [{"name": "app", "composeId": "stg"}]},
                 {
                     "name": "preview",
                     "compose": [
                         {
-                            "name": "finance-report-preview-branch-main",
+                            "name": "truealpha-preview-branch-main",
                             "composeId": "bm",
                         },
                         {
-                            "name": "finance-report-preview-main",
+                            "name": "truealpha-preview-main",
                             "composeId": "mainslug",
                         },
-                        {"name": "finance-report-preview-pr-5", "composeId": "pr5"},
-                        {"name": "finance-report-preview-pr-777", "composeId": "pr777"},
+                        {"name": "truealpha-preview-pr-5", "composeId": "pr5"},
+                        {"name": "truealpha-preview-pr-777", "composeId": "pr777"},
                         {
-                            "name": "finance-report-preview-canary-preview",
+                            "name": "truealpha-preview-canary-preview",
                             "composeId": "canary_slot",
                         },
                         {
-                            "name": "finance-report-preview-pr-999",
+                            "name": "truealpha-preview-pr-999",
                             "composeId": "canary",
                         },
                         {
-                            "name": "finance-report-preview-tag-v1-2-3",
+                            "name": "truealpha-preview-tag-v1-2-3",
                             "composeId": "tag",
                         },
                         {
-                            "name": "finance-report-preview-commit-1ab32d5",
+                            "name": "truealpha-preview-commit-1ab32d5",
                             "composeId": "commit",
                         },
                     ],
@@ -169,18 +172,18 @@ def test_orphan_reason_for_retired_and_active_kinds() -> None:
 
 
 def test_fetch_open_prs_and_branches_paginate_and_failsafe() -> None:
-    assert plc.fetch_open_pr_numbers(None) is None
-    assert plc.fetch_remote_branches(None) is None
+    assert plc.fetch_open_pr_numbers(None, repo=_REPO) is None
+    assert plc.fetch_remote_branches(None, repo=_REPO) is None
     got = plc.fetch_open_pr_numbers(
-        "tok", opener=_opener_for([[{"number": 5}, {"number": 7}]])
+        "tok", repo=_REPO, opener=_opener_for([[{"number": 5}, {"number": 7}]])
     )
     assert got == {5, 7}
     got_branches = plc.fetch_remote_branches(
-        "tok", opener=_opener_for([[{"name": "main"}, {"name": "feat/x"}]])
+        "tok", repo=_REPO, opener=_opener_for([[{"name": "main"}, {"name": "feat/x"}]])
     )
     assert got_branches == {"main", "feat/x"}
-    assert plc.fetch_open_pr_numbers("tok", opener=_raising_opener) is None
-    assert plc.fetch_remote_branches("tok", opener=_raising_opener) is None
+    assert plc.fetch_open_pr_numbers("tok", repo=_REPO, opener=_raising_opener) is None
+    assert plc.fetch_remote_branches("tok", repo=_REPO, opener=_raising_opener) is None
 
 
 def _leak_opener(request, timeout=0):
@@ -247,15 +250,15 @@ def test_main_remediate_deletes_and_exits_zero(monkeypatch) -> None:
     ]
 
 
-def test_multi_project_leak_check_isolates_repos() -> None:
+def test_multi_project_leak_check_isolates_repos(second_app) -> None:
     projects = [
         {
-            "name": "finance_report",
+            "name": "alpha_lab",
             "environments": [
                 {
                     "name": "preview",
                     "compose": [
-                        {"name": "finance-report-preview-pr-10", "composeId": "fr_10"},
+                        {"name": "alpha-lab-preview-pr-10", "composeId": "al_10"},
                     ],
                 }
             ],
@@ -276,8 +279,8 @@ def test_multi_project_leak_check_isolates_repos() -> None:
 
     def opener(request, timeout=0):
         url = request.full_url
-        if "finance_report" in url:
-            # PR 10 open in finance_report, PR 20 is NOT
+        if "alpha_lab" in url:
+            # PR 10 open in alpha_lab, PR 20 is NOT
             batch = [{"number": 10}]
         elif "truealpha" in url:
             # PR 20 open in truealpha, PR 30 closed
@@ -289,8 +292,8 @@ def test_multi_project_leak_check_isolates_repos() -> None:
     client = _FakeClient(projects)
     result = plc.detect(client, token="tok", opener=opener)
     leak_ids = {c.compose_id for c, _ in result["leaks"]}
-    # ta_20 is kept (open in truealpha, even though not in finance_report)
-    # fr_10 is kept (open in finance_report)
+    # ta_20 is kept (open in truealpha, even though not in alpha_lab)
+    # fr_10 is kept (open in alpha_lab)
     # ta_30 is leaked (closed in truealpha)
     assert leak_ids == {"ta_30"}
     assert result["open_pr_fetch"] == "ok"
@@ -300,7 +303,7 @@ def test_detect_legacy_pr_compose_in_test_env_as_closed_pr() -> None:
     """Detect closed PR bare compose in test environment while ignoring non-PR composes."""
     projects = [
         {
-            "name": "finance_report",
+            "name": "truealpha",
             "environments": [
                 {
                     "name": "test",
@@ -376,10 +379,10 @@ def test_platform_slot_is_judged_against_infra2_prs_not_an_app_repo(
     def opener(request, timeout=0):
         url = request.full_url
         seen.append(url)
-        # infra2 has PR 10 open. finance_report has PR 20 open: it must not count.
+        # infra2 has PR 10 open. truealpha has PR 20 open: it must not count.
         if "/wangzitian0/infra2/" in url:
             batch = [{"number": 10}]
-        elif "finance_report" in url:
+        elif "truealpha" in url:
             batch = [{"number": 20}]
         else:
             batch = []
@@ -420,7 +423,7 @@ def test_one_platform_prefix_per_unit_not_per_project(monkeypatch) -> None:
     assert found == {"pt_10": "pr-10", "pt_20": "pr-20", "po_30": "pr-30"}
 
 
-def test_detect_flags_stale_ephemeral_branch_main_and_keeps_fresh() -> None:
+def test_detect_flags_stale_ephemeral_branch_main_and_keeps_fresh(second_app) -> None:
     class _AgedClient(_FakeClient):
         def __init__(self, projects, deployments_by_id, compose_by_id):
             super().__init__(projects)
@@ -435,13 +438,13 @@ def test_detect_flags_stale_ephemeral_branch_main_and_keeps_fresh() -> None:
 
     projects = [
         {
-            "name": "finance_report",
+            "name": "alpha_lab",
             "environments": [
                 {
                     "name": "preview",
                     "compose": [
                         {
-                            "name": "finance-report-preview-branch-main",
+                            "name": "alpha-lab-preview-branch-main",
                             "composeId": "bm_stale",
                         }
                     ],
@@ -488,7 +491,7 @@ def test_detect_flags_stale_ephemeral_branch_main_and_keeps_fresh() -> None:
 
 
 def test_detect_flags_orphan_preview_containers_via_dokploy_http_only(
-    monkeypatch,
+    monkeypatch, second_app
 ) -> None:
     """#2424: client.get_containers() detects orphan preview containers without SSH or flagging staging/prod."""
     from common.deploy import dokploy_client as dokploy_module
@@ -503,13 +506,13 @@ def test_detect_flags_orphan_preview_containers_via_dokploy_http_only(
 
     projects = [
         {
-            "name": "finance_report",
+            "name": "alpha_lab",
             "environments": [
                 {
                     "name": "preview",
                     "compose": [
                         {
-                            "name": "finance-report-preview-branch-main",
+                            "name": "alpha-lab-preview-branch-main",
                             "composeId": "bm",
                         }
                     ],
@@ -518,17 +521,17 @@ def test_detect_flags_orphan_preview_containers_via_dokploy_http_only(
         }
     ]
     containers = [
-        {"name": "/finance_report-backend-branch-main"},  # backed by active compose
-        {"name": "/finance_report-backend-staging"},  # staging, never flagged
-        {"name": "/finance_report-backend"},  # prod, never flagged
-        {"name": "/finance_report-backend-pr-999"},  # orphan!
+        {"name": "/alpha_lab-backend-branch-main"},  # backed by active compose
+        {"name": "/alpha_lab-backend-staging"},  # staging, never flagged
+        {"name": "/alpha_lab-backend"},  # prod, never flagged
+        {"name": "/alpha_lab-backend-pr-999"},  # orphan!
         {"name": "/truealpha-llm-sha-abc1234"},  # orphan!
     ]
     client = _ContainerClient(projects, containers)
     result = plc.detect(client, token=None)
     assert result["leaks"] == []
     assert [name for name, _why in result["orphan_containers"]] == [
-        "finance_report-backend-pr-999",
+        "alpha_lab-backend-pr-999",
         "truealpha-llm-sha-abc1234",
     ]
 
@@ -544,12 +547,12 @@ def test_main_remediate_orphan_containers_fails_closed_without_ssh_host(
 
     class _ContainerClient(_FakeClient):
         def get_containers(self):
-            return [{"name": "/finance_report-backend-pr-999"}]
+            return [{"name": "/truealpha-backend-pr-999"}]
 
     client = _ContainerClient(
         [
             {
-                "name": "finance_report",
+                "name": "truealpha",
                 "environments": [{"name": "preview", "compose": []}],
             }
         ]
@@ -575,12 +578,12 @@ def test_main_remediate_orphan_containers_removes_via_ssh_and_exits_zero(
 
     class _ContainerClient(_FakeClient):
         def get_containers(self):
-            return [{"name": "/finance_report-backend-pr-999"}]
+            return [{"name": "/truealpha-backend-pr-999"}]
 
     client = _ContainerClient(
         [
             {
-                "name": "finance_report",
+                "name": "truealpha",
                 "environments": [{"name": "preview", "compose": []}],
             }
         ]
@@ -601,7 +604,7 @@ def test_main_remediate_orphan_containers_removes_via_ssh_and_exits_zero(
     rc = plc.main(["--remediate", "--token", ""])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "REMOVED_ORPHAN_CONTAINER finance_report-backend-pr-999" in out
+    assert "REMOVED_ORPHAN_CONTAINER truealpha-backend-pr-999" in out
     summary = json.loads(out.strip().splitlines()[-1])
     assert summary["remediated"] is True
     assert len(calls) == 1
@@ -609,5 +612,5 @@ def test_main_remediate_orphan_containers_removes_via_ssh_and_exits_zero(
         "docker",
         "rm",
         "-f",
-        "finance_report-backend-pr-999",
+        "truealpha-backend-pr-999",
     ]

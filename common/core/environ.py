@@ -127,7 +127,7 @@ def infra_domain() -> str:
     """The ONE shared control-plane domain — cloud./vault./otel./sso./op./signoz./...
     (SHARED_PLATFORM_SERVICES above) — independent of any per-service app-routing domain.
 
-    finance_report/app and truealpha/app route their own public traffic under different
+    truealpha/app and the Canary Apps route their own public traffic under different
     domains (Deployer.domain, #550), but the platform behind them is a single shared
     Dokploy instance and must never follow that override — passing an app's own domain
     into a cloud./vault./otel. host build produces a nonexistent hostname with no

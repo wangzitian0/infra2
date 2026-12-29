@@ -12,26 +12,6 @@ import httpx
 from playwright.async_api import Page
 from conftest import TestConfig
 
-_HEALTHY_CHECK_STATUSES = frozenset({"present", "healthy", "ok"})
-
-
-def _is_check_healthy(value: object) -> bool:
-    """Accept legacy bool True, K4 structured check dicts (`status`), and SDK v4.15 `ok` dicts."""
-    if value is True:
-        return True
-    if isinstance(value, dict):
-        has_ok = "ok" in value
-        has_status = "status" in value
-        ok_healthy = value.get("ok") is True
-        status_healthy = str(value.get("status", "")).lower() in _HEALTHY_CHECK_STATUSES
-        if has_ok and has_status:
-            return ok_healthy and status_healthy
-        if has_ok:
-            return ok_healthy
-        if has_status:
-            return status_healthy
-    return False
-
 
 def _core_services(config: TestConfig):
     return {
@@ -50,7 +30,6 @@ class _SmokeTarget:
     url_fn: Callable[[TestConfig], str]
     allowed_statuses: frozenset[int]
     follow_redirects: bool = False
-    check_health_json: bool = False
 
 
 _SMOKE_TARGETS: tuple[_SmokeTarget, ...] = (
@@ -67,12 +46,6 @@ _SMOKE_TARGETS: tuple[_SmokeTarget, ...] = (
         follow_redirects=True,
     ),
     _SmokeTarget("Portal", lambda c: c.PORTAL_URL, frozenset({200, 302})),
-    _SmokeTarget(
-        "Finance Report",
-        lambda c: f"{c.FINANCE_REPORT_API_URL.rstrip('/')}/health",
-        frozenset({200}),
-        check_health_json=True,
-    ),
 )
 
 
@@ -112,21 +85,6 @@ async def test_deployment_complete_smoke(config: TestConfig, target: _SmokeTarge
         f"{target.name} ({url}) returned {response.status_code}, "
         f"expected one of {sorted(target.allowed_statuses)}"
     )
-    if target.check_health_json:
-        data = response.json()
-        assert data.get("status") == "healthy", (
-            f"{target.name} health status is not healthy: {data}"
-        )
-        checks = data.get("checks")
-        assert isinstance(checks, dict) and checks, (
-            f"{target.name} health response missing checks"
-        )
-        unhealthy = sorted(
-            name for name, ok in checks.items() if not _is_check_healthy(ok)
-        )
-        assert not unhealthy, (
-            f"{target.name} health response contains unhealthy checks: {unhealthy}"
-        )
 
 
 @pytest.mark.e2e

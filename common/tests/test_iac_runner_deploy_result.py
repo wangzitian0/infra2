@@ -365,7 +365,7 @@ def test_iac_runner_policy_can_repair_service_runtime_secrets() -> None:
 
     for path in (
         'path "secret/data/platform/{{env}}/*"',
-        'path "secret/data/finance_report/{{env}}/*"',
+        'path "secret/data/truealpha/{{env}}/*"',
     ):
         block = policy.split(path, 1)[1].split("}", 1)[0]
         assert '"create"' in block
@@ -1287,7 +1287,7 @@ def test_deploy_platform_triggers_on_iac_runner_bootstrap_changes() -> None:
 def test_deploy_platform_no_longer_triggers_platform_service_deploys() -> None:
     """#370 cutover: deploy.yml updates ONLY the iac_runner bootstrap; platform
     SERVICE deploys moved to deploy_v2. The old signed /deploy trigger + the platform/** /
-    finance_report/** auto-deploy push paths must be gone."""
+    truealpha/** auto-deploy push paths must be gone."""
     workflow = DEPLOY_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
 
     # the removed [B] trigger CODE (these strings only ever lived in that step, never a comment)
@@ -1298,7 +1298,7 @@ def test_deploy_platform_no_longer_triggers_platform_service_deploys() -> None:
     assert "- name: Trigger IaC Runner" not in workflow
     # the auto-deploy push paths (quoted as they appear in a YAML paths list) are gone
     assert '"platform/**"' not in workflow
-    assert '"finance_report/**"' not in workflow
+    assert '"truealpha/**"' not in workflow
     assert '"common/**"' not in workflow
     assert '"finance/**"' not in workflow
 
@@ -2210,7 +2210,7 @@ def test_sync_pipeline_up_action_is_its_own_deployment_and_reaches_the_sync(
             requested_services=list(services or []),
             results=[
                 sync_runner.ServiceSyncResult(
-                    service="finance_report/app",
+                    service="truealpha/app",
                     task="sync_pipeline:fixed:up",
                     success=True,
                 )
@@ -2222,14 +2222,14 @@ def test_sync_pipeline_up_action_is_its_own_deployment_and_reaches_the_sync(
         "mode": "fixed",
         "action": "up",
         "env": "staging",
-        "service": "finance_report/app",
+        "service": "truealpha/app",
     }
     payload = {
         "env": "staging",
         "ref": DEPLOY_SHA,
         "wait": True,
         "triggered_by": "deploy_v2",
-        "services": ["finance_report/app"],
+        "services": ["truealpha/app"],
         "action": "up",
         "sync_spec": spec,
     }
@@ -2238,11 +2238,9 @@ def test_sync_pipeline_up_action_is_its_own_deployment_and_reaches_the_sync(
     assert seen["action"] == "up"
     assert seen["sync_spec"] == spec
     assert body["action"] == "up"
-    plain = webhook_server._deployment_key(
-        "staging", DEPLOY_SHA, ["finance_report/app"]
-    )
+    plain = webhook_server._deployment_key("staging", DEPLOY_SHA, ["truealpha/app"])
     up_key = webhook_server._deployment_key(
-        "staging", DEPLOY_SHA, ["finance_report/app"], action="up", sync_spec=spec
+        "staging", DEPLOY_SHA, ["truealpha/app"], action="up", sync_spec=spec
     )
     assert webhook_server._deployment_id(plain) != webhook_server._deployment_id(up_key)
     assert body["deployment_id"] == webhook_server._deployment_id(up_key)
@@ -2254,7 +2252,7 @@ def test_sync_pipeline_up_action_is_its_own_deployment_and_reaches_the_sync(
             "ref": DEPLOY_SHA,
             "wait": True,
             "triggered_by": "deploy_v2",
-            "services": ["finance_report/app"],
+            "services": ["truealpha/app"],
             "action": "sync",
         },
         monkeypatch,
@@ -2285,7 +2283,7 @@ def test_run_sync_pipeline_spec_passes_env_and_executes_module(
         "mode": "fixed",
         "action": "up",
         "env": "staging",
-        "service": "finance_report/app",
+        "service": "truealpha/app",
     }
     out = sync_runner.run_sync_pipeline_spec(spec, tmp_path, "staging")
     assert out["success"] is True
@@ -2312,14 +2310,14 @@ def test_async_up_action_response_id_matches_the_status_lookup(
         "mode": "fixed",
         "action": "up",
         "env": "staging",
-        "service": "finance_report/app",
+        "service": "truealpha/app",
     }
     request_json = {
         "env": "staging",
         "ref": DEPLOY_SHA,
         "wait": False,
         "triggered_by": "deploy_v2",
-        "services": ["finance_report/app"],
+        "services": ["truealpha/app"],
         "action": "up",
         "sync_spec": spec,
     }
@@ -2351,7 +2349,7 @@ def test_async_up_action_response_id_matches_the_status_lookup(
         webhook_server._deployment_key(
             "staging",
             DEPLOY_SHA,
-            ["finance_report/app"],
+            ["truealpha/app"],
             action="up",
             sync_spec=spec,
         )
@@ -2548,7 +2546,7 @@ def test_sync_runner_own_dir_services_matches_service_key_from_path(
     sample_paths = [
         "platform/12.alerting/compose.yaml",
         "platform/12.alerting/README.md",
-        "finance_report/finance_report/01.app/compose.yaml",
+        "todo_v4_16/todo_v4_16/10.app/compose.yaml",
         "truealpha/truealpha/01.app/compose.yaml",
         "bootstrap/06.iac_runner/compose.yaml",
         "bootstrap/templates/vault-agent.compose.yaml",
@@ -2605,11 +2603,11 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
             "env": "staging",
             "ref": ref,
             "action": "up",
-            "services": ["finance_report/app"],
+            "services": ["truealpha/app"],
             "sync_spec": {
                 "mode": "fixed",
                 "env": "prod",
-                "service": "finance_report/app",
+                "service": "truealpha/app",
             },
         },
         monkeypatch,
@@ -2626,7 +2624,7 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
             "env": "preview",
             "ref": ref,
             "action": "up",
-            "services": ["finance_report/app"],
+            "services": ["truealpha/app"],
             "sync_spec": {"mode": "fixed", "env": "production"},
         },
         monkeypatch,
@@ -2637,12 +2635,12 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
     sync_spec = {
         "mode": "preview",
         "action": "up",
-        "service": "finance_report/app",
+        "service": "truealpha/app",
         "alias_kind": "branch",
         "alias_value": "main",
     }
     key = webhook_server._deployment_key(
-        "preview", ref, ["finance_report/app"], "main", "up", sync_spec=sync_spec
+        "preview", ref, ["truealpha/app"], "main", "up", sync_spec=sync_spec
     )
     webhook_server._in_flight_deploys.add(key)
     try:
@@ -2655,7 +2653,7 @@ def test_webhook_rejects_sync_spec_env_escalation_and_preserves_wait_in_flight_i
                 "action": "up",
                 "wait": True,
                 "version_ref": "main",
-                "services": ["finance_report/app"],
+                "services": ["truealpha/app"],
                 "sync_spec": sync_spec,
             },
             monkeypatch,
@@ -2679,9 +2677,9 @@ def test_diagnose_failure_surfaces_sync_pipeline_error_instead_of_stdout_info(
     diagnostic = sync_runner.diagnose_failure(
         stderr=(
             "ERROR: SyncPipeline failed (SchemaGateError): "
-            "pre-deploy schema gate NOT EVALUATED finance_report/app"
+            "pre-deploy schema gate NOT EVALUATED truealpha/app"
         ),
-        stdout="ℹ️ S3 bucket 'finance-report-staging' verified reachable via S3 API",
+        stdout="ℹ️ S3 bucket 'truealpha-staging' verified reachable via S3 API",
     )
 
     assert diagnostic["error_kind"] == "unknown_invoke_failure"

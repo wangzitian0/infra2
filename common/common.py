@@ -25,7 +25,7 @@ def check_service(c: "Context", service: str, health_cmd: str) -> dict:
     """Check if a Docker service is healthy.
 
     Args:
-        service: Either a key from CONTAINERS mapping or a full container name (e.g., 'finance_report-postgres')
+        service: Either a key from CONTAINERS mapping or a full container name (e.g., 'truealpha-postgres')
         health_cmd: Command to run inside container to check health
 
     Returns:
