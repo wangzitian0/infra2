@@ -56,7 +56,9 @@ services:
       CONFIGURATION_SHA256: ${CONFIGURATION_SHA256:-}
       SERVICE_VERSION: ${INFRA_SERVICE_VERSION:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-zai}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      # Since 4.19.4 the SDK holds no vendor URL: with an empty value the zai library
+      # picks the general endpoint. This line keeps the coding endpoint that 4.19.0 used.
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}
       LLM_SMALL_MODEL: ${LLM_SMALL_MODEL:-glm-5.3-flash}
     healthcheck:
       test:
