@@ -785,3 +785,67 @@ def test_required_in_enforces_reconcile_in_target_tiers_only() -> None:
     assert _reconcile(manifest, {}, env="staging").missing == ("API_KEY",)
     assert _reconcile(manifest, {}, env="prod").missing == ("API_KEY",)
     assert _reconcile(manifest, {"API_KEY": ""}, env="prod").empty == ("API_KEY",)
+
+
+def test_convention_defaults_cover_sdk_shared_secrets() -> None:
+    """SDK shared_env.yaml sensitive keys resolve cleanly via default_bindings (#2769)."""
+    from common.security.backends import _reconcile
+
+    optional_sensitive = (
+        "AUTH_TOKEN_SECRET",
+        "GITHUB_OAUTH_CLIENT_SECRET",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+        "LLM_API_KEY",
+        "NOTIFY_URLS",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+        "REDIS_URL",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
+    )
+    v3_raw = {
+        "contract_version": 3,
+        "source": "canary/todo",
+        "fields": [
+            {
+                "field": "database_url",
+                "env": "DATABASE_URL",
+                "required": True,
+                "has_default": False,
+                "sensitive": True,
+                "empty_ok": False,
+                "group": "postgres",
+                "description": "",
+            },
+            *[
+                {
+                    "field": env.lower(),
+                    "env": env,
+                    "required": False,
+                    "has_default": True,
+                    "sensitive": True,
+                    "empty_ok": True,
+                    "group": "shared",
+                    "description": "",
+                }
+                for env in optional_sensitive
+            ],
+        ],
+    }
+    explicit = {"LLM_API_KEY": {"source": "human", "store_key": "LLM_API_KEY"}}
+    merged = effective_binding("todo_v4_19/app", explicit, manifest=v3_raw)
+    joined = parse_env_manifest_dict(v3_raw, binding=merged)
+    assert joined.validate_offline() == []
+    sources = {f.env: f.source for f in joined.fields}
+    assert sources["AUTH_TOKEN_SECRET"] == "runtime"
+    for env in (
+        "GITHUB_OAUTH_CLIENT_SECRET",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+        "NOTIFY_URLS",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+    ):
+        assert sources[env] == "human"
+    assert (
+        minimal_binding("todo_v4_19/app", binding_of(joined), manifest=joined.to_dict())
+        == explicit
+    )
+    assert _reconcile(joined, {"POSTGRES_PASSWORD": "pw"}, env="staging").ok is True

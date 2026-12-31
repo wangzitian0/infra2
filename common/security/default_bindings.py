@@ -31,8 +31,15 @@ _RELEASE_INJECTED_KEYS = (
     "NEXT_PUBLIC_GIT_SHA",
 )
 _RUNTIME_SECRET_KEYS = (
+    "AUTH_TOKEN_SECRET",
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
+)
+_HUMAN_SECRET_KEYS = (
+    "GITHUB_OAUTH_CLIENT_SECRET",
+    "GOOGLE_OAUTH_CLIENT_SECRET",
+    "NOTIFY_URLS",
+    "OTEL_EXPORTER_OTLP_HEADERS",
 )
 
 
@@ -53,6 +60,8 @@ def default_app_binding(
         defaults[key] = {"injected": True, "source": "release"}
     for key in _RUNTIME_SECRET_KEYS:
         defaults[key] = {"source": "runtime"}
+    for key in _HUMAN_SECRET_KEYS:
+        defaults[key] = {"source": "human"}
 
     row = next(
         (item for item in load_app_rows(apps_path or APPS_YAML) if item.id == app_id),
