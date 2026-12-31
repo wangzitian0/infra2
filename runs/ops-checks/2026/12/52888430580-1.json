@@ -1,0 +1,275 @@
+{
+ "conclusion": "success",
+ "event": "schedule",
+ "finished_at": "2026-12-31T02:47:10Z",
+ "head_branch": "main",
+ "head_sha": "084a9f8d6fba7b30d61e82d11b72715d7ee270ac",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Plan scheduled App runtime audit segments",
+   "queue_seconds": 2.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Daily facet reconcile (compose_id + config-hash + dns drift)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Detect leaked Dokploy previews",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "e2e regressions smoke (production)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Secrets reconcile + capacity",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Audit deploy dependency graph",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Ensure VPS host-hygiene schedule",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "Vault self-refresh audit",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (truealpha/app 1)",
+   "queue_seconds": 61.0,
+   "seconds": 38.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (todo_v4_18/app 1)",
+   "queue_seconds": 2.0,
+   "seconds": 25.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (truealpha/app 2)",
+   "queue_seconds": 100.0,
+   "seconds": 25.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Run scheduled App runtime audits (todo_v4_19/app 1)",
+   "queue_seconds": 29.0,
+   "seconds": 30.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "Report scheduled App runtime audits and Canary verification",
+   "queue_seconds": 2.0,
+   "seconds": 65.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 7.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.84]",
+      "failure_domain": "",
+      "name": "truealpha/app:nightly_verdicts",
+      "ok": true,
+      "seconds": 1.956081126000015,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-31T02:45:49Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52888430580",
+    "schema": 1,
+    "started_at": "2026-12-31T02:45:43Z",
+    "subject": "sha:084a9f8d6fba7b30d61e82d11b72715d7ee270ac",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.10"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.18.10]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:health",
+      "ok": true,
+      "seconds": 1.334013103999979,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.10]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:scheduled_audit",
+      "ok": true,
+      "seconds": 0.3514545259999977,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.10]",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:sso",
+      "ok": true,
+      "seconds": 0.7523032180000087,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-31T02:44:11Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52888430580",
+    "schema": 1,
+    "started_at": "2026-12-31T02:44:05Z",
+    "subject": "sha:084a9f8d6fba7b30d61e82d11b72715d7ee270ac",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.10"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.19.7]",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:health",
+      "ok": true,
+      "seconds": 1.1336068990000001,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.19.7]",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:scheduled_audit",
+      "ok": true,
+      "seconds": 0.8594280880000014,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.19.7]",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:sso",
+      "ok": true,
+      "seconds": 1.503265958,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-31T02:44:42Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52888430580",
+    "schema": 1,
+    "started_at": "2026-12-31T02:44:34Z",
+    "subject": "sha:084a9f8d6fba7b30d61e82d11b72715d7ee270ac",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.10"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v0.3.84]",
+      "failure_domain": "",
+      "name": "truealpha/app:health",
+      "ok": true,
+      "seconds": 2.789060296999992,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.provider_regression",
+    "event": "schedule",
+    "finished_at": "2026-12-31T02:45:20Z",
+    "phase": "post",
+    "ref": "refs/heads/main",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52888430580",
+    "schema": 1,
+    "started_at": "2026-12-31T02:45:11Z",
+    "subject": "sha:084a9f8d6fba7b30d61e82d11b72715d7ee270ac",
+    "uncovered": [],
+    "units": [
+     "sdk:4.18.10"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2026-12-31T02:43:28Z",
+ "run_id": 52888430580,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/52888430580/attempts/1",
+ "schema": 1,
+ "started_at": "2026-12-31T02:43:28Z",
+ "title": "Ops Checks",
+ "workflow": "ops-checks.yml"
+}
