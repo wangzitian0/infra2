@@ -849,4 +849,3 @@ def test_convention_defaults_cover_sdk_shared_secrets() -> None:
         == explicit
     )
     assert _reconcile(joined, {"POSTGRES_PASSWORD": "pw"}, env="staging").ok is True
-
