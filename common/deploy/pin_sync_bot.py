@@ -28,6 +28,7 @@ from common.deploy.canary_lines import (
     _line_matches,
     canary_line_for_version,
     canary_lines,
+    line_of,
 )
 from common.deploy.dependencies import explain_fanout, load_dependency_manifest
 from common.deploy.git_refs import next_patch_tag
@@ -961,9 +962,13 @@ def sync_app_releases(
                 locked_sdk = (
                     read_locked_sdk_version(lock_path) if lock_path.is_file() else ""
                 )
+                # infra2's own pin follows a Canary inside its minor line only. A new
+                # line removes names that infra2 imports (#2761), so that move is a
+                # reviewed pull request of its own and does not hold the Canary.
                 needs_sdk_lock_bump = bool(
                     locked_sdk
                     and version_key(target_tag) > version_key(f"v{locked_sdk}")
+                    and _line_matches(target_tag.removeprefix("v"), line_of(locked_sdk))
                 )
             if (apply_repos_yaml or create_pr) and not dry_run:
                 assert_app_version_ref_on_main(

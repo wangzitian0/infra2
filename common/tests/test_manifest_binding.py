@@ -764,6 +764,23 @@ def test_v3_manifest_ignores_unknown_non_infra_fields_preserves_required_in_and_
             parse_env_manifest_dict(colliding, binding=binding)
 
 
+@pytest.mark.parametrize(
+    "declared", ["platform", "generated", "service", "external"]
+)
+def test_the_sdk_source_of_an_application_entry_is_not_the_infra2_supply(
+    declared: str,
+) -> None:
+    """The SDK states who provides a value (#2779); the binding states the supply."""
+    joined = parse_env_manifest_dict(
+        _one(sensitive=True, required=True, has_default=False, source=declared),
+        binding={"A": {"source": "human"}},
+    )
+    assert [f.source for f in joined.fields] == ["human"]
+
+    unbound = parse_env_manifest_dict(_one(source=declared), binding={})
+    assert [f.source for f in unbound.fields] == ["code"]
+
+
 def test_required_in_enforces_reconcile_in_target_tiers_only() -> None:
     """required_in enforces non-empty vault values in matching tiers (incl. prod/production)."""
     from common.security.backends import _reconcile
@@ -797,6 +814,7 @@ def test_convention_defaults_cover_sdk_shared_secrets() -> None:
         "GOOGLE_OAUTH_CLIENT_SECRET",
         "LLM_API_KEY",
         "NOTIFY_URLS",
+        "OPENPANEL_CLIENT_SECRET",
         "OTEL_EXPORTER_OTLP_HEADERS",
         "REDIS_URL",
         "S3_ACCESS_KEY",
@@ -841,6 +859,7 @@ def test_convention_defaults_cover_sdk_shared_secrets() -> None:
         "GITHUB_OAUTH_CLIENT_SECRET",
         "GOOGLE_OAUTH_CLIENT_SECRET",
         "NOTIFY_URLS",
+        "OPENPANEL_CLIENT_SECRET",
         "OTEL_EXPORTER_OTLP_HEADERS",
     ):
         assert sources[env] == "human"
