@@ -355,8 +355,11 @@ _RESERVED_INFRA_KEYS: Final[frozenset[str]] = frozenset(BINDING_KEYS) | frozense
 )
 #: The values of the SDK application fact ``source``: who provides the value (infra2-sdk#680).
 #: infra2 takes its own ``source`` from the binding, so it drops these.
-_APPLICATION_SOURCES: Final[frozenset[str]] = frozenset(
-    {"platform", "generated", "service", "external"}
+_APPLICATION_SOURCES: Final[tuple[str, ...]] = (
+    "platform",
+    "generated",
+    "service",
+    "external",
 )
 
 

@@ -273,30 +273,6 @@ def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     )
 
 
-def test_write_copies_retires_the_entry_of_a_removed_variable_and_keeps_lead_ahead(
-    tmp_path: Path,
-) -> None:
-    """A release that drops a variable takes its binding entry with it (#2779)."""
-    fetch = _fetcher([])
-    services = (service_for_id("truealpha/app"),)
-    _seed(tmp_path, json.dumps({"fields": [{"env": "REMOVED"}]}))
-    binding = tmp_path / sync.binding_path(services[0])
-    binding.write_text(
-        render_binding({"AHEAD": {"injected": True}, "REMOVED": {"injected": True}}),
-        encoding="utf-8",
-    )
-
-    sync.write_copies(
-        {"truealpha/app": APP_SHA}, root=tmp_path, services=services, fetcher=fetch
-    )
-
-    fields = json.loads(binding.read_text(encoding="utf-8"))["fields"]
-    assert "AHEAD" in fields
-    assert "REMOVED" not in fields
-    tags = {"truealpha/app": APP_SHA}
-    assert sync.check(tags, root=tmp_path, services=services, fetcher=fetch) == []
-
-
 def _supplied_names(directory: Path) -> set[str]:
     """Names that the stack compose environment or the committed Vault template sets."""
     names: set[str] = set()

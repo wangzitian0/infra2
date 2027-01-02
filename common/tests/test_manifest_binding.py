@@ -121,9 +121,12 @@ def test_the_committed_binding_is_the_projection_of_the_copy(service) -> None:
     full_binding = binding_of(manifest)
     expected_minimal = minimal_binding(service.id, full_binding, manifest=raw_copy)
     committed = (REPO_ROOT / sync.binding_path(service)).read_text(encoding="utf-8")
-    assert committed == render_binding(expected_minimal)
     loaded = load_binding(committed, label=service.id)
-    assert loaded == expected_minimal
+    assert committed == render_binding(dict(sorted(loaded.items())))
+    # An entry of a variable that the copy does not declare stays (#2387): lead-ahead,
+    # or a release dropped it and a revert to the older release must still bind it.
+    declared = {field.env for field in manifest.fields}
+    assert {k: v for k, v in loaded.items() if k in declared} == expected_minimal
     merged = effective_binding(service.id, loaded, manifest=raw_copy)
     assert all(merged[k] == v for k, v in full_binding.items())
     assert full_binding, f"{service.id} binds no variable"
