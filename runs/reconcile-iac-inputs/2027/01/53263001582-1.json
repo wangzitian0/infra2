@@ -1,0 +1,361 @@
+{
+ "conclusion": "success",
+ "event": "push",
+ "finished_at": "2027-01-02T07:02:52Z",
+ "head_branch": "v4.10.120",
+ "head_sha": "409862b5beb71f012eb8ae0fda3dff9d762d14e8",
+ "jobs": [
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "pre (guards and upstream record)",
+   "queue_seconds": 2.0,
+   "seconds": 18.0
+  },
+  {
+   "conclusion": "skipped",
+   "fresh": true,
+   "name": "sync-inputs (app release PR and SDK pin PR)",
+   "queue_seconds": null,
+   "seconds": 0.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "operation (deploy, smoke, marker)",
+   "queue_seconds": 2.0,
+   "seconds": 314.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "post (gate hooks and record)",
+   "queue_seconds": 2.0,
+   "seconds": 51.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "alert and stage card",
+   "queue_seconds": 1.0,
+   "seconds": 15.0
+  },
+  {
+   "conclusion": "success",
+   "fresh": true,
+   "name": "ledger (ask for a harvest of this run)",
+   "queue_seconds": 2.0,
+   "seconds": 5.0
+  }
+ ],
+ "queue_seconds": 3.0,
+ "records": [
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "contract",
+      "ok": true,
+      "seconds": 1.204,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "provenance",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "public_edge",
+      "ok": true,
+      "seconds": 0.693,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-19-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4); todo-v4-18-staging.zitian.party: GET /api/health answered 200 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "origin_reachable",
+      "ok": true,
+      "seconds": 1.923,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "app_pins",
+      "ok": true,
+      "seconds": 0.683,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "observability_dry_run",
+      "ok": true,
+      "seconds": 0.046,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2027-01-02T06:56:15Z",
+    "phase": "pre",
+    "ref": "refs/tags/v4.10.120",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/53263001582",
+    "schema": 1,
+    "started_at": "2027-01-02T06:56:08Z",
+    "subject": "tag:v4.10.120",
+    "uncovered": [],
+    "units": [
+     "infra:platform/alerting",
+     "app:todo_v4_18/app",
+     "app:todo_v4_19/app",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "clear: waited 2 s; clear (no active production operation)",
+      "failure_domain": "",
+      "name": "host_admission",
+      "ok": true,
+      "seconds": 2.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "hook_env",
+      "ok": true,
+      "seconds": 0.963,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "runner task SDK = v4.10.120 uv.lock (infra2-sdk 4.18.10)",
+      "failure_domain": "",
+      "name": "runner_sdk",
+      "ok": true,
+      "seconds": 0.379,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "canary_lines",
+      "ok": true,
+      "seconds": 0.003,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo_v4_18/app: compose and AppRole credentials; todo_v4_19/app: compose and AppRole credentials",
+      "failure_domain": "",
+      "name": "app_provisioned",
+      "ok": true,
+      "seconds": 2.235,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:platform/alerting",
+      "ok": true,
+      "seconds": 34.582,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:todo_v4_18/app",
+      "ok": true,
+      "seconds": 54.839,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "",
+      "failure_domain": "",
+      "name": "staging:todo_v4_19/app",
+      "ok": true,
+      "seconds": 137.12,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "sha256:1b1c23f81ca6caa7e03df0e4ca9efa4dc1c2d4a3a8526d0f704310ab3dba6ec1",
+      "failure_domain": "",
+      "name": "digest:platform/alerting:ghcr.io/wangzitian0/infra2-alerting",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "sha256:acb572c48ddfc2462639fb1e622e4e31a40aea93cf8433db06faa98c5ba72192",
+      "failure_domain": "",
+      "name": "digest:todo_v4_18/app:ghcr.io/wangzitian0/infra2-canary-todo",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "sha256:60bf42d5b1ea68eab45824eaee681bca32298d3c05f15df7de00c1670af83606",
+      "failure_domain": "",
+      "name": "digest:todo_v4_19/app:ghcr.io/wangzitian0/infra2-canary-todo",
+      "ok": true,
+      "seconds": 0.0,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.18.10] smoke passed",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:smoke#4.18.10",
+      "ok": true,
+      "seconds": 3.806,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.19.14] smoke passed",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:smoke#4.19.14",
+      "ok": true,
+      "seconds": 2.403,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.19, sdk=4.19.14, attempt 2 of 4); LLM summary passed (stream ok, spans=2, cost_spans=2, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:canary_verify#4.19.14",
+      "ok": true,
+      "seconds": 84.693,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "canary_verify passed (staging, line 4.18, sdk=4.18.10, attempt 1 of 4); LLM summary passed (stream ok, spans=2, cost_spans=2, metrics ok, SSO protected)",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:canary_verify#4.18.10",
+      "ok": true,
+      "seconds": 24.686,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "todo-v4-19-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4); todo-v4-18-staging.zitian.party: GET /api/health 200, summary without login 302 (attempt 1 of 4)",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:public_ingress",
+      "ok": true,
+      "seconds": 1.369,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "deploy_outcomes": {
+     "platform/alerting": "deployed",
+     "todo_v4_18/app": "deployed",
+     "todo_v4_19/app": "deployed"
+    },
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2027-01-02T07:01:31Z",
+    "phase": "operation",
+    "ref": "refs/tags/v4.10.120",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/53263001582",
+    "schema": 1,
+    "started_at": "2027-01-02T06:56:41Z",
+    "subject": "tag:v4.10.120",
+    "uncovered": [],
+    "units": [
+     "infra:platform/alerting",
+     "app:todo_v4_18/app",
+     "app:todo_v4_19/app",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  },
+  {
+   "fresh": true,
+   "record": {
+    "checks": [
+     {
+      "detail": "[v4.18.10] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_18/app:staging_gate#4.18.10",
+      "ok": true,
+      "seconds": 6.213,
+      "severity": "",
+      "skipped": false
+     },
+     {
+      "detail": "[v4.19.14] staging_gate passed",
+      "failure_domain": "",
+      "name": "todo_v4_19/app:staging_gate#4.19.14",
+      "ok": true,
+      "seconds": 7.334,
+      "severity": "",
+      "skipped": false
+     }
+    ],
+    "env": "staging.release_validation",
+    "event": "tag",
+    "finished_at": "2027-01-02T07:02:23Z",
+    "phase": "post",
+    "ref": "refs/tags/v4.10.120",
+    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/53263001582",
+    "schema": 1,
+    "started_at": "2027-01-02T07:02:07Z",
+    "subject": "tag:v4.10.120",
+    "uncovered": [
+     "infra:platform/alerting"
+    ],
+    "units": [
+     "infra:platform/alerting",
+     "app:todo_v4_18/app",
+     "app:todo_v4_19/app",
+     "harness:common",
+     "harness:tools"
+    ],
+    "verdict": "pass"
+   }
+  }
+ ],
+ "records_complete": true,
+ "run_attempt": 1,
+ "run_created_at": "2027-01-02T06:55:57Z",
+ "run_id": 53263001582,
+ "run_url": "https://github.com/wangzitian0/infra2/actions/runs/53263001582/attempts/1",
+ "schema": 1,
+ "started_at": "2027-01-02T06:55:57Z",
+ "title": "Reconcile IaC Inputs (staging v4.10.120)",
+ "workflow": "reconcile-iac-inputs.yml"
+}
