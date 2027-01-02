@@ -55,6 +55,7 @@ from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.http_transport import http_get
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, parse_manifest
 from common.deploy.compose_compile import stack_from_text
+from common.deploy.yaml_text import safe_load_text
 from common.security.registry import SERVICES, Service
 
 ROOT = REPO_ROOT
@@ -162,7 +163,7 @@ def _composed_names(service: Service, *, root: Path) -> set[str]:
         return set()
     compiled = stack_from_text(rel, compose.read_text(encoding="utf-8")).compiled
     names: set[str] = set()
-    for spec in yaml.safe_load(compiled)["services"].values():
+    for spec in safe_load_text(yaml, compiled)["services"].values():
         environment = spec.get("environment") or {}
         if isinstance(environment, list):
             environment = [str(item).partition("=")[0] for item in environment]
