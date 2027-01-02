@@ -315,9 +315,9 @@ class OnePasswordBackend:
     def write(self, path: str, values: Mapping[str, str]) -> WriteResult:
         item = self._item(path)
         if item is None:
+            # ``op`` refuses a category that both the template and ``--category`` give.
             payload = {
                 "title": path,
-                "category": self._category,
                 "fields": [
                     {"id": k, "label": k, "type": "CONCEALED", "value": v}
                     for k, v in values.items()

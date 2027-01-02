@@ -17,6 +17,7 @@ Two entry-point classes exist:
 | `tools/deploy_v2.py` | [`common/deploy/`](../common/deploy/README.md) | Unified service/app deploy front door (`--type` `staging`, `prod` or `preview`; `--down`) |
 | `tools/reconcile_iac_inputs.py` | `common.deploy.reconcile_iac_inputs` | Release-train orchestrator (`reconcile-iac-inputs.yml`) |
 | `tools/release_tag.py` | `common.deploy.release_tag` | D3 Staging release-tag batcher |
+| `tools/openpanel_provision.py` | `common.observability.openpanel_provision` | Make the missing OpenPanel project and client of an App and store the secret in 1Password |
 | `tools/harness.py` | [`harness/README.md`](../harness/README.md) | Read-only workspace inventory & release-train status (`check`, `status`, `prod-queue`) |
 | `tools/pr_merge_gate.py` | [`docs/ssot/ops.merge-gate.md`](../docs/ssot/ops.merge-gate.md) | PR merge-gate evaluator (`--policy either --merge`) & production-lock verifier |
 | `tools/ci_runner.py` | `common.gate.ci_runner` | Unified local/CI gate runner (`unit-tests`, preflight, compose checks) |
