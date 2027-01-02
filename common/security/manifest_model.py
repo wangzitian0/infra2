@@ -353,6 +353,14 @@ BINDING_KEYS: Final[tuple[str, ...]] = tuple(
 _RESERVED_INFRA_KEYS: Final[frozenset[str]] = frozenset(BINDING_KEYS) | frozenset(
     {"mirror_to_1password"}
 )
+#: The values of the SDK application fact ``source``: who provides the value (infra2-sdk#680).
+#: infra2 takes its own ``source`` from the binding, so it drops these.
+_APPLICATION_SOURCES: Final[tuple[str, ...]] = (
+    "platform",
+    "generated",
+    "service",
+    "external",
+)
 
 
 class BindingGap(ValueError):
@@ -477,7 +485,10 @@ def bind_application_manifest(
     for entry in entries:
         if not isinstance(entry, Mapping):
             raise ValueError("an environment manifest entry must be an object")
-        if reserved := sorted(set(entry) & _RESERVED_INFRA_KEYS):
+        declared = set(entry) & _RESERVED_INFRA_KEYS
+        if entry.get("source") in _APPLICATION_SOURCES:
+            declared.discard("source")
+        if reserved := sorted(declared):
             raise ValueError(
                 f"version 3 entry {entry.get('env')!r} has key(s) that infra2 owns: "
                 f"{reserved}"

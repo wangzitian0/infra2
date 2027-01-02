@@ -653,7 +653,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Canary App sync atomically bumps pyproject.toml, uv.lock, repos.yaml, and manifests on minor/major jump (#2397, #2394)."""
+    """Canary App sync atomically bumps pyproject.toml, uv.lock, repos.yaml, and manifests on a patch of the locked line (#2397, #2394)."""
     locked_ver = "4.99.0"
     harness = tmp_path / "harness"
     harness.mkdir()
@@ -685,7 +685,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     wheel_base = "https://github.com/wangzitian0/infra2-sdk/releases/download/"
     wheel_name_prefix = "infra2" + "_sdk-"
     old_wheel_suffix = f"v{locked_ver}/{wheel_name_prefix}{locked_ver}-py3-none-any.whl"
-    new_wheel_suffix = f"v4.100.0/{wheel_name_prefix}4.100.0-py3-none-any.whl"
+    new_wheel_suffix = f"v4.99.1/{wheel_name_prefix}4.99.1-py3-none-any.whl"
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
         "[project]\ndependencies = [\n"
@@ -717,7 +717,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         "_query_remote_app_refs",
         lambda *_a, **_k: (
             "sha-main",
-            {"v4.99.0": "sha-0", "v4.100.0": "sha-latest"},
+            {"v4.99.0": "sha-0", "v4.99.1": "sha-latest"},
         ),
     )
     monkeypatch.setattr(
@@ -734,7 +734,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     dry = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path, services=("todo_v4_99/app",), dry_run=True
     )
-    assert dry["updates"] == {"todo_v4_99/app": "v4.100.0"}
+    assert dry["updates"] == {"todo_v4_99/app": "v4.99.1"}
     assert dry["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
 
     calls: list[list[str]] = []
@@ -789,7 +789,7 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
         canary_ci_verdicts_override={"todo_v4_99/app": (True, "ci+ghcr ok")},
         runner=_ok_runner,
     )
-    assert bumped["updates"] == {"todo_v4_99/app": "v4.100.0"}
+    assert bumped["updates"] == {"todo_v4_99/app": "v4.99.1"}
     assert bumped["pr_created"] is True
     assert bumped["pr_number"] == 2406
     created = next(argv for argv in calls if argv[:3] == ["gh", "pr", "create"])
@@ -800,11 +800,11 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     assert commit[commit.index("-m") + 1] == title
     assert title == (
         "chore(train): advance app release tags "
-        "(todo_v4_99/app=v4.100.0, infra2-sdk lock=v4.100.0)"
+        "(todo_v4_99/app=v4.99.1, infra2-sdk lock=v4.99.1)"
     )
     assert "### Updated App Release Pins" in body
     assert "### Also moves this repository's own SDK lock" in body
-    assert f"- `infra2-sdk`: `{locked_ver}` -> `4.100.0`" in body
+    assert f"- `infra2-sdk`: `{locked_ver}` -> `4.99.1`" in body
     assert "`review_required` (exit 3)" in body
     assert "- Wave 0 of the train also rebuilds `bootstrap/iac-runner`" in body
     # The services are those that explain_fanout selects for the committed files
@@ -825,8 +825,8 @@ def test_sync_app_releases_bumps_canary_sdk_lock_atomically(
     )
     assert [svc for svc, _ in listed] == ["platform/alerting", "platform/portal"]
     assert new_wheel_suffix in pyproject.read_text(encoding="utf-8")
-    assert "release_tag: v4.100.0" in repos_path.read_text(encoding="utf-8")
-    expected_pkg = "infra2-sdk" + "==4.100.0"
+    assert "release_tag: v4.99.1" in repos_path.read_text(encoding="utf-8")
+    expected_pkg = "infra2-sdk" + "==4.99.1"
     assert ["uv", "lock", "--upgrade-package", expected_pkg] in calls
     added = [argv for argv in calls if argv[:2] == ["git", "add"]]
     assert added == [
@@ -988,15 +988,23 @@ def test_sync_app_releases_decouples_canary_patch_from_uv_lock(
     )
     assert "release_tag: v4.99.2" in repos_path.read_text(encoding="utf-8")
 
-    # A minor jump (4.100.0 vs uv.lock 4.99.2) also triggers needs_sdk_lock_bump.
+    # A new minor line (4.100.0 vs uv.lock 4.99.2) moves the Canary alone (#2779):
+    # infra2 cannot import an SDK line that removed its names, and must not hold it.
     remote_tags["v4.100.0"] = "sha-41000"
+    before = pyproject.read_text(encoding="utf-8")
+    uv_calls.clear()
     res_minor = pin_sync_bot.sync_app_releases(
         repo_root=tmp_path,
         services=("todo_v4_99/app",),
-        dry_run=True,
+        apply_repos_yaml=True,
+        canary_ci_verdicts_override={"todo_v4_99/app": (True, "ci+ghcr ok")},
+        runner=_runner,
     )
     assert res_minor["updates"] == {"todo_v4_99/app": "v4.100.0"}
-    assert res_minor["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is True
+    assert res_minor["apps"]["todo_v4_99/app"]["needs_sdk_lock_bump"] is False
+    assert uv_calls == []
+    assert pyproject.read_text(encoding="utf-8") == before
+    assert "release_tag: v4.100.0" in repos_path.read_text(encoding="utf-8")
 
 
 def test_open_or_update_pr_skips_force_push_when_tree_sha_matches(
