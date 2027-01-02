@@ -10,7 +10,7 @@ the result in the ``EnvironmentManifest.to_dict`` form.
 
 The copy also keeps a field that the pinned release dropped while the compose file of the
 stack still sets it (#2779): production can run an older release than the pin, and a rollback
-renders against this copy. Vault-backed fields leave with the release. Remove the variable
+renders against this copy. A field that the Vault template renders leaves with the release. Remove the variable
 from the compose file, then ``--write``, to drop such a field.
 
 ``--check`` compares each copy with the projection at the tag in ``harness/repos.yaml``.
@@ -50,6 +50,7 @@ from common.security.manifest_model import (
     render_binding,
 )
 
+from common.core._sdk_wire import field_rendered
 from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.http_transport import http_get
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, parse_manifest
@@ -186,7 +187,9 @@ def _expected_copy(
     kept = tuple(
         f
         for f in committed.fields
-        if f.env in composed and f.env not in declared and not f.store_backed
+        if f.env in composed
+        and declared.isdisjoint((f.env, *f.aliases))
+        and not field_rendered(f)
     )
     if not kept:
         return render(manifest)

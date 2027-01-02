@@ -287,7 +287,8 @@ def test_a_dropped_field_stays_in_the_copy_while_the_compose_file_sets_it(
 ) -> None:
     """Production can run the older release, so infra2 keeps what its compose supplies (#2779).
 
-    A field that the compose file does not set leaves the copy, and so does a Vault field.
+    A field that the compose file does not set leaves the copy. So do a field that the Vault
+    template renders and a field whose name the new release took over.
     """
     service = service_for_id("truealpha/app")
     stays = {"field": "a", "env": "STAYS", "injected": True}
@@ -303,13 +304,32 @@ def test_a_dropped_field_stays_in_the_copy_while_the_compose_file_sets_it(
             "has_default": False,
             "sensitive": True,
         },
+        {
+            "field": "cache",
+            "env": "CACHE_URL",
+            "source": "runtime",
+            "empty_ok": True,
+            "provided_by": "platform/redis:password",
+            "sensitive": True,
+        },
+        {
+            "field": "dsn",
+            "env": "DSN",
+            "empty_ok": True,
+            "composed_from": "pg://db{env:ENV_SUFFIX}",
+        },
+        {"field": "was", "env": "WAS", "aliases": ["RENAMED"], "injected": True},
     )
-    new = _release({"field": "keep", "env": "KEPT", "injected": True})
+    new = _release(
+        {"field": "keep", "env": "KEPT", "injected": True},
+        {"field": "now", "env": "RENAMED", "injected": True},
+    )
     directory = tmp_path / service.directory
     directory.mkdir(parents=True)
     compose = directory / "compose.yaml"
     compose.write_text(
-        "services:\n  app:\n    environment:\n      STAYS: x\n      TOKEN: y\n",
+        "services:\n  app:\n    environment:\n      STAYS: x\n      TOKEN: y\n"
+        "      CACHE_URL: z\n      DSN: d\n      WAS: w\n",
         encoding="utf-8",
     )
     copy = directory / "env.manifest.json"
@@ -322,13 +342,13 @@ def test_a_dropped_field_stays_in_the_copy_while_the_compose_file_sets_it(
 
     sync.write_copies({"truealpha/app": "v1"}, fetcher=old, **run)
     sync.write_copies(tags, fetcher=new, **run)
-    assert names() == ["KEPT", "STAYS"]
+    assert names() == ["KEPT", "RENAMED", "STAYS"]
     assert sync.check(tags, fetcher=new, **run) == []
 
     compose.write_text("services:\n  app:\n    image: a:1\n", encoding="utf-8")
     assert len(sync.check(tags, fetcher=new, **run)) == 1
     sync.write_copies(tags, fetcher=new, **run)
-    assert names() == ["KEPT"]
+    assert names() == ["KEPT", "RENAMED"]
 
 
 def _supplied_names(directory: Path) -> set[str]:
