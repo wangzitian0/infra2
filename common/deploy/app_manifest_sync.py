@@ -18,7 +18,8 @@ version 2 states the supply facts itself: its entries follow the App. An App man
 of contract version 3 states the application facts only: the projection joins it with
 the binding file, so its entries stay as infra2 wrote them. ``--check`` and ``--write``
 preserve declared lead-ahead entries in ``env.binding.json`` for variables not yet
-declared at the pinned release.
+declared at the pinned release. ``--write`` removes the entry of a variable that the
+copy declared and the release no longer declares (#2779).
 ``sync_app_releases`` calls ``write_copies`` when it advances a tag, so the train PR
 carries the regenerated copy.
 """
@@ -145,11 +146,20 @@ def _copy_path(service: Service) -> str:
     return service.manifests[0]
 
 
+def _declared_envs(path: Path) -> set[str]:
+    """The variables that the copy at ``path`` declares; empty when there is no copy."""
+    if not path.is_file():
+        return set()
+    fields = json.loads(path.read_text(encoding="utf-8")).get("fields") or ()
+    return {field["env"] for field in fields}
+
+
 def _expected_binding(
     service: Service,
     manifest: EnvironmentManifest,
     *,
     root: Path,
+    retired: set[str] | None = None,
 ) -> str:
     """Expected ``env.binding.json`` text, preserving declared lead-ahead entries."""
     manifest_envs = {field.env for field in manifest.fields}
@@ -163,7 +173,7 @@ def _expected_binding(
     if target.is_file():
         existing = load_binding(target.read_text(encoding="utf-8"), label=rel)
         for env, facts in existing.items():
-            if env not in manifest_envs:
+            if env not in manifest_envs and env not in (retired or ()):
                 binding[env] = facts
     return render_binding(dict(sorted(binding.items())))
 
@@ -226,9 +236,13 @@ def write_copies(
             continue
         rel = _copy_path(service)
         manifest = project(service, ref, fetcher=fetcher, root=root)
+        # Declared by the copy and not by the release: retired. Never declared by the
+        # copy: lead-ahead, which stays.
+        retired = _declared_envs(root / rel) - {field.env for field in manifest.fields}
+        binding = _expected_binding(service, manifest, root=root, retired=retired)
         outputs = (
             (rel, render(manifest)),
-            (binding_path(service), _expected_binding(service, manifest, root=root)),
+            (binding_path(service), binding),
         )
         for out_rel, text in outputs:
             target = root / out_rel
