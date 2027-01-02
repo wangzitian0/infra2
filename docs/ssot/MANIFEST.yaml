@@ -143,6 +143,7 @@ entries:
     proofs:
       - platform/24.openpanel/compose.yaml
       - platform/24.openpanel/deploy.py
+      - common/observability/openpanel_provision.py
   platform.canary_todo:
     owner: docs/ssot/platform.canary_todo.md
     summary: Canary Todo 平台基建校验工具

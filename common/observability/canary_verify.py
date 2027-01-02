@@ -1158,7 +1158,7 @@ def _openpanel_probe_command(
     """Build remote shell block probing Canary HTML injection + OpenPanel ClickHouse."""
     py_script = (
         _THROWAWAY_ACCOUNT_SOURCE
-        + f"""import json, os, urllib.error, urllib.request
+        + f"""import json, os, shlex, urllib.error, urllib.request
 out = {{
     "openpanel_disabled": False,
     "html_ok": False,
@@ -1173,6 +1173,14 @@ out = {{
 }}
 try:
     cid = (os.environ.get("OPENPANEL_CLIENT_ID") or "").strip()
+    # `docker exec` gets the Compose environment. A value from Vault is only in the file
+    # that the entrypoint sources.
+    if not cid and os.path.exists("/secrets/.env"):
+        with open("/secrets/.env", encoding="utf-8") as env_file:
+            for line in env_file:
+                key, _, value = line.partition("=")
+                if key == "OPENPANEL_CLIENT_ID":
+                    cid = "".join(shlex.split(value))
     if not cid:
         out["openpanel_disabled"] = True
     else:
@@ -1306,7 +1314,7 @@ def _evaluate_openpanel_pillar(
         )
     if (
         not client_id
-        and (data.get("openpanel_disabled") is True or not data.get("has_client_id"))
+        and data.get("openpanel_disabled") is True
         and not data.get("error")
     ):
         return PillarResult(

@@ -2948,13 +2948,15 @@ class _CanaryStub:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
-    def run(self, command: str) -> str:
+    def run(self, command: str, *, env=None, secrets_file: str = "") -> str:
         """The probe script of `command`, run as the container runs it, against this stub."""
         encoded = re.search(r"b64decode\('([A-Za-z0-9+/=]+)'\)", command).group(1)
         address = f"127.0.0.1:{self.server.server_address[1]}"
         script = base64.b64decode(encoded).decode()
         script = script.replace("localhost:8000", address)
         script = script.replace("127.0.0.1:8000", address)
+        if secrets_file:
+            script = script.replace("/secrets/.env", secrets_file)
         worker = threading.Thread(target=self.server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -2963,7 +2965,7 @@ class _CanaryStub:
                 capture_output=True,
                 text=True,
                 timeout=30,
-                env={"OPENPANEL_CLIENT_ID": "cid"},
+                env={"OPENPANEL_CLIENT_ID": "cid"} if env is None else env,
                 check=True,
             ).stdout.strip()
         finally:
@@ -3031,6 +3033,30 @@ def test_the_openpanel_probe_writes_one_todo_and_removes_what_it_made(accounts) 
         "DELETE /api/users/me" if accounts else "DELETE /api/todos/7"
     )
     assert ("POST /api/users/register" in stub.paths()) is accounts
+
+
+@pytest.mark.parametrize(("stored", "ok"), [("cid", True), ("other", False)])
+def test_a_client_id_from_vault_is_checked(tmp_path, stored, ok) -> None:
+    """`docker exec` does not see it: the probe reads the file the entrypoint sources (#2783)."""
+    from common.observability.canary_verify import _evaluate_openpanel_pillar
+
+    secrets_file = tmp_path / ".env"
+    secrets_file.write_text(f'LLM_API_KEY="k"\nOPENPANEL_CLIENT_ID="{stored}"\n')
+    command = _openpanel_probe_command(
+        "c", environment="staging", service_name="todo-app"
+    )
+    out = _CanaryStub(accounts=True).run(
+        command,
+        env={"OPENPANEL_CLIENT_ID": ""},
+        secrets_file=str(secrets_file),
+    )
+    pillar = _evaluate_openpanel_pillar(
+        sections={"OPENPANEL": out + "\nCH_EVENT_COUNT=1\n"},
+        environment="staging",
+        client_id="",
+    )
+    assert json.loads(out)["openpanel_disabled"] is False
+    assert pillar.ok is ok
 
 
 def test_the_openpanel_probe_writes_nothing_in_production() -> None:
