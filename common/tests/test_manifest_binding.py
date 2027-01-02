@@ -764,9 +764,7 @@ def test_v3_manifest_ignores_unknown_non_infra_fields_preserves_required_in_and_
             parse_env_manifest_dict(colliding, binding=binding)
 
 
-@pytest.mark.parametrize(
-    "declared", ["platform", "generated", "service", "external"]
-)
+@pytest.mark.parametrize("declared", ["platform", "generated", "service", "external"])
 def test_the_sdk_source_of_an_application_entry_is_not_the_infra2_supply(
     declared: str,
 ) -> None:
