@@ -8,6 +8,11 @@ manifests at one App release: it fetches the manifests at that release, merges t
 ``common.security.manifest_merge`` (as ``registry.merged_manifest`` does), and writes
 the result in the ``EnvironmentManifest.to_dict`` form.
 
+The copy also keeps a field that the pinned release dropped while the compose file of the
+stack still sets it (#2779): production can run an older release than the pin, and a rollback
+renders against this copy. Vault-backed fields leave with the release. Remove the variable
+from the compose file, then ``--write``, to drop such a field.
+
 ``--check`` compares each copy with the projection at the tag in ``harness/repos.yaml``.
 ``--write`` rewrites each copy and the Vault files that ``secrets_render`` derives from it.
 
@@ -32,6 +37,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+import yaml
+
 from common.security.default_bindings import effective_binding, minimal_binding
 from common.security.manifest_merge import merge_manifests
 from common.security.manifest_model import (
@@ -46,6 +53,7 @@ from common.security.manifest_model import (
 from common.core.constants import APP_SOURCES, REPO_ROOT
 from common.core.http_transport import http_get
 from common.deploy.app_contract import APP_UPSTREAM_MANIFESTS, parse_manifest
+from common.deploy.compose_compile import stack_from_text
 from common.security.registry import SERVICES, Service
 
 ROOT = REPO_ROOT
@@ -145,6 +153,52 @@ def _copy_path(service: Service) -> str:
     return service.manifests[0]
 
 
+def _composed_names(service: Service, *, root: Path) -> set[str]:
+    """The variables that a service of the deployed compose text of the stack sets."""
+    rel = f"{service.directory}/compose.yaml"
+    compose = root / rel
+    if not compose.is_file():
+        return set()
+    compiled = stack_from_text(rel, compose.read_text(encoding="utf-8")).compiled
+    names: set[str] = set()
+    for spec in yaml.safe_load(compiled)["services"].values():
+        environment = spec.get("environment") or {}
+        if isinstance(environment, list):
+            environment = [str(item).partition("=")[0] for item in environment]
+        names.update(environment)
+    return names
+
+
+def _expected_copy(
+    service: Service, manifest: EnvironmentManifest, *, root: Path
+) -> str:
+    """The projection, then each committed field that infra2 still supplies (#2779)."""
+    target = root / _copy_path(service)
+    try:
+        committed = EnvironmentManifest.from_dict(
+            json.loads(target.read_text(encoding="utf-8"))
+        )
+    except (FileNotFoundError, ValueError):
+        # No readable copy holds no field to keep; ``check`` still reports the difference.
+        return render(manifest)
+    declared = {name for f in manifest.fields for name in (f.env, *f.aliases)}
+    composed = _composed_names(service, root=root)
+    kept = tuple(
+        f
+        for f in committed.fields
+        if f.env in composed and f.env not in declared and not f.store_backed
+    )
+    if not kept:
+        return render(manifest)
+    return render(
+        EnvironmentManifest(
+            source=manifest.source,
+            fields=(*manifest.fields, *kept),
+            contract_version=manifest.contract_version,
+        )
+    )
+
+
 def _expected_binding(
     service: Service,
     manifest: EnvironmentManifest,
@@ -184,7 +238,7 @@ def check(
             continue
         manifest = project(service, tag, fetcher=fetcher, root=root)
         pairs = (
-            (_copy_path(service), render(manifest)),
+            (_copy_path(service), _expected_copy(service, manifest, root=root)),
             (binding_path(service), _expected_binding(service, manifest, root=root)),
         )
         for rel, expected in pairs:
@@ -227,7 +281,7 @@ def write_copies(
         rel = _copy_path(service)
         manifest = project(service, ref, fetcher=fetcher, root=root)
         outputs = (
-            (rel, render(manifest)),
+            (rel, _expected_copy(service, manifest, root=root)),
             (binding_path(service), _expected_binding(service, manifest, root=root)),
         )
         for out_rel, text in outputs:

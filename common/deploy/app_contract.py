@@ -306,8 +306,9 @@ def unmet(release: Contract, provided: Sequence[Contract]) -> list[Gap]:
     them declares it with matching attributes (using one-way supply implication for
     ``required``). ``provided`` may supply more than the release needs. The App stack copies
     are projections of the pinned release (#1822): a field that a newer release dropped leaves
-    the copy when the pin advances, so an older release can show a gap on a newer infra2 and
-    the deploy fails closed.
+    the copy when the pin advances, except a field that the compose file of the stack still
+    sets (#2779). Without it an older release shows a gap on a newer infra2 and the deploy
+    fails closed.
     """
     gaps = []
     for env, wanted in sorted(release.items()):

@@ -273,6 +273,64 @@ def test_write_copies_rewrites_the_copy_and_the_vault_files_of_each_reader(
     )
 
 
+def _release(*fields: dict[str, object]):
+    def fetch(url: str) -> bytes:
+        if "app-web" not in url:
+            return _FRONTEND
+        return _body("apps/backend", *fields)
+
+    return fetch
+
+
+def test_a_dropped_field_stays_in_the_copy_while_the_compose_file_sets_it(
+    tmp_path: Path,
+) -> None:
+    """Production can run the older release, so infra2 keeps what its compose supplies (#2779).
+
+    A field that the compose file does not set leaves the copy, and so does a Vault field.
+    """
+    service = service_for_id("truealpha/app")
+    stays = {"field": "a", "env": "STAYS", "injected": True}
+    old = _release(
+        {"field": "keep", "env": "KEPT", "injected": True},
+        stays,
+        {"field": "gone", "env": "GONE", "injected": True},
+        {
+            "field": "token",
+            "env": "TOKEN",
+            "source": "runtime",
+            "required": True,
+            "has_default": False,
+            "sensitive": True,
+        },
+    )
+    new = _release({"field": "keep", "env": "KEPT", "injected": True})
+    directory = tmp_path / service.directory
+    directory.mkdir(parents=True)
+    compose = directory / "compose.yaml"
+    compose.write_text(
+        "services:\n  app:\n    environment:\n      STAYS: x\n      TOKEN: y\n",
+        encoding="utf-8",
+    )
+    copy = directory / "env.manifest.json"
+    tags = {"truealpha/app": "v2"}
+    run = {"root": tmp_path, "services": (service,)}
+
+    def names() -> list[str]:
+        fields = json.loads(copy.read_text("utf-8"))["fields"]
+        return [f["env"] for f in fields if f["env"] != "NEXT_PUBLIC_GIT_SHA"]
+
+    sync.write_copies({"truealpha/app": "v1"}, fetcher=old, **run)
+    sync.write_copies(tags, fetcher=new, **run)
+    assert names() == ["KEPT", "STAYS"]
+    assert sync.check(tags, fetcher=new, **run) == []
+
+    compose.write_text("services:\n  app:\n    image: a:1\n", encoding="utf-8")
+    assert len(sync.check(tags, fetcher=new, **run)) == 1
+    sync.write_copies(tags, fetcher=new, **run)
+    assert names() == ["KEPT"]
+
+
 def _supplied_names(directory: Path) -> set[str]:
     """Names that the stack compose environment or the committed Vault template sets."""
     names: set[str] = set()
