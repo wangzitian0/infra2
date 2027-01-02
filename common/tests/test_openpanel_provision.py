@@ -6,10 +6,13 @@ import json
 import subprocess
 from typing import Any
 
+import pytest
+
 from common.observability.openpanel_provision import (
     ID_KEY,
     SECRET_KEY,
     Target,
+    main,
     provision,
 )
 from common.security.backends import OnePasswordBackend
@@ -21,9 +24,13 @@ class _OpenPanel:
     def __init__(self) -> None:
         self.projects: list[dict[str, str]] = []
         self.clients: list[dict[str, str]] = []
+        self.deleted: list[str] = []
 
     def __call__(self, method: str, path: str, **kwargs: Any) -> Any:
         body = kwargs.get("json") or {}
+        if method == "DELETE":
+            self.deleted.append(path)
+            return None
         if (method, path) == ("GET", "projects"):
             return self.projects
         if (method, path) == ("GET", "clients"):
@@ -82,3 +89,19 @@ def test_a_new_1password_item_states_its_category_once() -> None:
     argv, template = created[0]
     assert "category" not in template
     assert any(a.startswith("--category=") for a in argv)
+
+
+def test_a_client_that_cannot_be_stored_is_removed() -> None:
+    class Refuses(_Store):
+        def write(self, item: str, values: dict[str, str]) -> None:
+            raise RuntimeError("the store refused")
+
+    panel = _OpenPanel()
+    with pytest.raises(RuntimeError):
+        provision(TARGET, api=panel, store=Refuses(), apply=True)
+    assert panel.deleted == ["clients/id-0"]
+
+
+def test_apply_must_name_the_environment() -> None:
+    with pytest.raises(SystemExit):
+        main(["--apply"])

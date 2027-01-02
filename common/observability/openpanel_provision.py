@@ -6,11 +6,12 @@ missing. The client id and secret go from the answer into the 1Password item tha
 deploy-time supply copies into Vault. No id and no secret is in code, and no output holds
 a secret.
 
-The Root client comes from the environment. ``--apply`` makes what is missing:
+The Root client comes from the environment. ``--apply`` makes what is missing in the
+environments that ``--env`` names:
 
     OPENPANEL_ROOT_CLIENT_ID=op://<vault>/<item>/<field> \\
     OPENPANEL_ROOT_CLIENT_SECRET=op://<vault>/<item>/<field> \\
-        op run -- uv run python tools/openpanel_provision.py [--apply]
+        op run -- uv run python tools/openpanel_provision.py [--apply --env staging]
 """
 
 from __future__ import annotations
@@ -91,7 +92,12 @@ def provision(target: Target, *, api: Api, store: Any, apply: bool) -> str:
             "clients",
             json={"name": "infra2", "projectId": project["id"], "type": "write"},
         )
-    store.write(item, {ID_KEY: client["id"], SECRET_KEY: client["secret"]})
+    try:
+        store.write(item, {ID_KEY: client["id"], SECRET_KEY: client["secret"]})
+    except Exception:
+        # The secret is shown once: a client that is not stored is of no use.
+        api("DELETE", f"clients/{client['id']}")
+        raise
     return f"{head}, new client stored in {item}"
 
 
@@ -102,14 +108,15 @@ def manage_api(http: httpx.Client) -> Api:
             raise ProvisionError(
                 f"OpenPanel {method} manage/{path} answered HTTP {response.status_code}"
             )
-        return response.json()["data"]
+        return None if method == "DELETE" else response.json()["data"]
 
     return call
 
 
 def _from_env(name: str) -> str:
     value = os.environ.get(name, "").strip()
-    if not value or value.startswith("op://"):
+    # An HTTP library can print a header value that it refuses.
+    if not value or value.startswith("op://") or not value.isprintable():
         raise ProvisionError(f"{name} is not set: run under `op run`")
     return value
 
@@ -117,7 +124,13 @@ def _from_env(name: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--apply", action="store_true", help="make what is missing")
+    parser.add_argument(
+        "--env", action="append", choices=[t.env for t in TARGETS], default=[]
+    )
     args = parser.parse_args(argv)
+    if args.apply and not args.env:
+        parser.error("--apply needs --env: name the environment that it may change")
+    targets = [t for t in TARGETS if not args.env or t.env in args.env]
 
     headers = {
         "openpanel-client-id": _from_env("OPENPANEL_ROOT_CLIENT_ID"),
@@ -127,6 +140,6 @@ def main(argv: list[str] | None = None) -> int:
     base = f"https://openpanel.{infra_domain()}/api/"
     with httpx.Client(base_url=base, headers=headers, timeout=30) as http:
         api = manage_api(http)
-        for target in TARGETS:
+        for target in targets:
             print(provision(target, api=api, store=store, apply=args.apply))
     return 0
